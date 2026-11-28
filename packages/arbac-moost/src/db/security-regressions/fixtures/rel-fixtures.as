@@ -47,7 +47,11 @@ export interface RpTag {
     tenant: string
 }
 
+// M:N entries that create or change a related row (`$update` included) count
+// as a nested level since atscript-db 0.1.199 (key links do not): the VIA
+// `$update` regressions in relations-nested-writes.spec.ts need one level.
 @db.table 'rp_tasks'
+@db.depth.limit 1
 export interface RpTask {
     @meta.id
     id: number
@@ -101,8 +105,9 @@ export interface RpSlug {
     version: number
 }
 
-// FROM nested writes are opt-in in atscript-db (`@db.depth.limit` defaults
-// to 0): a table that opted in to one level of nested children.
+// Nested writes through FROM (and M:N writes that create or change rows) are
+// opt-in in atscript-db (`@db.depth.limit` defaults to 0): a table that opted
+// in to one level of nested children.
 @db.table 'rp_projects'
 @db.depth.limit 1
 export interface RpProject {
