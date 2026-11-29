@@ -4,7 +4,7 @@ import { type TWooksHttpOptions, useRequest } from "@wooksjs/event-http";
 import { Controller, Inherit, Injectable } from "moost";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { AuthDeliveryPayload } from "../workflow/auth-workflow";
+import type { AuthDeliveryPayload, AuthDeliverySkip } from "../workflow/auth-workflow";
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
 import type { RateLimitInterceptorOptions } from "../rate-limit/interceptor";
 import type { AuthWorkflowOpts } from "../workflow/auth-workflow.opts";
@@ -28,6 +28,8 @@ afterEach(() => {
 
 let deliverySource: "typed" | "registered" = "typed";
 const delivered: AuthDeliveryPayload[] = [];
+/** `deliverSkipped` calls — anonymous send requests that sent nothing. */
+const skipped: AuthDeliverySkip[] = [];
 /** Subjects `afterLogin` fired for. */
 const afterLogins: string[] = [];
 /** L-2: an app `resolvePincodeTarget` that fails on rows it cannot find. */
@@ -46,6 +48,9 @@ class CodeWorkflow extends FlowWorkflow {
   }
   protected override async deliver(payload: AuthDeliveryPayload): Promise<void> {
     delivered.push(payload);
+  }
+  protected override async deliverSkipped(skip: AuthDeliverySkip): Promise<void> {
+    skipped.push(skip);
   }
   protected override afterLogin(ctx: AuthWfCtx): void {
     afterLogins.push(ctx.subject ?? "");
@@ -73,6 +78,7 @@ async function boot(
 ): Promise<PreparedFlowApp> {
   deliverySource = source;
   delivered.length = 0;
+  skipped.length = 0;
   afterLogins.length = 0;
   throwingTarget = false;
   return prepareFlowApp({
@@ -413,6 +419,48 @@ describe("code sends are bounded on the server (M-1)", () => {
       expect(limitOf(known[5])).toEqual(LIMIT_REACHED);
     });
   }
+});
+
+// WHY (0.2.34): an app whose sender queues still does one enqueue for a known
+// identifier; `deliverSkipped` lets it spend the same work when nothing is sent,
+// so every recovery request runs exactly one of the two hooks.
+describe("a recovery request that sends nothing calls deliverSkipped", () => {
+  it("known, unknown, and in a cooldown: one of deliver() / deliverSkipped() per request", async () => {
+    const app = await boot("durable");
+    await app.seedUser("alice@example.test", PASSWORD);
+    await requestRecovery(app, "alice@example.test");
+    expect([delivered.length, skipped.length]).toEqual([1, 0]);
+    await requestRecovery(app, "alice@example.test"); // the resend cooldown: nothing goes out
+    expect([delivered.length, skipped.length]).toEqual([1, 1]);
+    await requestRecovery(app, "ghost@example.test");
+    expect([delivered.length, skipped.length]).toEqual([1, 2]);
+    await requestRecovery(app, "ghost@example.test"); // the cooldown of the unknown one
+    expect([delivered.length, skipped.length]).toEqual([1, 3]);
+    // Nothing in it depends on the account; the channel is the typed identifier's.
+    expect(skipped).toEqual(
+      Array.from({ length: 3 }, () => ({ kind: "recovery-pincode", channel: "email" })),
+    );
+  });
+
+  it("a registered-channel account without a deliverable method calls it too", async () => {
+    const app = await boot("durable", "registered");
+    await app.seedUser("alice@example.test", PASSWORD);
+    await requestRecovery(app, "alice@example.test");
+    expect(delivered).toHaveLength(0);
+    expect(skipped).toEqual([{ kind: "recovery-pincode" }]);
+  });
+
+  it("a sign-in second factor in its cooldown does not call it (not an anonymous send)", async () => {
+    const app = await boot("durable");
+    const flow = flowDefs["sign-in second factor (email)"];
+    await flow.seed(app);
+    await flow.run(app);
+    const cooling = await flow.run(app);
+    // The second run reached the code form in the cooldown and sent nothing.
+    expect(cooling.body.inputRequired?.context?.public?.pincode).toBeDefined();
+    expect(delivered.filter((d) => d.kind === "mfa-pincode")).toHaveLength(1);
+    expect(skipped).toHaveLength(0);
+  });
 });
 
 describe("recovery binding and resolvers (L-1, L-2)", () => {

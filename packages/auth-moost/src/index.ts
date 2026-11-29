@@ -128,6 +128,7 @@ export { generateMagicLinkToken } from "@aooth/auth";
 export {
   AuthWorkflow,
   type AuthDeliveryPayload,
+  type AuthDeliverySkip,
   buildInviteAlreadyAcceptedEnvelope,
   buildInviteLinkUsedEnvelope,
   haversineKm,

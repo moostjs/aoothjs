@@ -13,12 +13,11 @@ import type { AuthWfCtx } from "./auth-workflow.ctx";
  */
 export const pincodeSendCheckPair: TWorkflowSchema<AuthWfCtx> = [
   { id: "pincode-send", condition: (ctx) => !ctx.pinNonce },
-  // `!ctx.aborted` lets `pincode-send` terminate the loop in-place: registered-
-  // channel recovery (M2) aborts here when the confirmed method vanished between
-  // `request` and this send (the request→send TOCTOU), staging the generic
-  // anti-enumeration finish — without this guard `pincode-check` would run next
-  // and overwrite that finish with a form pause. Login/MFA never set `aborted`
-  // mid-pair, so the gate is a no-op there.
+  // `!ctx.aborted` keeps `pincode-check` from running once the run has ended
+  // (aborted, with a finish staged): it would overwrite that finish with a form
+  // pause. `pincode-send` itself never aborts — a registered channel (M2)
+  // deleted since `request` is "no account" on this send, like an unknown
+  // identifier.
   { id: "pincode-check", condition: (ctx) => !ctx.aborted },
 ];
 

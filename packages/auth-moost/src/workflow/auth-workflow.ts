@@ -184,6 +184,25 @@ export type AuthDeliveryPayload = AuthDeliveryPayloadOf & {
   locale?: string;
 };
 
+/**
+ * What {@link AuthWorkflow.deliverSkipped} receives (since 0.2.34): the kind of
+ * message an anonymous send request would have sent, and the request's locale.
+ * Carries no recipient or code — nothing that depends on the account.
+ */
+export interface AuthDeliverySkip {
+  /** `recovery-pincode`: a recovery code; `recovery-link` / `login-link`: a recovery or sign-in magic link. */
+  kind: "recovery-pincode" | "recovery-link" | "login-link";
+  /**
+   * The channel the message would have used, when it does not depend on the
+   * account: a recovery code to the typed identifier (`resolveRecoveryChannel`,
+   * email or SMS). Absent for a registered-channel recovery (M2), where it
+   * would depend on the account, and for a magic link (always email).
+   */
+  channel?: "sms" | "email";
+  /** The locale of the request (moost `useLocale()`); absent when the request has none. */
+  locale?: string;
+}
+
 /** The {@link AuthDeliveryPayload} variants, by `kind`. */
 type AuthDeliveryPayloadOf =
   | {
@@ -779,6 +798,36 @@ export class AuthWorkflow {
   private dispatch(payload: AuthDeliveryPayload): void | Promise<void> {
     const locale = currentLocale();
     return this.deliver(locale === undefined ? payload : { ...payload, locale });
+  }
+
+  /**
+   * Called instead of the send when an anonymous send step sends nothing — a
+   * recovery code or a recovery / sign-in magic link with no account it can go
+   * to (an unknown or inactive identifier, a locked one for a sign-in link, an
+   * account or identifier without a channel the message can take) or held back
+   * by a send limit (the resend cooldown, the per-destination cap; known
+   * accounts too). So each request that reaches the send step runs exactly one
+   * of {@link deliver} (for a magic link, the `email` outlet) or this hook; a
+   * request refused before it (a 429, a resend inside the wait) runs neither,
+   * whatever the identifier. For a code it runs where `deliver()` would; for a
+   * link, in the send step, before the link is handed to the outlet. Default
+   * is a no-op; an app whose sender queues overrides it to spend the same work
+   * (enqueue a no-op job), so response time does not tell a known identifier
+   * from an unknown one. An error it throws fails a code request like a failed
+   * `deliver()`; for a link it is logged, like a failed link send. Codes sent
+   * after a password (sign-in second factor, enrollment) and signup codes (sent
+   * to every address) never call it.
+   *
+   * @since 0.2.34
+   */
+  protected deliverSkipped(_skip: AuthDeliverySkip): void | Promise<void> {
+    return undefined;
+  }
+
+  /** {@link deliverSkipped} with the request's locale stamped on it. */
+  private dispatchSkipped(skip: Omit<AuthDeliverySkip, "locale">): void | Promise<void> {
+    const locale = currentLocale();
+    return this.deliverSkipped(locale === undefined ? skip : { ...skip, locale });
   }
 
   /**
@@ -1733,8 +1782,9 @@ export class AuthWorkflow {
    *   to an attacker-controlled address. A row with no deliverable confirmed
    *   method runs the ghost OTP pause, like an unknown identifier (see `request`).
    *
-   * Consulted inline by `request` (no-method guard) and `recoveryPincodeTarget`
-   * — no `prepare-*` step, mirroring `resolveRecoveryChannel`. Override to arm
+   * Consulted on every recovery send, code check and recovery link
+   * (`resolvePincodeTarget`, `pincode-send`, `magicLinkAddress`) — no
+   * `prepare-*` step, mirroring `resolveRecoveryChannel`. Override to arm
    * M2 (per-tenant / per-variant); see the demo's `DemoAuthWorkflow`.
    */
   protected resolveRecoveryDeliverySource(
@@ -5095,7 +5145,24 @@ export class AuthWorkflow {
     // routes it (the address is the typed identifier either way). Signup is
     // always email.
     // In a cooldown nothing goes out.
-    if (deliver) {
+    if (recovery) {
+      if (deliver && account) {
+        await this.dispatch({
+          kind: "recovery-pincode",
+          channel: account.channel,
+          recipient: account.address,
+          code,
+          expiresInMs: this.opts.mfa.pincodeTtlMs,
+        });
+      } else {
+        // The typed identifier's channel; a registered channel (M2) would tell accounts apart.
+        await this.dispatchSkipped(
+          registeredRecovery
+            ? { kind: "recovery-pincode" }
+            : { kind: "recovery-pincode", channel: target.channel },
+        );
+      }
+    } else if (deliver) {
       if (ctx.mfa?.method) {
         await this.dispatch({
           kind: "mfa-pincode",
@@ -5111,14 +5178,6 @@ export class AuthWorkflow {
           kind: "signup-pincode",
           channel: "email",
           recipient: target.address,
-          code,
-          expiresInMs: this.opts.mfa.pincodeTtlMs,
-        });
-      } else if (account) {
-        await this.dispatch({
-          kind: "recovery-pincode",
-          channel: account.channel,
-          recipient: account.address,
           code,
           expiresInMs: this.opts.mfa.pincodeTtlMs,
         });
@@ -6731,6 +6790,17 @@ export class AuthWorkflow {
       // Bind the link to this browser (set for every request alike).
       ml.browser = this.bindMagicLinkBrowser();
     }
+    if (!deliver) {
+      // Logged, not reported, like a failed send in the outlet: a failing hook
+      // must not tell an unknown identifier from a known one.
+      try {
+        await this.dispatchSkipped({
+          kind: ml.purpose === "recovery" ? "recovery-link" : "login-link",
+        });
+      } catch (err) {
+        useLogger("aooth:magic-link", current()).error("deliverSkipped failed", err);
+      }
+    }
     swapStrategy(MAGIC_LINK_STRATEGY);
     return {
       ...outlet(MAGIC_LINK_OUTLET, {
@@ -6756,6 +6826,13 @@ export class AuthWorkflow {
     ctx: AuthWfCtx,
     ml: NonNullable<AuthWfCtx["magicLink"]>,
   ): Promise<string | undefined> {
+    // A recovery link resolves the delivery source and the typed target for
+    // every identifier, as the recovery code does, so an app's resolvers run
+    // alike for known and unknown ones.
+    const typed =
+      ml.purpose === "recovery" && (await this.recoveryDeliverySource(ctx)) === "typed"
+        ? await this.recoveryPincodeTarget(ctx, "typed")
+        : undefined;
     let user: UserCredentials;
     try {
       // An unknown identifier reads a placeholder row: the same reads either way.
@@ -6770,10 +6847,7 @@ export class AuthWorkflow {
     // Recovery, like the one-time code: an inactive (pending / deactivated)
     // account gets nothing; a locked one may recover.
     if (!ml.subject || !user.account.active) return undefined;
-    if (ml.purpose === "recovery" && (await this.recoveryDeliverySource(ctx)) === "typed") {
-      const typed = await this.recoveryPincodeTarget(ctx, "typed");
-      return typed.channel === "email" && typed.address ? typed.address : undefined;
-    }
+    if (typed) return typed.channel === "email" && typed.address ? typed.address : undefined;
     return (
       user.account.verifiedEmail ??
       user.mfa.methods.find((m) => m.name === "email" && m.confirmed)?.value

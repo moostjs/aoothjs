@@ -148,7 +148,8 @@ Every `protected` member below is an override seam — change behavior by subcla
 
 | Hook                                             | Override to                                                                                                                                                                | Default                            |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `deliver(payload)`                               | route MFA / recovery / enrollment pincodes + new-device notices by `kind` + `channel` — see [below](#outbound-delivery-deliver-payload)                                    | no-op                              |
+| `deliver(payload)`                               | route MFA / recovery / enrollment pincodes + new-device notices by `kind` + `channel` — see [below](#outbound-delivery-deliver-payload)                                    |
+| `deliverSkipped(skip)`                           | since 0.2.34: spend the same work (a no-op job) when an anonymous recovery code or magic link is not sent — see [below](#outbound-delivery-deliver-payload)                | no-op                              |
 | `prepareUser(input)`                             | supply required app columns on a freshly-created row (shared by invite + signup); invites also pass `app` / `form` / `invitedBy` — see [Invites](./invites)                | `{}`                               |
 | `resolveInviteContext(ctx, startFormData)`       | resolve an invite's server-side app context (e.g. a tenant id) from the start request; throw to refuse                                                                     | `undefined`                        |
 | `inferAdminRoles(input)`                         | derive roles server-side from the admin invite payload                                                                                                                     | `[]`                               |
@@ -427,7 +428,7 @@ class AppWfTriggerProvider extends WfTriggerProvider {
 Whatever store you return, the link handles are stored hashed, consumed on use and resumable only as links. Sharing the table with the `store` strategy is safe; give that strategy `hashHandles: true` too (as in the [state strategy](#workflow-state-strategy) example), or a read of the table yields usable `store.` tokens of the other runs. The send cooldown needs a shared `lockoutShadowStore` as well (e.g. `RateLimitStoreRedis`).
 
 ::: warning Delivery time is the one difference
-A known identifier also waits for the email to be sent. Use an `EmailSender` that queues (returns before the mail goes out) if response time must not depend on delivery.
+A known identifier also waits for the email to be sent. Use an `EmailSender` that queues (returns before the mail goes out) if response time must not depend on delivery, and override `deliverSkipped()` (since 0.2.34) to enqueue a no-op job for the requests that send nothing (`kind: 'recovery-link'` / `'login-link'`), so known and unknown identifiers do the same work.
 :::
 
 ### Change password (`auth/change-password/flow`) {#change-password-auth-change-password-flow}
@@ -510,6 +511,8 @@ Pass a shared `lockoutShadowStore` (e.g. `RateLimitStoreRedis`) and the same sec
 ## Outbound delivery — `deliver(payload)`
 
 Override `protected deliver(payload: AuthDeliveryPayload)` to route direct sends (MFA / recovery / enroll pincodes, new-device notice) by `payload.kind` and `payload.channel`. The invite link goes through `deliver` (`kind: 'invite-link'`) only under `inviteDelivery: 'deliver'`; by default it goes through the email outlet on the trigger route (see [Invites — delivery modes](./invites#delivery-modes)). There is **no `audit()` method** — see [Audit Log](./audit) for wiring your own. See [`AuthDeliveryPayload`](/api/auth-moost#authdeliverypayload).
+
+**When nothing is sent — `deliverSkipped(skip)` (since 0.2.34).** An anonymous send step (a recovery code, a recovery or sign-in magic link) that sends nothing — no account the message can go to, or a resend cooldown — calls `protected deliverSkipped(skip: AuthDeliverySkip)` instead of the send, with `kind` (`'recovery-pincode'` / `'recovery-link'` / `'login-link'`), `locale?` and, for a recovery code to the typed identifier, `channel`. Default no-op. If your sender queues, enqueue a no-op job of the same size there, so known and unknown identifiers do the same work ([No enumeration](/auth/password-reset#no-enumeration)).
 
 ## Consent collection — `ConsentStore`
 

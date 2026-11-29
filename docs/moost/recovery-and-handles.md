@@ -98,7 +98,7 @@ protected selectRecoveryRegisteredMethod(user: UserCredentials): MfaMethod | nul
 ```
 
 ::: tip Anti-enumeration is preserved
-When the resolved account has **no deliverable confirmed method**, the run looks exactly like a real one — the same code form and pause, with nothing sent and no code accepted — like an unknown identifier ([No enumeration](/auth/password-reset#no-enumeration)), so an attacker can't distinguish "no such account" from "account with no recoverable channel". TOTP-only and method-less accounts therefore look identical to unknown ones. The code form shows **no destination** under M2, for any account: even masked, it would disclose part of the account's own channel to whoever typed the identifier.
+When the resolved account has **no deliverable confirmed method**, the run looks exactly like a real one — the same code form and pause, with nothing sent and no code accepted — like an unknown identifier ([No enumeration](/auth/password-reset#no-enumeration)), so an attacker can't distinguish "no such account" from "account with no recoverable channel". TOTP-only and method-less accounts therefore look identical to unknown ones. The code form shows **no destination** under M2, for any account: even masked, it would disclose part of the account's own channel to whoever typed the identifier. Such a send calls `deliverSkipped()` instead of `deliver()` (since 0.2.34, without a `channel` under M2), so a queueing app can spend the same work.
 :::
 
 ::: warning The request→send race is handled, not thrown

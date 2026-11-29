@@ -1,7 +1,7 @@
 import { Controller, Inherit, Injectable } from "moost";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createShadowStore } from "../workflow/auth-workflow";
+import { createShadowStore, type AuthDeliverySkip } from "../workflow/auth-workflow";
 import type { AuthWfCtx, AuthWfRecoveryDeliveryMode } from "../workflow/auth-workflow.ctx";
 import type { AuthWorkflowOpts } from "../workflow/auth-workflow.opts";
 import {
@@ -23,6 +23,12 @@ let tamperPurpose: "recovery" | "login" | undefined;
 let mfaMode: "optional" | "disabled" = "disabled";
 /** Test seam: bind sign-in links to the requesting browser. */
 let sameBrowser = false;
+/** Calls of `resolveRecoveryDeliverySource` (an app resolver that could do I/O). */
+let sourceCalls = 0;
+/** `deliverSkipped` calls — link requests that sent nothing. */
+const skipped: AuthDeliverySkip[] = [];
+/** Test seam: `deliverSkipped` throws after recording (an app queue that is down). */
+let skipThrows = false;
 
 @Inherit()
 @Injectable()
@@ -30,6 +36,10 @@ let sameBrowser = false;
 class MagicWorkflow extends FlowWorkflow {
   protected override resolveRecoveryDeliveryMode(): AuthWfRecoveryDeliveryMode {
     return recoveryMode;
+  }
+  protected override resolveRecoveryDeliverySource(): "typed" {
+    sourceCalls++;
+    return "typed";
   }
   protected override resolveAlternateCredentials(ctx: AuthWfCtx) {
     return {
@@ -41,6 +51,10 @@ class MagicWorkflow extends FlowWorkflow {
   protected override resolveMfaPolicy(ctx: AuthWfCtx) {
     const base = super.resolveMfaPolicy(ctx) as NonNullable<AuthWfCtx["mfaPolicy"]>;
     return { ...base, mode: mfaMode };
+  }
+  protected override deliverSkipped(skip: AuthDeliverySkip): void {
+    skipped.push(skip);
+    if (skipThrows) throw new Error("queue down");
   }
   override async magicLinkSend(ctx: AuthWfCtx): Promise<unknown> {
     const out = await super.magicLinkSend(ctx);
@@ -60,6 +74,8 @@ async function boot(
   tamperPurpose = undefined;
   mfaMode = "disabled";
   sameBrowser = false;
+  skipped.length = 0;
+  skipThrows = false;
   return prepareFlowApp({
     workflowClass: MagicWorkflow,
     workflowOpts,
@@ -207,6 +223,19 @@ describe("recovery magic link", () => {
     expect(app.emails.map((e) => e.target)).toEqual([EMAIL]);
     // Each persisted one (hashed) link pause.
     expect(keysOf(app.magicLinkStore)).toHaveLength(2);
+    // The request that sent nothing called deliverSkipped (0.2.34), the sent one did not.
+    expect(skipped).toEqual([{ kind: "recovery-link" }]);
+  });
+
+  it("a deliverSkipped that throws still answers like a sent link (the error is logged)", async () => {
+    const app = await boot();
+    await seedAlice(app);
+    skipThrows = true;
+    const known = await requestRecovery(app, EMAIL);
+    const unknown = await requestRecovery(app, "nobody@example.test");
+    expect(skipped).toEqual([{ kind: "recovery-link" }]);
+    expect(unknown.status).toBe(known.status);
+    expect(unknown.body).toEqual(known.body);
   });
 
   it("sends nothing to an inactive account: a pending invitee or a deactivated user (H2)", async () => {
@@ -257,6 +286,19 @@ describe("recovery magic link", () => {
     for (let i = 0; i < 20; i++) await store.hit(`shadow-fail:flood-${i}`, 60_000);
     await requestRecovery(app, EMAIL);
     expect(app.emails).toHaveLength(1);
+    // The request held back by the wait called deliverSkipped instead (0.2.34).
+    expect(skipped).toEqual([{ kind: "recovery-link" }]);
+  });
+
+  it("runs the recovery resolvers alike for known and unknown identifiers", async () => {
+    const app = await boot();
+    await seedAlice(app);
+    const before = sourceCalls;
+    await requestRecovery(app, EMAIL);
+    const known = sourceCalls - before;
+    await requestRecovery(app, "nobody@example.test");
+    expect(sourceCalls - before - known).toBe(known);
+    expect(known).toBeGreaterThan(0);
   });
 
   it("is bound to its purpose: a link whose purpose is not recovery cannot reset a password", async () => {
@@ -380,6 +422,8 @@ describe("magic-link sign-in", () => {
       expect(res.body).toEqual(known.body);
     }
     expect(app.emails.map((e) => e.target)).toEqual([EMAIL]);
+    // Each request that sent nothing called deliverSkipped (0.2.34).
+    expect(skipped).toEqual(Array.from({ length: 3 }, () => ({ kind: "login-link" })));
   });
 
   it("never sends to an unproven address", async () => {
