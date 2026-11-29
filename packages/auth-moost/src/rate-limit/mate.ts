@@ -39,7 +39,8 @@ export interface RateLimitDecoratorOptions {
   message?: string;
   /**
    * Bucket id — handlers sharing an id share counters. Default scope is
-   * `<ControllerClass>.<methodName>` (per-handler isolation).
+   * `<ControllerClass>.<methodName>` (per-handler isolation). Counters are
+   * kept per rule: give every policy that shares an id the same rules.
    */
   id?: string;
 }

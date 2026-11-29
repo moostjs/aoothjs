@@ -2,8 +2,9 @@ import { parseRateLimitRule, type RateLimitRule } from "@aooth/auth";
 
 /**
  * Policy ids that `rateLimitInterceptors({ policies })` accepts: every
- * `@RateLimit({ id })` registers its id when it decorates, and aooth's own
- * handler-enforced policies register below. Process-wide.
+ * `@RateLimit({ id })` registers its id when it decorates, the `id` of
+ * `rateLimitInterceptors({ rules, id })` when the pair is created, and aooth's
+ * own handler-enforced policies register below. Process-wide.
  */
 const declared = new Set<string>();
 

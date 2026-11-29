@@ -28,7 +28,12 @@ import {
   rateLimitRuntimeKey,
 } from "./composables";
 import { tokenSubject } from "./subjects";
-import { type BundledRateLimit, declaredRateLimitIds, isDeclaredRateLimitId } from "./registry";
+import {
+  type BundledRateLimit,
+  declareRateLimitId,
+  declaredRateLimitIds,
+  isDeclaredRateLimitId,
+} from "./registry";
 import type { RateLimitKeyStrategy, TRateLimitMeta, TRateLimitPolicy } from "./mate";
 import { codedHttpError } from "../http-messages";
 
@@ -47,6 +52,13 @@ export interface RateLimitInterceptorOptions {
    * `@RateLimit(...)` metadata. Opt out per-route with `@RateLimit(false)`.
    */
   rules?: RateLimitRuleInput[];
+  /**
+   * Bucket id of the default `rules`: every route they cover shares one budget
+   * (per key) instead of one per route — e.g. `"app"`. Counters are kept per
+   * rule, so a `@RateLimit({ id })` naming the same id must declare the same
+   * rules to share them. `policies` re-tunes the rules by this id.
+   */
+  id?: string;
   /**
    * Default key strategy for routes whose `@RateLimit` doesn't set one (the
    * bundled route policies included). Default: `'ip'`. Route policies only:
@@ -161,6 +173,10 @@ interface RouteConfig {
 export function rateLimitInterceptors(opts?: RateLimitInterceptorOptions): TInterceptorDef[] {
   // Parse eagerly — invalid default rules fail at registration, not per request.
   const defaultRules = opts?.rules?.map((r) => parseRateLimitRule(r));
+  const defaultPolicies = defaultRules?.length
+    ? [{ rules: defaultRules, options: { id: opts?.id } }]
+    : undefined;
+  if (defaultPolicies && opts?.id) declareRateLimitId(opts.id);
   const overrides = new Map<string, RateLimitRule[] | false>();
   for (const [id, value] of Object.entries(opts?.policies ?? {})) {
     if (!isDeclaredRateLimitId(id)) {
@@ -202,13 +218,15 @@ export function rateLimitInterceptors(opts?: RateLimitInterceptorOptions): TInte
     const cMeta = cc.getControllerMeta<TRateLimitMeta>();
     const mMeta = cc.getMethodMeta<TRateLimitMeta>();
     let config: RouteConfig | null = null;
-    const disabled = mMeta?.rateLimitDisabled ?? cMeta?.rateLimitDisabled ?? false;
+    // The method's own declaration — limits or an opt-out — wins over the class's.
+    const disabled =
+      mMeta?.rateLimitDisabled ??
+      (mMeta?.rateLimitPolicies ? false : cMeta?.rateLimitDisabled) ??
+      false;
     // Method-level policies replace class-level; class-level covers methods
     // without their own; interceptor defaults cover undecorated routes.
     const declared: TRateLimitPolicy[] | undefined =
-      mMeta?.rateLimitPolicies ??
-      cMeta?.rateLimitPolicies ??
-      (defaultRules && defaultRules.length > 0 ? [{ rules: defaultRules }] : undefined);
+      mMeta?.rateLimitPolicies ?? cMeta?.rateLimitPolicies ?? defaultPolicies;
     if (!disabled && declared && declared.length > 0) {
       const baseScope = `${ctor.name}.${method}`;
       const route: RouteConfig = { pre: [], post: [] };

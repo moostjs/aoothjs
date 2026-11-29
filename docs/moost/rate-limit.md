@@ -45,11 +45,11 @@ Method or class decorator. Variadic rules in the [string/object grammar](../auth
 @RateLimit(false)                                          // opt out of app-wide default rules
 ```
 
-| Option    | Effect                                                                                                                              |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `key`     | [Key strategy](#key-strategies) for this route; overrides the interceptor default.                                                  |
-| `message` | Default 429 template for rules without an inline `\| message`.                                                                      |
-| `id`      | Bucket id — handlers sharing an `id` share counters. Default scope is `<ControllerClass>.<methodName>`, i.e. per-handler isolation. |
+| Option    | Effect                                                                                                                                                                                                                     |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `key`     | [Key strategy](#key-strategies) for this route; overrides the interceptor default.                                                                                                                                         |
+| `message` | Default 429 template for rules without an inline `\| message`.                                                                                                                                                             |
+| `id`      | Bucket id — handlers sharing an `id` share counters. Default scope is `<ControllerClass>.<methodName>`, i.e. per-handler isolation. Counters are kept per rule, so every policy sharing an id must declare the same rules. |
 
 The decorator is metadata-only (the `@Public()` pattern): it writes to the moost mate and does nothing by itself — enforcement lives in the interceptors. Rules are parsed eagerly, so a bad rule string throws at decoration (boot) time, not per request.
 
@@ -77,15 +77,16 @@ Before 0.2 the bottom-most decorator silently won and the others were ignored. C
 
 Returns **two** interceptor definitions — register with a spread, globally or via [`RateLimited`](#ratelimited-per-controller-sugar). Options:
 
-| Option       | Default | Effect                                                                                                                                                                                                                                                                             |
-| ------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `limiter`    | —       | The shared `RateLimiter` — wire your `RateLimitStoreRedis` here. Omitted: a memory-store limiter is created once per factory call (single-process dev/test only).                                                                                                                  |
-| `rules`      | —       | App-wide default rules applied to **every** HTTP route without its own `@RateLimit` metadata. Routes opt out with `@RateLimit(false)`.                                                                                                                                             |
-| `key`        | `'ip'`  | Default key strategy for routes whose decorator doesn't set one (the bundled route limits included). Route policies only — `aooth.send` and the one-time-code counters key on `getIp()` ([client IP](#client-ip-behind-a-proxy)).                                                  |
-| `trustProxy` | `false` | **Deprecated** (one-time warning; removed in 0.3). `true` still trusts exactly one proxy hop, read from the app's `proxyHeaders` family. Configure [`trustProxy` on the HTTP app](#client-ip-behind-a-proxy) instead.                                                              |
-| `headers`    | `true`  | Emit draft `RateLimit-*` headers on every response of a limited route.                                                                                                                                                                                                             |
-| `message`    | —       | App-wide default 429 message template, for every policy without a message of its own — since 0.2.21 also the workflow send limits `aooth.send` / `aooth.send-user` ([bundled limits](#bundled-limits)).                                                                            |
-| `policies`   | —       | Re-tune declared policies by `id` without redeclaring their routes: new rules replace the declared ones (key strategy, id and `message` option stay; a new rule may carry its own message); `false` switches one off. An unknown id throws. See [Bundled limits](#bundled-limits). |
+| Option       | Default | Effect                                                                                                                                                                                                                                                                                         |
+| ------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `limiter`    | —       | The shared `RateLimiter` — wire your `RateLimitStoreRedis` here. Omitted: a memory-store limiter is created once per factory call (single-process dev/test only).                                                                                                                              |
+| `rules`      | —       | App-wide default rules applied to **every** HTTP route without its own `@RateLimit` metadata. Routes opt out with `@RateLimit(false)`.                                                                                                                                                         |
+| `id`         | —       | Since 0.2.33. Bucket id of the default `rules`: every route they cover shares one budget per key instead of one per route — `id: 'app'` gives each visitor one budget across the app. A `@RateLimit({ id })` with the same id and the same rules shares it; `policies` re-tunes it by this id. |
+| `key`        | `'ip'`  | Default key strategy for routes whose decorator doesn't set one (the bundled route limits included). Route policies only — `aooth.send` and the one-time-code counters key on `getIp()` ([client IP](#client-ip-behind-a-proxy)).                                                              |
+| `trustProxy` | `false` | **Deprecated** (one-time warning; removed in 0.3). `true` still trusts exactly one proxy hop, read from the app's `proxyHeaders` family. Configure [`trustProxy` on the HTTP app](#client-ip-behind-a-proxy) instead.                                                                          |
+| `headers`    | `true`  | Emit draft `RateLimit-*` headers on every response of a limited route.                                                                                                                                                                                                                         |
+| `message`    | —       | App-wide default 429 message template, for every policy without a message of its own — since 0.2.21 also the workflow send limits `aooth.send` / `aooth.send-user` ([bundled limits](#bundled-limits)).                                                                                        |
+| `policies`   | —       | Re-tune declared policies by `id` without redeclaring their routes: new rules replace the declared ones (key strategy, id and `message` option stay; a new rule may carry its own message); `false` switches one off. An unknown id throws. See [Bundled limits](#bundled-limits).             |
 
 ### Client IP behind a proxy {#client-ip-behind-a-proxy}
 
@@ -249,7 +250,7 @@ app.applyGlobalInterceptors(
 );
 ```
 
-`policies` takes the **ids** of declared policies: the bundled ones above and every `@RateLimit({ id })` your code declares (declare before you configure — import your controllers first). An unknown id throws when the pair is created, so a typo cannot silently leave a limit in force. Rules are parsed when the pair is created; an empty rule list throws (use `false`).
+`policies` takes the **ids** of declared policies: the bundled ones above, every `@RateLimit({ id })` your code declares (declare before you configure — import your controllers first) and the interceptor's own `id`. An unknown id throws when the pair is created, so a typo cannot silently leave a limit in force. Rules are parsed when the pair is created; an empty rule list throws (use `false`).
 
 A rule given here may carry its own [message](../auth/rate-limit#message-templates) — the `| message` suffix, or `{ limit, window, message }`. It words that policy's 429 only, ahead of the policy's `message` option and the interceptor's app-wide `message`, so one limit can read differently from the rest:
 
@@ -270,6 +271,8 @@ A route is governed by the **first** of these that exists — they never combine
 1. **Method-level** policies — the method's own `@RateLimit`s, including those it inherits from a base class. The bundled routes above all carry method-level policies, and a subclass of `AuthController` (or `AuthorizeController`) inherits them.
 2. **Class-level** `@RateLimit` on the controller.
 3. The interceptor's app-wide default `rules`.
+
+`@RateLimit(false)` follows the same order: on a method it switches that method's limits off; on a class it switches off only the methods without a `@RateLimit` of their own — a method's own or inherited policies, the bundled routes' included, still apply. Up to and including 0.2.32 a class-level `@RateLimit(false)` also switched those off.
 
 So a class-level `@RateLimit` on your subclass of an aooth controller — or an app-wide `rules` entry — **never applies to the bundled routes** (`/auth/trigger`, `/auth/change-password`, `/auth/add-mfa`, `/auth/refresh`, `/auth/token`, `/auth/register`, invite redemption, …) — their inherited method-level policies win. To change their limits:
 

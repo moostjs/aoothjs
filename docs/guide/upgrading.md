@@ -2,6 +2,12 @@
 
 What to check when you move to a newer aooth release. Each entry lists the changes that can break an app or change what users see, and links to the page that documents the current behaviour. All `@aooth/*` packages share one version number — upgrade them together.
 
+## To 0.2.33
+
+### A class-level `@RateLimit(false)` no longer switches off a method's own limits
+
+A controller marked `@RateLimit(false)` silently dropped the `@RateLimit` policies of its own methods, including the bundled limits a subclass of `AuthController` or `AuthorizeController` inherits (`aooth.trigger`, `aooth.refresh`, …). Now the method's own declaration wins, as the [policy order](../moost/rate-limit#which-policies-apply) says: a class-level `@RateLimit(false)` switches off only the methods without a `@RateLimit` of their own. **Who notices:** apps with a class-level `@RateLimit(false)` on a controller whose methods declare limits; those limits are enforced again. To switch a method off, put `@RateLimit(false)` on the method, or switch a bundled policy off by id with `rateLimitInterceptors({ policies: { "aooth.trigger": false } })`.
+
 ## To 0.2.24
 
 ### Security: an emailed invite link stops working once the invitee sets the password

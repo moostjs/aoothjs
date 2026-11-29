@@ -88,6 +88,12 @@ class RlController {
 
   @TestHandler()
   @Public()
+  plainOther() {
+    return "ok";
+  }
+
+  @TestHandler()
+  @Public()
   @RateLimit(false)
   optedOut() {
     return "ok";
@@ -128,6 +134,23 @@ class ClassLevelController {
   @Public()
   @RateLimit("5/1m")
   overridden() {
+    return "ok";
+  }
+}
+
+@RateLimit(false)
+@Controller("rl-class-off")
+class ClassOptOutController {
+  @TestHandler()
+  @Public()
+  undecorated() {
+    return "ok";
+  }
+
+  @TestHandler()
+  @Public()
+  @RateLimit("1/1m")
+  ownLimit() {
     return "ok";
   }
 }
@@ -388,7 +411,7 @@ describe("rateLimitInterceptors", () => {
     expect(forged.thrown?.body.statusCode).toBe(429);
   });
 
-  it("applies interceptor-level default rules to undecorated routes; @RateLimit(false) opts out", async () => {
+  it("applies interceptor-level default rules to each undecorated route; @RateLimit(false) opts out", async () => {
     const app = await prepareTestApp([RlController]);
     const pair = rateLimitInterceptors({
       limiter: new RateLimiter({ clock: fakeClock() }),
@@ -398,6 +421,8 @@ describe("rateLimitInterceptors", () => {
     await runChain(app, pair, "RlController", "plain");
     const rejected = await runChain(app, pair, "RlController", "plain");
     expect(rejected.thrown?.body.statusCode).toBe(429);
+    // Each route counts its own budget.
+    expect((await runChain(app, pair, "RlController", "plainOther")).thrown).toBeUndefined();
 
     // Opted-out route: unlimited, no headers, no decision.
     for (let i = 0; i < 3; i++) {
@@ -406,6 +431,50 @@ describe("rateLimitInterceptors", () => {
       expect(r.headers["ratelimit-limit"]).toBeUndefined();
       expect(r.decision).toBeNull();
     }
+  });
+
+  it("`id` gives the default rules one bucket shared by every route they cover", async () => {
+    const app = await prepareTestApp([RlController]);
+    const pair = rateLimitInterceptors({
+      limiter: new RateLimiter({ clock: fakeClock() }),
+      rules: ["1/1m"],
+      id: "app",
+    });
+    await runChain(app, pair, "RlController", "plain");
+    const rejected = await runChain(app, pair, "RlController", "plainOther");
+    expect(rejected.thrown?.body).toMatchObject({ statusCode: 429, params: { policy: "app" } });
+    // A route with its own @RateLimit keeps its own bucket.
+    expect((await runChain(app, pair, "RlController", "publicRoute")).thrown).toBeUndefined();
+  });
+
+  it("`policies` re-tunes the default rules by their `id`", async () => {
+    const app = await prepareTestApp([RlController]);
+    const pair = rateLimitInterceptors({
+      limiter: new RateLimiter({ clock: fakeClock() }),
+      rules: ["1/1m"],
+      id: "app",
+      policies: { app: "3/1m" },
+    });
+    for (let i = 0; i < 3; i++) {
+      expect((await runChain(app, pair, "RlController", "plain")).thrown).toBeUndefined();
+    }
+    const rejected = await runChain(app, pair, "RlController", "plainOther");
+    expect(rejected.thrown?.body.statusCode).toBe(429);
+  });
+
+  it("a class-level @RateLimit(false) switches off only methods without their own policies", async () => {
+    const app = await prepareTestApp([ClassOptOutController]);
+    const pair = rateLimitInterceptors({
+      limiter: new RateLimiter({ clock: fakeClock() }),
+      rules: ["1/1m"],
+    });
+    for (let i = 0; i < 3; i++) {
+      const r = await runChain(app, pair, "ClassOptOutController", "undecorated");
+      expect(r.thrown).toBeUndefined();
+    }
+    await runChain(app, pair, "ClassOptOutController", "ownLimit");
+    const rejected = await runChain(app, pair, "ClassOptOutController", "ownLimit");
+    expect(rejected.thrown?.body.statusCode).toBe(429);
   });
 
   it("class-level rules cover undecorated methods; method-level rules replace them", async () => {
