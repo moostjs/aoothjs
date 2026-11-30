@@ -89,6 +89,9 @@
     "wooks": "catalog:"
   },
   "peerDependencies": {
+    "@atscript/core": "catalog:",
+    "@atscript/db": "catalog:",
+    "@atscript/moost-db": "catalog:",
     "@atscript/moost-wf": "catalog:",
     "@atscript/typescript": "catalog:",
     "@moostjs/event-http": "catalog:",

@@ -1,7 +1,7 @@
 import { effectiveScope } from "@aooth/arbac";
 import type { ControlGate } from "@aooth/arbac";
+import { NAV_PROP_ANNOTATIONS } from "@atscript/core/nav";
 import type { AtscriptQueryNode, TCrudOp, TMetaResponse } from "@atscript/db";
-import { NAV_ANNOTATIONS } from "@atscript/db/shared";
 import { DB_CRUD_HANDLERS, resolveTerminalRef, VALUE_HELP_CRUD_HANDLERS } from "@atscript/moost-db";
 import type { TDbIndexFieldPaths } from "@atscript/moost-db";
 import type {
@@ -689,7 +689,7 @@ const NO_NAMES: ReadonlySet<string> = new Set();
 /** A nav prop inside a joined type: it carries one of atscript-db's navigation annotations. */
 function isNavProp(prop: TSerializedAnnotatedTypeInner): boolean {
   const meta = prop.metadata as Record<string, unknown> | undefined;
-  return !!meta && NAV_ANNOTATIONS.some((key) => key in meta);
+  return !!meta && NAV_PROP_ANNOTATIONS.some((key) => key in meta);
 }
 
 /**

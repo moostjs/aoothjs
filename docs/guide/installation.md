@@ -27,11 +27,11 @@ pnpm add @aooth/user @aooth/auth @aooth/auth-moost \
          @aooth/arbac @aooth/arbac-moost \
          moost @moostjs/event-http @moostjs/event-wf \
          @wooksjs/event-core @wooksjs/event-http @wooksjs/http-body \
-         @atscript/db @atscript/db-sqlite @atscript/moost-wf \
+         @atscript/core @atscript/typescript @atscript/db @atscript/db-sqlite @atscript/moost-db @atscript/moost-wf \
          better-sqlite3
 
-# Atscript codegen toolchain
-pnpm add -D @atscript/core @atscript/typescript unplugin-atscript
+# Atscript codegen toolchain (compiled .as models import @atscript/typescript/utils at run time)
+pnpm add -D unplugin-atscript
 ```
 
 This is the dependency set used by [`packages/e2e-demo`](https://github.com/moostjs/aoothjs/blob/main/packages/e2e-demo/package.json) and is what the [Quick Start](./quick-start) builds.
@@ -87,6 +87,9 @@ Single dependency — `@aooth/arbac-core`. Re-exports everything from it; no add
 | `@wooksjs/event-http ^0.8.5`   | always                                                                         |
 | `@wooksjs/http-body ^0.8.5`    | always                                                                         |
 | `@atscript/moost-wf ^0.1.182`  | always — provides `formInputInterceptor`, `AsWfStore`, the form-input plumbing |
+| `@atscript/core ^0.2.28`       | always — install it where the server runs                                      |
+| `@atscript/db ^0.1.188`        | always                                                                         |
+| `@atscript/moost-db ^0.1.188`  | always                                                                         |
 | `@atscript/typescript ^0.2.16` | optional — using the `/atscript` subpath                                       |
 
 `@aooth/auth`, `@aooth/user`, `@aooth/idp` and `@aooth/arbac-moost` are regular dependencies, installed with it.
@@ -98,8 +101,9 @@ Single dependency — `@aooth/arbac-core`. Re-exports everything from it; no add
 | `moost ^0.7.8`                 | always                                                                 |
 | `@moostjs/event-http ^0.7.8`   | always                                                                 |
 | `@wooksjs/event-core ^0.8.5`   | always                                                                 |
-| `@atscript/db ^0.1.188`        | optional — using `AsArbacDbController` / `AsArbacDbReadableController` |
-| `@atscript/moost-db ^0.1.188`  | optional — same                                                        |
+| `@atscript/core ^0.2.28`       | always — install it where the server runs                              |
+| `@atscript/db ^0.1.188`        | always                                                                 |
+| `@atscript/moost-db ^0.1.188`  | always                                                                 |
 | `@atscript/typescript ^0.2.16` | optional — using the `/atscript` subpath (`AtscriptArbacUserProvider`) |
 
 `@aooth/arbac`, `@aooth/arbac-core` and `@aooth/user` are regular dependencies, installed with it.

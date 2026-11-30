@@ -2,6 +2,14 @@
 
 What to check when you move to a newer aooth release. Each entry lists the changes that can break an app or change what users see, and links to the page that documents the current behaviour. All `@aooth/*` packages share one version number — upgrade them together.
 
+## To 0.2.39
+
+### `@aooth/arbac-moost` no longer loads the Atscript compiler
+
+Its main entry loaded the compiler, and with it rolldown, whose native binding does not load from a bundled server. It now reads only a compiler-free entry of `@atscript/core`, which it declares as a peer: keep it installed where the server runs. With `@atscript/db` 0.1.204 the `ssr.external` workaround for `@atscript/core` can be removed. See [Installation — `@aooth/arbac-moost`](./installation#aooth-arbac-moost).
+
+`@atscript/db` and `@atscript/moost-db` are now required peers. They were declared optional, but the package never loaded without them, so nothing changes for a working app. `@aooth/auth-moost`, which installs `@aooth/arbac-moost`, declares the same three peers.
+
 ## To 0.2.33
 
 ### A class-level `@RateLimit(false)` no longer switches off a method's own limits
