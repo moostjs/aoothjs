@@ -11,18 +11,18 @@ catalog:
   "@atscript/db-sql-tools": ^0.1.203
   "@atscript/db-sqlite": ^0.1.203
   "@atscript/moost-db": ^0.1.203
-  "@atscript/moost-ui-presets": ^0.1.200
+  "@atscript/moost-ui-presets": ^0.1.201
   "@atscript/moost-validator": ^0.2.28
-  "@atscript/moost-wf": ^0.1.200
+  "@atscript/moost-wf": ^0.1.201
   "@atscript/typescript": ^0.2.28
-  "@atscript/ui": ^0.1.200
-  "@atscript/ui-fns": ^0.1.200
-  "@atscript/ui-styles": ^0.1.200
-  "@atscript/ui-table": ^0.1.200
-  "@atscript/vue-aooth": ^0.1.200
-  "@atscript/vue-form": ^0.1.200
-  "@atscript/vue-table": ^0.1.200
-  "@atscript/vue-wf": ^0.1.200
+  "@atscript/ui": ^0.1.201
+  "@atscript/ui-fns": ^0.1.201
+  "@atscript/ui-styles": ^0.1.201
+  "@atscript/ui-table": ^0.1.201
+  "@atscript/vue-aooth": ^0.1.201
+  "@atscript/vue-form": ^0.1.201
+  "@atscript/vue-table": ^0.1.201
+  "@atscript/vue-wf": ^0.1.201
   "@iconify/utils": ^3.1.0
   "@moostjs/event-http": ^0.7.13
   "@moostjs/event-wf": ^0.7.13
@@ -55,7 +55,7 @@ catalog:
   vue: ^3.5.44
   vue-router: ^4
   vue-tsc: ^3.2.6
-  vunor: ^0.4.6
+  vunor: ^0.5.0
   wooks: ^0.8.8
 
 catalogMode: prefer
