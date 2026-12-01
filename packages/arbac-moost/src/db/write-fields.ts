@@ -2,6 +2,7 @@ import { effectiveScope } from "@aooth/arbac";
 import { isPlainObject } from "@atscript/db";
 
 import type { ArbacDbScope } from "./as-arbac-db-controller";
+import { getOrCreate } from "./helpers";
 
 /**
  * Test-friendly internal helper — exported for unit tests and helper
@@ -23,16 +24,23 @@ import type { ArbacDbScope } from "./as-arbac-db-controller";
  * whitelisted REPLACE block is dropped (a partial block would clear the
  * non-whitelisted leaves), and a dotted `set` under a replace block the patch
  * does not carry is skipped (adding the block would clear its other leaves).
+ *
+ * Updates / replaces (`rowLocator` given): the fields that locate each row
+ * (the write's own resolution — the primary key, else a unique index) are
+ * kept for that row like `preserveFields`. Any other identification follows
+ * the whitelist like every field, so a whitelist never lets a write rewrite
+ * a unique key it does not list.
  */
 export function applyAllowedFieldsAndSet(
   data: unknown,
   scopes: ArbacDbScope[],
   preserveFields: readonly string[] = [],
   isMergePatch?: (objectPath: string) => boolean,
+  rowLocator?: (row: Record<string, unknown>) => readonly string[],
 ): unknown {
   if (scopes.length === 0) return data;
   // Computed once per call, reused across every row of a batch.
-  const prepared = prepareScopeOverlay(scopes, preserveFields, isMergePatch);
+  const prepared = prepareScopeOverlay(scopes, preserveFields, isMergePatch, rowLocator);
   return applyPreparedOverlay(data, prepared);
 }
 
@@ -43,7 +51,8 @@ interface FieldTree {
 }
 
 interface PreparedScopeOverlay {
-  tree: FieldTree | null;
+  /** The whitelist tree a row is pruned by (`null`: no whitelist). */
+  treeFor: (row: Record<string, unknown>) => FieldTree | null;
   setOverrides: Array<[path: string[], value: unknown]> | null;
   isMergePatch?: (objectPath: string) => boolean;
 }
@@ -52,18 +61,30 @@ function prepareScopeOverlay(
   scopes: ArbacDbScope[],
   preserveFields: readonly string[],
   isMergePatch?: (objectPath: string) => boolean,
+  rowLocator?: (row: Record<string, unknown>) => readonly string[],
 ): PreparedScopeOverlay {
   const { allowedFields, set } = effectiveScope(scopes);
-  let tree: FieldTree | null = null;
-  if (allowedFields) {
-    tree = newNode();
-    for (const f of allowedFields) addPath(tree, f);
-    for (const f of preserveFields) addPath(tree, f);
-  }
   const setOverrides = set
     ? Object.entries(set).map(([k, v]): [string[], unknown] => [k.split("."), v])
     : null;
-  return { tree, setOverrides, isMergePatch };
+  if (!allowedFields) return { treeFor: () => null, setOverrides, isMergePatch };
+  const kept = [...allowedFields, ...preserveFields];
+  const tree = buildTree(kept);
+  if (!rowLocator) return { treeFor: () => tree, setOverrides, isMergePatch };
+  // One tree per locator shape (the PK, or one unique index) — a handful per table.
+  const byLocator = new Map<string, FieldTree>();
+  const treeFor = (row: Record<string, unknown>): FieldTree => {
+    const locator = rowLocator(row);
+    if (locator.length === 0) return tree;
+    return getOrCreate(byLocator, locator.join("\n"), () => buildTree([...kept, ...locator]));
+  };
+  return { treeFor, setOverrides, isMergePatch };
+}
+
+function buildTree(paths: readonly string[]): FieldTree {
+  const tree = newNode();
+  for (const path of paths) addPath(tree, path);
+  return tree;
 }
 
 function newNode(): FieldTree {
@@ -156,9 +177,8 @@ function applyPreparedOverlay(data: unknown, prepared: PreparedScopeOverlay): un
   if (Array.isArray(data)) return data.map((row) => applyPreparedOverlay(row, prepared));
   if (!data || typeof data !== "object") return data;
   const source = data as Record<string, unknown>;
-  const merged = prepared.tree
-    ? pruneByTree(source, prepared.tree, "", prepared.isMergePatch)
-    : { ...source };
+  const tree = prepared.treeFor(source);
+  const merged = tree ? pruneByTree(source, tree, "", prepared.isMergePatch) : { ...source };
   if (prepared.setOverrides) {
     for (const [path, value] of prepared.setOverrides) {
       setPath(merged, path, value, prepared.isMergePatch);

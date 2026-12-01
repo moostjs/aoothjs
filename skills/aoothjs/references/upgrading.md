@@ -2,6 +2,17 @@
 
 Load when bumping `@aooth/*`, when an app "worked before" an upgrade, or when writing code against an older aooth. All `@aooth/*` packages share one version — bump them together, with the matching ecosystem line ([ecosystem.md](./ecosystem.md) § Peer dependencies).
 
+## 0.2.42 — `/meta` `readOnly` from write grants, unique columns follow `allowedFields`, `@uniqu/core` peer
+
+Peers: `@atscript/db` / `moost-db` `^0.1.209`, `@atscript/core` / `typescript` `^0.2.31`, `@uniqu/core` `^0.3.0`. Regenerate `.as.d.ts`; atscript-db 0.1.209 upgrade notes apply ([db.atscript.dev/guide/upgrading#v0-1-209](https://db.atscript.dev/guide/upgrading#v0-1-209)) — exact decimals, `long`, Mongo `Decimal128` (no migration), `/meta` `fields[path].readOnly` replaces the injected `@meta.readonly`.
+
+- **`/meta` `fields[path].readOnly: true`** for a READABLE field no write op writes (per op, unioned; `remove` doesn't count): outside every op's `allowedFields`, or `set`-pinned by every op that writes it. PK / `preferredId` / version column: never, even when `set`-pinned (forms address the row with them); no write grant → no marks. Forms don't send them. Tests comparing whole `/meta` field entries must add `readOnly`.
+- **Unique columns follow `allowedFields`** (SECURITY): update / replace keep only the row's locator (PK, else the addressing unique index), insert keeps PK + `preferredId`; any other non-whitelisted unique column is dropped silently (was always kept → a whitelisted role could rewrite an email / username / code). Roles that must change one → add it to `allowedFields`.
+- **`collectWritableFields`**: an empty `allowedFields` union → `new Set()` (was `undefined` = no write grant).
+- **`@uniqu/core` is a PEER** of `@aooth/arbac-moost` (`NavTarget` in its public types; was its regular dependency) and `@aooth/auth-moost` → add it to the app's dependencies.
+- **`@atscript/typescript` is a REQUIRED peer** of `@aooth/arbac-moost` and `@aooth/auth-moost` (was optional; auth-moost's main entry imports `@atscript/typescript/utils` at run time).
+- **`@aooth/auth-moost`: `@atscript/moost-wf` and `@wooksjs/http-body` are peers only** (were dependency + peer → stale copy + unmet-peer warning). Keep both in the app's dependencies.
+
 ## 0.2.41 — typed `with` sub-scopes, typed `aggregate()`, `decimal` is `string`
 
 Peers: `@atscript/db` / `moost-db` `^0.1.208`, `@atscript/core` / `typescript` `^0.2.30`, `@atscript/moost-wf` `^0.1.204` (ui client packages `^0.1.204`). Regenerate `.as.d.ts`; atscript-db 0.1.207 upgrade notes apply ([db.atscript.dev/guide/upgrading#v0-1-207](https://db.atscript.dev/guide/upgrading#v0-1-207)).

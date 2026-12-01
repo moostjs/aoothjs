@@ -16,12 +16,13 @@ import type {
   TAtscriptDataType,
   TSerializedAnnotatedType,
 } from "@atscript/typescript/utils";
+import { DbError } from "@atscript/db";
 import { HttpError } from "@moostjs/event-http";
 import { groupByFields, resolveAlias } from "@uniqu/core";
 import { Inherit } from "moost";
 
 import { ARBAC_DELEGATED_AUTH } from "../arbac.mate";
-import { isKeyObject, isPatchAction } from "./helpers";
+import { getOrCreate, hasPreImage, isKeyObject, isPatchAction } from "./helpers";
 import { registerArbacDbTarget } from "./relation-policy";
 import {
   arbacActionRowScope,
@@ -421,18 +422,21 @@ export class AsArbacDbController<
    * Untrusted-body stage: reject nested writes the scopes do not opt in
    * (`nestedWrites`), then apply the `allowedFields` whitelist and `set` —
    * against `this.table` (on a writable view, moost-db dropped the view's own
-   * keys before this hook).
+   * keys before this hook). An update / replace keeps the fields that locate
+   * its row; any other unique key follows the whitelist.
    */
   protected onWrite(action: TDbWriteAction, data: unknown): unknown {
     const scopes = requireRequestScopes();
     assertNestedWritesAllowed(data, scopes, this.table.navFields);
     // Warm the `checkRefs` target evaluations outside the write's transaction.
     prefetchRefTargets(scopes, this.table);
+    const locates = hasPreImage(action);
     return applyAllowedFieldsAndSet(
       data,
       scopes,
-      this.preservedWriteFields(),
+      this.preservedWriteFields(!locates),
       isPatchAction(action) ? (path) => this.isMergeBlock(path) : undefined,
+      locates ? (row) => this.rowLocator(row) : undefined,
     );
   }
 
@@ -476,28 +480,36 @@ export class AsArbacDbController<
     return this.table as unknown as ArbacWriteTable;
   }
 
-  // Always preserve PK + unique-index fields (update/replace address the row
-  // by them), the version column and `$cas` (optimistic concurrency) so a
-  // whitelist never has to list server-side metadata — the table's, where
-  // the write goes. Memoized per controller class: the table's
-  // `identifications` / `versionColumn` come from its model and are stable
-  // for the class's lifetime.
-  private preservedWriteFields(): readonly string[] {
+  // Kept whatever `allowedFields` says: the version column and `$cas`
+  // (optimistic concurrency), plus — on insert, which locates no row — the PK
+  // and `preferredId` (the identifiers `/meta` never marks `readOnly`); an
+  // update / replace keeps its row's locator instead (`rowLocator`). The
+  // table's, where the write goes. Memoized per controller class: the
+  // table's keys and `versionColumn` come from its model and are stable for
+  // the class's lifetime.
+  private preservedWriteFields(insert: boolean): readonly string[] {
     const ctor = this.constructor as new (...args: never[]) => unknown;
-    const cached = preservedFieldsCache.get(ctor);
-    if (cached) return cached;
-    const out = new Set<string>();
-    for (const ident of this.table.identifications) {
-      for (const f of ident.fields) out.add(f);
+    const kept = getOrCreate(preservedFieldsCache, ctor, () => {
+      const { primaryKeys, preferredId, versionColumn } = this.table;
+      const always = versionColumn ? [versionColumn, "$cas"] : [];
+      return { always, insert: [...new Set([...primaryKeys, ...preferredId]), ...always] };
+    });
+    return insert ? kept.insert : kept.always;
+  }
+
+  /**
+   * The fields that locate `row` for an update / replace — the table's own
+   * resolution (the primary key, else a unique index; a hidden unique key
+   * never counts). None when nothing locates it: the write then fails as it
+   * would without a whitelist.
+   */
+  private rowLocator(row: Record<string, unknown>): readonly string[] {
+    try {
+      return Object.keys(this.table.recordFilter(row, this._idOpts));
+    } catch (error) {
+      if (error instanceof DbError) return [];
+      throw error;
     }
-    const version = this.table.versionColumn;
-    if (version) {
-      out.add(version);
-      out.add("$cas");
-    }
-    const arr = [...out];
-    preservedFieldsCache.set(ctor, arr);
-    return arr;
   }
 }
 
@@ -510,7 +522,10 @@ function textKey(id: object): Record<string, string> {
 // away the cache entry. Cache key is the controller subclass constructor —
 // the preserved fields derive from the model the class is bound to, so they
 // cannot change without a new class.
-const preservedFieldsCache = new WeakMap<new (...args: never[]) => unknown, readonly string[]>();
+const preservedFieldsCache = new WeakMap<
+  new (...args: never[]) => unknown,
+  { always: readonly string[]; insert: readonly string[] }
+>();
 
 /**
  * Test-friendly internal helper — exported for unit tests and helper

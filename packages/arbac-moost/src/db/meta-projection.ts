@@ -27,7 +27,7 @@ import {
 import type { ArbacHandlerIds, RelationNameTree } from "./relation-policy";
 import {
   buildScopeVisibility,
-  collectWritableFields,
+  collectWriteVisibility,
   identifierSet,
   isIdentifierSet,
   isMetaFieldVisible,
@@ -63,6 +63,22 @@ function isForced(path: string, vis: MetaVisibility): boolean {
 }
 
 /**
+ * A visible `path` the caller's write grant cannot write — pinned by `set`,
+ * or neither it nor a part of it is in `allowedFields` — so `/meta` marks it
+ * `readOnly` and forms never send it. No write grant → never. Not pinned, the
+ * PK / `preferredId` (`alwaysVisible`, what forms address rows by) and the
+ * version column every write keeps → never.
+ */
+function isWriteLocked(path: string, vis: MetaVisibility, versionColumn?: string): boolean {
+  if (!vis.writable) return false;
+  // The row locators (PK, `preferredId`) and the version column are never marked, even when `set`
+  // pins them: an edit form addresses the row with them, and the server overwrites a pinned value anyway.
+  if (path === versionColumn || hasSelfOrAncestor(vis.alwaysVisible, path)) return false;
+  if (isForced(path, vis)) return true;
+  return !isPathWritable(path, vis) && !hasWritableDescendant(path, vis.writable);
+}
+
+/**
  * Foreign `ref` targets for `/meta` pruning: annotated type → the caller's
  * visibility on it, or `null` when the caller cannot read it.
  */
@@ -74,7 +90,10 @@ export type MetaRefTargets = ReadonlyMap<object, MetaVisibility | null>;
  * designed contract: the projection removes fields from the META entirely,
  * not just from row payloads). Pruned facets:
  *
- * - `fields` — the flat capability map (sortable/filterable flags).
+ * - `fields` — the flat capability map (sortable/filterable flags). With a
+ *   write grant ({@link MetaVisibility.writable}), a hidden field the caller
+ *   may write is kept as `writeOnly`, and a visible one it may not write is
+ *   marked `readOnly` (see `isWriteLocked`).
  * - `type` — the serialized annotated type (what dynamic clients build
  *   tables/forms from); nested object props prune by dot-path. A visible
  *   relation's nav prop is pruned by that relation's visibility (declared
@@ -95,7 +114,10 @@ export function pruneMetaByVisibility(
   const fields: TMetaResponse["fields"] = {};
   for (const [path, fieldMeta] of Object.entries(meta.fields)) {
     if (isMetaFieldVisible(path, vis)) {
-      fields[path] = fieldMeta;
+      fields[path] =
+        !fieldMeta.readOnly && isWriteLocked(path, vis, meta.versionColumn)
+          ? { ...fieldMeta, readOnly: true }
+          : fieldMeta;
     } else if (isPathWritable(path, vis)) {
       // Writable-but-unreadable: keep the descriptor as write-only. Reads
       // still never surface it (the read projection stands); filter/sort are
@@ -738,10 +760,15 @@ function crudHandlers(op: TCrudOp, methods: ReadonlySet<string>): readonly strin
  *    dropped). `ref`s to hidden targets are stripped. An allowed read op
  *    without scopes is an unscoped grant (no field restriction; relations
  *    still follow the relation policy). No read op allowed → no pruning
- *    (only fields the write scopes pin via `set` are stamped `meta.readonly`,
- *    and fills into them dropped): `crud` already advertises no read surface,
- *    and write-only principals still need `type` for their insert/update
- *    forms. PK + `preferredId` are never pruned.
+ *    (only the write stamps below apply, and fills into `set`-pinned fields
+ *    are dropped): `crud` already advertises no read surface, and write-only
+ *    principals still need `type` for their insert/update forms. PK +
+ *    `preferredId` are never pruned.
+ *
+ *    With a write grant, a visible field no field-writing op (insert /
+ *    update / replace — `remove` writes no field) writes is marked
+ *    `fields[path].readOnly` (see `collectWriteVisibility`, `isWriteLocked`);
+ *    a `set`-pinned one is also stamped `meta.readonly` in the type.
  *
  * 3. The capabilities (`crud[op]` control lists, field `groupable` /
  *    `bucketable` / `numeric` / `sortable`, relation `filterable`, the
@@ -780,14 +807,15 @@ export async function applyArbacMetaOverlay(
   const actionBits = meta.actions.map((entry) => allowed.has(entry.name));
   const crudBits = crudScopes.map((scopes) => scopes !== undefined);
   const readScopes: ArbacDbScope[] = [];
-  const writeScopes: ArbacDbScope[] = [];
+  // Per field-writing op (`remove` writes no field): see `collectWriteVisibility`.
+  const fieldWrites: ArbacDbScope[][] = [];
   // Each read op's own policy: `validateControls` enforces the op's scopes, not the union.
   const controls: Partial<Record<TCrudOp, Record<string, ControlGate>>> = {};
   for (let i = 0; i < crudKeys.length; i++) {
     const scopes = crudScopes[i];
     if (!scopes) continue;
     if (WRITE_CRUD_OPS.has(crudKeys[i])) {
-      writeScopes.push(...scopes);
+      if (crudKeys[i] !== "remove") fieldWrites.push(scopes);
     } else {
       readScopes.push(...scopes);
       controls[crudKeys[i]] = effectiveScope(scopes).controls;
@@ -800,39 +828,34 @@ export async function applyArbacMetaOverlay(
     }
     return { ...meta, actions: meta.actions.filter((_, i) => actionBits[i]), crud };
   };
-  const writeEffective = effectiveScope(writeScopes);
-  const forced = writeEffective.set ? new Set(Object.keys(writeEffective.set)) : undefined;
+  // The write half of every branch's visibility and memo key (`forced` implies `writable`).
+  const writeVis = collectWriteVisibility(fieldWrites);
+  const writeScopes = fieldWrites.flat();
+  const decision = { actions: actionBits, crud: crudBits, readScopes, writeScopes, ...writeVis };
   if (readScopes.length === 0) {
-    const key =
-      memoMax > 0
-        ? metaDecisionKey(
-            { actions: actionBits, crud: crudBits, readScopes, writeScopes, forced },
-            RECORD_CTX,
-          )
-        : undefined;
-    // Every field visible (empty projection), no relation level: only the `set` stamps apply.
-    const build = forced?.size
+    const key = memoMax > 0 ? metaDecisionKey(decision, RECORD_CTX) : undefined;
+    // Every field visible (empty projection), no relation level: only the write marks apply.
+    const build = writeVis.writable
       ? () =>
           pruneMetaByVisibility(overlay(), {
             allowed: {},
-            alwaysVisible: NO_NAMES,
             withGrants: NO_NAMES,
-            forced,
+            ...(isIdentifierSet(source)
+              ? { alwaysVisible: source }
+              : { alwaysVisible: identifierSet(source), table: source }),
+            ...writeVis,
           })
       : overlay;
     return memoMetaProjection(meta, key, memoMax, build);
   }
-  const writable = collectWritableFields(writeScopes, false);
-  const nestedWrites = writeEffective.nestedWrites;
   if (isIdentifierSet(source)) {
     // The 0.1.67 identifier-set signature: no table to key on — not memoized.
     const vis = buildScopeVisibility(readScopes, undefined, source);
-    const visible = Object.keys(vis.allowed).length > 0 || vis.withGrants.size > 0;
+    const prune =
+      Object.keys(vis.allowed).length > 0 || vis.withGrants.size > 0 || !!writeVis.writable;
     const overlaid = overlay();
     return gateMetaControls(
-      visible
-        ? pruneMetaByVisibility(overlaid, { ...vis, writable, nestedWrites, forced })
-        : overlaid,
+      prune ? pruneMetaByVisibility(overlaid, { ...vis, ...writeVis }) : overlaid,
       controls,
     );
   }
@@ -846,26 +869,15 @@ export async function applyArbacMetaOverlay(
     memoMax > 0
       ? metaDecisionKey(
           {
-            actions: actionBits,
-            crud: crudBits,
-            readScopes,
-            writeScopes,
-            projection: {
-              vis,
-              tree: metaRelationNames(meta),
-              writable,
-              nestedWrites,
-              forced,
-              controls,
-              refTargets,
-            },
+            ...decision,
+            projection: { vis, tree: metaRelationNames(meta), controls, refTargets },
           },
           RECORD_CTX,
         )
       : undefined;
   return memoMetaProjection(meta, key, memoMax, () =>
     gateMetaControls(
-      pruneMetaByVisibility(overlay(), { ...vis, writable, nestedWrites, forced }, refTargets),
+      pruneMetaByVisibility(overlay(), { ...vis, ...writeVis }, refTargets),
       controls,
     ),
   );

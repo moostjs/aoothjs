@@ -15,8 +15,9 @@ Every snippet below is lifted from the working `packages/e2e-demo/` app — wire
 pnpm add @aooth/user @aooth/auth @aooth/auth-moost \
          @aooth/arbac @aooth/arbac-moost \
          moost @moostjs/event-http @moostjs/event-wf \
+         @wooksjs/event-core @wooksjs/event-http @wooksjs/http-body \
          @atscript/core @atscript/typescript @atscript/db @atscript/db-sqlite @atscript/moost-db @atscript/moost-wf \
-         better-sqlite3
+         @uniqu/core better-sqlite3
 pnpm add -D unplugin-atscript
 ```
 

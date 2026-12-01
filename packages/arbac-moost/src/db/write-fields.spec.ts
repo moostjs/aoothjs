@@ -48,6 +48,19 @@ describe("applyAllowedFieldsAndSet — path-aware whitelist", () => {
     ).toEqual({ id: 1, version: 3, $cas: { version: 3 }, title: "t" });
   });
 
+  it("each row keeps only the fields that locate it; other unique keys follow the whitelist", () => {
+    const scopes: ArbacDbScope[] = [{ allowedFields: ["title"] }];
+    const locate = (row: Record<string, unknown>) => (row.id === undefined ? ["code"] : ["id"]);
+    const rows = [
+      { id: 1, code: "x", title: "a" },
+      { code: "y", email: "e", title: "b" },
+    ];
+    expect(applyAllowedFieldsAndSet(rows, scopes, ["version"], undefined, locate)).toEqual([
+      { id: 1, title: "a" },
+      { code: "y", title: "b" },
+    ]);
+  });
+
   it("patch: a partially whitelisted replace block is dropped, a merge block pruned", () => {
     const scopes: ArbacDbScope[] = [{ allowedFields: ["profile.name", "settings.theme"] }];
     const data = { profile: { name: "n", tenant: "t" }, settings: { theme: "d", locked: "y" } };

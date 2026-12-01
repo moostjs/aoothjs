@@ -154,21 +154,28 @@ export interface MetaDecisionInput {
   crud: readonly boolean[];
   readScopes: readonly object[];
   writeScopes: readonly object[];
-  /** Keys the write scopes pin via `set`, when no read op is allowed (stamped read-only then). */
+  /** The write half of the visibility (`collectWriteVisibility`). */
+  writable?: ReadonlySet<string> | "all";
+  nestedWrites?: ReadonlySet<string>;
   forced?: ReadonlySet<string>;
   /** Absent when no read op is allowed (no read pruning). */
   projection?: {
     vis: MetaVisibility;
     /** The relation names the overlay resolved (`resolveRelationTree`), per level. */
     tree: MetaNameTree;
-    writable: ReadonlySet<string> | "all" | undefined;
-    nestedWrites: ReadonlySet<string> | undefined;
-    /** Keys the write scopes pin via `set`. */
-    forced?: ReadonlySet<string>;
     /** Each allowed read op's effective `controls` policy (`false` / whitelist per key). */
     controls: Readonly<Partial<Record<string, Readonly<Record<string, unknown>>>>>;
     refTargets: ReadonlyMap<object, MetaVisibility | null>;
   };
+}
+
+/** The write half of a decision as key pieces (a whitelist: `0` none, `1` unrestricted). */
+function writeKey({ writable, nestedWrites, forced }: MetaDecisionInput): unknown[] {
+  return [
+    writable === undefined ? 0 : writable === "all" ? 1 : sortedNames(writable),
+    nestedWrites ? sortedNames(nestedWrites) : 0,
+    forced ? sortedNames(forced) : 0,
+  ];
 }
 
 /** Bit string of `flags`. */
@@ -191,15 +198,9 @@ export function metaDecisionKey(
     const seen = new Set<object>();
     checkScopes(input.writeScopes, seen);
     checkScopes(input.readScopes, seen);
+    const head = [bits(input.actions), bits(input.crud), ...writeKey(input)];
     const p = input.projection;
-    if (!p) {
-      const { forced } = input;
-      return JSON.stringify([
-        bits(input.actions),
-        bits(input.crud),
-        forced ? sortedNames(forced) : 0,
-      ]);
-    }
+    if (!p) return JSON.stringify(head);
     const refTargets: unknown[] = [];
     const types = [...p.refTargets.keys()].toSorted((a, b) => idOf(a) - idOf(b));
     for (const type of types) {
@@ -210,7 +211,6 @@ export function metaDecisionKey(
         vis ? encodeLevel(vis, NO_TREE, ctx, seen, 1) : 0,
       );
     }
-    const { writable, nestedWrites, forced } = p;
     const controls: unknown[] = [];
     for (const op of Object.keys(p.controls).toSorted()) {
       const policy = p.controls[op] ?? {};
@@ -223,12 +223,8 @@ export function metaDecisionKey(
       controls.push(gates);
     }
     return JSON.stringify([
-      bits(input.actions),
-      bits(input.crud),
+      ...head,
       encodeLevel(p.vis, p.tree, ctx, seen, 0),
-      writable === undefined ? 0 : writable === "all" ? 1 : sortedNames(writable),
-      nestedWrites ? sortedNames(nestedWrites) : 0,
-      forced ? sortedNames(forced) : 0,
       controls,
       refTargets,
       p.vis.table?.type ? ctx.isServed(p.vis.table.type) : 0,

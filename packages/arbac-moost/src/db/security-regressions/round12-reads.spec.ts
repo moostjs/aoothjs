@@ -248,6 +248,7 @@ describe("host-computed fields under a read scope", () => {
       sortable: false,
       filterable: false,
       hostComputed: true,
+      readOnly: true,
     });
     expect(meta.type.type.props.ownerName.metadata["db.compute.host"]).toEqual(["ownerId"]);
     const rows = (await get("/item-rows/query?$select=id,ownerName&$sort=id")).body;

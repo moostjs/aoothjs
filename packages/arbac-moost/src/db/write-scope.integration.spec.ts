@@ -66,6 +66,32 @@ const ROLES = [
   // Insert forms without a read op: `/meta` keeps the whole field surface.
   inserter("insert-only", () => tenantA()),
   inserter("insert-only-set", () => tenantA({ set: { "profile.tenant": "a" } })),
+  inserter("insert-only-whitelist", () => tenantA({ allowedFields: ["title"] })),
+  // Per-op write scopes: `/meta` marks a field no op writes.
+  defineRole<object, ArbacDbScope>()
+    .id("creator-editor")
+    .use(
+      allowTableRead("wr-docs"),
+      allowTableOps("wr-docs", ["insert"], { scope: () => tenantA() }),
+      allowTableOps("wr-docs", ["update"], { scope: () => tenantA({ allowedFields: ["title"] }) }),
+    )
+    .build(),
+  defineRole<object, ArbacDbScope>()
+    .id("draft-creator-editor")
+    .use(
+      allowTableRead("wr-docs"),
+      allowTableOps("wr-docs", ["insert"], { scope: () => tenantA({ set: { status: "draft" } }) }),
+      allowTableOps("wr-docs", ["update"], { scope: () => tenantA({ allowedFields: ["status"] }) }),
+    )
+    .build(),
+  // A remove grant writes no field: it never brings a hidden one back.
+  defineRole<object, ArbacDbScope>()
+    .id("hidden-remover")
+    .use(
+      allowTableRead("wr-docs", { scope: () => ({ projection: { status: 0 } }) }),
+      allowTableOps("wr-docs", ["remove"]),
+    )
+    .build(),
   defineRole<object, ArbacDbScope>()
     .id("signer")
     .use(allowTableRead("wr-docs"), allowTableAction("wr-docs", ["doc.sign"]))
@@ -379,6 +405,44 @@ describe("A3 nested writes (P2)", () => {
 });
 
 describe("A10 allowedFields / set", () => {
+  it("/meta marks what the whitelist and `set` keep a write from changing readOnly", async () => {
+    await boot(["whitelist"]);
+    const readOnly = await readOnlyFields(["whitelist"]);
+    expect(readOnly).toEqual(
+      expect.arrayContaining(["tenant", "status", "profile.tenant", "settings.locked"]),
+    );
+    for (const path of ["title", "profile.name", "settings.theme", "id", "version"]) {
+      expect(readOnly).not.toContain(path);
+    }
+    expect(await readOnlyFields(["set-dotted"])).toEqual(["profile.tenant", "settings.locked"]);
+    expect(await readOnlyFields(["reader"])).toEqual([]);
+  });
+
+  it("/meta unions the write ops: a field any op writes is not readOnly", async () => {
+    await boot(["creator-editor"]);
+    // the insert writes every field, the update only `title`
+    expect(await readOnlyFields(["creator-editor"])).toEqual([]);
+    const created = await send("POST", "/wr-docs", {
+      id: 9,
+      title: "t",
+      tenant: "a",
+      status: "open",
+    });
+    expect(created.status, JSON.stringify(created.body)).toBeLessThan(300);
+    // `set` on the insert, `status` free on the update: the edit form keeps it
+    expect(await readOnlyFields(["draft-creator-editor"])).toEqual(
+      expect.not.arrayContaining(["status"]),
+    );
+  });
+
+  it("/meta: a remove grant never surfaces a field the read scope hides", async () => {
+    await boot(["hidden-remover"]);
+    const meta = await metaAs(["hidden-remover"]);
+    expect(meta.fields.status).toBeUndefined();
+    expect(meta.type.type.props.status).toBeUndefined();
+    expect(readOnlyPaths(meta.fields)).toEqual([]);
+  });
+
   it("a dotted whitelist entry keeps just that branch of a nested object", async () => {
     await boot(["whitelist"]);
     const res = await send("POST", "/wr-docs", {
@@ -465,35 +529,61 @@ describe("A10 allowedFields / set", () => {
   });
 });
 
-/** `role`'s `/meta`: its `fields` and the serialized `profile` prop. */
-async function profileOf(role: string) {
-  await boot([role]);
-  const res = await send("GET", "/wr-docs/meta");
-  expect(res.status, JSON.stringify(res.body)).toBe(200);
-  return { fields: res.body.fields, profile: res.body.type.type.props.profile };
-}
-
-/** Switch the booted app's principal to `roles`; is `profile.tenant` served read-only? */
-async function stamped(roles: string[]): Promise<boolean> {
+/** Switch the booted app's principal to `roles`; its `/meta`. */
+async function metaAs(roles: string[]) {
   user.roles = roles;
   const res = await send("GET", "/wr-docs/meta");
-  return res.body.type.type.props.profile.type.props.tenant.metadata?.["meta.readonly"] === true;
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body;
+}
+
+/** The paths of `/meta` `fields` marked `readOnly`. */
+function readOnlyPaths(fields: Record<string, { readOnly?: true }>): string[] {
+  return Object.keys(fields)
+    .filter((path) => fields[path].readOnly)
+    .toSorted();
+}
+
+/** `role`'s `/meta`: its `fields`, those marked `readOnly`, and the serialized `profile` prop. */
+async function profileOf(role: string) {
+  await boot([role]);
+  const { fields, type } = await metaAs([role]);
+  return { fields, readOnly: readOnlyPaths(fields), profile: type.type.props.profile };
+}
+
+/** Is `profile.tenant` served read-only to `roles`? */
+async function stamped(roles: string[]): Promise<boolean> {
+  const { type } = await metaAs(roles);
+  return type.type.props.profile.type.props.tenant.metadata?.["meta.readonly"] === true;
+}
+
+/** The `/meta` fields marked `readOnly` for `roles`. */
+async function readOnlyFields(roles: string[]): Promise<string[]> {
+  return readOnlyPaths((await metaAs(roles)).fields);
 }
 
 describe("/meta for a role with no read op", () => {
   it("keeps the whole field surface, but a field the write scopes pin is read-only", async () => {
-    const { fields, profile } = await profileOf("insert-only-set");
+    const { fields, readOnly, profile } = await profileOf("insert-only-set");
     expect(profile.type.props.tenant.metadata?.["meta.readonly"]).toBe(true);
     expect(profile.type.props.name.metadata?.["meta.readonly"]).toBeUndefined();
     expect(Object.keys(fields)).toEqual(expect.arrayContaining(["title", "profile.tenant"]));
+    expect(readOnly).toEqual(["profile.tenant"]);
+  });
+
+  it("a whitelist marks every other field readOnly; the id and version column are not", async () => {
+    const { readOnly } = await profileOf("insert-only-whitelist");
+    expect(readOnly).toEqual(expect.arrayContaining(["tenant", "status", "profile.name"]));
+    for (const path of ["title", "id", "version"]) expect(readOnly).not.toContain(path);
   });
 
   it("without `set` nothing is stamped", async () => {
-    const { profile } = await profileOf("insert-only");
+    const { readOnly, profile } = await profileOf("insert-only");
     expect(profile.type.props.tenant.metadata?.["meta.readonly"]).toBeUndefined();
+    expect(readOnly).toEqual([]);
   });
 
-  it("the memoized envelope keeps the two apart", async () => {
+  it("the memoized envelope keeps `set` stamps and write whitelists apart", async () => {
     await boot(["insert-only"]);
     // Warm the memo (it keeps an envelope from its second sight on), then switch principals.
     expect([await stamped(["insert-only"]), await stamped(["insert-only"])]).toEqual([
@@ -501,7 +591,9 @@ describe("/meta for a role with no read op", () => {
       false,
     ]);
     expect(await stamped(["insert-only-set"])).toBe(true);
+    expect(await readOnlyFields(["insert-only-whitelist"])).toContain("tenant");
     expect(await stamped(["insert-only"])).toBe(false);
+    expect(await readOnlyFields(["insert-only"])).toEqual([]);
   });
 });
 

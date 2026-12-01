@@ -18,6 +18,8 @@ import { isScopedFieldVisible } from "./request-scopes";
 import {
   buildScopeVisibility,
   collectWithGrantNames,
+  collectWritableFields,
+  collectWriteVisibility,
   isMetaFieldVisible,
   unionScopeProjection,
 } from "./visibility";
@@ -421,6 +423,122 @@ describe("pruneMetaByVisibility — writeOnly stamping", () => {
     const out = pruneMetaByVisibility(usersMeta(), visW(new Set(["password"])));
     // "password.history" sits under the "password" grant.
     expect(out.fields["password.history"]?.writeOnly).toBe(true);
+  });
+});
+
+/** Every field readable; `id` the identifier (`version`, `usersMeta`'s OCC column, is kept too). */
+function visR(
+  writable: MetaVisibility["writable"],
+  extra: Partial<MetaVisibility> = {},
+): MetaVisibility {
+  return { ...vis({}, new Set(["id"])), writable, ...extra };
+}
+
+describe("pruneMetaByVisibility — readOnly marking", () => {
+  type Props = Record<string, TSerializedAnnotatedType>;
+
+  it("a visible field outside the allowedFields union is readOnly; a whitelisted one is not", () => {
+    const out = pruneMetaByVisibility(usersMeta(), visR(new Set(["username", "password.hash"])));
+    expect(out.fields["account.lockReason"]).toEqual({
+      sortable: false,
+      filterable: true,
+      readOnly: true,
+    });
+    expect(out.fields["password.history"]?.readOnly).toBe(true);
+    expect(out.fields.username.readOnly).toBeUndefined();
+    expect(out.fields["password.hash"].readOnly).toBeUndefined();
+  });
+
+  it("a field pinned by `set` is readOnly under an unrestricted grant, its type stamp kept", () => {
+    const out = pruneMetaByVisibility(usersMeta(), visR("all", { forced: new Set(["username"]) }));
+    expect(out.fields.username.readOnly).toBe(true);
+    expect(out.fields["account.lockReason"].readOnly).toBeUndefined();
+    const props = (out.type.type as unknown as { props: Props }).props;
+    expect(props.username.metadata["meta.readonly"]).toBe(true);
+  });
+
+  it("never marks the PK or the version column, for a whitelist or a `set`", () => {
+    const out = pruneMetaByVisibility(usersMeta(), visR(new Set(["username"])));
+    expect(out.fields.id.readOnly).toBeUndefined();
+    expect(out.fields.version.readOnly).toBeUndefined();
+    expect(out.fields["account.lockReason"].readOnly).toBe(true);
+    // A pinned PK stays unmarked: forms address the row with it; the server overwrites the value.
+    const pinned = pruneMetaByVisibility(usersMeta(), visR("all", { forced: new Set(["id"]) }));
+    expect(pinned.fields.id.readOnly).toBeUndefined();
+  });
+
+  it("a dotted whitelist entry under a field keeps that field writable", () => {
+    const meta = usersMeta();
+    // An atomic JSON column: `fields` lists only the column, a write keeps its whitelisted branch.
+    meta.fields.prefs = { sortable: false, filterable: false };
+    const out = pruneMetaByVisibility(meta, visR(new Set(["prefs.theme"])));
+    expect(out.fields.prefs.readOnly).toBeUndefined();
+    expect(out.fields.username.readOnly).toBe(true);
+  });
+
+  it("an empty allowedFields union is a write grant: every other field is readOnly", () => {
+    const writable = collectWritableFields([{ allowedFields: [] }], false);
+    expect(writable).toEqual(new Set());
+    const out = pruneMetaByVisibility(usersMeta(), visR(writable));
+    expect(out.fields.username.readOnly).toBe(true);
+    expect(out.fields.id.readOnly).toBeUndefined();
+  });
+
+  it("marks nothing without a write grant", () => {
+    const out = pruneMetaByVisibility(
+      usersMeta(),
+      visR(undefined, { forced: new Set(["username"]) }),
+    );
+    for (const [path, field] of Object.entries(out.fields)) {
+      expect(field.readOnly, path).toBeUndefined();
+    }
+  });
+
+  it("keeps the server's own readOnly, with or without a write grant", () => {
+    const meta = usersMeta();
+    meta.fields.username = { sortable: true, filterable: true, readOnly: true };
+    for (const writable of [undefined, "all" as const, new Set(["username"])]) {
+      const out = pruneMetaByVisibility(meta, visR(writable));
+      expect(out.fields.username).toBe(meta.fields.username);
+    }
+  });
+
+  it("a hidden writable field stays writeOnly, never readOnly", () => {
+    const out = pruneMetaByVisibility(
+      usersMeta(),
+      visR(new Set(["password"]), { allowed: { id: 1, username: 1 } }),
+    );
+    expect(out.fields["password.hash"]).toEqual({
+      sortable: false,
+      filterable: false,
+      writeOnly: true,
+    });
+    expect(out.fields.username.readOnly).toBe(true);
+  });
+});
+
+describe("collectWriteVisibility — per field-writing op", () => {
+  it("a field any op writes is writable: an unrestricted op absorbs another's whitelist", () => {
+    expect(collectWriteVisibility([[{}], [{ allowedFields: ["title"] }]]).writable).toBe("all");
+    const both = collectWriteVisibility([[{ allowedFields: ["a"] }], [{ allowedFields: ["b"] }]]);
+    expect(both.writable).toEqual(new Set(["a", "b"]));
+    expect(collectWriteVisibility([])).toEqual({});
+  });
+
+  it("a `set` key is forced only when every op that writes it pins it", () => {
+    const insertSet: ArbacDbScope[] = [{ set: { status: "draft" } }];
+    // The update writes `status` freely: an edit form keeps it.
+    const edits = collectWriteVisibility([insertSet, [{ allowedFields: ["status"] }]]);
+    expect(edits.forced).toBeUndefined();
+    // The update does not write `status`: only the insert's pinned value lands.
+    const pinned = collectWriteVisibility([insertSet, [{ allowedFields: ["title"] }]]);
+    expect(pinned.forced).toEqual(new Set(["status"]));
+    expect(collectWriteVisibility([insertSet, insertSet]).forced).toEqual(new Set(["status"]));
+  });
+
+  it("unions nestedWrites across the ops", () => {
+    const ops = [[{ nestedWrites: ["notes"] }], [{ nestedWrites: ["owner"] }]] as ArbacDbScope[][];
+    expect(collectWriteVisibility(ops).nestedWrites).toEqual(new Set(["notes", "owner"]));
   });
 });
 

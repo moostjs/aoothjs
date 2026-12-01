@@ -1,4 +1,5 @@
 import { unionControlsPolicy } from "@aooth/arbac";
+import { DbError } from "@atscript/db";
 import { HttpError } from "@moostjs/event-http";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -293,7 +294,9 @@ function combinedController(table: object) {
   class CombinedController extends AsArbacDbController {}
   const ctrl = Object.create(CombinedController.prototype);
   ctrl.readable = {
-    identifications: [{ fields: ["viewKey"] }],
+    primaryKeys: ["viewKey"],
+    preferredId: ["viewKey"],
+    recordFilter: () => ({ viewKey: 1 }),
     versionColumn: "viewVersion",
     flatMap: new Map([["settings", { metadata: new Map() }]]),
   };
@@ -302,19 +305,31 @@ function combinedController(table: object) {
 }
 
 describe("the write helpers read the table (writable-view read model)", () => {
-  it("preservedWriteFields collects the table's identifications", () => {
+  it("preservedWriteFields: the version column and $cas always; the PK and preferredId on insert", () => {
     const ctrl = combinedController({
-      identifications: [{ fields: ["id"] }, { fields: ["tenantId", "slug"] }],
-    });
-    expect(ctrl.preservedWriteFields()).toEqual(["id", "tenantId", "slug"]);
-  });
-
-  it("preservedWriteFields keeps the table's version column and $cas (OCC survives a whitelist)", () => {
-    const ctrl = combinedController({
-      identifications: [{ fields: ["id"] }],
+      primaryKeys: ["id"],
+      preferredId: ["slug"],
       versionColumn: "version",
     });
-    expect(ctrl.preservedWriteFields()).toEqual(["id", "version", "$cas"]);
+    expect(ctrl.preservedWriteFields(true)).toEqual(["id", "slug", "version", "$cas"]);
+    expect(ctrl.preservedWriteFields(false)).toEqual(["version", "$cas"]);
+  });
+
+  it("rowLocator: the table's record filter keys (with the id options); none when unlocatable", () => {
+    const seen: unknown[] = [];
+    const ctrl = combinedController({
+      recordFilter(row: Record<string, unknown>, opts: unknown) {
+        seen.push(opts);
+        if (row.id !== undefined) return { id: row.id };
+        if (row.code !== undefined) return { code: row.code };
+        throw new DbError("NOT_FOUND", [{ path: "id", message: "missing" }]);
+      },
+    });
+    ctrl._idOpts = { isFieldVisible: () => true };
+    expect(ctrl.rowLocator({ id: 1, code: "c" })).toEqual(["id"]);
+    expect(ctrl.rowLocator({ code: "c", title: "t" })).toEqual(["code"]);
+    expect(ctrl.rowLocator({ title: "t" })).toEqual([]);
+    expect(seen[0]).toBe(ctrl._idOpts);
   });
 
   it("merge-patch detection reads the table's patch strategy", () => {

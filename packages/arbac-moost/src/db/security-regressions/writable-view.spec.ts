@@ -164,7 +164,12 @@ describe("reads go through the view", () => {
     });
     const meta = (await get("/tickets/meta")).body;
     expect(meta.fields.remaining).toMatchObject({ computed: true });
-    expect(meta.fields.badge).toEqual({ sortable: false, filterable: false, hostComputed: true });
+    expect(meta.fields.badge).toEqual({
+      sortable: false,
+      filterable: false,
+      hostComputed: true,
+      readOnly: true,
+    });
     expect(meta.versionColumn).toBe("version");
   });
 
@@ -411,6 +416,38 @@ describe("writes go to the table", () => {
     expect(await ticket(1)).toMatchObject({ title: "won" });
   });
 
+  it("a whitelist never rewrites a unique key it does not list: only the row's locator is kept", async () => {
+    await boot({ tickets: { write: { filter: { tenant: "a" }, allowedFields: ["title"] } } });
+    // located by the PK: `code` is not the locator, so it is dropped like any field
+    const patch = await send("PATCH", "/tickets", { id: 1, code: "HACKED", title: "t2" });
+    expect(patch.status, patch.text).toBeLessThan(300);
+    expect(await ticket(1)).toMatchObject({ code: "T-1", title: "t2" });
+    // a replace drops it the same way
+    await send("PUT", "/tickets", { id: 1, code: "HACKED", title: "t3", tenant: "a", estimate: 1 });
+    expect((await ticket(1))!.code).toBe("T-1");
+    // a bulk patch locates each row on its own: by the PK, by the unique `code`
+    await h
+      .table(WvTicket)
+      .insertOne({ id: 3, code: "T-3", title: "a3", tenant: "a", estimate: 1 });
+    const bulk = await send("PATCH", "/tickets", [
+      { id: 1, code: "X-1", title: "t4" },
+      { code: "T-3", title: "t5" },
+    ]);
+    expect(bulk.status, bulk.text).toBeLessThan(300);
+    expect(await ticket(1)).toMatchObject({ code: "T-1", title: "t4" });
+    expect(await ticket(3)).toMatchObject({ code: "T-3", title: "t5" });
+  });
+
+  it("/meta marks a unique key pinned by `set` readOnly, with or without a read grant", async () => {
+    for (const read of [{}, null]) {
+      await boot({ tickets: { read, write: { set: { code: "FORCED" } } } });
+      const { fields, type } = (await get("/tickets/meta")).body;
+      expect(fields.code, JSON.stringify(read)).toMatchObject({ readOnly: true });
+      expect(type.type.props.code.metadata["meta.readonly"]).toBe(true);
+      expect(fields.id.readOnly).toBeUndefined();
+    }
+  });
+
   it("/meta never offers a view's own field as write-only", async () => {
     await boot({ tickets: { read: { projection: { ownerName: 0, spent: 0 } }, write: {} } });
     const meta = (await get("/tickets/meta")).body;
@@ -420,6 +457,28 @@ describe("writes go to the table", () => {
     expect(meta.type.type.props.ownerName).toBeUndefined();
     // the computed column follows its (hidden) operand and is never writable either
     expect(meta.fields.remaining).toBeUndefined();
+  });
+
+  it("/meta: the view's own fields keep the server's readOnly; a whitelist adds the table's others", async () => {
+    await boot({ tickets: { read: {}, write: { allowedFields: ["title"] } } });
+    const { fields } = (await get("/tickets/meta")).body;
+    // join, computed and host-computed fields: marked by the server, kept by the overlay
+    for (const own of ["ownerName", "remaining", "badge"]) {
+      expect(fields[own], own).toMatchObject({ readOnly: true });
+    }
+    // outside the whitelist → readOnly, the unique `code` included (a write keeps it
+    // only to locate the row); the PK and the version column every write keeps → not
+    for (const path of ["tenant", "estimate", "spent", "ownerId", "code"]) {
+      expect(fields[path], path).toMatchObject({ readOnly: true });
+    }
+    for (const path of ["title", "id", "version"]) {
+      expect(fields[path].readOnly, path).toBeUndefined();
+    }
+    // an unrestricted write grant: only the view's own fields
+    await boot({ tickets: { read: {}, write: {} } });
+    const all = (await get("/tickets/meta")).body.fields as Record<string, { readOnly?: true }>;
+    const readOnly = Object.keys(all).filter((path) => all[path].readOnly);
+    expect(readOnly.toSorted()).toEqual(["badge", "ownerName", "remaining"]);
   });
 });
 

@@ -121,19 +121,24 @@ export interface MetaVisibility {
   /** The table this level describes, when known (set by {@link buildScopeVisibility}). */
   table?: VisibilityTableSource;
   /**
-   * Fields the principal's WRITE scopes allow (union of `allowedFields`, or
-   * `"all"` for an unrestricted write grant). A field that is writable but not
+   * Fields the principal's WRITE ops write (the union of each op's
+   * `allowedFields`, or `"all"` when one op is unrestricted — see
+   * {@link collectWriteVisibility}). A field that is writable but not
    * read-visible is NOT pruned from `/meta` — it survives with a `db.writeOnly`
    * stamp (type only; rows/projections never carry it), so generic forms and
    * client preflight validators can still SET sealed fields (e.g. credentials
-   * behind a read projection). Absent → nothing extra survives.
+   * behind a read projection). A read-visible field it does not cover is
+   * marked `readOnly` in `fields` (see `pruneMetaByVisibility`). Absent (no
+   * write grant) → nothing extra survives and nothing is marked `readOnly`.
    */
   writable?: ReadonlySet<string> | "all";
   /**
-   * Fields the WRITE scopes pin via `set` (keys of the effective `set`
-   * overlay). The server overwrites whatever a client sends there, so a forced
-   * field is never a write affordance: hidden → pruned from `/meta`; visible →
-   * kept and stamped `meta.readonly`. A path under a forced key is forced too.
+   * Fields the WRITE scopes pin via `set` (the keys every op that writes
+   * them pins — see {@link collectWriteVisibility}). The server overwrites
+   * whatever a client sends there, so a forced field is never a write
+   * affordance: hidden → pruned from `/meta`; visible → kept, marked
+   * `readOnly` in `fields` and stamped `meta.readonly` in the type. A path
+   * under a forced key is forced too.
    */
   forced?: ReadonlySet<string>;
   /**
@@ -170,9 +175,62 @@ export function collectWithGrantNames(scopes: ArbacDbScope[]): ReadonlySet<strin
 }
 
 /**
+ * The write half of a {@link MetaVisibility} — `writable`, `nestedWrites`,
+ * `forced` — for the caller's field-writing ops (insert / update / replace;
+ * one scopes list per allowed op, never `remove`, which writes no field). A
+ * field is writable when ANY op writes it: the union of each op's
+ * `allowedFields` (`"all"` absorbs) and `nestedWrites`. A `set` key is forced
+ * only when every op that writes it pins it (or an ancestor): an op that
+ * writes it freely keeps it writable. No op → no write grant (all absent).
+ *
+ * @since 0.2.42
+ */
+export function collectWriteVisibility(
+  ops: ReadonlyArray<ArbacDbScope[]>,
+): Pick<MetaVisibility, "writable" | "nestedWrites" | "forced"> {
+  if (ops.length === 0) return {};
+  const perOp = ops.map((scopes) => {
+    const eff = effectiveScope(scopes);
+    return {
+      writable: eff.allowedFields ?? ("all" as const),
+      forced: eff.set ? new Set(Object.keys(eff.set)) : NO_NAMES,
+      nestedWrites: eff.nestedWrites,
+    };
+  });
+  const fields = new Set<string>();
+  for (const op of perOp) if (op.writable !== "all") for (const f of op.writable) fields.add(f);
+  const writable = perOp.some((op) => op.writable === "all") ? "all" : fields;
+  const forced = new Set<string>();
+  for (const { forced: keys } of perOp) {
+    for (const key of keys) {
+      const pinned = perOp.every(
+        (op) => hasSelfOrAncestor(op.forced, key) || !writesPath(op.writable, key),
+      );
+      if (pinned) forced.add(key);
+    }
+  }
+  return {
+    writable,
+    nestedWrites: new Set(perOp.flatMap((op) => [...op.nestedWrites])),
+    forced: forced.size > 0 ? forced : undefined,
+  };
+}
+
+/** `writable` covers `path`, an ancestor or a descendant of it (any part of it is written). */
+function writesPath(writable: ReadonlySet<string> | "all", path: string): boolean {
+  if (writable === "all" || hasSelfOrAncestor(writable, path)) return true;
+  const prefix = `${path}.`;
+  for (const field of writable) if (field.startsWith(prefix)) return true;
+  return false;
+}
+
+/**
  * Union of write-scope `allowedFields`; `"all"` for field-unrestricted write
- * access. The whitelist exists only when at least one scope carries an
- * `allowedFields` array — scoped-but-unlisted writes are field-unrestricted.
+ * access; `undefined` without write scopes (no write grant). The whitelist
+ * exists only when at least one scope carries an `allowedFields` array —
+ * scoped-but-unlisted writes are field-unrestricted. An empty union is an
+ * empty set: a write grant that writes no field (beyond the identifiers,
+ * the version column and `set`).
  */
 export function collectWritableFields(
   scopes: ArbacDbScope[],
@@ -180,9 +238,7 @@ export function collectWritableFields(
 ): ReadonlySet<string> | "all" | undefined {
   if (unrestricted) return "all";
   if (scopes.length === 0) return undefined;
-  const fields = effectiveScope(scopes).allowedFields;
-  if (!fields) return "all";
-  return fields.size > 0 ? fields : undefined;
+  return effectiveScope(scopes).allowedFields ?? "all";
 }
 
 /**

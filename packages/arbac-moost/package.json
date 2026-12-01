@@ -70,8 +70,7 @@
   "dependencies": {
     "@aooth/arbac": "workspace:*",
     "@aooth/arbac-core": "workspace:*",
-    "@aooth/user": "workspace:*",
-    "@uniqu/core": "catalog:"
+    "@aooth/user": "workspace:*"
   },
   "devDependencies": {
     "@atscript/core": "catalog:",
@@ -82,6 +81,7 @@
     "@atscript/typescript": "catalog:",
     "@moostjs/event-http": "catalog:",
     "@types/better-sqlite3": "^7.6.13",
+    "@uniqu/core": "catalog:",
     "better-sqlite3": "^12.6.2",
     "unplugin-atscript": "catalog:"
   },
@@ -91,12 +91,8 @@
     "@atscript/moost-db": "catalog:",
     "@atscript/typescript": "catalog:",
     "@moostjs/event-http": "catalog:",
+    "@uniqu/core": "catalog:",
     "@wooksjs/event-core": "catalog:",
     "moost": "catalog:"
-  },
-  "peerDependenciesMeta": {
-    "@atscript/typescript": {
-      "optional": true
-    }
   }
 }
