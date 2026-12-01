@@ -3,7 +3,8 @@
 // interceptor. Tenant "a" is the caller's, tenant "b" someone else's.
 import type { TScopeFieldRules } from "@aooth/arbac";
 import type { TArbacRole } from "@aooth/arbac-core";
-import { DbSpace } from "@atscript/db";
+import { DbSpace, isViewType } from "@atscript/db";
+import { SchemaSync } from "@atscript/db/sync";
 import { BetterSqlite3Driver, SqliteAdapter } from "@atscript/db-sqlite";
 import { clearDbSpaces, provideDbSpace } from "@atscript/moost-db";
 import type { MoostHttp } from "@moostjs/event-http";
@@ -33,10 +34,15 @@ export interface Harness {
   close: () => void;
 }
 
+const isView = (t: unknown): boolean => isViewType(t as never);
+
+/** A SQLite space with the tables of `types` (no indexes) and its views (created by a sync). */
 export async function createSpace(types: readonly unknown[] = TYPES): Promise<Harness> {
   const driver = new BetterSqlite3Driver(":memory:");
   const space = new DbSpace(() => new SqliteAdapter(driver));
-  for (const t of types) await space.getTable(t as never).ensureTable();
+  for (const t of types) if (!isView(t)) await space.getTable(t as never).ensureTable();
+  const views = types.filter(isView);
+  if (views.length > 0) await new SchemaSync(space).run(views as never);
   provideDbSpace(space);
   return {
     driver,

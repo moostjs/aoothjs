@@ -96,9 +96,13 @@ export const ACCOUNTS = [
 ];
 
 let driver: BetterSqlite3Driver | undefined;
+// The memory adapter serves projection views only (atscript-db 0.1.205): the
+// joined views and their controllers are SQLite-only.
+let withViews = true;
 
 export async function setupSpace(kind: "sqlite" | "memory" = "sqlite"): Promise<void> {
   let space: DbSpace;
+  withViews = kind === "sqlite";
   if (kind === "memory") {
     const MemoryAdapter = await loadMemoryAdapter();
     space = new DbSpace(() => new MemoryAdapter());
@@ -110,15 +114,13 @@ export async function setupSpace(kind: "sqlite" | "memory" = "sqlite"): Promise<
   await new SchemaSync(space).run([
     ReadDept,
     ReadAccount,
-    ReadAccountView,
-    ReadStaff,
-    ReadViewOverView,
+    ...(withViews ? [ReadAccountView, ReadStaff, ReadViewOverView] : []),
   ] as never);
   await space.getTable(ReadDept as never).insertMany([
     { id: 1, name: "eng", budget: 111, secretCode: "xylophone" },
     { id: 2, name: "ops", budget: 222, secretCode: "quartz" },
   ] as never);
-  await space.getTable(ReadAccount as never).insertMany(ACCOUNTS as never);
+  await space.getTable(ReadAccount as never).insertMany(ACCOUNTS);
   provideDbSpace(space);
 }
 
@@ -157,9 +159,7 @@ export async function bootWith(grants: Record<string, ArbacDbScope | undefined>)
     user: new FakeUserProvider("u1", ["reader"]),
     controllers: [
       AccountsController,
-      AccountViewController,
-      StaffController,
-      VovController,
+      ...(withViews ? [AccountViewController, StaffController, VovController] : []),
       DeptsController,
     ],
     authorize: true,

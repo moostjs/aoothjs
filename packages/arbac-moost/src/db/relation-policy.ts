@@ -1,5 +1,16 @@
-import { effectiveScope, needsInheritedConjunction, unionOutcomes } from "@aooth/arbac";
-import { hasRelationOp, isRelationOp } from "@atscript/db";
+import {
+  effectiveScope,
+  getProjectionMode,
+  needsInheritedConjunction,
+  unionOutcomes,
+} from "@aooth/arbac";
+import {
+  hasRelationOp,
+  isRelationOp,
+  viewEntryType,
+  writableViewReadOnlyFields,
+} from "@atscript/db";
+import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import { current, key } from "@wooksjs/event-core";
 import { getConstructor, getMoostMate, useControllerContext } from "moost";
 
@@ -10,8 +21,8 @@ import {
   evaluateArbacCached,
 } from "../arbac.evaluate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
-import { getOrCreate } from "./helpers";
-import { buildScopeVisibility } from "./visibility";
+import { filterFieldPaths, getOrCreate, hasSelfOrAncestor } from "./helpers";
+import { buildScopeVisibility, identifierSet } from "./visibility";
 import type { ArbacRelationResolution, MetaVisibility, VisibilityTableSource } from "./visibility";
 
 /*
@@ -33,7 +44,16 @@ export type RelationNameTree = Map<string, RelationNameTree>;
 
 /** Registry bucket for controllers without an `app`. */
 const NO_APP = {};
-const registry = new WeakMap<object, WeakMap<object, Map<Function, object>>>();
+type Registry = WeakMap<object, WeakMap<object, Map<Function, object>>>;
+/** Controllers by the annotated type they are bound to. */
+const registry: Registry = new WeakMap();
+/** Controllers over a `@db.view.writable` view, by the view's entry table type (read models). */
+const readModels: Registry = new WeakMap();
+
+function register(into: Registry, app: object, target: object, controller: object): void {
+  const perApp = getOrCreate(into, app, () => new WeakMap());
+  getOrCreate(perApp, target, () => new Map()).set(getConstructor(controller), controller);
+}
 
 /**
  * Register an ARBAC DB controller as an owner of its readable's ARBAC
@@ -43,15 +63,27 @@ const registry = new WeakMap<object, WeakMap<object, Map<Function, object>>>();
  * keyed by the readable's annotated type; a newer instance of the same class
  * replaces the older one.
  *
+ * A controller over a `@db.view.writable` view is also registered as a
+ * read model of the view's entry table: it answers for the table (a `$with`
+ * into it, a `ref` / `checkRefs` target) only when no ARBAC controller of the
+ * app is registered for the table itself (moost-db's `canonical` flag is not
+ * consulted). A `$with` joins the table, so the read model's scopes are
+ * narrowed to it there (`narrowToTable`).
+ *
  * @returns `true` (so it can initialize a field)
  * @since 0.1.72
  */
 export function registerArbacDbTarget(controller: object): true {
-  const c = controller as { readable?: { type?: object }; app?: object };
+  const c = controller as { readable?: { type?: object; isWritable?: boolean }; app?: object };
   const target = valueHelpTargets.get(controller)?.source.type ?? c.readable?.type ?? c.readable;
   if (!target) return true;
-  const perApp = getOrCreate(registry, c.app ?? NO_APP, () => new WeakMap());
-  getOrCreate(perApp, target, () => new Map()).set(getConstructor(controller), controller);
+  const app = c.app ?? NO_APP;
+  register(registry, app, target, controller);
+  const entry =
+    c.readable?.isWritable === true && c.readable.type
+      ? viewEntryType(c.readable.type as TAtscriptAnnotatedType)
+      : undefined;
+  if (entry) register(readModels, app, entry, controller);
   return true;
 }
 
@@ -74,6 +106,7 @@ export function registerArbacValueHelpTarget(
   return registerArbacDbTarget(controller);
 }
 
+/** The controllers answering for `target`: its own, else its read models. */
 function registeredControllers(target: object): object[] {
   let app: object = NO_APP;
   try {
@@ -81,7 +114,7 @@ function registeredControllers(target: object): object[] {
   } catch {
     // No controller in context — the app-less bucket.
   }
-  const perTarget = registry.get(app)?.get(target);
+  const perTarget = registry.get(app)?.get(target) ?? readModels.get(app)?.get(target);
   return perTarget ? [...perTarget.values()] : [];
 }
 
@@ -148,6 +181,19 @@ export function evaluateHandlerOutcomes(
   );
 }
 
+/** The caller's read grant on a type, as {@link evaluateTypeRead} answers it. */
+export interface TypeReadGrant {
+  scopes: ArbacDbScope[];
+  /** The readable the scopes were evaluated against (a registered controller's). */
+  table: VisibilityTableSource | undefined;
+  /**
+   * Set when read models answered (writable views over the type): the fields
+   * those views declare themselves — names the scopes may use that the type
+   * itself does not have.
+   */
+  viewFields?: ReadonlySet<string>;
+}
+
 /**
  * The caller's read scopes on the readable of annotated type `type` (a
  * `$with` / `ref` target) through its registered ARBAC DB controllers (their
@@ -155,9 +201,7 @@ export function evaluateHandlerOutcomes(
  * registered controller's readable — `null` when none is registered or none
  * allows.
  */
-export async function evaluateTypeRead(
-  type: object,
-): Promise<{ scopes: ArbacDbScope[]; table: VisibilityTableSource | undefined } | null> {
+export async function evaluateTypeRead(type: object): Promise<TypeReadGrant | null> {
   const controllers = registeredControllers(type) as Array<{ readable?: VisibilityTableSource }>;
   if (controllers.length === 0) return null;
   const tableOf = (c: object) =>
@@ -168,7 +212,50 @@ export async function evaluateTypeRead(
       table: tableOf(c),
     })),
   );
-  return scopes ? { scopes, table: tableOf(controllers[0]) } : null;
+  if (!scopes) return null;
+  let viewFields: Set<string> | undefined;
+  for (const c of controllers) {
+    const view = c.readable?.isWritable === true ? c.readable.type : undefined;
+    if (!view || view === type) continue;
+    viewFields ??= new Set();
+    for (const f of writableViewReadOnlyFields(view as TAtscriptAnnotatedType)) viewFields.add(f);
+  }
+  return { scopes, table: tableOf(controllers[0]), viewFields };
+}
+
+/**
+ * Read-model scopes (evaluated against writable views) narrowed to the
+ * views' entry table, where a `$with` joins: a projection key naming a
+ * view's own field (or a path below one) is dropped — an include list left
+ * empty keeps the table's identifiers; a scope whose `filter` names one
+ * contributes nothing (it cannot be evaluated on the table). `undefined`
+ * when no scope is left — the relation is hidden, as without a grant.
+ */
+function narrowToTable(
+  scopes: readonly ArbacDbScope[],
+  viewFields: ReadonlySet<string>,
+  identifiers: ReadonlySet<string>,
+): ArbacDbScope[] | undefined {
+  const viewOwn = (path: string) => hasSelfOrAncestor(viewFields, path);
+  const out: ArbacDbScope[] = [];
+  for (const scope of scopes) {
+    if (scope.filter && [...filterFieldPaths(scope.filter)].some(viewOwn)) continue;
+    const projection = scope.projection;
+    if (!projection || !Object.keys(projection).some(viewOwn)) {
+      out.push(scope);
+      continue;
+    }
+    const kept = Object.entries(projection).filter(([path]) => !viewOwn(path));
+    const { projection: _dropped, ...rest } = scope;
+    if (kept.length > 0) {
+      out.push({ ...rest, projection: Object.fromEntries(kept) });
+    } else if (getProjectionMode(projection) === "exclude") {
+      out.push(rest);
+    } else if (identifiers.size > 0) {
+      out.push({ ...rest, projection: Object.fromEntries([...identifiers].map((id) => [id, 1])) });
+    }
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 // ── Resolution ──────────────────────────────────────────────────────────────
@@ -245,8 +332,9 @@ export function relationFilterNameTree(
  * Resolve every relation in `names` against `scopes` over `table` into the
  * visibility its joined rows obey: a declared `with.<name>` → its
  * sub-scopes; otherwise the caller's own read grant on the related table
- * (`null` = hidden). Recurses into nested names — the decision is made here
- * once; `MetaVisibility.relation()` only reads it.
+ * (`null` = hidden) — a read model's grant narrowed to the table
+ * ({@link narrowToTable}). Recurses into nested names — the decision is made
+ * here once; `MetaVisibility.relation()` only reads it.
  *
  * When a level names a hidden or nonexistent relation, the level's OTHER
  * relations are resolved too (one level deep — `listSiblings: false` skips
@@ -268,7 +356,11 @@ export async function resolveRelationTree(
     // the caller's own grant on the related table (none → hidden).
     const inherits = declared.length === 0 || declared.some(needsInheritedConjunction);
     const read = inherits && target ? await evaluateTypeRead(target.type ?? target) : null;
-    let nodeScopes: ArbacDbScope[] | undefined = inherits ? read?.scopes : declared;
+    // Read models' scopes speak the views' terms; the join reads the table.
+    const own = read?.viewFields
+      ? narrowToTable(read.scopes, read.viewFields, identifierSet(target))
+      : read?.scopes;
+    let nodeScopes: ArbacDbScope[] | undefined = inherits ? own : declared;
     if (nodeScopes && declared.length > 0 && inherits) {
       nodeScopes = [conjoinForTable(declared, nodeScopes, target, await currentScopeFields())];
     }

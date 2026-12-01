@@ -2,6 +2,34 @@
 
 What to check when you move to a newer aooth release. Each entry lists the changes that can break an app or change what users see, and links to the page that documents the current behaviour. All `@aooth/*` packages share one version number — upgrade them together.
 
+## To 0.2.40
+
+Peers: `@atscript/db` / `@atscript/moost-db` 0.1.205, `@atscript/core` / `@atscript/typescript` 0.2.29. Read the [atscript-db 0.1.205 upgrade notes](https://db.atscript.dev/guide/upgrading#v0-1-205) first — the changes below are what they mean under ARBAC.
+
+### `@DbDecorations` is gone: declare host-computed fields on a view
+
+moost-db 0.1.205 removed `@DbDecorations`, `/meta.decorations` and `fields[key].decoration`. Declare each decoration as a [`@db.compute.host`](https://db.atscript.dev/views/host-computed) field of a view that extends the table, list the columns it reads as its inputs, bind the controller to the view and fill the fields in `computeHost(rows, ctx)` — see moost-db's [migration steps](https://db.atscript.dev/http/customization#migrating-from-dbdecorations). An ARBAC controller that also writes stays an `AsArbacDbController` over a `@db.view.writable` view; a read-only one becomes an `AsArbacDbReadableController`. The scope rule is unchanged: a host field is served only while every input is visible. Filters and sorts on one answer `FIELD_HOST_COMPUTED` (was `FIELD_DISPLAY_ONLY`). See [Derived, computed and JSON columns](../moost/db-controllers#derived-computed-and-json-columns).
+
+### One ARBAC controller over a table's read model
+
+`AsArbacDbController` bound to a `@db.view.writable` view reads through the view and writes to the table. Read grants may name any view field; write grants' `filter` and `check` run on the table and must name table fields — one naming a field only the view has fails closed (`403`, nothing written). The controller also answers for the table (`$with`, `ref` / value-help bindings, `checkRefs`) when no ARBAC controller is bound to the table itself. An unmarked view under `AsArbacDbController` is now a boot error: serve it with `AsArbacDbReadableController`. See [Writable views](../moost/db-controllers#writable-views).
+
+::: warning Review exclusion grants when a resource moves to a writable view
+A writable view's join columns are governed by the view's read grant only, never by the joined table's grant. When you move a resource from a table controller to a writable view, every join column the view adds becomes visible to a role whose grant is an exclusion projection: `{ salary: 0 }` written for the table does not hide the new `ownerName`. Prefer include lists for such roles, or hide the join columns explicitly.
+:::
+
+### A write grant naming a missing field answers 403
+
+A write grant whose `filter` or `check` names a field the table does not have now answers `403` before the write, on every ARBAC DB controller and in the `useArbacDbScope().writeOptions()` guard. It used to reach the database, which answered `400 Unknown field` with the grant's field name in the message; on an adapter without transactions, a `check` with a negated operator (`$ne`, `$nin`, `$exists: false`, `$not`) on such a field let the write through. **Who notices:** clients or tests that matched that 400.
+
+### A computed view column follows its operands in `/meta`
+
+A view's `@db.compute` column whose expression reads a column the read scope hides is now dropped from `/meta` (`fields` and `type`) and unknown to `hasField`. Reads already sealed it; `/meta` listed it as sortable and filterable. **Who notices:** UIs that showed such a column as permanently empty.
+
+### The recovery-mode picker's `mode` is a literal union
+
+`RecoveryModeSelectForm.mode` is typed `'magicLink' | 'otp'` (was `string` with `@meta.required`), so the form validator refuses any other value. A form that `extends RecoveryModeSelectForm` and narrows or widens `mode` must follow.
+
 ## To 0.2.39
 
 ### `@aooth/arbac-moost` no longer loads the Atscript compiler

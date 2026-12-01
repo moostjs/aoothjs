@@ -1,31 +1,19 @@
 // Read-side features of atscript-db 0.1.148 under ARBAC: `/meta.fields[*].groupable`
-// and `ui.valueHelp` dictionary bindings in the `/meta` overlay, `@DbDecorations`
-// columns, aggregate expressions / first-last / `$rowOrder`.
+// and `ui.valueHelp` dictionary bindings in the `/meta` overlay, host-computed
+// fields (`@db.compute.host`, 0.1.205), aggregate expressions / first-last /
+// `$rowOrder`.
 import { allowTableAction, allowTableRead, defineRole } from "@aooth/arbac";
-import {
-  DbAction,
-  DbActionID,
-  DbDecorations,
-  InputForm,
-  TableController,
-} from "@atscript/moost-db";
-import type { TDbDecorateContext } from "@atscript/moost-db";
+import { DbAction, DbActionID, InputForm, TableController } from "@atscript/moost-db";
 import type { MoostHttp } from "@moostjs/event-http";
 import { Post } from "@moostjs/event-http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { ArbacResource } from "../../arbac.decorator";
 import { type ArbacDbScope, AsArbacDbController } from "../as-arbac-db-controller";
-import {
-  R12Decorations,
-  R12Dict,
-  R12DictForm,
-  R12Item,
-  R12NestedForm,
-} from "./fixtures/round12-fixtures.as";
+import { R12Dict, R12DictForm, R12Item, R12NestedForm } from "./fixtures/round12-fixtures.as";
 import { readerRole, request } from "../../__testing__/http";
 import { boot } from "./relations-harness";
-import { createR12Space, type R12Space } from "./round12-harness";
+import { createR12Space, ItemRowsController, type R12Space } from "./round12-harness";
 
 @TableController(R12Dict as never, "r12-dicts")
 @ArbacResource("dicts")
@@ -34,16 +22,6 @@ class DictsController extends AsArbacDbController<typeof R12Dict> {}
 @TableController(R12Item as never, "items")
 @ArbacResource("items")
 class ItemsController extends AsArbacDbController<typeof R12Item> {}
-
-@TableController(R12Item as never, "decorated")
-@ArbacResource("decorated")
-@DbDecorations(R12Decorations as never, { requires: { ownerName: ["ownerId"] } })
-class DecoratedController extends AsArbacDbController<typeof R12Item> {
-  protected decorateRows(rows: Record<string, unknown>[], ctx: TDbDecorateContext) {
-    if (!ctx.decorations.has("ownerName")) return;
-    for (const row of rows) row.ownerName = `owner-${String(row.ownerId)}`;
-  }
-}
 
 @TableController(R12Item as never, "form-items")
 @ArbacResource("formitems")
@@ -68,7 +46,7 @@ let http: MoostHttp;
 async function bootGrants(grants: Grants) {
   ({ http } = await boot(
     [readerRole("reader", grants)],
-    [DictsController, ItemsController, DecoratedController, FormItemsController],
+    [DictsController, ItemsController, ItemRowsController, FormItemsController],
     ["reader"],
   ));
 }
@@ -147,13 +125,10 @@ describe("/meta.fields[*].groupable follows controls.$groupBy", () => {
     expect(r.status).toBe(200);
   });
 
-  // moost-db adds the decoration `fields` entries AFTER `applyMetaOverlay`, so
-  // the overlay cannot gate them: this holds only while moost-db serves them
-  // `sortable: false` (fails if a decoration ever becomes sortable).
-  it("$sort: false → no decoration field is sortable either", async () => {
-    await bootGrants({ decorated: { controls: { $sort: false } } });
-    const meta = (await get("/decorated/meta")).body;
-    expect(meta.fields.ownerName).toMatchObject({ decoration: true });
+  it("$sort: false → no host-computed field is sortable either", async () => {
+    await bootGrants({ itemrows: { controls: { $sort: false } } });
+    const meta = (await get("/item-rows/meta")).body;
+    expect(meta.fields.ownerName).toMatchObject({ hostComputed: true });
     expect(Object.values<any>(meta.fields).some((f) => f.sortable)).toBe(false);
   });
 
@@ -166,7 +141,7 @@ describe("/meta.fields[*].groupable follows controls.$groupBy", () => {
           .use(allowTableAction("items", "getOne"))
           .build(),
       ],
-      [DictsController, ItemsController, DecoratedController, FormItemsController],
+      [DictsController, ItemsController, ItemRowsController, FormItemsController],
       ["reader", "lookup"],
     ));
     const meta = (await get("/items/meta")).body;
@@ -244,19 +219,21 @@ describe("ui.valueHelp bindings in /meta.type", () => {
   });
 });
 
-describe("@DbDecorations under a read scope", () => {
-  it("a scope hiding the source column hides the decoration everywhere", async () => {
-    await bootGrants({ decorated: { projection: { ownerId: 0 } } });
-    const meta = (await get("/decorated/meta")).body;
+describe("host-computed fields under a read scope", () => {
+  it("a scope hiding the input column hides the host field everywhere", async () => {
+    await bootGrants({ itemrows: { projection: { ownerId: 0 } } });
+    const meta = (await get("/item-rows/meta")).body;
     expect(meta.fields.ownerName).toBeUndefined();
     expect(meta.fields.ownerId).toBeUndefined();
-    const sel = await get("/decorated/query?$select=ownerName");
+    // the served input list would name the hidden column
+    expect(meta.type.type.props.ownerName).toBeUndefined();
+    const sel = await get("/item-rows/query?$select=ownerName");
     expect(sel.status).toBe(400);
     expect(sel.text).toContain('Unknown field \\"ownerName\\"');
-    // The hidden-source answer is the unknown-field answer — no oracle.
-    const unknown = await get("/decorated/query?$select=nope");
+    // The hidden-input answer is the unknown-field answer — no oracle.
+    const unknown = await get("/item-rows/query?$select=nope");
     expect(sel.body.message.replace("ownerName", "nope")).toBe(unknown.body.message);
-    const rows = (await get("/decorated/query?$sort=id")).body as Array<Record<string, unknown>>;
+    const rows = (await get("/item-rows/query?$sort=id")).body as Array<Record<string, unknown>>;
     expect(rows).toHaveLength(3);
     for (const row of rows) {
       expect(row).not.toHaveProperty("ownerName");
@@ -264,30 +241,39 @@ describe("@DbDecorations under a read scope", () => {
     }
   });
 
-  it("a visible scope serves the decoration; the source column is not in the row unless selected", async () => {
-    await bootGrants({ decorated: undefined });
-    const meta = (await get("/decorated/meta")).body;
-    expect(meta.fields.ownerName).toMatchObject({ decoration: true });
-    const rows = (await get("/decorated/query?$select=id,ownerName&$sort=id")).body;
+  it("a visible scope serves the host field; the input column is not in the row unless selected", async () => {
+    await bootGrants({ itemrows: undefined });
+    const meta = (await get("/item-rows/meta")).body;
+    expect(meta.fields.ownerName).toEqual({
+      sortable: false,
+      filterable: false,
+      hostComputed: true,
+    });
+    expect(meta.type.type.props.ownerName.metadata["db.compute.host"]).toEqual(["ownerId"]);
+    const rows = (await get("/item-rows/query?$select=id,ownerName&$sort=id")).body;
     expect(rows).toEqual([
       { id: 1, ownerName: "owner-1" },
       { id: 2, ownerName: "owner-1" },
       { id: 3, ownerName: "owner-2" },
     ]);
-    const all = (await get("/decorated/query?$sort=id")).body as Array<Record<string, unknown>>;
+    const all = (await get("/item-rows/query?$sort=id")).body as Array<Record<string, unknown>>;
     expect(all[0]).toMatchObject({ id: 1, ownerName: "owner-1", ownerId: 1 });
-    // Selecting only the decoration: the widened source is stripped again (the id stays).
-    const only = (await get("/decorated/query?$select=ownerName&$sort=id")).body as Array<
+    // Selecting only the host field: the input read for it is stripped again (the id stays).
+    const only = (await get("/item-rows/query?$select=ownerName&$sort=id")).body as Array<
       Record<string, unknown>
     >;
     expect(only.map((r) => Object.keys(r))).toEqual([0, 1, 2].map(() => ["id", "ownerName"]));
-    // A decoration is never a filter / sort key.
-    expect((await get("/decorated/query?ownerName=owner-1")).status).toBe(400);
+    // A host field is never a filter / sort key.
+    for (const query of ["ownerName=owner-1", "$sort=ownerName"]) {
+      const r = await get(`/item-rows/query?${query}`);
+      expect(r.status, query).toBe(400);
+      expect(r.body.code ?? r.body.errors?.[0]?.code, query).toBe("FIELD_HOST_COMPUTED");
+    }
   });
 
-  it("a row scope still bounds the rows the decoration is computed for", async () => {
-    await bootGrants({ decorated: { filter: { owner: "u2" } } });
-    const rows = (await get("/decorated/query?$select=id,ownerName")).body;
+  it("a row scope still bounds the rows the host field is computed for", async () => {
+    await bootGrants({ itemrows: { filter: { owner: "u2" } } });
+    const rows = (await get("/item-rows/query?$select=id,ownerName")).body;
     expect(rows).toEqual([{ id: 3, ownerName: "owner-2" }]);
   });
 });
@@ -367,7 +353,7 @@ describe("/meta/form/:name applies the ref / ui.valueHelp overlay", () => {
     ];
     ({ http } = await boot(
       roles,
-      [DictsController, ItemsController, DecoratedController, FormItemsController],
+      [DictsController, ItemsController, ItemRowsController, FormItemsController],
       ["reader"],
     ));
   }

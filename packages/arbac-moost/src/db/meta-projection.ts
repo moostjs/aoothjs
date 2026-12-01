@@ -40,12 +40,15 @@ import type { MetaVisibility, VisibilityTableSource } from "./visibility";
  * Exact-or-ancestor membership in the write whitelist: `credit.credentials.user`
  * matches a `credit.credentials` grant. A path through a nav relation is
  * writable only when the relation is opted into nested writes
- * ({@link MetaVisibility.nestedWrites}); a `@db.column.derived` field never is
- * (its payload value is dropped).
+ * ({@link MetaVisibility.nestedWrites}); a field a write never carries never
+ * is — a `@db.column.derived` / `@db.compute` / `@db.compute.host` field, a
+ * writable view's own field (a join column): its payload value is dropped.
  */
 function isPathWritable(path: string, vis: MetaVisibility): boolean {
   const writable = vis.writable;
-  if (!writable || tablePolicy(vis.table).derived.has(path)) return false;
+  if (!writable) return false;
+  const readOnly = tablePolicy(vis.table).readOnly;
+  if (readOnly.size > 0 && hasSelfOrAncestor(readOnly, path)) return false;
   if (isForced(path, vis)) return false;
   const dot = path.indexOf(".");
   const head = dot === -1 ? path : path.slice(0, dot);
@@ -729,7 +732,7 @@ function crudHandlers(op: TCrudOp, methods: ReadonlySet<string>): readonly strin
  *    through its method (`@ArbacAction` → `@DbAction` name → …).
  * 2. The FIELD surface (`fields`, serialized `type`, `relations`,
  *    `versionColumn`) is pruned by the read scopes' visibility: the
- *    projection union, derived-column sources, atomic JSON columns, and the
+ *    projection union, the sources of derived fields, atomic JSON columns, and the
  *    `$with` relation policy (declared `with` sub-scopes, else the caller's
  *    own grant on the related table — no grant → relation and nav type
  *    dropped). `ref`s to hidden targets are stripped. An allowed read op

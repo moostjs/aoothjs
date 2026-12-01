@@ -5,7 +5,8 @@ import {
   needsInheritedConjunction,
 } from "@aooth/arbac";
 import type { TProjection } from "@aooth/arbac";
-import { findAncestorInSet } from "@atscript/db";
+import { findAncestorInSet, writableViewReadOnlyFields } from "@atscript/db";
+import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { getOrCreate, hasSelfOrAncestor } from "./helpers";
@@ -15,7 +16,8 @@ import { getOrCreate, hasSelfOrAncestor } from "./helpers";
  * reads — a moost-db controller's `this.readable` satisfies it: identifiers
  * (always visible), nav relations (to reach the joined table), the
  * flattened schema (to split `$select` parents by scope) and the field
- * descriptors (atomic JSON columns, derived-column sources).
+ * descriptors (atomic JSON columns, the sources of derived, computed and
+ * host-computed fields).
  */
 export interface VisibilityTableSource {
   primaryKeys: readonly string[];
@@ -39,12 +41,26 @@ export interface VisibilityTableSource {
    */
   type?: object;
   /**
-   * Field descriptors: `derived` marks a `@db.column.derived` field
-   * (visible only while its source is).
+   * Field descriptors — the fields visible only while their sources are:
+   * `derived` marks a `@db.column.derived` field (its source), `computed` a
+   * view's `@db.compute` column (its operands and the computed fields it
+   * reads through), `hostComputed` a view's `@db.compute.host` field (its
+   * inputs — an object input with every path below it).
    *
    * @since 0.1.72
    */
-  fieldDescriptors?: ReadonlyArray<{ path: string; derived?: { sourcePath: string } }>;
+  fieldDescriptors?: ReadonlyArray<{
+    path: string;
+    derived?: { sourcePath: string };
+    computed?: { operands: readonly string[]; via: readonly string[] };
+    hostComputed?: { inputs: readonly string[] };
+  }>;
+  /**
+   * `true` for a `@db.view.writable` view (a table's read model): the fields
+   * the view declares itself — join columns, computed and host-computed
+   * fields — are never writable.
+   */
+  isWritable?: boolean;
   /**
    * Paths stored as ONE JSON column (atscript-db's `readable.jsonParents`,
    * relational adapters): visible whole or not at all.
@@ -93,8 +109,9 @@ export interface MetaVisibility {
    */
   relationNames?: ReadonlySet<string>;
   /**
-   * Precompiled `isFieldAllowed(path, allowed)` — plus the derived-column
-   * rule (a `@db.column.derived` field is visible only while its source is).
+   * Precompiled `isFieldAllowed(path, allowed)` — plus the derived-field
+   * rule (a `@db.column.derived`, `@db.compute` or `@db.compute.host` field
+   * is visible only while every source is).
    * Supplied by {@link buildScopeVisibility}; a hand-built visibility falls
    * back to `isFieldAllowed`.
    */
@@ -177,7 +194,7 @@ export function collectWritableFields(
  *   is visible only when the projection allows its name and the caller's own
  *   grant on the related table resolved ({@link MetaVisibility.relation});
  *   paths under it are checked against that grant.
- * - Anything else follows the projection union (and the derived-column rule).
+ * - Anything else follows the projection union (and the derived-field rule).
  *
  * So a field a joined table hides is as unknown in a `$with` sub-query as a
  * top-level hidden column is in the main query (no filter/sort value oracle).
@@ -209,7 +226,7 @@ export function visibleRelation(name: string, vis: MetaVisibility): MetaVisibili
 
 const NO_NAMES: ReadonlySet<string> = new Set();
 
-// Identifiers per table object (decoration-derived, stable for its lifetime).
+// Identifiers per table object (model-derived, stable for its lifetime).
 const identifierSetCache = new WeakMap<VisibilityTableSource, ReadonlySet<string>>();
 
 /** PK + `preferredId` of a table — the identifiers reads always return. */
@@ -238,28 +255,60 @@ export function metaAlwaysVisibleFields(
 interface TablePolicy {
   /** Atomic JSON columns (`readable.jsonParents`). */
   json: ReadonlySet<string>;
-  /** `@db.column.derived` path → its source path. */
-  derived: ReadonlyMap<string, string>;
+  /**
+   * Derived field → the source paths that must all be visible for it to be
+   * (see {@link VisibilityTableSource.fieldDescriptors}).
+   */
+  derived: ReadonlyMap<string, readonly string[]>;
+  /**
+   * Fields a write never carries: the {@link derived} ones and a writable
+   * view's own fields (`writableViewReadOnlyFields`).
+   */
+  readOnly: ReadonlySet<string>;
   /** The table's relation names (`undefined` without a table: legacy). */
   relations: ReadonlySet<string> | undefined;
 }
 
-const NO_POLICY: TablePolicy = { json: NO_NAMES, derived: new Map(), relations: undefined };
+const NO_POLICY: TablePolicy = {
+  json: NO_NAMES,
+  derived: new Map(),
+  readOnly: NO_NAMES,
+  relations: undefined,
+};
 const tablePolicyCache = new WeakMap<VisibilityTableSource, TablePolicy>();
 
 export function tablePolicy(table: VisibilityTableSource | undefined): TablePolicy {
   if (!table) return NO_POLICY;
   return getOrCreate(tablePolicyCache, table, () => {
-    const derived = new Map<string, string>();
+    const derived = new Map<string, readonly string[]>();
     for (const fd of table.fieldDescriptors ?? []) {
-      if (fd.derived?.sourcePath) derived.set(fd.path, fd.derived.sourcePath);
+      if (fd.derived?.sourcePath) derived.set(fd.path, [fd.derived.sourcePath]);
+      if (fd.computed) derived.set(fd.path, [...fd.computed.operands, ...fd.computed.via]);
+      if (fd.hostComputed) derived.set(fd.path, inputPaths(table, fd.hostComputed.inputs));
+    }
+    const readOnly = new Set(derived.keys());
+    if (table.isWritable === true && table.type) {
+      for (const f of writableViewReadOnlyFields(table.type as TAtscriptAnnotatedType)) {
+        readOnly.add(f);
+      }
     }
     return {
       json: table.jsonParents ?? NO_NAMES,
       derived,
+      readOnly,
       relations: table.relations ? new Set(table.relations.keys()) : undefined,
     };
   });
+}
+
+/** Host-field inputs with every path below an object input (its whole subtree must be visible). */
+function inputPaths(table: VisibilityTableSource, inputs: readonly string[]): string[] {
+  const out = [...inputs];
+  if (inputs.length === 0 || !table.flatMap) return out;
+  for (const path of table.flatMap.keys()) {
+    if (inputs.some((input) => path.startsWith(`${input}.`))) out.push(path);
+  }
+  return out;
 }
 
 /**
@@ -291,8 +340,10 @@ function compileProjection(projection: TProjection): (path: string) => boolean {
  *   adapters) is folded onto the column: an excluded leaf hides the whole
  *   column (`{ "settings.apiKey": 0 }` → `{ settings: 0 }`), a whitelisted
  *   leaf alone does not reveal it (the key is dropped — fail closed);
- * - **derived columns** — a `@db.column.derived` field whose source the
- *   projection hides is excluded too (or dropped from a whitelist).
+ * - **derived fields** — a `@db.column.derived`, `@db.compute` or
+ *   `@db.compute.host` field one of whose sources the projection hides is
+ *   excluded too (or dropped from a whitelist): a computed value would give
+ *   the hidden column back.
  *
  * An include projection the rewrite emptied would read as the universe: it
  * falls back to the table's identifiers (reads return them anyway), else
@@ -318,8 +369,8 @@ function normalizeAllowed(
   }
   if (policy.derived.size > 0) {
     const visible = compileProjection(out ?? allowed);
-    for (const [path, source] of policy.derived) {
-      if (identifiers.has(source) || visible(source)) continue;
+    for (const [path, sources] of policy.derived) {
+      if (sources.every((source) => identifiers.has(source) || visible(source))) continue;
       if (exclude) {
         if (!visible(path)) continue;
         out ??= { ...allowed };
@@ -369,7 +420,7 @@ export interface ScopeVisibilityOptions {
  * structure behind `hasField`, `/meta` pruning, `$select` value stripping
  * and the `$with` overlay, so they cannot drift. Own fields: the projection
  * union (`{}` when unrestricted), normalized for atomic JSON columns and
- * derived-column sources, precompiled into `isAllowed`. Relations: an
+ * the sources of derived fields, precompiled into `isAllowed`. Relations: an
  * undeclared one → its node in `relations` (none → hidden); a declared
  * `with.<name>` → the union of its sub-scopes (lazily built when `relations`
  * has no node for it). The related table's own PK / `preferredId` stay
@@ -395,8 +446,8 @@ export function buildScopeVisibility(
       ? base
       : (path: string) => {
           if (!base(path)) return false;
-          const source = policy.derived.get(path);
-          return source === undefined || alwaysVisible.has(source) || base(source);
+          const sources = policy.derived.get(path);
+          return sources === undefined || sources.every((s) => alwaysVisible.has(s) || base(s));
         };
   const declared = new Map<string, MetaVisibility>();
   return tagBuilt({

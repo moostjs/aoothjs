@@ -1,6 +1,6 @@
 // Fixtures for the round-12 specs: dictionary bindings (`test.valueHelp`
-// stands in for the `ui.valueHelp` key), `@DbDecorations` hosts, aggregate
-// expressions / first-last, id aliases and insert-ignore.
+// stands in for the `ui.valueHelp` key), a read model with a host-computed
+// field, aggregate expressions / first-last, id aliases and insert-ignore.
 
 @db.table 'r12_dicts'
 export interface R12Dict {
@@ -47,9 +47,13 @@ export interface R12Item {
     ownerId?: number
 }
 
-// Display-only decorations of R12Item (a plain interface).
-export interface R12Decorations {
+// R12Item's read model: a host-computed display field read from `ownerId`.
+@db.view 'r12_item_rows'
+@db.view.for R12Item
+@db.view.writable
+export interface R12ItemRow extends R12Item {
     @meta.label 'Owner'
+    @db.compute.host 'ownerId'
     ownerName?: string
 }
 

@@ -281,38 +281,47 @@ describe("enforceControlsPolicy", () => {
   });
 });
 
-// Mimics moost-db's view-bound posture (>= 0.1.122): `.readable` carries the
-// full read surface for tables AND views, while the inherited `.table`
-// getter throws for any non-table readable. The instance is built without
-// the moost constructor on purpose: only the members under test may be
-// touched, and any `.table` access fails loudly.
-function viewBoundController(readable: object) {
+// The combined controller (moost-db >= 0.1.205): bound to a
+// `@db.view.writable` view, `.readable` is the view (reads) and `.table` its
+// entry table (writes). The write helpers read the TABLE. The instance is
+// built without the moost constructor on purpose: only the members under
+// test exist, and the read model carries different values so a helper
+// reading it fails.
+function combinedController(table: object) {
   // Fresh subclass per call: the preserved-fields cache is a WeakMap keyed
   // by the controller constructor.
-  class ViewBoundController extends AsArbacDbController {}
-  const ctrl = Object.create(ViewBoundController.prototype);
-  ctrl.readable = readable;
-  Object.defineProperty(ctrl, "table", {
-    get() {
-      throw new Error("bound to a view — .table is only available for table-bound controllers.");
-    },
-  });
+  class CombinedController extends AsArbacDbController {}
+  const ctrl = Object.create(CombinedController.prototype);
+  ctrl.readable = {
+    identifications: [{ fields: ["viewKey"] }],
+    versionColumn: "viewVersion",
+    flatMap: new Map([["settings", { metadata: new Map() }]]),
+  };
+  Object.defineProperty(ctrl, "table", { get: () => table });
   return ctrl;
 }
 
-describe("view-bound read surface (write helpers must not touch .table)", () => {
-  it("preservedWriteFields collects identifications from the readable surface", () => {
-    const ctrl = viewBoundController({
+describe("the write helpers read the table (writable-view read model)", () => {
+  it("preservedWriteFields collects the table's identifications", () => {
+    const ctrl = combinedController({
       identifications: [{ fields: ["id"] }, { fields: ["tenantId", "slug"] }],
     });
     expect(ctrl.preservedWriteFields()).toEqual(["id", "tenantId", "slug"]);
   });
 
-  it("preservedWriteFields keeps the version column and $cas (OCC survives a whitelist)", () => {
-    const ctrl = viewBoundController({
+  it("preservedWriteFields keeps the table's version column and $cas (OCC survives a whitelist)", () => {
+    const ctrl = combinedController({
       identifications: [{ fields: ["id"] }],
       versionColumn: "version",
     });
     expect(ctrl.preservedWriteFields()).toEqual(["id", "version", "$cas"]);
+  });
+
+  it("merge-patch detection reads the table's patch strategy", () => {
+    const ctrl = combinedController({
+      flatMap: new Map([["settings", { metadata: new Map([["db.patch.strategy", "merge"]]) }]]),
+    });
+    expect(ctrl.isMergeBlock("settings")).toBe(true);
+    expect(ctrl.isMergeBlock("profile")).toBe(false);
   });
 });

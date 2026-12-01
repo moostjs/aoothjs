@@ -1483,8 +1483,7 @@ function buildAppControllers(appDb: AppDb): ReadonlyArray<new (...args: never[])
     DepartmentsController,
     ProjectsController,
     TasksController,
-    // View-bound (@ReadableController over a @db.view) through the writable
-    // ARBAC controller chain — regression surface for the `.table` misuse.
+    // View-bound (@ReadableController over a @db.view), read-only ARBAC controller.
     TaskDictController,
     CommentsController,
     DocumentsController,

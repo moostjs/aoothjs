@@ -5,16 +5,16 @@ packages:
   - docs
 
 catalog:
-  "@atscript/core": ^0.2.28
-  "@atscript/db": ^0.1.204
-  "@atscript/db-client": ^0.1.204
-  "@atscript/db-sql-tools": ^0.1.204
-  "@atscript/db-sqlite": ^0.1.204
-  "@atscript/moost-db": ^0.1.204
+  "@atscript/core": ^0.2.29
+  "@atscript/db": ^0.1.205
+  "@atscript/db-client": ^0.1.205
+  "@atscript/db-sql-tools": ^0.1.205
+  "@atscript/db-sqlite": ^0.1.205
+  "@atscript/moost-db": ^0.1.205
   "@atscript/moost-ui-presets": ^0.1.202
-  "@atscript/moost-validator": ^0.2.28
+  "@atscript/moost-validator": ^0.2.29
   "@atscript/moost-wf": ^0.1.202
-  "@atscript/typescript": ^0.2.28
+  "@atscript/typescript": ^0.2.29
   "@atscript/ui": ^0.1.202
   "@atscript/ui-fns": ^0.1.202
   "@atscript/ui-styles": ^0.1.202
@@ -48,7 +48,7 @@ catalog:
   sirv: ^3.0.2
   typescript: ^5
   unocss: ^66.6.0
-  "unplugin-atscript": ^0.2.28
+  "unplugin-atscript": ^0.2.29
   "unplugin-swc": ^1.5.9
   vite: npm:@voidzero-dev/vite-plus-core@1.4.0
   vite-plus: 1.4.0

@@ -1,12 +1,13 @@
 // `/meta` HTTP caching through the ARBAC projection memo: a memoized
-// projection must survive moost-db's later `/meta` steps (decorations, the
-// index-visibility narrowing of an overridden `hasField`, the own-mount path)
+// projection must survive moost-db's later `/meta` steps (the host-computed
+// field pruning and index-visibility narrowing of an overridden `hasField`,
+// the own-mount path)
 // as an identity-stable object, so the response is served from JSON
 // serialized once, with a weak ETag and `304` on a matching `If-None-Match`.
 // Different decisions never share an ETag; `metaHttpCaching() → false` sends none.
 import { allowTableRead, defineRole } from "@aooth/arbac";
 import type { TArbacRole } from "@aooth/arbac-core";
-import { AsDbController, DbDecorations, TableController } from "@atscript/moost-db";
+import { AsDbController, TableController } from "@atscript/moost-db";
 import { MoostHttp } from "@moostjs/event-http";
 import { clearGlobalWooks, Controller, Inherit, Moost } from "moost";
 import {
@@ -29,10 +30,11 @@ import { AsArbacJsonValueHelpController } from "../as-arbac-value-help-controlle
 import { ActDoc } from "./fixtures/actions-doc.as";
 import { ReadAccount, ReadDept } from "./fixtures/read-fixtures.as";
 import { RpOrg, RpTag, RpTask, RpTaskTag, RpUser } from "./fixtures/rel-fixtures.as";
-import { R12Decorations, R12Dict, R12Item } from "./fixtures/round12-fixtures.as";
+import { R12Dict, R12Item, R12ItemRow } from "./fixtures/round12-fixtures.as";
 import { createSpace, type Harness } from "./relations-harness";
+import { ItemRowsController } from "./round12-harness";
 
-// (a) no decorations, no search index (the index gate still runs: `hasField` is overridden)
+// (a) no host-computed fields, no search index (the index gate still runs: `hasField` is overridden)
 @TableController(RpTask, "tasks")
 @ArbacResource("tasks")
 class TasksController extends AsArbacDbController<typeof RpTask> {}
@@ -41,18 +43,14 @@ class TasksController extends AsArbacDbController<typeof RpTask> {}
 @ArbacResource("users")
 class UsersController extends AsArbacDbController<typeof RpUser> {}
 
-// (b) declared decorations
-@TableController(R12Item as never, "decorated")
-@ArbacResource("decorated")
-@DbDecorations(R12Decorations as never, { requires: { ownerName: ["ownerId"] } })
-class DecoratedController extends AsArbacDbController<typeof R12Item> {}
+// (b) a read model with a host-computed field: `ItemRowsController` (round12-harness)
 
 // (c) a full-text index reading a field a scope can hide (+ geo, writeOnly)
 @TableController(ReadAccount as never, "accounts")
 @ArbacResource("accounts")
 class AccountsController extends AsArbacDbController {}
 
-// (d) an ARBAC value-help controller (no index / decoration step)
+// (d) an ARBAC value-help controller (no index / host-field step)
 @Inherit()
 @Controller("vh")
 @ArbacResource("vh")
@@ -94,7 +92,7 @@ const ROLES: Array<TArbacRole<object, ArbacDbScope>> = [
     .use(
       allowTableRead("tasks"),
       allowTableRead("users"),
-      allowTableRead("decorated"),
+      allowTableRead("itemrows"),
       allowTableRead("accounts"),
       allowTableRead("vh"),
     )
@@ -103,7 +101,7 @@ const ROLES: Array<TArbacRole<object, ArbacDbScope>> = [
     .id("viewer")
     .use(
       allowTableRead("tasks", { scope: () => ({ projection: { title: 1 } }) }),
-      allowTableRead("decorated", { scope: () => ({ projection: { ownerId: 0 } }) }),
+      allowTableRead("itemrows", { scope: () => ({ projection: { ownerId: 0 } }) }),
       allowTableRead("accounts", { scope: () => ({ projection: { secretNote: 0 } }) }),
       allowTableRead("vh", { scope: () => ({ projection: { secret: 0 } }) }),
     )
@@ -123,6 +121,7 @@ beforeAll(async () => {
     RpTaskTag,
     R12Dict,
     R12Item,
+    R12ItemRow,
     ReadDept,
     ReadAccount,
   ]);
@@ -139,7 +138,7 @@ beforeEach(async () => {
     controllers: [
       TasksController,
       UsersController,
-      DecoratedController,
+      ItemRowsController,
       AccountsController,
       VhController,
       TasksNoCacheController,
@@ -191,8 +190,8 @@ async function settle(path: string) {
 }
 
 const CASES = [
-  ["(a) no decorations, no search index", "/tasks/meta"],
-  ["(b) decorations", "/decorated/meta"],
+  ["(a) no host-computed fields, no search index", "/tasks/meta"],
+  ["(b) host-computed field", "/item-rows/meta"],
   ["(c) search indexes subject to visibility", "/accounts/meta"],
   ["(d) value-help", "/vh/meta"],
 ] as const;
@@ -226,10 +225,21 @@ describe("/meta HTTP caching through the ARBAC memo", () => {
     });
   }
 
-  it("the viewer's /meta really is narrowed (decoration, search index)", async () => {
+  it("the viewer's /meta really is narrowed (host-computed field, search index)", async () => {
     user.roles = ["viewer"];
-    const decorated = JSON.parse((await get("/decorated/meta")).text);
-    expect(decorated.fields.ownerName).toBeUndefined();
+    for (let i = 0; i < 3; i++) {
+      // memoized from the second sight on: a pruned host field never comes back
+      const rows = JSON.parse((await get("/item-rows/meta")).text);
+      expect(rows.fields.ownerName).toBeUndefined();
+      expect(rows.type.type.props.ownerName).toBeUndefined();
+    }
+    user.roles = ["admin"];
+    const adminRows = JSON.parse((await get("/item-rows/meta")).text);
+    expect(adminRows.fields.ownerName).toMatchObject({ hostComputed: true });
+    user.roles = ["viewer"];
+    const again = JSON.parse((await get("/item-rows/meta")).text);
+    expect(again.fields.ownerName).toBeUndefined();
+    expect(again.type.type.props.ownerName).toBeUndefined();
     const accounts = JSON.parse((await get("/accounts/meta")).text);
     expect(accounts.searchIndexes.map((i: { name: string }) => i.name)).not.toContain("txt_idx");
     user.roles = ["admin"];

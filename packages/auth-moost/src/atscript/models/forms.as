@@ -895,8 +895,7 @@ export interface RecoveryModeSelectForm {
     @ui.form.options 'Magic link', 'magicLink'
     @ui.form.options 'One-time code', 'otp'
     @meta.label 'Recovery method'
-    @meta.required
-    mode: string
+    mode: 'magicLink' | 'otp'
 
 }
 

@@ -9,6 +9,8 @@ Use `AsArbacDbController<T>` when:
 - You expose a `.as`-annotated DB table over HTTP via `@atscript/moost-db`.
 - You want ARBAC's `scope.filter` / `scope.projection` / `scope.set` / `scope.allowedFields` / `scope.controls` to be enforced automatically on every read / write / delete — without per-handler `getScopes()` plumbing.
 
+The bound model may also be a table's read model — a [`@db.view.writable`](https://db.atscript.dev/views/writable-views) view: reads go through the view, writes to its table (see [Writable views](#writable-views)).
+
 Use `AsArbacDbReadableController<T>` when:
 
 - The same, but read-only (view controllers, joined-table projections).
@@ -50,7 +52,7 @@ arbac.setMetaMemo({ max: 32 }); // projections kept per envelope (default 64, LR
 arbac.setMetaMemo(false); // prune every /meta afresh
 ```
 
-- Memoized projections are returned through moost-db's `stableMeta()`, so moost-db's own later `/meta` steps (`@DbDecorations` fields, the search-index narrowing of the overridden `hasField`, the mount path) reuse their output too. A repeated `GET /meta` with the same decisions is sent from JSON serialized once, with a weak `ETag`, and a matching `If-None-Match` gets `304`. The `ETag` is a hash of the final bytes, so a role that sees a different body always gets a different one. The headers follow moost-db's [`metaHttpCaching()`](https://db.atscript.dev/http/customization#metahttpcaching) (default `Cache-Control: private, no-cache`, `Vary: Authorization, Cookie`). Override it to return `false` to send no `ETag` at all; no tag is matched then, and only `If-None-Match: *` still gets `304` (wooks 0.8 answers `*` for every `GET` `200`). Only a controller's first `/meta` (after start, or after its envelope is rebuilt) is pruned uncached; from then on each new set of decisions is memoized on its first request.
+- Memoized projections are returned through moost-db's `stableMeta()`, so moost-db's own later `/meta` steps (the pruning of host-computed fields, the search-index narrowing of the overridden `hasField`, the mount path) reuse their output too. A repeated `GET /meta` with the same decisions is sent from JSON serialized once, with a weak `ETag`, and a matching `If-None-Match` gets `304`. The `ETag` is a hash of the final bytes, so a role that sees a different body always gets a different one. The headers follow moost-db's [`metaHttpCaching()`](https://db.atscript.dev/http/customization#metahttpcaching) (default `Cache-Control: private, no-cache`, `Vary: Authorization, Cookie`). Override it to return `false` to send no `ETag` at all; no tag is matched then, and only `If-None-Match: *` still gets `304` (wooks 0.8 answers `*` for every `GET` `200`). Only a controller's first `/meta` (after start, or after its envelope is rebuilt) is pruned uncached; from then on each new set of decisions is memoized on its first request.
 - Before 0.1.81 the ARBAC DB and value-help controllers sent no `ETag` (each `/meta` was rebuilt after the overlay and serialized again).
 - **Never mutate a `/meta` object an overlay returned** (the existing `applyMetaOverlay` contract): a memoized one is shared and deep-frozen.
 - A request whose decisions cannot be keyed exactly is pruned afresh, uncached: a one-sided `with.<rel>` sub-scope of a credential attenuation, or a scope piece holding a function or a symbol-keyed property.
@@ -199,6 +201,41 @@ allowTableWrite<UserAttrs, ArbacDbScope<Task>>("tasks", {
 - **A dotted `set` key** (`set: { "profile.tenant": "a" }`) sets the nested path and merges into the payload's object. On PATCH it never adds a replace block the payload doesn't carry, so the stored block is not cleared.
 - **`/meta` does not offer `set` fields as inputs** (since 0.2). The server overwrites whatever a client sends to a field the write scopes pin via `set` (or anything under it), so it is never a write affordance: a forced field the caller cannot read is removed from `/meta` (`fields` and `type`); a forced field the caller can read stays, with its type node stamped `meta.readonly: true` so forms render it read-only. A caller with no read op (an insert-only form) gets the whole field surface, and its forced fields are stamped `meta.readonly: true` too (since 0.2.28). A value-help fill (`@ui.valueHelp.fill`) into a forced field is removed from the binding (since 0.2.28): a pick writes `meta.readonly` fields since `@atscript/ui` 0.1.191 and would otherwise show a value the server overwrites. A fill into a field `/meta` does not serve is removed too.
 
+### Writable views
+
+Since 0.2.40 (`@atscript/moost-db` ≥ 0.1.205). Bound to a [`@db.view.writable`](https://db.atscript.dev/views/writable-views) view that extends its table, `AsArbacDbController` is moost-db's [combined controller](https://db.atscript.dev/http/writable-views): one endpoint reads view rows and writes table rows.
+
+```ts
+import { AsArbacDbController, ArbacResource } from "@aooth/arbac-moost";
+import { TableController } from "@atscript/moost-db";
+import type { TDbComputeHostContext } from "@atscript/moost-db";
+import { TicketRow } from "./ticket.as"; // @db.view.writable, extends Ticket
+
+@TableController(TicketRow)
+@ArbacResource("tickets")
+export class TicketsController extends AsArbacDbController<typeof TicketRow> {
+  // only when the view declares @db.compute.host fields
+  protected async computeHost(rows: Partial<TicketRow>[], ctx: TDbComputeHostContext<TicketRow>) {
+    if (!ctx.fields.has("unread")) return;
+    const unread = await countUnread(rows.map((r) => r.id!));
+    for (const row of rows) row.unread = unread.get(row.id!) ?? 0;
+  }
+}
+```
+
+| Side                                        | Runs against             | A grant's `filter` / `check` / `projection` names                     |
+| ------------------------------------------- | ------------------------ | --------------------------------------------------------------------- |
+| Reads — `/query`, `/pages`, `/one`, `/meta` | The view                 | Any view field: the table's, join columns, computed and host-computed |
+| Writes — `POST`, `PUT`, `PATCH`, `DELETE`   | The table (`this.table`) | Table fields only                                                     |
+
+- **The read grant governs the whole view row.** Its `filter` may name a join column (`{ ownerName: "alice" }`) and its `projection` hides one like any field. A join column is governed by this resource, not by the joined table's grant. Hiding the foreign key does not hide the join column: `{ ownerId: 0 }` leaves `ownerName` visible — hide both.
+- **Computed and host-computed fields follow their sources** — see [Derived, computed and JSON columns](#derived-computed-and-json-columns).
+- **Every write-side rule runs on the table**: USING (`filter`), WITH CHECK (`check`), the [nested-write gate](#nested-writes), [`checkRefs`](#fk-target-checks-checkrefs) (the table's foreign keys), the merge-patch rule of [`allowedFields`](#allowedfields-and-set) and the [always-kept identifiers and version column](#identifier-auto-preservation).
+- **A write grant whose `filter` or `check` names a field only the view has fails closed.** Every write under it answers `403` before anything is written, on every adapter, and the answer does not name the field.
+- **The view's own fields are never written.** moost-db drops join, computed and host-computed keys from every write body before `onWrite`, and `/meta` never offers one as a write-only field — not even under an unrestricted write grant.
+- **The controller answers for its table.** A `$with` into the table, a `ref` or value-help binding to it and a `checkRefs` target in it follow the caller's read grant on this controller, as long as no ARBAC controller of the app is bound to the table itself. If one is, its grant applies instead. Only ARBAC controllers count here: moost-db's `canonical: false` flag is ignored, and a plain moost-db controller published for the table does not take over from this one.
+- **A `$with` into the table reads table rows**, so the read grant is cut down to the table there. Projection keys that name a view-only field are dropped; an include list left with no keys shows only the identifiers. A scope whose `filter` names a view-only field adds no rows; when no scope is left, the relation answers `Unknown relation`, exactly as without a grant. `checkRefs` counts through the view, where the whole grant applies.
+
 ### Column-scope security floor
 
 ::: warning Column scopes need `@atscript/moost-db` ≥ 0.1.134
@@ -209,11 +246,13 @@ moost-db consults `hasField` at every gated query position: filter keys at any d
 Native full-text, vector and geo search run inside the database over their indexes. From `@atscript/moost-db` 0.1.143 an index that reads a hidden field answers like a nonexistent one. Since moost-db 0.1.147, `$search` without `$index` whose DEFAULT text index reads a hidden field answers `400 No search index available` (before, it fell back to the visible `@db.column.searchable` fields); tables without native search keep that fallback, which only ever matches fields the caller can see.
 :::
 
-#### Derived columns and JSON columns
+#### Derived, computed and JSON columns
 
 From `@aooth/arbac-moost` 0.1.72:
 
 - **Derived columns follow their source.** A `@db.column.derived` field is visible only while its source path is. `{ settings: 0 }` also hides a `apiKeyCopy: Model.settings.apiKey` column: it is stripped from rows, unknown to filters and dropped from `/meta`.
+- **Computed view columns follow their operands** (since 0.2.40). A view's [`@db.compute`](https://db.atscript.dev/views/computed-columns) column is visible only while every column its expression reads — and every computed column it reads through — is visible. `{ estimate: 0 }` also hides `remaining` (``@db.compute `estimate - spent` ``): it is stripped from rows, unknown at every query position and dropped from `/meta`, so its value cannot give `estimate` back. A whitelist that names the computed column without its operands does not reveal it. Before 0.2.40 reads already sealed such a column, but `/meta` still listed it.
+- **Host-computed fields follow their inputs.** A view's [`@db.compute.host`](https://db.atscript.dev/views/host-computed) field is served only while every input it declares is visible (an object input: its whole subtree). A scope `{ ownerId: 0 }` hides `ownerName` (`@db.compute.host 'ownerId'`) everywhere: it is gone from `/meta` (`fields` and `type`), `$select=ownerName` answers `400 Unknown field "ownerName"` (the answer a nonexistent field gets), and a read without `$select` leaves it out. Inputs read for `computeHost` are stripped from the row unless the client selected them. List every column your `computeHost` reads as an input: a value that reveals a field without listing it would outlive the scope that hides the field. Data `computeHost` fetches from elsewhere is yours to protect.
 - **`@db.json` columns are atomic on SQL adapters** (SQLite, PostgreSQL, MySQL), which cannot address a JSON sub-path. A hidden leaf (`{ "settings.apiKey": 0 }`) hides the whole `settings` column. A whitelisted leaf alone (`{ id: 1, "settings.theme": 1 }`) does not reveal it. MongoDB and the memory adapter keep sub-path precision: only `settings.apiKey` is hidden.
 
 #### Hidden related fields
@@ -274,10 +313,6 @@ DELETE and PATCH answer both with the same 404. A PUT is a full row, so without 
 Needs `@atscript/moost-db` ≥ 0.1.148. No setup: the controllers apply every rule below on their own.
 
 **Behaviour change since 0.1.75:** a forbidden duplicate now answers 403 instead of 409. Before 0.1.75 an insert whose row the caller could not write, but whose key already existed, answered 409. See [insert rule](#write-pipeline).
-
-#### Decorations (`@DbDecorations`)
-
-A display-only column that `decorateRows` computes follows the read scope of the columns it `requires`. A scope that hides `ownerId` hides a decoration declared with `requires: { ownerName: ["ownerId"] }` everywhere: it is gone from `/meta.fields`, `$select=ownerName` answers `400 Unknown field "ownerName"` (the answer a nonexistent field gets), and a read without `$select` leaves it out. A scope that shows the source serves the decoration. The source column stays out of the row unless the client selected it. A decoration never reaches `transformProjection`, so a projection needs no entry for it. List every column your `decorateRows` reads under `requires`; a decoration that reveals a field's value without listing it would outlive the scope that hides the field.
 
 #### Row ids and aliases (`resolveRowIds`)
 
@@ -435,7 +470,7 @@ WITH CHECK runs in the database inside the write's transaction, so a predicate w
 Read-only mirror of `AsArbacDbController<T>`. Wires only the read hooks (`prepareRequest`, `transformFilter`, `transformProjection`, `validateControls`, `applyMetaOverlay`, `authorizeForm`, `hasField` — including the same fail-closed `prepareRequest`, `/meta` field pruning + `Unknown field` parity). Use it for view controllers and joined-table projections that should never accept writes.
 
 ::: tip Binding a `@db.view`
-Bind view models with `@ReadableController(ViewModel)` from `@atscript/moost-db`. Both ARBAC controller classes are view-safe on every read path — the enforcement seams go through the bound readable surface, never the writable `.table` getter (which throws for view-bound controllers by moost-db design). Prefer `AsArbacDbReadableController` for pure dict/value-help views; a view bound through `AsArbacDbController` still serves all reads, and its write routes fail loudly at moost-db's `.table` guard.
+Bind view models with `@ReadableController(ViewModel)` from `@atscript/moost-db`. Both ARBAC controller classes are view-safe on every read path — the read seams go through the bound readable surface. A view under `AsArbacDbController` must be `@db.view.writable` (see [Writable views](#writable-views)); any other view is a boot error since `@atscript/moost-db` 0.1.205 (it used to boot and fail on every write).
 :::
 
 ## Subclassing

@@ -8,7 +8,7 @@ import type {
 import { notFoundError } from "@atscript/moost-db";
 
 import type { ArbacDbScope } from "./as-arbac-db-controller";
-import { hasPreImage, isPatchAction } from "./helpers";
+import { filterFieldPaths, hasPreImage, isPatchAction } from "./helpers";
 import {
   checkFields,
   compileScopeCheck,
@@ -48,6 +48,35 @@ export function assertNestedWritesAllowed(
 export interface ArbacWriteTable {
   count(query: { filter: TScopeFilter; controls?: Record<string, never> }): Promise<number>;
   getAdapter(): { isInTransaction(): boolean };
+  /**
+   * Flattened schema (dot-paths): a write scope's `filter` / `check` naming a
+   * path outside it is refused (403) before the write. Absent → not checked.
+   *
+   * @since 0.2.40
+   */
+  readonly flatMap?: ReadonlyMap<string, unknown>;
+}
+
+/**
+ * A write scope's `filter` / `check` must name only fields of the table the
+ * write goes to — e.g. not a field only a `@db.view.writable` view over it
+ * has (a join column). Else 403 before the write: the database would reject
+ * the policy's field by name, and the in-memory WITH CHECK (adapters without
+ * transactions) would read the missing field as `null` — a negated operator
+ * passing.
+ */
+function assertScopeFieldsOnTable(
+  filters: ReadonlyArray<TScopeFilter | undefined>,
+  table: Pick<ArbacWriteTable, "flatMap">,
+): void {
+  const flatMap = table.flatMap;
+  if (!flatMap) return;
+  for (const filter of filters) {
+    if (!filter) continue;
+    for (const path of filterFieldPaths(filter)) {
+      if (!flatMap.has(path)) throw arbacHttpError(403, "ARBAC_ROW_OUT_OF_SCOPE");
+    }
+  }
 }
 
 /**
@@ -118,6 +147,9 @@ export async function assertWrittenRowsInCheck(
  * `AsArbacDbController.guardWrite` and of `useArbacDbScope().writeOptions()`'s
  * `guard`:
  *
+ * - a scope `filter` / `check` naming a field the table does not have (one
+ *   only a writable view over it has) → 403 before anything else (since
+ *   0.2.40; before, the database's 400 named the policy's field);
  * - USING — every update / replace target (the exact record filter the
  *   write uses) must match the scope filter — one count, no pre-image read
  *   (missing or out of scope → 404);
@@ -139,6 +171,7 @@ export async function guardArbacWrite(
   ignoreConflicts = false,
 ): Promise<void> {
   const eff = effectiveScope(scopes);
+  assertScopeFieldsOnTable([eff.filter, eff.check], table);
   if (eff.filter && hasPreImage(ctx.action)) {
     const targets = ctx.rows.map((_row, i) => {
       const filter = ctx.filterFor(i);
@@ -178,14 +211,18 @@ export async function checkArbacWrite(
   if (check) await assertWrittenRowsInCheck(ctx, check);
 }
 
-/** USING for deletes: the exact row the delete targets must match the scope filter (else 404). */
+/**
+ * USING for deletes: the exact row the delete targets must match the scope
+ * filter (else 404); a filter naming a field the table does not have → 403.
+ */
 export async function guardArbacRemove(
   ctx: TDbRemoveGuardContext,
   scopes: readonly ArbacDbScope[],
-  table: Pick<ArbacWriteTable, "count">,
+  table: Pick<ArbacWriteTable, "count" | "flatMap">,
 ): Promise<void> {
   const filter = effectiveScope(scopes).filter;
   if (!filter) return;
+  assertScopeFieldsOnTable([filter], table);
   const n = await table.count({
     filter: { $and: [ctx.filter as TScopeFilter, filter] },
     controls: {},

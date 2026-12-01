@@ -1,9 +1,7 @@
 import { Task } from './task'
 
-// Managed dict-style view over tasks (value-help posture: id + label columns).
-// Deliberately bound to the WRITABLE AsArbacDbController in
-// task-dict.controller.ts — regression surface for the read-side `.table`
-// misuse (moost-db's `.table` getter throws for view-bound controllers).
+// Managed dict-style view over tasks (value-help posture: id + label columns),
+// served read-only by the ARBAC readable controller in task-dict.controller.ts.
 @db.view 'taskDict'
 @db.view.for Task
 @db.http.path '/task-dict'

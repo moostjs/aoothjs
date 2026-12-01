@@ -22,10 +22,13 @@ import type { MetaVisibility } from "./visibility";
  * request skip the memo (computed as before, uncached).
  *
  * Memoized outputs go through moost-db's `stableMeta()` (deep-frozen, marked
- * identity-stable), so moost-db's later `/meta` steps (decorations, the
- * index-visibility narrowing, the own-mount path) memoize on them too and the
- * final object is sent from JSON serialized once, with a weak ETag (since
- * 0.1.81; before, those steps rebuilt it per request — no ETag, no 304).
+ * identity-stable), so moost-db's later `/meta` steps (the pruning of
+ * host-computed fields with a hidden input, the index-visibility narrowing,
+ * the own-mount path) memoize on them too and the final object is sent from
+ * JSON serialized once, with a weak ETag (since 0.1.81; before, those steps
+ * rebuilt it per request — no ETag, no 304). The projection itself already
+ * drops a host-computed field whose input the read scopes hide (the visibility
+ * rule of derived fields), so a memoized output never carries one.
  */
 
 /** Deepest relation nesting the decision record follows; deeper → not memoized. */

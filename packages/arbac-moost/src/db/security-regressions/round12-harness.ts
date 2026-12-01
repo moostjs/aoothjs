@@ -1,10 +1,24 @@
 // Shared harness for the round-12 regressions (atscript-db 0.1.148): the
 // relations-harness space over the r12 fixtures (items, dictionaries, unique
 // codes), reseeded per test, with a SELECT counter on the driver.
+import { TableController } from "@atscript/moost-db";
+import type { TDbComputeHostContext } from "@atscript/moost-db";
 import { vi } from "vite-plus/test";
 
-import { R12Code, R12Dict, R12Item } from "./fixtures/round12-fixtures.as";
+import { ArbacResource } from "../../arbac.decorator";
+import { AsArbacDbController } from "../as-arbac-db-controller";
+import { R12Code, R12Dict, R12Item, R12ItemRow } from "./fixtures/round12-fixtures.as";
 import { all, createSpace } from "./relations-harness";
+
+/** R12Item's read model: a writable view with a host-computed `ownerName` (input `ownerId`). */
+@TableController(R12ItemRow as never, "item-rows")
+@ArbacResource("itemrows")
+export class ItemRowsController extends AsArbacDbController<typeof R12ItemRow> {
+  protected computeHost(rows: Record<string, unknown>[], ctx: TDbComputeHostContext) {
+    if (!ctx.fields.has("ownerName")) return;
+    for (const row of rows) row.ownerName = `owner-${String(row.ownerId)}`;
+  }
+}
 
 export interface R12Space {
   seed: () => Promise<void>;
@@ -23,7 +37,7 @@ const ITEMS = [
 ];
 
 export async function createR12Space(): Promise<R12Space> {
-  const h = await createSpace([R12Dict, R12Item, R12Code]);
+  const h = await createSpace([R12Dict, R12Item, R12Code, R12ItemRow]);
   const { driver } = h;
   // ensureTable creates no indexes: the unique `code` index must exist for the
   // cross-tenant collision regression.

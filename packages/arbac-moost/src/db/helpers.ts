@@ -1,5 +1,7 @@
 import { findAncestorInSet, isPlainObject } from "@atscript/db";
 import type { TDbWriteAction } from "@atscript/db";
+import { walkFilter } from "@uniqu/core";
+import type { FilterExpr } from "@uniqu/core";
 
 /** `map.get(key)`, created with `create()` and stored on a miss. */
 export function getOrCreate<K, V>(
@@ -19,6 +21,28 @@ export function getOrCreate<K, V>(
 export function hasSelfOrAncestor(set: ReadonlySet<string>, path: string): boolean {
   return set.has(path) || findAncestorInSet(path, set) !== undefined;
 }
+
+/**
+ * The field paths a filter names, as written: every compared field and every
+ * relational predicate's relation — not the predicate's operand (a filter on
+ * the related table's fields).
+ */
+export function filterFieldPaths(filter: object): Set<string> {
+  const out = new Set<string>();
+  const add = (field: string): void => {
+    out.add(field);
+  };
+  walkFilter(filter as FilterExpr, {
+    comparison: add,
+    relation: add,
+    and: noop,
+    or: noop,
+    not: noop,
+  });
+  return out;
+}
+
+function noop(): void {}
 
 /**
  * A key object (a composite id, read by `getOneComposite`) — a plain object.

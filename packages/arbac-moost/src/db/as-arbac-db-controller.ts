@@ -208,6 +208,13 @@ type WithOf<T> = unknown extends T
  *   transaction (→ 403, rolled back). On adapters without real transactions
  *   the check runs in memory before the write and fails closed on anything
  *   it cannot decide.
+ *
+ * Bound to a `@db.view.writable` view (moost-db's combined controller), the
+ * read grants govern the view's rows and fields — its join, computed and
+ * host-computed columns included — while every write-side rule above runs
+ * against the view's entry table (`this.table`): a write grant's `filter` /
+ * `check` must name table fields, and one naming a field only the view has
+ * fails closed (403 before the write).
  */
 @Inherit()
 export class AsArbacDbController<
@@ -408,13 +415,15 @@ export class AsArbacDbController<
 
   /**
    * Untrusted-body stage: reject nested writes the scopes do not opt in
-   * (`nestedWrites`), then apply the `allowedFields` whitelist and `set`.
+   * (`nestedWrites`), then apply the `allowedFields` whitelist and `set` —
+   * against `this.table` (on a writable view, moost-db dropped the view's own
+   * keys before this hook).
    */
   protected onWrite(action: TDbWriteAction, data: unknown): unknown {
     const scopes = requireRequestScopes();
-    assertNestedWritesAllowed(data, scopes, this.readable.navFields);
+    assertNestedWritesAllowed(data, scopes, this.table.navFields);
     // Warm the `checkRefs` target evaluations outside the write's transaction.
-    prefetchRefTargets(scopes, this.readable);
+    prefetchRefTargets(scopes, this.table);
     return applyAllowedFieldsAndSet(
       data,
       scopes,
@@ -425,7 +434,7 @@ export class AsArbacDbController<
 
   /** `true` when a patch merges into the nested object at `path` (`@db.patch.strategy 'merge'`). */
   private isMergeBlock(path: string): boolean {
-    return this.readable.flatMap.get(path)?.metadata.get("db.patch.strategy") === "merge";
+    return this.table.flatMap.get(path)?.metadata.get("db.patch.strategy") === "merge";
   }
 
   /** In-transaction stage — USING, `checkRefs`, and WITH CHECK on non-transactional adapters. */
@@ -434,7 +443,7 @@ export class AsArbacDbController<
       ctx as unknown as TDbWriteGuardContext,
       requireRequestScopes(),
       this.guardedTable,
-      this.readable,
+      this.table,
       isInsertIgnoreRequest(),
     );
   }
@@ -465,18 +474,19 @@ export class AsArbacDbController<
 
   // Always preserve PK + unique-index fields (update/replace address the row
   // by them), the version column and `$cas` (optimistic concurrency) so a
-  // whitelist never has to list server-side metadata. Memoized per controller
-  // class: `readable.identifications` / `versionColumn` are decoration-derived
-  // and stable for the class's lifetime.
+  // whitelist never has to list server-side metadata — the table's, where
+  // the write goes. Memoized per controller class: the table's
+  // `identifications` / `versionColumn` come from its model and are stable
+  // for the class's lifetime.
   private preservedWriteFields(): readonly string[] {
     const ctor = this.constructor as new (...args: never[]) => unknown;
     const cached = preservedFieldsCache.get(ctor);
     if (cached) return cached;
     const out = new Set<string>();
-    for (const ident of this.readable.identifications) {
+    for (const ident of this.table.identifications) {
       for (const f of ident.fields) out.add(f);
     }
-    const version = (this.readable as { versionColumn?: string }).versionColumn;
+    const version = this.table.versionColumn;
     if (version) {
       out.add(version);
       out.add("$cas");
@@ -494,8 +504,8 @@ function textKey(id: object): Record<string, string> {
 
 // WeakMap so test harnesses that throw away the controller class also throw
 // away the cache entry. Cache key is the controller subclass constructor —
-// the preserved fields derive from atscript decorations on that class, so
-// they cannot change without a new class.
+// the preserved fields derive from the model the class is bound to, so they
+// cannot change without a new class.
 const preservedFieldsCache = new WeakMap<new (...args: never[]) => unknown, readonly string[]>();
 
 /**

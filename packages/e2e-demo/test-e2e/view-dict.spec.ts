@@ -3,13 +3,10 @@ import { expect, test } from "@playwright/test";
 import { bearerAuth, lazySuiteTokens } from "./harness";
 
 /**
- * Regression: a `@db.view` bound through the WRITABLE ARBAC controller chain
- * (`TaskDictController` = `@ReadableController(TaskDict)` over
- * `AsArbacDbController`). moost-db's `.table` getter throws for view-bound
- * controllers, so before the arbac-moost fix every read-side override that
- * touched `this.table` turned into HTTP 500:
- *   - `/meta` (applyMetaOverlay → metaAlwaysVisibleFields)
- *   - any filter/$select referencing a field (hasField → validateInsights)
+ * A `@db.view` served by the ARBAC readable controller (`TaskDictController`
+ * = `@ReadableController(TaskDict)` over `AsArbacDbReadableController`): every
+ * read-side seam goes through the view, so `/meta` and any filter / `$select`
+ * referencing a field answer 200 / clean 400, never a 500.
  *
  * `t1_eve` is a pure viewer — the role grants tenant-scoped read on
  * `task-dict` (roles/viewer.ts) with no projection mask.
@@ -52,9 +49,7 @@ test.describe("VIEW-DICT: view-bound ARBAC controller read surface", () => {
     }
   });
 
-  test("VIEW-DICT-003: unknown-field filter is a clean 400, not the .table view-guard 500", async ({
-    request,
-  }) => {
+  test("VIEW-DICT-003: unknown-field filter is a clean 400, not a 500", async ({ request }) => {
     const token = await viewerToken(request);
     const res = await request.get("/task-dict/query?nosuchfield='x'", {
       headers: bearerAuth(token),

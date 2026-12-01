@@ -1,15 +1,13 @@
-import { ArbacResource, AsArbacDbController } from "@aooth/arbac-moost";
+import { ArbacResource, AsArbacDbReadableController } from "@aooth/arbac-moost";
 import { DbActionsFrom, ReadableController } from "@atscript/moost-db";
 
 import { TaskDict } from "../models/task-dict.as";
 import { TasksController } from "./tasks.controller";
 
-// Regression surface: a @db.view bound through the WRITABLE ARBAC controller
-// chain. moost-db's `.table` getter throws for view-bound controllers, so
-// every read-side override in AsArbacDbController must stay on `.readable` —
-// `/meta`, `hasField`, and the write-scope pre-check all 500'd here before
-// the fix. Write routes exist but fail loudly via the `.table` guard, which
-// is the intended moost-db contract for views.
+// A read-only @db.view under the ARBAC readable controller: `/meta`,
+// `hasField` and the row scope all go through the view. (A view under the
+// writing AsArbacDbController must be `@db.view.writable` — moost-db refuses
+// any other at boot.)
 //
 // It also lists the tasks' own row actions on its rows (`@DbActionsFrom`):
 // each verdict, form and execution belongs to TasksController — evaluated
@@ -17,4 +15,4 @@ import { TasksController } from "./tasks.controller";
 @ReadableController(TaskDict)
 @ArbacResource("task-dict")
 @DbActionsFrom(() => TasksController, { actions: ["markDone", "markDoneMany"] })
-export class TaskDictController extends AsArbacDbController<typeof TaskDict> {}
+export class TaskDictController extends AsArbacDbReadableController<typeof TaskDict> {}
