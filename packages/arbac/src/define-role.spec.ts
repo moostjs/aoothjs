@@ -113,8 +113,8 @@ describe("defineRole", () => {
 
   it("must accept privileges with independent per-arg TScope in one .use() call", () => {
     // WHY: real-world roles compose privileges over different .as models
-    // (e.g. `allowTableRead<UserAttrs, ArbacDbScope<Task>>` next to
-    // `allowTableRead<UserAttrs, ArbacDbScope<Comment>>`). The variadic tuple
+    // (e.g. `allowTableRead<UserAttrs, ArbacDbScope<typeof Task>>` next to
+    // `allowTableRead<UserAttrs, ArbacDbScope<typeof Comment>>`). The variadic tuple
     // typing on .use() permits the mix; without it the role builder would
     // force callers to drop the role-level scope pin or split into one
     // .use() call per scope shape (both worse). The role-level TScope stays

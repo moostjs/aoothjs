@@ -162,7 +162,7 @@ allowTableWrite("projects", {
 The row `filter` / `check` constrain the row being written, not the rows its foreign keys point at. A tenant-scoped writer can still set `projectId` to another tenant's project. `checkRefs` closes that: each listed FK must reference a row the caller can **read** on the target table.
 
 ```ts
-allowTableWrite<UserAttrs, ArbacDbScope<Task>>("tasks", {
+allowTableWrite<UserAttrs, ArbacDbScope<typeof Task>>("tasks", {
   scope: (attrs) => ({
     filter: { tenantId: attrs.tenantId },
     set: { tenantId: attrs.tenantId },
@@ -384,7 +384,7 @@ interface ArbacDbScope<T = unknown> {
 
 :::
 
-Pass an `.as` model as `T` (e.g. `ArbacDbScope<Task>`) to get autocomplete on `projection` / `with` / `controls` / `set` / `allowedFields` against the model's own and navigation fields. `T = unknown` (the default) keeps the legacy untyped `Record<string, ...>` shape for back-compat. Dotted-path projections on nested own-objects (e.g. `'mfa.value'`) still type-check via a `keyof | (string & {})` escape hatch.
+Pass the generated model class as `T` (`ArbacDbScope<typeof Task>`) to get autocomplete on `projection` / `with` / `controls` / `set` / `allowedFields` against the model's own and navigation fields; the instance type (`ArbacDbScope<Task>`) leaves every key a plain string. Without `T` (the default `unknown`) the scope is untyped (`Record<string, ...>`). Dotted-path projections into nested objects (e.g. `'mfa.value'`) type-check too.
 
 ### Per-relation `with` (recursive)
 
@@ -421,7 +421,7 @@ moost-db ≥ 0.1.147 filters rows by their related rows: `ticket=$some(status=op
 **In your scopes** — a scope `filter` (or a custom field's [`rowFilter`](/arbac/scopes#fields-that-restrict-rows-rowfilter)) may use a predicate on any relation, opted in or not. It is the rule itself, so it applies on every row path: reads, `$with` inherited grants, the action gate, `$actions`, `GET /meta/actions/:id`, query targets and write USING. Several grants union (`$or`), attenuation intersects:
 
 ```ts
-allowTableAction<UserAttrs, ArbacDbScope<Issue>>("issues", ["resolve"], {
+allowTableAction<UserAttrs, ArbacDbScope<typeof Issue>>("issues", ["resolve"], {
   scope: (attrs) => ({
     filter: { ticket: { $some: { teamId: { $in: attrs.teams }, status: "open" } } },
   }),
@@ -577,7 +577,7 @@ const editor = defineRole<UserAttrs>()
   .build();
 ```
 
-Note: typed scopes are passed **per-privilege** (the `ArbacDbScope<Article>` generic on `allowTable*`). Don't pin a single `ArbacDbScope<X>` at the `defineRole<UserAttrs, ArbacDbScope<X>>()` level — `ArbacDbScope<T>` is not assignable to `ArbacDbScope<unknown>` across `allowTable*` calls. The role-level generic stays as the untyped upper bound.
+Note: typed scopes are passed **per-privilege** (the `ArbacDbScope<typeof Article>` generic on `allowTable*`). Don't pin a single `ArbacDbScope<X>` at the `defineRole<UserAttrs, ArbacDbScope<X>>()` level — `ArbacDbScope<T>` is not assignable to `ArbacDbScope<unknown>` across `allowTable*` calls. The role-level generic stays as the untyped upper bound.
 
 | Scope field                            | What it does at runtime                                                              |
 | -------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -601,7 +601,7 @@ To give reads, writes and actions of one table different scopes over a shared ro
 A caller may read many rows but act on only some of them. Each row-level `@DbAction` is scoped by the caller's grant **on that action**, not by the read grant (since 0.1.72, moost-db ≥ 0.1.145):
 
 ```ts
-defineRole<UserAttrs, ArbacDbScope<Ticket>>()
+defineRole<UserAttrs>()
   .id("triage")
   .use(
     allowTableRead("tickets"), // reads the whole table

@@ -2,6 +2,13 @@
 
 What to check when you move to a newer aooth release. Each entry lists the changes that can break an app or change what users see, and links to the page that documents the current behaviour. All `@aooth/*` packages share one version number — upgrade them together.
 
+## To 0.2.41
+
+Peers: `@atscript/db` / `@atscript/moost-db` 0.1.208, `@atscript/core` / `@atscript/typescript` 0.2.30, `@atscript/moost-wf` 0.1.204 (atscript-ui client packages: 0.1.204). Regenerate your `.as.d.ts` files and read the [atscript-db 0.1.207 upgrade notes](https://db.atscript.dev/guide/upgrading#v0-1-207): `aggregate()` is typed, and `decimal` fields are typed `string`.
+
+- **Typed scopes take the model class: `ArbacDbScope<typeof Task>`.** With the instance type (`ArbacDbScope<Task>`) every key is a plain string. With the class, each `with` entry is now typed by the related model, so its fields autocomplete. `NavTarget`, exported by `@aooth/arbac-moost`, is now `@uniqu/core`'s: it also drops the `undefined` / `null` of an optional or nullable relation.
+- **A shared aggregate query is typed by its model.** In `this.readable.aggregate()` / `this.table.aggregate()`, a query typed `AggregateQuery` / `AggregateControls` no longer compiles. Declare it `satisfies AggregateControls<OwnPropsOf<typeof Model>>` (both from `@atscript/db`) to keep its field names checked, or pass it `as never`.
+
 ## To 0.2.40
 
 Peers: `@atscript/db` / `@atscript/moost-db` 0.1.206, `@atscript/core` / `@atscript/typescript` 0.2.29. Read the [atscript-db 0.1.205 upgrade notes](https://db.atscript.dev/guide/upgrading#v0-1-205) first — the changes below are what they mean under ARBAC.

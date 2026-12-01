@@ -19,7 +19,7 @@ export const memberRole = defineRole<UserAttrs, ArbacDbScope>()
   .name("Contributor")
   .describe("Tenant-scoped reads via project membership; act on assigned tasks; own comments")
   .use(
-    allowTableRead<UserAttrs, ArbacDbScope<DemoUser>>("users", {
+    allowTableRead<UserAttrs, ArbacDbScope<typeof DemoUser>>("users", {
       scope: (attrs) => ({
         filter: tenantFilter(attrs),
         projection: PROJ_USER_MEMBER,
@@ -27,7 +27,7 @@ export const memberRole = defineRole<UserAttrs, ArbacDbScope>()
       }),
     }),
     // Owner-self branch deliberately spans tenants so the UNION test can observe broadening.
-    allowTableRead<UserAttrs, ArbacDbScope<Project>>("projects", {
+    allowTableRead<UserAttrs, ArbacDbScope<typeof Project>>("projects", {
       scope: (attrs) => ({
         filter: {
           $or: [
@@ -38,7 +38,7 @@ export const memberRole = defineRole<UserAttrs, ArbacDbScope>()
         controls: memberControls,
       }),
     }),
-    allowTableRead<UserAttrs, ArbacDbScope<Task>>("tasks", {
+    allowTableRead<UserAttrs, ArbacDbScope<typeof Task>>("tasks", {
       scope: (attrs) => ({
         filter: {
           ...tenantFilter(attrs),
@@ -48,12 +48,16 @@ export const memberRole = defineRole<UserAttrs, ArbacDbScope>()
         controls: memberControls,
       }),
     }),
-    allowTableAction<UserAttrs, ArbacDbScope<Task>>("tasks", ["markDone", "markInProgress"], {
-      scope: (attrs) => ({
-        filter: { ...tenantFilter(attrs), assigneeUsername: selfName(attrs) },
-      }),
-    }),
-    allowTableAction<UserAttrs, ArbacDbScope<Task>>("tasks", ["new"], {
+    allowTableAction<UserAttrs, ArbacDbScope<typeof Task>>(
+      "tasks",
+      ["markDone", "markInProgress"],
+      {
+        scope: (attrs) => ({
+          filter: { ...tenantFilter(attrs), assigneeUsername: selfName(attrs) },
+        }),
+      },
+    ),
+    allowTableAction<UserAttrs, ArbacDbScope<typeof Task>>("tasks", ["new"], {
       scope: (attrs) => ({
         filter: { ...tenantFilter(attrs), assigneeUsername: selfName(attrs) },
         set: {
@@ -66,16 +70,20 @@ export const memberRole = defineRole<UserAttrs, ArbacDbScope>()
         checkRefs: ["projectId"],
       }),
     }),
-    allowTableRead<UserAttrs, ArbacDbScope<Comment>>("comments", {
+    allowTableRead<UserAttrs, ArbacDbScope<typeof Comment>>("comments", {
       scope: (attrs) => ({ filter: tenantFilter(attrs), controls: memberControls }),
     }),
-    allowTableAction<UserAttrs, ArbacDbScope<Comment>>("comments", ["insert", "update", "remove"], {
-      scope: (attrs) => ({
-        filter: { ...tenantFilter(attrs), authorUsername: selfName(attrs) },
-        set: { ...tenantSet(attrs), authorUsername: selfName(attrs) },
-      }),
-    }),
-    allowTableRead<UserAttrs, ArbacDbScope<Document>>("documents", {
+    allowTableAction<UserAttrs, ArbacDbScope<typeof Comment>>(
+      "comments",
+      ["insert", "update", "remove"],
+      {
+        scope: (attrs) => ({
+          filter: { ...tenantFilter(attrs), authorUsername: selfName(attrs) },
+          set: { ...tenantSet(attrs), authorUsername: selfName(attrs) },
+        }),
+      },
+    ),
+    allowTableRead<UserAttrs, ArbacDbScope<typeof Document>>("documents", {
       scope: (attrs) => ({
         filter: { ...tenantFilter(attrs), classification: { $ne: "confidential" } },
         controls: memberControls,

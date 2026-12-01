@@ -72,7 +72,7 @@ If you skip the generics, both default to `object` and you'll get `unknown` insi
 
 ### Role-level `TScope` is upper-bound documentation, not enforcement
 
-`.use()` accepts a mix of typed-scope privileges in a single call — each privilege keeps its own scope shape. This matters for typed-table privileges like `allowTableRead<Attrs, ArbacDbScope<Task>>(...)` and `allowTableRead<Attrs, ArbacDbScope<Comment>>(...)`: the two scope shapes are not structurally assignable to each other, but you can drop both into one `.use(...)` call. The role-level `TScope` pin (`defineRole<Attrs, ArbacDbScope>()`) stays as **upper-bound documentation** of what scope objects look like at evaluate time. See [`@aooth/arbac` API reference](/api/arbac) for the full `.use()` signature.
+`.use()` accepts a mix of typed-scope privileges in a single call — each privilege keeps its own scope shape. This matters for typed-table privileges like `allowTableRead<Attrs, ArbacDbScope<typeof Task>>(...)` and `allowTableRead<Attrs, ArbacDbScope<typeof Comment>>(...)`: the two scope shapes are not structurally assignable to each other, but you can drop both into one `.use(...)` call. The role-level `TScope` pin (`defineRole<Attrs, ArbacDbScope>()`) stays as **upper-bound documentation** of what scope objects look like at evaluate time. See [`@aooth/arbac` API reference](/api/arbac) for the full `.use()` signature.
 
 ## Rule order preservation
 

@@ -16,19 +16,19 @@ export const superadminRole = defineRole<UserAttrs, ArbacDbScope>()
   .name("Super Admin")
   .describe("Cross-tenant god mode; for ops & migration")
   .use(
-    allowTableWrite<UserAttrs, ArbacDbScope<Tenant>>("tenants"),
-    allowTableWrite<UserAttrs, ArbacDbScope<DemoUser>>("users"),
-    allowTableAction<UserAttrs, ArbacDbScope<DemoUser>>("users", [
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof Tenant>>("tenants"),
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof DemoUser>>("users"),
+    allowTableAction<UserAttrs, ArbacDbScope<typeof DemoUser>>("users", [
       "assignRoles",
       // Lifts the tenant-admin limit on which roles `assignRoles` may grant.
       ASSIGN_ANY_ROLE_ACTION,
       "lock",
       "unlock",
     ]),
-    allowTableWrite<UserAttrs, ArbacDbScope<Department>>("departments"),
-    allowTableWrite<UserAttrs, ArbacDbScope<Project>>("projects"),
-    allowTableWrite<UserAttrs, ArbacDbScope<Task>>("tasks"),
-    allowTableAction<UserAttrs, ArbacDbScope<Task>>("tasks", [
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof Department>>("departments"),
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof Project>>("projects"),
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof Task>>("tasks"),
+    allowTableAction<UserAttrs, ArbacDbScope<typeof Task>>("tasks", [
       "new",
       "markDone",
       "markInProgress",
@@ -36,8 +36,8 @@ export const superadminRole = defineRole<UserAttrs, ArbacDbScope>()
       "assign",
       "delete",
     ]),
-    allowTableWrite<UserAttrs, ArbacDbScope<Comment>>("comments"),
-    allowTableWrite<UserAttrs, ArbacDbScope<Document>>("documents"),
-    allowTableRead<UserAttrs, ArbacDbScope<AuditEntry>>("audit"),
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof Comment>>("comments"),
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof Document>>("documents"),
+    allowTableRead<UserAttrs, ArbacDbScope<typeof AuditEntry>>("audit"),
   )
   .build();

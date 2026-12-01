@@ -66,6 +66,10 @@ type TSelect = UniqueryControls["$select"];
 /**
  * Contract returned by an ARBAC role's scope predicate on a DB-backed resource.
  *
+ * `T` is the generated model class (`ArbacDbScope<typeof Task>`) and types the
+ * field and relation keys. The instance type (`ArbacDbScope<Task>`) leaves them
+ * plain strings, as does the default `T = unknown`.
+ *
  * Apps can extend this interface with their own fields via TypeScript
  * declaration merging — both at role-definition time (returned from
  * `role.allow(...)`) and at consumption time (custom controller overrides
@@ -172,8 +176,8 @@ export interface ArbacDbScope<T = unknown> {
 /**
  * Per-relation sub-scope map. For `T = unknown` falls back to the legacy
  * untyped `Record<string, ArbacDbScope>`. With a typed `T`, each known
- * relation key gets its scope typed against the joined model (via
- * `NavTarget` to unwrap arrays), while arbitrary `(string & {})` keys
+ * relation key gets its scope typed against the joined model (unwrapped
+ * by `NavTarget`), while arbitrary `(string & {})` keys
  * keep the untyped escape hatch. Lives here (not in `scope-types.ts`)
  * because it must reference `ArbacDbScope` recursively.
  */

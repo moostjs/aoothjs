@@ -18,57 +18,57 @@ export const adminRole = defineRole<UserAttrs, ArbacDbScope>()
   .name("Tenant Admin")
   .describe("Tenant-scoped god mode; cannot touch other tenants; cannot mutate roles via PATCH")
   .use(
-    allowTableRead<UserAttrs, ArbacDbScope<Tenant>>("tenants", {
+    allowTableRead<UserAttrs, ArbacDbScope<typeof Tenant>>("tenants", {
       scope: (attrs) => ({ filter: { id: attrs.tenantId } }),
     }),
-    allowTableWrite<UserAttrs, ArbacDbScope<DemoUser>>("users", {
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof DemoUser>>("users", {
       scope: (attrs) => ({
         filter: tenantFilter(attrs),
         projection: PROJ_USER_ADMIN,
         allowedFields: [...WRITEABLE_USER_FIELDS_ADMIN],
       }),
     }),
-    allowTableAction<UserAttrs, ArbacDbScope<DemoUser>>(
+    allowTableAction<UserAttrs, ArbacDbScope<typeof DemoUser>>(
       "users",
       ["assignRoles", "lock", "unlock"],
       {
         scope: (attrs) => ({ filter: tenantFilter(attrs) }),
       },
     ),
-    allowTableWrite<UserAttrs, ArbacDbScope<Department>>("departments", {
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof Department>>("departments", {
       scope: (attrs) => ({ filter: tenantFilter(attrs), set: tenantSet(attrs) }),
     }),
-    allowTableWrite<UserAttrs, ArbacDbScope<Project>>("projects", {
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof Project>>("projects", {
       scope: (attrs) => ({ filter: tenantFilter(attrs), set: tenantSet(attrs) }),
     }),
     // `checkRefs`: a task's project must be one the admin can read (own
     // tenant) — `set` pins the task's tenant, not the project's.
-    allowTableWrite<UserAttrs, ArbacDbScope<Task>>("tasks", {
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof Task>>("tasks", {
       scope: (attrs) => ({
         filter: tenantFilter(attrs),
         set: tenantSet(attrs),
         checkRefs: ["projectId"],
       }),
     }),
-    allowTableAction<UserAttrs, ArbacDbScope<Task>>("tasks", "new", {
+    allowTableAction<UserAttrs, ArbacDbScope<typeof Task>>("tasks", "new", {
       scope: (attrs) => ({
         filter: tenantFilter(attrs),
         set: { ...tenantSet(attrs), creatorUsername: selfName(attrs) },
         checkRefs: ["projectId"],
       }),
     }),
-    allowTableAction<UserAttrs, ArbacDbScope<Task>>(
+    allowTableAction<UserAttrs, ArbacDbScope<typeof Task>>(
       "tasks",
       ["markDone", "markDoneMany", "markInProgress", "archive", "assign", "delete"],
       { scope: (attrs) => ({ filter: tenantFilter(attrs) }) },
     ),
-    allowTableWrite<UserAttrs, ArbacDbScope<Comment>>("comments", {
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof Comment>>("comments", {
       scope: (attrs) => ({ filter: tenantFilter(attrs), set: tenantSet(attrs) }),
     }),
-    allowTableWrite<UserAttrs, ArbacDbScope<Document>>("documents", {
+    allowTableWrite<UserAttrs, ArbacDbScope<typeof Document>>("documents", {
       scope: (attrs) => ({ filter: tenantFilter(attrs), set: tenantSet(attrs) }),
     }),
-    allowTableRead<UserAttrs, ArbacDbScope<AuditEntry>>("audit", {
+    allowTableRead<UserAttrs, ArbacDbScope<typeof AuditEntry>>("audit", {
       scope: (attrs) => ({ filter: tenantFilter(attrs) }),
     }),
   )

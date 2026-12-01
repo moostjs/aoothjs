@@ -2,9 +2,17 @@
 
 Load when bumping `@aooth/*`, when an app "worked before" an upgrade, or when writing code against an older aooth. All `@aooth/*` packages share one version — bump them together, with the matching ecosystem line ([ecosystem.md](./ecosystem.md) § Peer dependencies).
 
+## 0.2.41 — typed `with` sub-scopes, typed `aggregate()`, `decimal` is `string`
+
+Peers: `@atscript/db` / `moost-db` `^0.1.208`, `@atscript/core` / `typescript` `^0.2.30`, `@atscript/moost-wf` `^0.1.204` (ui client packages `^0.1.204`). Regenerate `.as.d.ts`; atscript-db 0.1.207 upgrade notes apply ([db.atscript.dev/guide/upgrading#v0-1-207](https://db.atscript.dev/guide/upgrading#v0-1-207)).
+
+- **`ArbacDbScope<typeof Model>`, never `ArbacDbScope<Model>`** — the instance type leaves every key a plain string. With the class, `with.<rel>` is now typed by the related model. `NavTarget` (exported by `@aooth/arbac-moost`) is now `@uniqu/core`'s: also drops `undefined` / `null`.
+- **`this.readable` / `this.table` `.aggregate()` typed**: a literal query is checked against the model, rows typed from `$select`. A shared query typed `AggregateQuery` / `AggregateControls` no longer compiles → `satisfies AggregateControls<OwnPropsOf<typeof Model>>` (both from `@atscript/db`; keeps the check), or `as never` (rows `Record<string, unknown>`).
+- **`decimal` typed `string`**; decimal `sum` / `avg` are decimal strings on every adapter → `Number(…)` before arithmetic. Remove a project-level `declare type decimal = string` (collides).
+
 ## 0.2.40 — atscript-db 0.1.205: `@DbDecorations` removed, writable views, computed columns follow operands
 
-Peers: `@atscript/db` / `moost-db` `^0.1.205`, `@atscript/core` / `typescript` `^0.2.29`.
+Peers: `@atscript/db` / `moost-db` `^0.1.206`, `@atscript/core` / `typescript` `^0.2.29`.
 
 - **`@DbDecorations` gone** (moost-db 0.1.205): `/meta.decorations` / `fields[k].decoration` removed. Migrate: each decoration → optional `@db.compute.host '<input>'` field on a view that `extends` the table, controller bound to the view, `decorateRows` body → `computeHost(rows, ctx)` (`ctx.fields`). Writing controller → `AsArbacDbController` over a `@db.view.writable` view; read-only → `AsArbacDbReadableController`. Scope rule unchanged (host field served only while every input is visible); filter/sort on it → `FIELD_HOST_COMPUTED` (was `FIELD_DISPLAY_ONLY`) ([db-controllers.md](./db-controllers.md) § Writable views).
 - **Writable view under `AsArbacDbController`**: reads by view, writes by table — write grants' `filter` / `check` must name TABLE fields (a view-only field → 403 before the write); the controller also answers for the table when no ARBAC controller is bound to the table. Unmarked view → boot error.

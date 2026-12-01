@@ -102,7 +102,7 @@ The read-only controller exposes only `prepareRequest`, `transformFilter`, `tran
 
 Exact shape: [docs api](https://aooth.moost.org/api/arbac-moost#arbacdbscope-t).
 
-Pass an `.as` model as `T` (e.g. `ArbacDbScope<Task>`) to get autocomplete on `projection` / `with` / `controls` / `set` / `allowedFields` against the model's own and navigation fields. Typed `controls` match the runtime (0.1.80+): a whitelist only on `$with` (relation names) and `$groupBy` (field paths), `true`/`false` on every other control (`$select: ['id']` is a type error, not a scope-merge throw), unknown control keys rejected. `T = unknown` (the default) keeps the legacy untyped `Record<string, ...>` shape for back-compat.
+Pass the generated model class as `T` (`ArbacDbScope<typeof Task>`) to get autocomplete on `projection` / `with` / `controls` / `set` / `allowedFields` against the model's own and navigation fields — never the instance type (`ArbacDbScope<Task>`), which leaves every key a plain string. Typed `controls`: a whitelist only on `$with` (relation names) and `$groupBy` (field paths), `true`/`false` on every other control (`$select: ['id']` is a type error), unknown control keys rejected. Without `T` the scope is untyped (`Record<string, ...>`).
 
 **`with[name]`** is a recursive sub-scope applied when the request expands the `name` relation via `?$with=<name>`. Policy of joined rows, at every nesting level (0.1.72+, **breaking**):
 
@@ -204,7 +204,7 @@ defineRole<UserAttrs>()
   .build();
 ```
 
-Note: pass typed scopes **per-privilege** via the `ArbacDbScope<Article>` generic on `allowTable*` — don't pin a single `ArbacDbScope<X>` at the `defineRole<UserAttrs, ArbacDbScope<X>>()` level, because `ArbacDbScope<T>` is not assignable to `ArbacDbScope<unknown>` across `allowTable*` calls for different models.
+Note: pass typed scopes **per-privilege** via the `ArbacDbScope<typeof Article>` generic on `allowTable*` — don't pin a single `ArbacDbScope<X>` at the `defineRole<UserAttrs, ArbacDbScope<X>>()` level, because `ArbacDbScope<T>` is not assignable to `ArbacDbScope<unknown>` across `allowTable*` calls for different models.
 
 A `GET /articles?$with=comments` request from an `editor`:
 

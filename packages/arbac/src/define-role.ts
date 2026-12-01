@@ -43,7 +43,7 @@ export interface RoleBuilder<TUserAttrs, TScope> {
    *    bidirectional inference of `TUserAttrs` and `TScope` into bare-generic
    *    privilege calls like `allowTableWrite("tasks", { scope: (attrs) => … })`.
    * 2. **Variadic tuple** — privileges may carry independent per-arg scope
-   *    shapes (e.g. `ArbacDbScope<Task>` next to `ArbacDbScope<Comment>`).
+   *    shapes (e.g. `ArbacDbScope<typeof Task>` next to `ArbacDbScope<typeof Comment>`).
    *    Used when typed-table privileges don't structurally match the role
    *    pin. Runtime storage type-erases through a cast.
    */

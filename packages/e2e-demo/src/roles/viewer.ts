@@ -31,20 +31,20 @@ export const viewerRole = defineRole<UserAttrs, ArbacDbScope>()
   .name("Viewer")
   .describe("Read-only on the tenant with the heaviest projection mask")
   .use(
-    allowTableRead<UserAttrs, ArbacDbScope<DemoUser>>("users", {
+    allowTableRead<UserAttrs, ArbacDbScope<typeof DemoUser>>("users", {
       scope: (attrs) => ({
         filter: tenantFilter(attrs),
         projection: PROJ_USER_VIEWER,
         controls: viewerControls,
       }),
     }),
-    allowTableRead<UserAttrs, ArbacDbScope<Project>>("projects", {
+    allowTableRead<UserAttrs, ArbacDbScope<typeof Project>>("projects", {
       scope: (attrs) => ({
         filter: { ...tenantFilter(attrs), visibility: { $ne: "private" } },
         controls: viewerControls,
       }),
     }),
-    allowTableRead<UserAttrs, ArbacDbScope<Task>>("tasks", {
+    allowTableRead<UserAttrs, ArbacDbScope<typeof Task>>("tasks", {
       scope: (attrs) => ({
         filter: tenantFilter(attrs),
         projection: PROJ_TASK_VIEWER,
@@ -56,20 +56,20 @@ export const viewerRole = defineRole<UserAttrs, ArbacDbScope>()
     }),
     // Dict view over tasks (task-dict.controller.ts): read-only value-help
     // surface, tenant-scoped like the base table.
-    allowTableRead<UserAttrs, ArbacDbScope<TaskDict>>("task-dict", {
+    allowTableRead<UserAttrs, ArbacDbScope<typeof TaskDict>>("task-dict", {
       scope: (attrs) => ({
         filter: tenantFilter(attrs),
         controls: viewerControls,
       }),
     }),
-    allowTableRead<UserAttrs, ArbacDbScope<Comment>>("comments", {
+    allowTableRead<UserAttrs, ArbacDbScope<typeof Comment>>("comments", {
       scope: (attrs) => ({
         filter: tenantFilter(attrs),
         projection: PROJ_COMMENT_VIEWER,
         controls: viewerControls,
       }),
     }),
-    allowTableRead<UserAttrs, ArbacDbScope<Document>>("documents", {
+    allowTableRead<UserAttrs, ArbacDbScope<typeof Document>>("documents", {
       scope: (attrs) => ({
         filter: { ...tenantFilter(attrs), classification: "public" },
         controls: viewerControls,

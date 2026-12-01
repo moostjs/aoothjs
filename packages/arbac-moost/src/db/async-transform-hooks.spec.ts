@@ -1,4 +1,4 @@
-import type { AggregateControls, FilterExpr, UniqueryControls } from "@atscript/db";
+import type { AggregateControls, FilterExpr, OwnPropsOf, UniqueryControls } from "@atscript/db";
 import { DbSpace } from "@atscript/db";
 import { BetterSqlite3Driver, SqliteAdapter } from "@atscript/db-sqlite";
 import {
@@ -65,10 +65,12 @@ async function withRankBound(filter: FilterExpr): Promise<FilterExpr> {
 
 type TSelect = UniqueryControls["$select"];
 
-const STATS_CONTROLS: AggregateControls = {
+// `satisfies` the model's controls: the typed `aggregate()` rejects a query
+// widened to plain `AggregateControls`, and this keeps its field names checked.
+const STATS_CONTROLS = {
   $groupBy: ["status"],
   $select: ["status", { $fn: "count", $field: "*", $as: "n" }],
-};
+} satisfies AggregateControls<OwnPropsOf<typeof ScopedDoc>>;
 
 @TableController(ScopedDoc, "async-docs")
 @ArbacResource("async-docs")

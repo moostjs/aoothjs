@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 
 import type { ArbacDbScope } from "./as-arbac-db-controller";
+import type { WrDoc, WrNote, WrUser } from "./write-fixtures.as";
 
 /**
  * Compile-time tests for the generic `ArbacDbScope<T>` shape. The runtime
@@ -10,11 +11,11 @@ import type { ArbacDbScope } from "./as-arbac-db-controller";
  * test runs.
  */
 
-// --- Fake annotated models used only by these type-level assertions ----------
-// Mirrors the `__ownProps` / `__navProps` shape that `OwnPropsOf` / `NavPropsOf`
-// from @atscript/typescript read. Authoring a fake here keeps the test
-// independent of the real atscript-generated `.as.d.ts` artefacts and avoids
-// pulling demo models into the arbac-moost package boundary.
+// --- Fake models for the own-field / controls assertions ---------------------
+// Each interface plays a generated model class (`typeof Model`): the static
+// `__ownProps` / `__navProps` that `OwnPropsOf` / `NavPropsOf` read. The `with`
+// recursion test uses generated classes (`write-fixtures.as`) instead, so it
+// checks the compiler's own nav-prop shape.
 
 interface TestComment {
   __ownProps: { id: string; body: string; tenantId: string };
@@ -23,7 +24,7 @@ interface TestComment {
 
 interface TestTask {
   __ownProps: { id: string; title: string; internalNotes: string };
-  __navProps: { comments: TestComment[]; reviewer: TestComment };
+  __navProps: { comments?: TestComment[] };
 }
 
 describe("ArbacDbScope generic typing", () => {
@@ -65,17 +66,16 @@ describe("ArbacDbScope generic typing", () => {
     expect(_s).toBeDefined();
   });
 
-  // WHY: the `with` mapped type must recurse with the JOINED model, not the
-  // array wrapper. `comments: TestComment[]` → inner scope is
-  // `ArbacDbScope<TestComment>`, so `tenantId` autocompletes from
-  // `TestComment.__ownProps`, not `TestTask`. If the unwrap (`NavTarget<U>`)
-  // breaks, the inner key set silently widens to whatever the parent had.
-  it("typed `with.<rel>` recurses against the joined model's own fields", () => {
-    const _s: ArbacDbScope<TestTask> = {
-      with: {
-        comments: { projection: { tenantId: 0 } },
-        reviewer: { projection: { body: 0 } },
-      },
+  // WHY: `with.<rel>` must recurse with the JOINED model — the element of a
+  // to-many array, an optional to-one without its `undefined` — or the inner
+  // scope's keys degrade to plain strings. Asserted as exact types: the
+  // `(string & {})` escape hatch lets a degraded scope accept any literal.
+  it("typed `with.<rel>` recurses against the joined model", () => {
+    type With = NonNullable<ArbacDbScope<typeof WrDoc>["with"]>;
+    expectTypeOf<NonNullable<With["owner"]>>().toEqualTypeOf<ArbacDbScope<typeof WrUser>>();
+    expectTypeOf<NonNullable<With["notes"]>>().toEqualTypeOf<ArbacDbScope<typeof WrNote>>();
+    const _s: ArbacDbScope<typeof WrDoc> = {
+      with: { owner: { projection: { name: 0 } }, notes: { projection: { body: 0 } } },
     };
     expect(_s).toBeDefined();
   });

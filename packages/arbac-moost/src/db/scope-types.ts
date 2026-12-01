@@ -1,13 +1,9 @@
 import type { ControlGate, TProjection } from "@aooth/arbac";
 import type { NavPropsOf, OwnPropsOf } from "@atscript/typescript/utils";
 
-/**
- * Unwrap a `NavPropsOf<T>[K]` value to its target model type:
- * `Comment[]` → `Comment`, `Task` → `Task`. Used to recurse `with.<K>` into
- * the joined model's own type so per-relation scopes get typed against the
- * RIGHT entity (not the array wrapper).
- */
-export type NavTarget<U> = U extends readonly (infer V)[] ? V : U;
+// Public re-export. `WithOf` recurses `with.<rel>` into the joined model with it
+// (to-many → element, optional / nullable to-one → without `undefined` / `null`).
+export type { NavTarget } from "@uniqu/core";
 
 /**
  * True only when `T` is `unknown` (or `any`). `unknown extends T` holds for
