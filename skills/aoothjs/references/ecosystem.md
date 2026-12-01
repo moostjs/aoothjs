@@ -89,7 +89,7 @@ Every ecosystem peer below is declared `catalog:` in the workspace, so each publ
 | `@aooth/auth-moost`  | `@wooksjs/event-core`  | `^0.8.8`   | no                                                                 |
 | `@aooth/auth-moost`  | `@wooksjs/event-http`  | `^0.8.8`   | no                                                                 |
 | `@aooth/auth-moost`  | `@wooksjs/http-body`   | `^0.8.8`   | no                                                                 |
-| `@aooth/auth-moost`  | `@atscript/moost-wf`   | `^0.1.182` | no (`formInputInterceptor`, `AsWfStore`)                           |
+| `@aooth/auth-moost`  | `@atscript/moost-wf`   | `^0.1.203` | no (`formInputInterceptor`, `AsWfStore`)                           |
 | `@aooth/auth-moost`  | `@atscript/typescript` | `^0.2.29`  | yes (only for `./atscript` subpath)                                |
 | `@aooth/arbac-moost` | `moost`                | `^0.7.13`  | no                                                                 |
 | `@aooth/arbac-moost` | `@moostjs/event-http`  | `^0.7.13`  | no                                                                 |
