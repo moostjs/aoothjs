@@ -52,13 +52,13 @@ Every `@atscript/*`, `@moostjs/*`, `@wooksjs/*` and `moost` peer is pinned to th
 
 | Peer                    | Required when                              |
 | ----------------------- | ------------------------------------------ |
-| `@atscript/db ^0.1.205` | optional — using `@aooth/user/atscript-db` |
+| `@atscript/db ^0.1.206` | optional — using `@aooth/user/atscript-db` |
 
 ### `@aooth/auth`
 
 | Peer                    | Required when                              |
 | ----------------------- | ------------------------------------------ |
-| `@atscript/db ^0.1.205` | optional — using `@aooth/auth/atscript-db` |
+| `@atscript/db ^0.1.206` | optional — using `@aooth/auth/atscript-db` |
 
 `jose ^6.2.3` is shipped as a regular dependency (not a peer) since `CredentialStoreJwt` always uses it — no manual install required.
 
@@ -86,10 +86,10 @@ Single dependency — `@aooth/arbac-core`. Re-exports everything from it; no add
 | `@wooksjs/event-core ^0.8.8`   | always                                                                         |
 | `@wooksjs/event-http ^0.8.8`   | always                                                                         |
 | `@wooksjs/http-body ^0.8.8`    | always                                                                         |
-| `@atscript/moost-wf ^0.1.182`  | always — provides `formInputInterceptor`, `AsWfStore`, the form-input plumbing |
+| `@atscript/moost-wf ^0.1.203`  | always — provides `formInputInterceptor`, `AsWfStore`, the form-input plumbing |
 | `@atscript/core ^0.2.29`       | always — install it where the server runs                                      |
-| `@atscript/db ^0.1.205`        | always                                                                         |
-| `@atscript/moost-db ^0.1.205`  | always                                                                         |
+| `@atscript/db ^0.1.206`        | always                                                                         |
+| `@atscript/moost-db ^0.1.206`  | always                                                                         |
 | `@atscript/typescript ^0.2.29` | optional — using the `/atscript` subpath                                       |
 
 `@aooth/auth`, `@aooth/user`, `@aooth/idp` and `@aooth/arbac-moost` are regular dependencies, installed with it.
@@ -102,8 +102,8 @@ Single dependency — `@aooth/arbac-core`. Re-exports everything from it; no add
 | `@moostjs/event-http ^0.7.13`  | always                                                                 |
 | `@wooksjs/event-core ^0.8.8`   | always                                                                 |
 | `@atscript/core ^0.2.29`       | always — install it where the server runs                              |
-| `@atscript/db ^0.1.205`        | always                                                                 |
-| `@atscript/moost-db ^0.1.205`  | always                                                                 |
+| `@atscript/db ^0.1.206`        | always                                                                 |
+| `@atscript/moost-db ^0.1.206`  | always                                                                 |
 | `@atscript/typescript ^0.2.29` | optional — using the `/atscript` subpath (`AtscriptArbacUserProvider`) |
 
 `@aooth/arbac`, `@aooth/arbac-core` and `@aooth/user` are regular dependencies, installed with it.

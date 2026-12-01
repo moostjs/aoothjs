@@ -79,8 +79,8 @@ Every ecosystem peer below is declared `catalog:` in the workspace, so each publ
 
 | Package              | peerDep                | Range      | Optional?                                                          |
 | -------------------- | ---------------------- | ---------- | ------------------------------------------------------------------ |
-| `@aooth/user`        | `@atscript/db`         | `^0.1.205` | yes (only for `./atscript-db` subpath)                             |
-| `@aooth/auth`        | `@atscript/db`         | `^0.1.205` | yes (only for `./atscript-db` subpath)                             |
+| `@aooth/user`        | `@atscript/db`         | `^0.1.206` | yes (only for `./atscript-db` subpath)                             |
+| `@aooth/auth`        | `@atscript/db`         | `^0.1.206` | yes (only for `./atscript-db` subpath)                             |
 | `@aooth/auth`        | `jose` (regular dep)   | `^6.2.3`   | n/a — bundled as a regular dependency, not a peer (auto-installed) |
 | `@aooth/idp`         | — (regular deps)       | —          | n/a — `@aooth/auth`, `@aooth/user`, `jose` are regular deps        |
 | `@aooth/auth-moost`  | `moost`                | `^0.7.13`  | no                                                                 |
@@ -94,8 +94,8 @@ Every ecosystem peer below is declared `catalog:` in the workspace, so each publ
 | `@aooth/arbac-moost` | `moost`                | `^0.7.13`  | no                                                                 |
 | `@aooth/arbac-moost` | `@moostjs/event-http`  | `^0.7.13`  | no                                                                 |
 | `@aooth/arbac-moost` | `@wooksjs/event-core`  | `^0.8.8`   | no                                                                 |
-| `@aooth/arbac-moost` | `@atscript/db`         | `^0.1.205` | no (required since 0.2.39; ≥ 0.1.205 since 0.2.40)                 |
-| `@aooth/arbac-moost` | `@atscript/moost-db`   | `^0.1.205` | no (required since 0.2.39; ≥ 0.1.205 since 0.2.40)                 |
+| `@aooth/arbac-moost` | `@atscript/db`         | `^0.1.206` | no (required since 0.2.39; ≥ 0.1.206 since 0.2.40)                 |
+| `@aooth/arbac-moost` | `@atscript/moost-db`   | `^0.1.206` | no (required since 0.2.39; ≥ 0.1.206 since 0.2.40)                 |
 | `@aooth/arbac-moost` | `@atscript/typescript` | `^0.2.29`  | yes (only for `./atscript` subpath)                                |
 
 Upgrading across these lines: [upgrading.md](./upgrading.md).

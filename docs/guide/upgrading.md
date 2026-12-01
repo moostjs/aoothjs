@@ -4,7 +4,7 @@ What to check when you move to a newer aooth release. Each entry lists the chang
 
 ## To 0.2.40
 
-Peers: `@atscript/db` / `@atscript/moost-db` 0.1.205, `@atscript/core` / `@atscript/typescript` 0.2.29. Read the [atscript-db 0.1.205 upgrade notes](https://db.atscript.dev/guide/upgrading#v0-1-205) first — the changes below are what they mean under ARBAC.
+Peers: `@atscript/db` / `@atscript/moost-db` 0.1.206, `@atscript/core` / `@atscript/typescript` 0.2.29. Read the [atscript-db 0.1.205 upgrade notes](https://db.atscript.dev/guide/upgrading#v0-1-205) first — the changes below are what they mean under ARBAC.
 
 ### `@DbDecorations` is gone: declare host-computed fields on a view
 
