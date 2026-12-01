@@ -55,7 +55,7 @@ catalog:
   vue: ^3.5.44
   vue-router: ^4
   vue-tsc: ^3.2.6
-  vunor: ^0.5.3
+  vunor: ^0.5.4
   wooks: ^0.8.8
 catalogMode: prefer
 onlyBuiltDependencies:
