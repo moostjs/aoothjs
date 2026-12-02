@@ -366,10 +366,12 @@ const showcases = computed(() => [
 .aooth-text {
   margin: 0 auto 16px;
   max-width: 760px;
+  font-family: var(--font-display);
+  font-stretch: 110%;
   font-size: 46px;
-  line-height: 1.08;
+  line-height: 1.04;
   letter-spacing: -0.02em;
-  font-weight: 700;
+  font-weight: 820;
   color: var(--vp-c-text-1);
   text-wrap: balance;
 }
@@ -415,6 +417,12 @@ const showcases = computed(() => [
   justify-content: center;
   gap: 12px;
   margin: 0;
+}
+
+.aooth-action .VPButton {
+  font-family: var(--font-display);
+  font-stretch: 112%;
+  font-weight: 650;
 }
 
 /* ─────────────────────────────────────────────
@@ -508,15 +516,20 @@ const showcases = computed(() => [
 
 .showcase-eyebrow .kicker {
   color: var(--vp-c-text-1);
-  letter-spacing: 0.08em;
+  font-family: var(--font-display);
+  font-stretch: 125%;
+  font-weight: 700;
+  letter-spacing: 0.12em;
 }
 
 .showcase-title {
   margin: 0 0 18px;
+  font-family: var(--font-display);
+  font-stretch: 112%;
   font-size: clamp(24px, 2.8vw, 34px);
-  line-height: 1.18;
-  letter-spacing: -0.015em;
-  font-weight: 700;
+  line-height: 1.06;
+  letter-spacing: -0.02em;
+  font-weight: 760;
   color: var(--vp-c-text-1);
 }
 
@@ -867,10 +880,12 @@ const showcases = computed(() => [
 
 .skill-title {
   margin: 0 0 16px;
+  font-family: var(--font-display);
+  font-stretch: 112%;
   font-size: clamp(26px, 3vw, 36px);
-  line-height: 1.18;
-  letter-spacing: -0.015em;
-  font-weight: 700;
+  line-height: 1.06;
+  letter-spacing: -0.02em;
+  font-weight: 760;
   color: var(--vp-c-text-1);
 }
 
