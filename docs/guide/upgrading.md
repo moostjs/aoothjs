@@ -2,6 +2,12 @@
 
 What to check when you move to a newer aooth release. Each entry lists the changes that can break an app or change what users see, and links to the page that documents the current behaviour. All `@aooth/*` packages share one version number — upgrade them together.
 
+## To 0.2.44
+
+- **`/meta.relations` lists only the relations the caller can load.** A relation stays listed while some read op may `$with` it: a role with `controls: { $with: false }` gets an empty `relations`, and a `$with` whitelist keeps only the relations it names. Such relations used to stay listed, and a client that loaded them from `/meta` got 403. The relation's nested fields in the serialized `type` stay, so forms and nested writes keep working. **Who notices:** clients or tests that read `relations` for a role whose `$with` is denied or whitelisted. See [`/meta`: capabilities and value-help bindings](../moost/db-controllers#meta-capabilities-and-value-help-bindings).
+- **A `@ui.valueHelp.label` naming a hidden field drops only the label.** The label (atscript-ui 0.1.207) names the dictionary field a bound field shows as its text. When the caller cannot see that field on the dictionary, `/meta` and `/meta/form/:name` drop the `ui.valueHelp.label` key. The binding, its fills and its columns stay, and the field shows the dictionary's `@ui.dict.label`, or the code. A binding that is stripped takes its label along.
+- **A nullable foreign key keeps its value help.** A `@db.rel.FK` field typed `Dict.id | null` lost its `ref` in `/meta` and `/meta/form/:name`, and its fills, columns and label with it, even for a caller who could read the dictionary. It now follows the rule of a non-nullable foreign key: kept while the caller can read the dictionary and see every field it names there. **Who notices:** UIs that showed such a field as a plain input.
+
 ## To 0.2.42
 
 Peers: `@atscript/db` / `@atscript/moost-db` 0.1.209, `@atscript/core` / `@atscript/typescript` 0.2.31, `@uniqu/core` 0.3.0. Regenerate your `.as.d.ts` files and read the [atscript-db 0.1.209 upgrade notes](https://db.atscript.dev/guide/upgrading#v0-1-209): exact decimals, the `long` type, `Decimal128` on MongoDB (no data migration), and `/meta`'s `fields[path].readOnly` in place of an injected `@meta.readonly`.

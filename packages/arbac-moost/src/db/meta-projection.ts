@@ -1,6 +1,7 @@
 import { effectiveScope } from "@aooth/arbac";
 import type { ControlGate } from "@aooth/arbac";
 import { NAV_PROP_ANNOTATIONS } from "@atscript/core/nav";
+import { soleUnionMember } from "@atscript/db";
 import type { AtscriptQueryNode, TCrudOp, TMetaResponse } from "@atscript/db";
 import { DB_CRUD_HANDLERS, resolveTerminalRef, VALUE_HELP_CRUD_HANDLERS } from "@atscript/moost-db";
 import type { TDbIndexFieldPaths } from "@atscript/moost-db";
@@ -411,10 +412,10 @@ function hasWritableDescendant(path: string, writable: MetaVisibility["writable"
 
 function withoutRef(node: TSerializedAnnotatedTypeInner): TSerializedAnnotatedTypeInner {
   const { ref: _ref, ...rest } = node;
-  // Without a `ui.valueHelp` of its own the `ref` was the field's picker binding: its fills and
-  // columns go with it
+  // Without a `ui.valueHelp` of its own the `ref` was the field's picker binding: its fills,
+  // columns and label go with it
   return rest.metadata && rest.metadata[UI_VALUE_HELP] === undefined
-    ? { ...rest, metadata: withoutPickerKeys(rest.metadata) }
+    ? { ...rest, metadata: withoutBindingKeys(rest.metadata) }
     : rest;
 }
 
@@ -427,9 +428,21 @@ const UI_VALUE_HELP = "ui.valueHelp";
  */
 const UI_VALUE_HELP_FILL = "ui.valueHelp.fill";
 const UI_VALUE_HELP_COLUMN = "ui.valueHelp.column";
+/**
+ * `@ui.valueHelp.label` (@atscript/ui 0.1.207): the binding's field the bound field shows as its
+ * text. Not a picker field ({@link pickerFieldsOf}): hidden, only the key goes — the UI falls back
+ * to the dictionary's `@ui.dict.label`, else the code.
+ */
+const UI_VALUE_HELP_LABEL = "ui.valueHelp.label";
 
-function withoutPickerKeys(metadata: Record<string, unknown>): Record<string, unknown> {
-  const { [UI_VALUE_HELP_FILL]: _fill, [UI_VALUE_HELP_COLUMN]: _column, ...rest } = metadata;
+/** Drop the keys naming fields of the field's own binding (fills, columns, label): they go with it. */
+function withoutBindingKeys(metadata: Record<string, unknown>): Record<string, unknown> {
+  const {
+    [UI_VALUE_HELP_FILL]: _fill,
+    [UI_VALUE_HELP_COLUMN]: _column,
+    [UI_VALUE_HELP_LABEL]: _label,
+    ...rest
+  } = metadata;
   return rest;
 }
 
@@ -477,7 +490,7 @@ function withFillTargets(
 
 function withoutBinding(node: TSerializedAnnotatedTypeInner): TSerializedAnnotatedTypeInner {
   const { [UI_VALUE_HELP]: _binding, ...metadata } = node.metadata;
-  return { ...node, metadata: withoutPickerKeys(metadata) };
+  return { ...node, metadata: withoutBindingKeys(metadata) };
 }
 
 // Per runtime flat-map entry: static, so resolved once (`null` = no binding).
@@ -537,13 +550,25 @@ function targetsOf(entry: unknown): Target[] {
   return [ref, binding].filter((t): t is Target => !!t);
 }
 
+/**
+ * The `ref` atscript-db serves on a runtime prop (`applyTerminalRefs`): its own, else, for a
+ * nullable `X.id | null`, the one value member's `ref` when it names a field. The prop (and its
+ * flat-map entry) is then the union itself, without a `ref`.
+ */
+function servedRefOf(def: TAtscriptAnnotatedType): TAtscriptAnnotatedType["ref"] {
+  if (def.ref) return def.ref;
+  const member = def.type?.kind === "union" ? soleUnionMember(def) : undefined;
+  return member?.ref?.field ? member.ref : undefined;
+}
+
 /** The field a runtime prop's `ref` finally points at (the same terminal `/meta` serializes). */
 function refTargetOf(entry: unknown): Target | undefined {
   const def = entry as TAtscriptAnnotatedType | undefined;
-  if (!def?.ref) return undefined;
+  const ref = def && servedRefOf(def);
+  if (!ref) return undefined;
   // Without a `ui.valueHelp` of its own the `ref` (an FK) is the field's picker binding
   const picker = def.metadata?.get?.(UI_VALUE_HELP) === undefined ? pickerFieldsOf(def) : [];
-  const terminal = resolveTerminalRef(def);
+  const terminal = resolveTerminalRef(ref === def.ref ? def : { ...def, ref });
   if (terminal) {
     return {
       type: terminal.type,
@@ -551,7 +576,7 @@ function refTargetOf(entry: unknown): Target | undefined {
     };
   }
   try {
-    const { type, field } = def.ref;
+    const { type, field } = ref;
     return { type: type(), fields: [...(field ? [field] : []), ...picker] };
   } catch {
     return undefined;
@@ -609,14 +634,25 @@ function gateOwn(
   visible: (target: Target) => boolean,
 ): TSerializedAnnotatedTypeInner {
   let out = node;
+  // The field's own binding (`ui.valueHelp`, else its `ref`): what `ui.valueHelp.label` names a field of.
+  let own: Target | null | undefined;
   if (out.ref) {
-    const ref = refTargetOf(entry);
-    if (!ref || !visible(ref)) out = withoutRef(out);
+    own = refTargetOf(entry);
+    if (!own || !visible(own)) out = withoutRef(out);
   }
   if (out.metadata?.[UI_VALUE_HELP] !== undefined) {
-    const binding = bindingOf(entry);
+    own = bindingOf(entry);
     // `undefined` (miss) / `null` (unresolvable target): strip.
-    if (!binding || !visible(binding)) out = withoutBinding(out);
+    if (!own || !visible(own)) out = withoutBinding(out);
+  }
+  // The served label, against the binding left: none (stripped, or never there) → it goes.
+  const label = out.metadata?.[UI_VALUE_HELP_LABEL] as { field?: unknown } | null | undefined;
+  if (label !== undefined) {
+    const field = label?.field;
+    if (!own || typeof field !== "string" || !visible({ ...own, fields: [field] })) {
+      const { [UI_VALUE_HELP_LABEL]: _label, ...metadata } = out.metadata;
+      out = { ...out, metadata };
+    }
   }
   const refMeta = out.ref?.type?.metadata;
   if (out.ref && refMeta?.[UI_VALUE_HELP] !== undefined) {
@@ -772,7 +808,8 @@ function crudHandlers(op: TCrudOp, methods: ReadonlySet<string>): readonly strin
  *
  * 3. The capabilities (`crud[op]` control lists, field `groupable` /
  *    `bucketable` / `numeric` / `sortable`, relation `filterable`, the
- *    aggregate and search envelope keys) follow each read op's `controls` policy
+ *    aggregate and search envelope keys) and the `relations` list (only the
+ *    ones some read op may `$with`) follow each read op's `controls` policy
  *    ({@link gateMetaControls}).
  *
  * The search surface (`searchIndexes`, `searchable`, `vectorSearchable`,
@@ -891,7 +928,8 @@ const RECORD_CTX: MetaRecordContext = { isServed: isDbServed, identifiers: ident
  * so only its cross-table pointers are projected. Every prop's `ref` and
  * `ui.valueHelp` binding is stripped when the caller cannot read the target
  * table, or cannot see a field the pointer names there (the same rule as the
- * `/meta` type); an unresolvable binding is stripped too. Never mutates
+ * `/meta` type); an unresolvable binding is stripped too, and a
+ * `ui.valueHelp.label` naming a hidden field goes alone. Never mutates
  * `serialized` (the base controller caches it); returns it itself when
  * nothing is stripped.
  *
@@ -902,10 +940,10 @@ export async function applyArbacFormOverlay(
   serialized: TSerializedAnnotatedType,
   formType: TAtscriptAnnotatedType | undefined,
 ): Promise<TSerializedAnnotatedType> {
-  if (!formType) return serialized;
+  // Nothing gated anywhere (no `ref`, binding or label): served as is.
+  if (!formType || !serializedHasTarget(serialized)) return serialized;
   const types = new Set<object>();
   collectFormTargets(formType, serialized, types, 0);
-  if (types.size === 0 && !hasUnresolvedBinding(formType, serialized, 0)) return serialized;
   const readable = new Map<object, MetaVisibility | null>();
   await Promise.all(
     [...types].map(async (type) => {
@@ -981,7 +1019,7 @@ function formChildren(
 /** Nested-relation walk bound — serialized nav bodies are finite, this only guards pathological input. */
 const MAX_NAV_DEPTH = 8;
 
-/** The form walk bound; past it every `ref` / binding is stripped (fail closed). */
+/** The form walk bound; past it every `ref`, binding and label is stripped (fail closed). */
 const MAX_FORM_DEPTH = MAX_NAV_DEPTH * 2;
 
 function serializedChildren(node: TSerializedAnnotatedTypeInner): TSerializedAnnotatedTypeInner[] {
@@ -999,19 +1037,20 @@ function serializedChildren(node: TSerializedAnnotatedTypeInner): TSerializedAnn
   ];
 }
 
+/** `node` or a node below it carries what {@link gateOwn} gates: a `ref`, a binding, a label. */
 function serializedHasTarget(node: TSerializedAnnotatedTypeInner): boolean {
   return (
     !!node.ref ||
     node.metadata?.[UI_VALUE_HELP] !== undefined ||
+    node.metadata?.[UI_VALUE_HELP_LABEL] !== undefined ||
     serializedChildren(node).some(serializedHasTarget)
   );
 }
 
 function stripAllTargets(node: TSerializedAnnotatedTypeInner): TSerializedAnnotatedTypeInner {
   if (!serializedHasTarget(node)) return node;
-  let out = node;
-  if (out.ref) out = withoutRef(out);
-  if (out.metadata?.[UI_VALUE_HELP] !== undefined) out = withoutBinding(out);
+  // No runtime entry: nothing resolves, every target goes.
+  const out = gateOwn(node, undefined, () => false);
   const def = out.type as any;
   const next: any = { ...def };
   if (def.props) {
@@ -1038,16 +1077,6 @@ function collectFormTargets(
   for (const [child, childNode] of formChildren(runtime, node)) {
     collectFormTargets(child, childNode, into, depth + 1);
   }
-}
-
-function hasUnresolvedBinding(
-  runtime: TAtscriptAnnotatedType,
-  node: TSerializedAnnotatedTypeInner,
-  depth: number,
-): boolean {
-  if (depth >= MAX_FORM_DEPTH) return serializedHasTarget(node); // past the cap everything is stripped
-  if (formTargetsOf(runtime, node).includes(null)) return true;
-  return formChildren(runtime, node).some(([c, n]) => hasUnresolvedBinding(c, n, depth + 1));
 }
 
 function stripFormTargets(
@@ -1158,12 +1187,14 @@ const AGGREGATE_ENVELOPE_KEYS = [
  *   (`search`), `vectorSearchable` + the vector indexes (`search` +
  *   `vector`), the non-default text indexes (`search` + `index`), a
  *   relation's `filterable` (`filter` + `with`, and the relation on that
- *   op's `$with` whitelist, if any).
+ *   op's `$with` whitelist, if any);
+ * - `relations` lists only the loadable ones: a relation stays when SOME op
+ *   listing `with` keeps it and its `$with` whitelist, if any, names it.
  *
  * Returns `meta` itself when nothing changes.
  *
  * @since 0.1.75 (`groupable`), 0.1.80 (the rest), 0.2.5 (`conditionalAggregates`,
- *   `distinctFieldLists`, `nestedAggregates` and `from`)
+ *   `distinctFieldLists`, `nestedAggregates` and `from`), 0.2.44 (loadable `relations`)
  */
 export function gateMetaControls(
   meta: TMetaResponse,
@@ -1215,11 +1246,13 @@ export function gateMetaControls(
   }
 
   const out: TMetaResponse = { ...meta, fields, crud };
+  // `relations` lists what the caller can load: a relation no read op may `$with` answers 403.
+  const loadable = (r: TMetaResponse["relations"][number]) => served(["with"], r.name, "$with");
   // A relation filter (`$some` / `$none`) is `$with` use of the relation (`enforceRelationGates`).
   const unfilterable = (r: TMetaResponse["relations"][number]) =>
     r.filterable && !served(["filter", "with"], r.name, "$with");
-  if (out.relations.some(unfilterable)) {
-    out.relations = out.relations.map((r) => {
+  if (out.relations.some((r) => !loadable(r) || unfilterable(r))) {
+    out.relations = out.relations.filter(loadable).map((r) => {
       if (!unfilterable(r)) return r;
       const { filterable: _filterable, ...rest } = r;
       return rest;

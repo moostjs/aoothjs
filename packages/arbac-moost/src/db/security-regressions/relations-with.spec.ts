@@ -35,6 +35,8 @@ const ROLES = [
   }),
   role("tasks-only", { tasks: TENANT_A }),
   role("no-with", { tasks: { ...TENANT_A, controls: { $with: false } }, users: undefined }),
+  role("with-owner", { tasks: { ...TENANT_A, controls: { $with: ["owner"] } }, users: undefined }),
+  role("with-tags", { tasks: { ...TENANT_A, controls: { $with: ["tags"] } }, users: undefined }),
 ];
 
 @TableController(RpTask, "tasks")
@@ -108,6 +110,34 @@ describe("@db.writeOnly columns of a joined table are sealed", () => {
       }
     },
   );
+});
+
+/** The relation names `/tasks/meta` lists to the current caller. */
+async function metaRelations(): Promise<string[]> {
+  const r = await send(http, "GET", "/tasks/meta");
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  return (r.body.relations as Array<{ name: string }>).map((rel) => rel.name);
+}
+
+describe("/meta.relations lists only what the caller can $with", () => {
+  it("a $with whitelist without owner: owner is not listed (its $with answers 403)", async () => {
+    user.roles = ["with-tags"];
+    expect(await metaRelations()).not.toContain("owner");
+    expect((await send(http, "GET", "/tasks/query?$with=owner")).status).toBe(403);
+  });
+
+  it("a whitelisted relation stays listed and loads", async () => {
+    user.roles = ["with-owner"];
+    expect(await metaRelations()).toContain("owner");
+    expect((await send(http, "GET", "/tasks/query?$with=owner")).status).toBe(200);
+  });
+
+  it("no whitelist keeps every relation the caller can see; $with: false lists none", async () => {
+    user.roles = ["reader-all"];
+    expect(await metaRelations()).toContain("owner");
+    user.roles = ["no-with"];
+    expect(await metaRelations()).toEqual([]);
+  });
 });
 
 describe("$with inherit-target corners (P1)", () => {

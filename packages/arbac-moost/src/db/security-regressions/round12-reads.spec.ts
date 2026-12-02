@@ -10,7 +10,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus
 
 import { ArbacResource } from "../../arbac.decorator";
 import { type ArbacDbScope, AsArbacDbController } from "../as-arbac-db-controller";
-import { R12Dict, R12DictForm, R12Item, R12NestedForm } from "./fixtures/round12-fixtures.as";
+import {
+  R12Dict,
+  R12DictForm,
+  R12Item,
+  R12Labelled,
+  R12NestedForm,
+} from "./fixtures/round12-fixtures.as";
 import { readerRole, request } from "../../__testing__/http";
 import { boot } from "./relations-harness";
 import { createR12Space, ItemRowsController, type R12Space } from "./round12-harness";
@@ -39,16 +45,32 @@ class FormItemsController extends AsArbacDbController<typeof R12Item> {
   }
 }
 
+@TableController(R12Labelled as never, "labelled")
+@ArbacResource("labelled")
+class LabelledController extends AsArbacDbController<typeof R12Labelled> {
+  @Post("actions/edit")
+  @DbAction("edit", { label: "edit" })
+  edit(@DbActionID() _id: unknown, @InputForm(R12Labelled as never) _input: unknown) {
+    return { ok: true };
+  }
+}
+
+// Every boot registers them all: moost keeps controller singletons across boots, and a
+// controller first built in another boot registers under another app.
+const CONTROLLERS = [
+  DictsController,
+  ItemsController,
+  ItemRowsController,
+  FormItemsController,
+  LabelledController,
+];
+
 type Grants = Record<string, ArbacDbScope | undefined>;
 let space: R12Space;
 let http: MoostHttp;
 
 async function bootGrants(grants: Grants) {
-  ({ http } = await boot(
-    [readerRole("reader", grants)],
-    [DictsController, ItemsController, ItemRowsController, FormItemsController],
-    ["reader"],
-  ));
+  ({ http } = await boot([readerRole("reader", grants)], CONTROLLERS, ["reader"]));
 }
 const get = (path: string) => request(http, "GET", path);
 
@@ -335,6 +357,25 @@ describe("aggregate expressions, first / last and $rowOrder obey the field gates
   });
 });
 
+/** `R12Labelled.dictId` (`R12Dict.id | null`) and `lines[].code` as `/meta` and `/meta/form` serve them. */
+async function servedLabelled() {
+  const meta = await get("/labelled/meta");
+  const form = await get("/labelled/meta/form/R12Labelled");
+  expect([meta.status, form.status], form.text).toEqual([200, 200]);
+  return [meta.body.type, form.body].map((type: any) => {
+    const { dictId, lines } = type.type.props;
+    const code = lines.type.of.type.props.code;
+    return {
+      ref: dictId.ref?.field,
+      fill: dictId.metadata["ui.valueHelp.fill"],
+      column: dictId.metadata["ui.valueHelp.column"],
+      label: dictId.metadata["ui.valueHelp.label"],
+      lineBinding: code.metadata["ui.valueHelp"]?.field,
+      lineLabel: code.metadata["ui.valueHelp.label"],
+    };
+  });
+}
+
 describe("/meta/form/:name applies the ref / ui.valueHelp overlay", () => {
   const formBinding = (form: any, prop: string) =>
     form.type.props[prop]?.metadata?.["ui.valueHelp"];
@@ -346,17 +387,15 @@ describe("/meta/form/:name applies the ref / ui.valueHelp overlay", () => {
         .use(
           allowTableRead("formitems"),
           allowTableAction("formitems", ["tag", "nested"]),
+          allowTableRead("labelled"),
+          allowTableAction("labelled", ["edit"]),
           ...(dicts === null
             ? []
             : [allowTableRead("dicts", dicts ? { scope: () => dicts } : undefined)]),
         )
         .build(),
     ];
-    ({ http } = await boot(
-      roles,
-      [DictsController, ItemsController, ItemRowsController, FormItemsController],
-      ["reader"],
-    ));
+    ({ http } = await boot(roles, CONTROLLERS, ["reader"]));
   }
 
   it("a readable dictionary keeps the form's bindings and ref", async () => {
@@ -399,5 +438,39 @@ describe("/meta/form/:name applies the ref / ui.valueHelp overlay", () => {
     expect(pick(r.body, ["either", 0, "pick"])).toBeUndefined();
     expect(pick(r.body, ["pair", 0, "pick"])).toBeUndefined();
     expect(r.body.type.props.note).toBeDefined();
+  });
+
+  describe("a nullable FK and @ui.valueHelp.label, in /meta and /meta/form", () => {
+    const OPEN = {
+      ref: "id",
+      fill: [{ local: "dictRegion", targetField: "region" }],
+      column: ["code"],
+      label: { field: "label", arrangement: "text" },
+      lineBinding: "code",
+      lineLabel: { field: "label" },
+    };
+    const NO_FK = { ...OPEN, ref: undefined, fill: undefined, column: undefined, label: undefined };
+
+    it("a readable dictionary keeps the nullable FK's ref, fills, columns and label (were stripped)", async () => {
+      await bootForm(undefined);
+      expect(await servedLabelled()).toEqual([OPEN, OPEN]);
+    });
+
+    it("an unreadable dictionary strips them, and the line binding with its label", async () => {
+      await bootForm(null);
+      const none = { ...NO_FK, lineBinding: undefined, lineLabel: undefined };
+      expect(await servedLabelled()).toEqual([none, none]);
+    });
+
+    it("a hidden fill source strips the nullable FK's ref with its keys", async () => {
+      await bootForm({ projection: { region: 0 } });
+      expect(await servedLabelled()).toEqual([NO_FK, NO_FK]);
+    });
+
+    it("a hidden label field drops only the labels", async () => {
+      await bootForm({ projection: { label: 0 } });
+      const unlabelled = { ...OPEN, label: undefined, lineLabel: undefined };
+      expect(await servedLabelled()).toEqual([unlabelled, unlabelled]);
+    });
   });
 });

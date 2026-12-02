@@ -1131,7 +1131,12 @@ describe("pruneMetaByVisibility — value-help binding resolution fails closed",
     ...leaf(),
     metadata: { "ui.valueHelp": { field: "code" } },
   });
-  const run = (type: TSerializedAnnotatedType, flat: Map<string, unknown>, dictVis = vis({})) => {
+  const run = (
+    type: TSerializedAnnotatedType,
+    flat: Map<string, unknown>,
+    dictVis = vis({}),
+    otherTargets: Array<[object, MetaVisibility | null]> = [],
+  ) => {
     const meta = { ...usersMeta(), type, relations: [] } as unknown as TMetaResponse;
     const table = {
       primaryKeys: ["id"],
@@ -1140,7 +1145,8 @@ describe("pruneMetaByVisibility — value-help binding resolution fails closed",
       flatMap: flat,
     } as unknown as VisibilityTableSource;
     const v = { ...buildScopeVisibility([{}], table), table };
-    return pruneMetaByVisibility(meta, v, new Map([[dictType, dictVis]])).type as any;
+    const targets = new Map<object, MetaVisibility | null>([[dictType, dictVis], ...otherTargets]);
+    return pruneMetaByVisibility(meta, v, targets).type as any;
   };
 
   // `country = Customer.billingCountry`: a host reference (@atscript/ui 0.1.190) — `country` is
@@ -1179,25 +1185,27 @@ describe("pruneMetaByVisibility — value-help binding resolution fails closed",
     "ui.valueHelp.fill": [{ local: "cityName", targetField: "name" }],
     "ui.valueHelp.column": ["region"],
   };
-  const pickerEntry = (viaRef: boolean) => {
+  const pickerEntry = (viaRef: boolean, keys: Record<string, unknown>) => {
     const get = (k: string) =>
-      !viaRef && k === "ui.valueHelp"
-        ? { target: () => dictType, field: "code" }
-        : (PICKER as Record<string, unknown>)[k];
+      !viaRef && k === "ui.valueHelp" ? { target: () => dictType, field: "code" } : keys[k];
     return {
       ...(viaRef ? { ref: { type: () => dictType, field: "code" } } : {}),
       metadata: { get, has: (k: string) => get(k) !== undefined },
     };
   };
-  const pickerNode = (viaRef: boolean): TSerializedAnnotatedType => ({
-    ...leaf(),
-    ...(viaRef ? { ref: { type: leaf(), field: "code" } } : {}),
-    metadata: { ...(viaRef ? {} : { "ui.valueHelp": { field: "code" } }), ...PICKER },
-  });
-  const pick = (viaRef: boolean, dictVis: MetaVisibility) => {
+  const pick = (
+    viaRef: boolean,
+    dictVis: MetaVisibility,
+    keys: Record<string, unknown> = PICKER,
+  ) => {
+    const city: TSerializedAnnotatedType = {
+      ...leaf(),
+      ...(viaRef ? { ref: { type: leaf(), field: "code" } } : {}),
+      metadata: { ...(viaRef ? {} : { "ui.valueHelp": { field: "code" } }), ...keys },
+    };
     const out = run(
-      obj({ id: leaf(), city: pickerNode(viaRef) }),
-      new Map([["city", pickerEntry(viaRef)]]),
+      obj({ id: leaf(), city }),
+      new Map([["city", pickerEntry(viaRef, keys)]]),
       dictVis,
     );
     const { ref, metadata } = out.type.props.city;
@@ -1205,8 +1213,13 @@ describe("pruneMetaByVisibility — value-help binding resolution fails closed",
       binding: viaRef ? ref : metadata["ui.valueHelp"],
       fill: metadata["ui.valueHelp.fill"],
       column: metadata["ui.valueHelp.column"],
+      label: metadata["ui.valueHelp.label"],
     };
   };
+  // `@ui.valueHelp.label 'title', 'text'` (@atscript/ui 0.1.207): the binding's field the bound
+  // field shows as its text — not a picker field (the UI falls back to `@ui.dict.label`, else the code)
+  const LABELLED = { ...PICKER, "ui.valueHelp.label": { field: "title", arrangement: "text" } };
+  const STRIPPED = { binding: undefined, fill: undefined, column: undefined, label: undefined };
 
   for (const viaRef of [false, true]) {
     const by = viaRef ? "an FK ref" : "a ui.valueHelp binding";
@@ -1217,14 +1230,83 @@ describe("pruneMetaByVisibility — value-help binding resolution fails closed",
 
     it(`${by}: a hidden fill source or column strips it with its fills and columns`, () => {
       for (const dictVis of [vis({ code: 1, region: 1 }), vis({ code: 1, name: 1 })]) {
-        expect(pick(viaRef, dictVis)).toEqual({
-          binding: undefined,
-          fill: undefined,
-          column: undefined,
-        });
+        expect(pick(viaRef, dictVis)).toEqual(STRIPPED);
       }
     });
+
+    it(`${by}: a hidden label field drops just ui.valueHelp.label`, () => {
+      const kept = pick(viaRef, vis({ code: 1, name: 1, region: 1, title: 1 }), LABELLED);
+      expect(kept.label).toEqual({ field: "title", arrangement: "text" });
+      const hidden = pick(viaRef, vis({ code: 1, name: 1, region: 1 }), LABELLED);
+      expect(hidden).toEqual({ ...kept, label: undefined });
+      // A stripped binding takes its label along
+      expect(pick(viaRef, vis({ code: 1, region: 1, title: 1 }), LABELLED)).toEqual(STRIPPED);
+    });
   }
+
+  it("an FK ref with a ui.valueHelp of its own: the label names a field of the binding", () => {
+    // `@db.rel.FK @ui.valueHelp Dict, 'code' @ui.valueHelp.label 'title' city?: RefDict.id`
+    const refDict = {
+      type: { kind: "object", props: new Map(), tags: new Set() },
+      metadata: new Map(),
+    };
+    const label = { field: "title" };
+    const keys: Record<string, unknown> = {
+      "ui.valueHelp": { target: () => dictType, field: "code" },
+      "ui.valueHelp.label": label,
+    };
+    const entry = {
+      ref: { type: () => refDict, field: "id" },
+      metadata: { get: (k: string) => keys[k], has: (k: string) => k in keys },
+    };
+    const city: TSerializedAnnotatedType = {
+      ...leaf(),
+      ref: { type: leaf(), field: "id" },
+      metadata: { "ui.valueHelp": { field: "code" }, "ui.valueHelp.label": label },
+    };
+    const served = (refVis: MetaVisibility | null, dictVis: MetaVisibility) => {
+      const out = run(obj({ id: leaf(), city }), new Map([["city", entry]]), dictVis, [
+        [refDict, refVis],
+      ]).type.props.city;
+      return {
+        ref: out.ref !== undefined,
+        binding: out.metadata["ui.valueHelp"] !== undefined,
+        label: out.metadata["ui.valueHelp.label"],
+      };
+    };
+    // `title` visible on the ref's table, hidden on the binding's dictionary: the label goes
+    expect(served(vis({ id: 1, title: 1 }), vis({ code: 1 }))).toEqual({
+      ref: true,
+      binding: true,
+      label: undefined,
+    });
+    // The ref hidden, the binding visible with `title`: the label stays with the binding
+    expect(served(null, vis({ code: 1, title: 1 }))).toEqual({ ref: false, binding: true, label });
+  });
+
+  it("checks the served label's field, not the runtime entry's", () => {
+    const entry = pickerEntry(false, { "ui.valueHelp.label": { field: "name" } });
+    const city: TSerializedAnnotatedType = {
+      ...leaf(),
+      metadata: { "ui.valueHelp": { field: "code" }, "ui.valueHelp.label": { field: "title" } },
+    };
+    const served = (dictVis: MetaVisibility) =>
+      run(obj({ id: leaf(), city }), new Map([["city", entry]]), dictVis).type.props.city.metadata[
+        "ui.valueHelp.label"
+      ];
+    expect(served(vis({ code: 1, name: 1 }))).toBeUndefined();
+    expect(served(vis({ code: 1, title: 1 }))).toEqual({ field: "title" });
+  });
+
+  it("a label on a field without a ref or ui.valueHelp is dropped", () => {
+    const label = { field: "title" };
+    const note: TSerializedAnnotatedType = { ...leaf(), metadata: { "ui.valueHelp.label": label } };
+    const entry = {
+      metadata: { get: (k: string) => (k === "ui.valueHelp.label" ? label : undefined) },
+    };
+    const out = run(obj({ id: leaf(), note }), new Map([["note", entry]]), vis({ title: 1 }));
+    expect(out.type.props.note.metadata).toEqual({});
+  });
 
   it("keeps a resolvable binding at an object path (control)", () => {
     const out = run(obj({ id: leaf(), color: bound() }), new Map([["color", entry]]));
@@ -1310,6 +1392,25 @@ describe("applyArbacFormOverlay — depth cap fails closed", () => {
     }
     expect(JSON.stringify(await applyArbacFormOverlay(s, r))).not.toContain("ui.valueHelp");
   });
+});
+
+describe("applyArbacFormOverlay — a ui.valueHelp.label without a binding", () => {
+  const none = { get: () => undefined };
+  // Depth 20 is past the walk bound: stripped there too
+  for (const depth of [1, 20]) {
+    it(`is dropped (depth ${depth}; was served)`, async () => {
+      let r: any = { type: { kind: "", designType: "string" }, metadata: none };
+      let s: TSerializedAnnotatedType = {
+        ...leaf(),
+        metadata: { "ui.valueHelp.label": { field: "title" } },
+      };
+      for (let i = 0; i < depth; i++) {
+        r = { type: { kind: "object", props: new Map([["n", r]]) }, metadata: none };
+        s = obj({ n: s });
+      }
+      expect(JSON.stringify(await applyArbacFormOverlay(s, r))).not.toContain("ui.valueHelp");
+    });
+  }
 });
 
 // ── no-field target: "table-served" never depends on the db.http.path mirror ──
@@ -1559,22 +1660,28 @@ describe("gateMetaControls — /meta capabilities follow the controls policy", (
     expect(out.crud.geo).toEqual(without(GEO, "index"));
   });
 
-  it('$with: false → "with" leaves every read op, relations stay listed', () => {
+  it('$with: false → "with" leaves every read op, no relation is listed', () => {
     const out = gate({ $with: false });
     expect(out.crud.query).toEqual(without(QUERY, "with"));
     expect(out.crud.pages).toEqual(without(PAGES, "with"));
     expect(out.crud.one).toEqual(["select"]);
     expect(out.crud.insert).toEqual([]);
-    // listed, but a relation filter is `$with` use of the relation (403)
-    expect(out.relations.map((r) => r.name)).toEqual(["owner", "tasks"]);
-    expect(out.relations.filter((r) => r.filterable)).toEqual([]);
-    expect(meta.relations[0].filterable).toBe(true); // never mutated
+    // `relations` lists what the caller can load: `$with` of any answers 403
+    expect(out.relations).toEqual([]);
+    expect(meta.relations.map((r) => r.name)).toEqual(["owner", "tasks"]); // never mutated
   });
 
-  it("$with whitelist → filterable only on the listed relations", () => {
+  it("$with whitelist → only the listed relations are listed (and filterable)", () => {
     const out = gate({ $with: ["tasks"] });
     expect(out.crud.query).toEqual(QUERY);
-    expect(out.relations.filter((r) => r.filterable).map((r) => r.name)).toEqual(["tasks"]);
+    expect(out.relations).toEqual([meta.relations[1]]);
+    expect(gate({ $with: ["owner", "tasks"] }).relations).toEqual(meta.relations);
+  });
+
+  it("no $with gate → every relation stays listed", () => {
+    const out = gate({ $sort: false });
+    expect(out).not.toBe(meta);
+    expect(out.relations).toBe(meta.relations);
   });
 
   it("filter / insights are not controls: a gate on them is never enforced, never advertised", () => {
@@ -1608,6 +1715,18 @@ describe("gateMetaControls — /meta capabilities follow the controls policy", (
       const one = gateMetaControls(meta, { query: { $with: false }, pages: { $with: false } });
       expect(one.crud.one).toEqual(["select", "with"]);
       expect(one.relations.filter((r) => r.filterable)).toEqual([]);
+    });
+
+    it("a relation stays listed while any op may $with it", () => {
+      const owner = { $with: ["owner"] };
+      // `one` loads `tasks` (no filter there: listed, not filterable)
+      const out = gateMetaControls(meta, { query: owner, pages: owner, one: { $with: ["tasks"] } });
+      expect(out.relations).toEqual([
+        meta.relations[0],
+        { name: "tasks", direction: "from", isArray: true },
+      ]);
+      const none = gateMetaControls(meta, { query: owner, pages: owner, one: owner });
+      expect(none.relations).toEqual([meta.relations[0]]);
     });
 
     it("whitelists of several ops serve their union", () => {
