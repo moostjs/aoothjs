@@ -2,6 +2,10 @@
 
 What to check when you move to a newer aooth release. Each entry lists the changes that can break an app or change what users see, and links to the page that documents the current behaviour. All `@aooth/*` packages share one version number — upgrade them together.
 
+## To 0.2.45
+
+Peers: `@atscript/db` / `@atscript/moost-db` 0.1.212, `@atscript/core` / `@atscript/typescript` 0.2.34, `@atscript/moost-wf` 0.1.208 (atscript-ui client packages: 0.1.208). No aooth API changes. Read the [atscript-ui 0.1.208 upgrade notes](https://ui.atscript.dev/guide/installation): the required marker follows the validator (a required number, date or selection now shows it), and `<AsConsentArray>`'s required-consent rule now blocks the form's submit — before, it only showed its message. A component of your own can reuse the password-policy and consent rules: `evaluatePasswordPolicies` and `consentRule` from `@atscript/vue-aooth`.
+
 ## To 0.2.44
 
 Peers: `@atscript/db` / `@atscript/moost-db` 0.1.211, `@atscript/core` / `@atscript/typescript` 0.2.33, `@atscript/moost-wf` 0.1.207 (atscript-ui client packages: 0.1.207). Codes bound to a dictionary now show its `@ui.dict.label` text in tables and forms: read the [atscript-ui 0.1.207 upgrade notes](https://ui.atscript.dev/guide/installation).
