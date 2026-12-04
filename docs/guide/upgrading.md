@@ -2,6 +2,10 @@
 
 What to check when you move to a newer aooth release. Each entry lists the changes that can break an app or change what users see, and links to the page that documents the current behaviour. All `@aooth/*` packages share one version number — upgrade them together.
 
+## To 0.2.47
+
+Peers: `@atscript/db` / `@atscript/moost-db` 0.1.214, `@uniqu/core` 0.4.1, `@atscript/moost-wf` 0.1.211 (atscript-ui client packages: 0.1.211). No aooth API changes. Read the [atscript-db 0.1.214 upgrade notes](https://db.atscript.dev/guide/upgrading): aggregate rows that may read no row (ungrouped, a `$where` condition, a `sum` / `avg` over an optional or nullable field) are typed `| null`. Then the [atscript-ui 0.1.211 upgrade notes](https://ui.atscript.dev/guide/installation#ecosystem-versions): an error of a hidden field shows in the form's error banner instead of blocking the submit invisibly; `string.date` / `string.isoDate` fields get date pickers; `decimal` / `long` values compare by value in change tracking.
+
 ## To 0.2.46
 
 Peers: `@atscript/db` / `@atscript/moost-db` 0.1.213, `@atscript/core` / `@atscript/typescript` 0.2.35, `@uniqu/core` 0.4.0, `@atscript/moost-wf` 0.1.210 (atscript-ui client packages: 0.1.210). Regenerate your `.as.d.ts` files and read the [atscript-db 0.1.213 upgrade notes](https://db.atscript.dev/guide/upgrading#v0-1-213): create-only and update-only fields (`@db.writable.create` / `@db.writable.update`, refused under `unwritable: "reject"`), closed typed read controls (`DbReadQuery<any, any>` in generic code) and the `decimal` / `long` marker types. Then the [atscript-ui 0.1.209 upgrade notes](https://ui.atscript.dev/guide/installation#ecosystem-versions): a form per write mode (a field its write may not set is read-only and never sent), code `REQUIRED` for every required field left empty, and date inputs over a number that start unset in a new form. atscript-ui 0.1.210 fixes a sign-in that stopped at the e-mail step: a hidden `<AsConsentArray>` (consents already decided) refused the form's submit.
