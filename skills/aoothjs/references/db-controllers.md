@@ -84,7 +84,7 @@ The read-only controller exposes only `prepareRequest`, `transformFilter`, `tran
 
 **Column scopes** need `@atscript/moost-db` ≥ 0.1.134 (hidden unique keys never identify a row; an excluded nested object drops its whole subtree). Since 0.1.72 (moost-db ≥ 0.1.143) they no longer depend on `arbacAuthorizeInterceptor`: unresolved scopes → `hasField` hides everything, other hooks 403 — details: [column-scope security floor](https://aooth.moost.org/moost/db-controllers#column-scope-security-floor).
 
-**`/meta` write marks** (0.2.42, moost-db ≥ 0.1.209): with a write grant, `applyMetaOverlay` marks a READABLE field NO write op writes `fields[path].readOnly: true` — per op (insert / update / replace; `remove` writes no field), unioned: outside every op's `allowedFields` (a dotted entry under it counts), or `set`-pinned by every op that writes it; also for a caller with no read op. PK / `preferredId` / version column: never, even when `set`-pinned (forms address the row with them). A non-whitelisted unique column IS marked (writes keep it only as the row locator). No write grant → no marks; the server's own `readOnly` (derived / computed / host-computed / writable-view own fields) is kept. The mirror of the `writeOnly` stamp on hidden writable fields.
+**`/meta` write marks** (0.2.42, moost-db ≥ 0.1.209): with a write grant, `applyMetaOverlay` marks a READABLE field NO write op writes `fields[path].readOnly: true` — per op (insert / update / replace; `remove` writes no field), unioned: outside every op's `allowedFields` (a dotted entry under it counts), or `set`-pinned by every op that writes it; also for a caller with no read op. PK / `preferredId` / version column: never, even when `set`-pinned (forms address the row with them). A non-whitelisted unique column IS marked (writes keep it only as the row locator). No write grant → no marks; the server's own `readOnly` (derived / computed / host-computed / writable-view own fields) is kept. The mirror of the `writeOnly` stamp on hidden writable fields. `@db.writable.create` / `.update` (0.2.46, atscript-db ≥ 0.1.213): an op never writes a field its flag forbids (`.create` on update / replace, `.update` on insert) — marked when every op that would write it is such an op, or `set` pins it in every op that may write it; else unmarked (forms read the served flag per mode). A skipped pin no longer completes a unique key a PATCH finds its row by — address such rows by PK or send the key column.
 
 ## `ArbacDbScope<T>` contract
 
@@ -113,13 +113,13 @@ Pass the generated model class as `T` (`ArbacDbScope<typeof Task>`) to get autoc
 
 Before 0.1.72 an undeclared relation expanded unrestricted ("silence wins") — grant `query` on related resources or declare `with.<name>` when upgrading. A field the policy hides is an unknown field in `$with` sub-queries (`$with=author(salary>1)` → 400 `Unknown field "author.salary"`) and is pruned from the `/meta` nav type.
 
-| Field           | Used by                                    | Semantics                                                                                                                                                       |
-| --------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `filter`        | `transformFilter`, `guardWrite/Remove`     | Row-level predicate. Merged with user filter as `$and: [scope, user]`. Union across roles = `$or` of per-role filters (existing `mergeScopeFilters` semantics). |
-| `projection`    | `transformProjection`                      | Field whitelist on reads. Union across roles. Empty union → unrestricted.                                                                                       |
-| `set`           | `onWrite` (via `applyAllowedFieldsAndSet`) | Field defaults overlaid on every write. Useful for tenant tagging (`{ tenantId: callerTenantId }`).                                                             |
-| `allowedFields` | `onWrite` (via `applyAllowedFieldsAndSet`) | Write-side field-PATH whitelist. Union across roles. Row locator + version kept (see [Identifier auto-preservation](#identifier-auto-preservation)).            |
-| `controls`      | `validateControls`                         | Per-control gate map (`$with`, `$groupBy`, ...). See [Control-gate semantics](#control-gate-semantics).                                                         |
+| Field           | Used by                                    | Semantics                                                                                                                                                                       |
+| --------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `filter`        | `transformFilter`, `guardWrite/Remove`     | Row-level predicate. Merged with user filter as `$and: [scope, user]`. Union across roles = `$or` of per-role filters (existing `mergeScopeFilters` semantics).                 |
+| `projection`    | `transformProjection`                      | Field whitelist on reads. Union across roles. Empty union → unrestricted.                                                                                                       |
+| `set`           | `onWrite` (via `applyAllowedFieldsAndSet`) | Field defaults overlaid on every write. Useful for tenant tagging (`{ tenantId: callerTenantId }`). Skipped where the field's `@db.writable.*` flag forbids the write (0.2.46). |
+| `allowedFields` | `onWrite` (via `applyAllowedFieldsAndSet`) | Write-side field-PATH whitelist. Union across roles. Row locator + version kept (see [Identifier auto-preservation](#identifier-auto-preservation)).                            |
+| `controls`      | `validateControls`                         | Per-control gate map (`$with`, `$groupBy`, ...). See [Control-gate semantics](#control-gate-semantics).                                                                         |
 
 Apps can declaration-merge custom fields into `ArbacDbScope` — your scope predicate factories may produce extra keys that downstream controllers consume. Under credential attenuation each custom field needs a conjunction rule (`MoostArbac.registerScopeFields`) or the request fails with 500. A rule's `rowFilter` makes the field restrict rows on every controller path. See scopes.md rules 8 and 10.
 
@@ -231,16 +231,23 @@ A `PUT /articles/42` with `{ id: 42, title: 'x', body: 'y', tenantId: 'other-ten
 
 ```ts
 const scope = await useArbacDbScope<typeof Task>();
-await this.table.updateMany(scope.filter({ id }), { status: "done", ...scope.set() });
+await this.table.updateMany(scope.filter({ id }), {
+  status: "done",
+  ...scope.set(this.table, "update"),
+});
 await scope.assertRowsInScope(this.table, ids); // before id-addressed writes that don't filter by scope
-await this.table.insertOne({ ...row, ...scope.set() }, scope.writeOptions(this.table)); // CRUD write enforcement
+// CRUD write enforcement:
+await this.table.insertOne(
+  { ...row, ...scope.set(this.table, "insert") },
+  scope.writeOptions(this.table),
+);
 await this.table.deleteOne(id, scope.removeOptions(this.table)); // out-of-scope → 404
 ```
 
 | #   | Rule                                                                                                                                                                                                                                                                                                                                                                                                                |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | `filter(extra?)` = scope-filter union `$and` `extra`. NEVER `{ ...scopeFilter, ...extra }` — a same-key extra replaces the scope and widens access.                                                                                                                                                                                                                                                                 |
-| 2   | `set()` = merged `set` overrides; spread LAST over your data. `check()` = effective WITH CHECK (`check` ?? `filter`, unioned). `{}` = unrestricted for both filters.                                                                                                                                                                                                                                                |
+| 2   | `set()` = merged `set` overrides; spread LAST over your data. `set(this.table, "update" \| "insert")` (0.2.46) leaves out keys that write's `@db.writable.*` flag bars (else 400 under `unwritable: "reject"`). `check()` = effective WITH CHECK (`check` ?? `filter`, unioned). `{}` = unrestricted for both filters.                                                                                              |
 | 3   | `assertRowsInScope(table, ids)`: each id pinned to exactly ONE row (PK first, else a scope-visible unique key), deduped, one `count`; any missing or out-of-scope id → 404 `Not found`.                                                                                                                                                                                                                             |
 | 4   | Async + fail-closed: no cached scopes (public route, no interceptor) → evaluates the route's resource/action; deny (incl. the empty-scope rule) → 403.                                                                                                                                                                                                                                                              |
 | 5   | Handler-side writes skip the controller guards → pass `scope.writeOptions(this.table)` (insert/replace/update: nested writes 403, USING 404, `checkRefs` 403, WITH CHECK 403 rolled back) / `scope.removeOptions(this.table)` (delete). NOT applied: `allowedFields` / `set` — spread `scope.set()` yourself. Grant `checkRefs` on the ACTION scope too. `assertRefsInScope(table, rows)` = standalone `checkRefs`. |

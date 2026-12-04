@@ -510,6 +510,8 @@ export class UserService<T extends object = object> {
     // Hashed up front: the write that decides on the reset is synchronous.
     const hash = await this.hasher.hash(this.hasher.generatePassword());
     let refreshed = false;
+    // The base shape: TS cannot spread a member of a `DeepPartial` over the generic `T`.
+    const account: DeepPartial<UserCredentials["account"]> | undefined = patch.account;
     await this.store.withCas(id, (user) => {
       refreshed = user.account.pendingInvitation === true;
       if (!refreshed) return null;
@@ -520,7 +522,7 @@ export class UserService<T extends object = object> {
           password: { hash, history: [], lastChanged: this.config.clock(), isInitial: true },
           mfa: { methods: [], defaultMethod: "", autoSend: false },
           // `null` in a patch unsets the field (store contract).
-          account: { ...patch.account, verifiedEmail: null as unknown as string },
+          account: { ...account, verifiedEmail: null as unknown as string },
           ...(user.trustedDevices?.length ? { trustedDevices: [] } : {}),
         },
       };

@@ -5,7 +5,7 @@ import {
   needsInheritedConjunction,
 } from "@aooth/arbac";
 import type { TProjection } from "@aooth/arbac";
-import { findAncestorInSet, writableViewReadOnlyFields } from "@atscript/db";
+import { findAncestorInSet, writableIn, writableViewReadOnlyFields } from "@atscript/db";
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 
 import type { ArbacDbScope } from "./as-arbac-db-controller";
@@ -150,6 +150,16 @@ export interface MetaVisibility {
    * @since 0.1.72
    */
   nestedWrites?: ReadonlySet<string>;
+  /**
+   * `@db.writable.create` / `.update` fields (top level) no write op of the
+   * principal may write: every op that writes one is a write its flag
+   * forbids (see {@link collectWriteVisibility}). Never writable — marked
+   * `readOnly` when visible, pruned when hidden. A flagged field some op may
+   * write is not listed: the served flags let a form decide per mode.
+   *
+   * @since 0.2.46
+   */
+  lifecycleLocked?: ReadonlySet<string>;
 }
 
 /**
@@ -176,43 +186,61 @@ export function collectWithGrantNames(scopes: ArbacDbScope[]): ReadonlySet<strin
 
 /**
  * The write half of a {@link MetaVisibility} — `writable`, `nestedWrites`,
- * `forced` — for the caller's field-writing ops (insert / update / replace;
- * one scopes list per allowed op, never `remove`, which writes no field). A
- * field is writable when ANY op writes it: the union of each op's
- * `allowedFields` (`"all"` absorbs) and `nestedWrites`. A `set` key is forced
- * only when every op that writes it pins it (or an ancestor): an op that
- * writes it freely keeps it writable. No op → no write grant (all absent).
+ * `forced`, `lifecycleLocked` — for the caller's field-writing ops (insert /
+ * update / replace; one scopes list per allowed op, never `remove`, which
+ * writes no field). A field is writable when ANY op writes it: the union of
+ * each op's `allowedFields` (`"all"` absorbs) and `nestedWrites`. A `set` key
+ * is forced only when every op that writes it pins it (or an ancestor): an
+ * op that writes it freely keeps it writable. No op → no write grant (all
+ * absent).
+ *
+ * `barred[i]` (since 0.2.46): the top-level fields op `i` never writes — its
+ * `@db.writable.*` fields for another write ({@link TablePolicy.unwritableIn}).
+ * That op neither writes nor pins them (its `set` skips them); one no op
+ * writes is `lifecycleLocked`.
  *
  * @since 0.2.42
  */
 export function collectWriteVisibility(
   ops: ReadonlyArray<ArbacDbScope[]>,
-): Pick<MetaVisibility, "writable" | "nestedWrites" | "forced"> {
+  barred: ReadonlyArray<ReadonlySet<string>> = [],
+): Pick<MetaVisibility, "writable" | "nestedWrites" | "forced" | "lifecycleLocked"> {
   if (ops.length === 0) return {};
-  const perOp = ops.map((scopes) => {
-    const eff = effectiveScope(scopes);
+  const perOp = ops.map((scopes, i) => {
+    const { allowedFields, set, nestedWrites } = effectiveScope(scopes);
+    const unwritable = barred[i] ?? NO_NAMES;
+    const bars = (path: string) => unwritable.size > 0 && hasSelfOrAncestor(unwritable, path);
+    const keep = (names: ReadonlySet<string>) =>
+      unwritable.size > 0 ? new Set([...names].filter((n) => !bars(n))) : names;
     return {
-      writable: eff.allowedFields ?? ("all" as const),
-      forced: eff.set ? new Set(Object.keys(eff.set)) : NO_NAMES,
-      nestedWrites: eff.nestedWrites,
+      bars,
+      writable: allowedFields ? keep(allowedFields) : ("all" as const),
+      forced: set ? keep(new Set(Object.keys(set))) : NO_NAMES,
+      nestedWrites,
     };
   });
   const fields = new Set<string>();
   for (const op of perOp) if (op.writable !== "all") for (const f of op.writable) fields.add(f);
   const writable = perOp.some((op) => op.writable === "all") ? "all" : fields;
+  // An op that never writes `path` (no part of it, or its flag bars it).
+  const skips = (op: (typeof perOp)[number], path: string) =>
+    op.bars(path) || !writesPath(op.writable, path);
   const forced = new Set<string>();
   for (const { forced: keys } of perOp) {
     for (const key of keys) {
-      const pinned = perOp.every(
-        (op) => hasSelfOrAncestor(op.forced, key) || !writesPath(op.writable, key),
-      );
+      const pinned = perOp.every((op) => hasSelfOrAncestor(op.forced, key) || skips(op, key));
       if (pinned) forced.add(key);
     }
+  }
+  const locked = new Set<string>();
+  for (const set of barred) {
+    for (const field of set) if (perOp.every((op) => skips(op, field))) locked.add(field);
   }
   return {
     writable,
     nestedWrites: new Set(perOp.flatMap((op) => [...op.nestedWrites])),
     forced: forced.size > 0 ? forced : undefined,
+    lifecycleLocked: locked.size > 0 ? locked : undefined,
   };
 }
 
@@ -321,6 +349,12 @@ interface TablePolicy {
    * view's own fields (`writableViewReadOnlyFields`).
    */
   readOnly: ReadonlySet<string>;
+  /**
+   * Per write, the top-level fields its `@db.writable.*` flag bars from it
+   * (`writableIn`): `.update` ones from an insert, `.create` ones from an
+   * update / replace. Since 0.2.46.
+   */
+  unwritableIn: Readonly<Record<"insert" | "update", ReadonlySet<string>>>;
   /** The table's relation names (`undefined` without a table: legacy). */
   relations: ReadonlySet<string> | undefined;
 }
@@ -329,6 +363,7 @@ const NO_POLICY: TablePolicy = {
   json: NO_NAMES,
   derived: new Map(),
   readOnly: NO_NAMES,
+  unwritableIn: { insert: NO_NAMES, update: NO_NAMES },
   relations: undefined,
 };
 const tablePolicyCache = new WeakMap<VisibilityTableSource, TablePolicy>();
@@ -348,13 +383,30 @@ export function tablePolicy(table: VisibilityTableSource | undefined): TablePoli
         readOnly.add(f);
       }
     }
+    const unwritableIn = { insert: new Set<string>(), update: new Set<string>() };
+    for (const [path, entry] of table.flatMap ?? []) {
+      const metadata = (entry as Partial<TAtscriptAnnotatedType> | undefined)?.metadata;
+      if (path.includes(".") || typeof metadata?.has !== "function") continue;
+      if (!writableIn(metadata, "insert")) unwritableIn.insert.add(path);
+      if (!writableIn(metadata, "update")) unwritableIn.update.add(path);
+    }
     return {
       json: table.jsonParents ?? NO_NAMES,
       derived,
       readOnly,
+      unwritableIn,
       relations: table.relations ? new Set(table.relations.keys()) : undefined,
     };
   });
+}
+
+/** Whether `write` may set `path` on `table`: no `@db.writable.*` flag bars it ({@link TablePolicy.unwritableIn}). */
+export function canSetIn(
+  table: VisibilityTableSource | undefined,
+  write: "insert" | "update",
+): (path: string) => boolean {
+  const unwritable = tablePolicy(table).unwritableIn[write];
+  return (path) => !hasSelfOrAncestor(unwritable, path);
 }
 
 /** Host-field inputs with every path below an object input (its whole subtree must be visible). */

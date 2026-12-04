@@ -2,6 +2,26 @@
 
 Load when bumping `@aooth/*`, when an app "worked before" an upgrade, or when writing code against an older aooth. All `@aooth/*` packages share one version — bump them together, with the matching ecosystem line ([ecosystem.md](./ecosystem.md) § Peer dependencies).
 
+## 0.2.46 — `set` pins skip `@db.writable.*` fields, `/meta` marks them per op, `DeepPartial` keeps `decimal` / `long`
+
+Peers: `@atscript/db` / `moost-db` `^0.1.213`, `@atscript/core` / `typescript` `^0.2.35`, `@uniqu/core` `^0.4.0`, `@atscript/moost-wf` `^0.1.210` (ui client packages `^0.1.210`). Regenerate `.as.d.ts`; atscript-db 0.1.213 upgrade notes apply ([db.atscript.dev/guide/upgrading#v0-1-213](https://db.atscript.dev/guide/upgrading#v0-1-213)) — `@db.writable.create` / `.update` (400 `FIELD_NOT_WRITABLE` under `unwritable: "reject"`), closed typed read controls, `decimal` / `long` marker types; so do atscript-ui 0.1.209's ([ui.atscript.dev/guide/installation#ecosystem-versions](https://ui.atscript.dev/guide/installation#ecosystem-versions)) — a form per write mode, `REQUIRED` for every empty required field, number date inputs start unset; 0.1.210: a hidden field's component rules (e.g. a hidden `AsConsentArray`) no longer block the submit.
+
+- **A `set` pin skips a field its write may not set**: no `set` value for a `@db.writable.create` field on update / replace, nor for a `.update` one on insert — the row keeps its value (was: every PATCH / PUT of a tenant-pinned role → 400 under `reject`). Caller values still follow the space's mode. Handler-side: `useArbacDbScope().set(this.table, "update" | "insert")` drops the same keys; plain `set()` is unchanged ([db-controllers.md](./db-controllers.md) § Custom routes).
+- **`/meta` `readOnly` on a flagged field** the caller writes only through ops its flag forbids (update-only role → `.create` field; insert-only role → `.update` field; a `set` pin on the only op that may write it marks it too). Writable by some allowed op → unmarked (forms decide per mode). Tests comparing whole `/meta` field entries for single-write-op roles change.
+- **`DeepPartial` keeps `decimal` / `long` fields whole** (was a partial object type since atscript 0.2.35's marker): `UserService.updateInvitee`'s `mutate` result, `refreshInvitation`'s patch.
+
+## 0.2.45 — ecosystem bump, no aooth API change
+
+Peers: `@atscript/db` / `moost-db` `^0.1.212`, `@atscript/core` / `typescript` `^0.2.34`, `@atscript/moost-wf` `^0.1.208` (ui client packages `^0.1.208`). atscript-ui 0.1.208 notes ([ui.atscript.dev/guide/installation](https://ui.atscript.dev/guide/installation)): the required marker follows the validator (required number / date / selection now marked); `<AsConsentArray>`'s required-consent rule blocks the submit. Own components reuse `evaluatePasswordPolicies` / `consentRule` from `@atscript/vue-aooth`.
+
+## 0.2.44 — `/meta.relations` per `$with` grant, value-help label and nullable FK fixes
+
+Peers: `@atscript/db` / `moost-db` `^0.1.211`, `@atscript/core` / `typescript` `^0.2.33`, `@atscript/moost-wf` `^0.1.207` (ui client packages `^0.1.207`). Dictionary codes show their `@ui.dict.label` text (atscript-ui 0.1.207 notes, [ui.atscript.dev/guide/installation](https://ui.atscript.dev/guide/installation)).
+
+- **`/meta.relations` lists only relations some read op may `$with`**: `controls: { $with: false }` → empty; a `$with` whitelist keeps what it names (was: listed, then 403 on load). Nested fields in the serialized `type` stay (forms / nested writes unaffected).
+- **`@ui.valueHelp.label` naming a field hidden on the dictionary** → only `ui.valueHelp.label` is dropped (`/meta`, `/meta/form/:name`); binding, fills, columns stay; the field shows the dictionary's `@ui.dict.label`, or the code.
+- **Nullable FK (`Dict.id | null`) keeps its value help** (`ref`, fills, columns, label) under the non-nullable rule: kept while the caller can read the dictionary and see every field it names (was: dropped for everyone).
+
 ## 0.2.42 — `/meta` `readOnly` from write grants, unique columns follow `allowedFields`, `@uniqu/core` peer
 
 Peers: `@atscript/db` / `moost-db` `^0.1.209`, `@atscript/core` / `typescript` `^0.2.31`, `@uniqu/core` `^0.3.0`. Regenerate `.as.d.ts`; atscript-db 0.1.209 upgrade notes apply ([db.atscript.dev/guide/upgrading#v0-1-209](https://db.atscript.dev/guide/upgrading#v0-1-209)) — exact decimals, `long`, Mongo `Decimal128` (no migration), `/meta` `fields[path].readOnly` replaces the injected `@meta.readonly`.

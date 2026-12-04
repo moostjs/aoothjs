@@ -229,8 +229,13 @@ export interface PasswordPolicyInstance extends PasswordPolicyDef {
 
 // ---- Store ----
 
+// Primitives first: atscript's `decimal` / `long` (`string & { __exactNumeric? }`) also extend `object`.
 export type DeepPartial<T> = {
-  [P in keyof T]?: T[P] extends object ? DeepPartial<T[P]> : T[P];
+  [P in keyof T]?: T[P] extends string | number | boolean | bigint
+    ? T[P]
+    : T[P] extends object
+      ? DeepPartial<T[P]>
+      : T[P];
 };
 
 export interface UserStoreUpdate {

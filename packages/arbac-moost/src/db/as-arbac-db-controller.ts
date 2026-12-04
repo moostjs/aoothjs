@@ -49,6 +49,7 @@ import {
   applyArbacRelationScopes,
 } from "./shared-read-helpers";
 import { applyArbacFormOverlay, applyArbacMetaOverlay } from "./meta-projection";
+import { canSetIn } from "./visibility";
 import { applyAllowedFieldsAndSet } from "./write-fields";
 import {
   assertNestedWritesAllowed,
@@ -423,7 +424,9 @@ export class AsArbacDbController<
    * (`nestedWrites`), then apply the `allowedFields` whitelist and `set` —
    * against `this.table` (on a writable view, moost-db dropped the view's own
    * keys before this hook). An update / replace keeps the fields that locate
-   * its row; any other unique key follows the whitelist.
+   * its row; any other unique key follows the whitelist. A `set` key under a
+   * field the write may not set (`@db.writable.create` on an update / replace,
+   * `.update` on an insert) is skipped: the row keeps its value.
    */
   protected onWrite(action: TDbWriteAction, data: unknown): unknown {
     const scopes = requireRequestScopes();
@@ -437,6 +440,7 @@ export class AsArbacDbController<
       this.preservedWriteFields(!locates),
       isPatchAction(action) ? (path) => this.isMergeBlock(path) : undefined,
       locates ? (row) => this.rowLocator(row) : undefined,
+      canSetIn(this.table, locates ? "update" : "insert"),
     );
   }
 

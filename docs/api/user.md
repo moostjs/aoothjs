@@ -291,7 +291,13 @@ interface UserStoreUpdate {
   set?: DeepPartial<UserCredentials>;
   inc?: Record<string, number>; // dot-path → delta
 }
-type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
+type DeepPartial<T> = {
+  [K in keyof T]?: T[K] extends string | number | boolean | bigint
+    ? T[K] // `decimal` / `long` stay whole (since 0.2.46)
+    : T[K] extends object
+      ? DeepPartial<T[K]>
+      : T[K];
+};
 ```
 
 `set` is a deep-merge; `inc` is an atomic numeric increment per dot-path. Arrays in `set` are wholesale replacements. See [Stores](/user/stores).

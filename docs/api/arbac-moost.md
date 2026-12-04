@@ -151,6 +151,7 @@ interface ArbacDbScopeHelpers<T = unknown> {
   scopes: ArbacDbScope<T>[];
   filter(extra?: TScopeFilter): TScopeFilter;
   set(): Record<string, unknown>;
+  set(table: VisibilityTableSource, write: "insert" | "update"): Record<string, unknown>; // since 0.2.46
   check(): TScopeFilter;
   assertRowsInScope(table: ArbacScopedTable, ids: readonly unknown[]): Promise<void>;
   assertRefsInScope(
@@ -308,10 +309,11 @@ function applyAllowedFieldsAndSet(
   preserveFields?: readonly string[],
   isMergePatch?: (objectPath: string) => boolean,
   rowLocator?: (row: Record<string, unknown>) => readonly string[], // since 0.2.42
+  canSet?: (path: string) => boolean, // since 0.2.46
 ): unknown;
 ```
 
-Strips fields outside the union of `allowedFields` and overlays `set` defaults. Keeps `preserveFields` in every row, and in each row the fields `rowLocator` returns for it. `AsArbacDbController.onWrite` passes the version column and `$cas` (plus the PK and `preferredId` on insert), and for an update or replace the fields `table.recordFilter` locates the row by — see [Identifier auto-preservation](/moost/db-controllers#identifier-auto-preservation).
+Strips fields outside the union of `allowedFields` and overlays `set` defaults. Keeps `preserveFields` in every row, and in each row the fields `rowLocator` returns for it. `AsArbacDbController.onWrite` passes the version column and `$cas` (plus the PK and `preferredId` on insert), and for an update or replace the fields `table.recordFilter` locates the row by — see [Identifier auto-preservation](/moost/db-controllers#identifier-auto-preservation). A `set` key `canSet` rejects is skipped; `onWrite` passes one that skips a field the write may not set — see [`allowedFields` and `set`](/moost/db-controllers#allowedfields-and-set).
 
 ### `applyArbacMetaOverlay` / `pruneMetaByVisibility` / `unionScopeProjection` / `collectWithGrantNames` / `isMetaFieldVisible` / `buildScopeVisibility`
 
@@ -360,7 +362,7 @@ The `/meta` field-visibility machinery behind both ARBAC controllers (see [`AsAr
 - `buildScopeVisibility` is the single builder behind `hasField`, `/meta` pruning, `$select` value stripping and the `$with` overlay.
 - `metaAlwaysVisibleFields` returns the PK + `preferredId` set; it is kept for compatibility.
 
-`MetaVisibility` is `{ allowed: TProjection; alwaysVisible: ReadonlySet<string>; withGrants: ReadonlySet<string>; relation?: (name) => MetaVisibility | undefined; relationNames?: ReadonlySet<string>; isAllowed?: (path) => boolean; scopes?; table?; writable?: …; forced?: ReadonlySet<string>; nestedWrites?: ReadonlySet<string> }`:
+`MetaVisibility` is `{ allowed: TProjection; alwaysVisible: ReadonlySet<string>; withGrants: ReadonlySet<string>; relation?: (name) => MetaVisibility | undefined; relationNames?: ReadonlySet<string>; isAllowed?: (path) => boolean; scopes?; table?; writable?: …; forced?: ReadonlySet<string>; nestedWrites?: ReadonlySet<string>; lifecycleLocked?: ReadonlySet<string> }`:
 
 - `allowed` is `{}` when own fields are unrestricted. It is normalized for the table: an atomic (SQL) `@db.json` column is excluded whole, a derived field with a hidden source is excluded.
 - `isAllowed` is `isFieldAllowed(path, allowed)` precompiled, plus the derived-source rule.
@@ -369,6 +371,7 @@ The `/meta` field-visibility machinery behind both ARBAC controllers (see [`AsAr
 - `writable` — the fields the write ops write: the union of each field-writing op's `allowedFields` (`"all"` when one is unrestricted, absent without a write grant; `remove` does not count). A hidden field it covers stays in `/meta` as `writeOnly`; a visible field neither it nor a part of it covers is marked `fields[path].readOnly` (since 0.2.42). `alwaysVisible` (PK + `preferredId`) and the envelope's `versionColumn` are not marked unless `forced`.
 - `collectWritableFields(scopes, false)` is one op's whitelist: `"all"` without `allowedFields`, `undefined` without scopes, and since 0.2.42 an empty set (not `undefined`) when the `allowedFields` union is empty.
 - `forced` (since 0.2) — the keys the write scopes pin via `set` (since 0.2.42, only keys every op that writes them pins). A forced path (or a path under one) is never writable in `/meta`: hidden → pruned, visible → marked `readOnly` (since 0.2.42) and its type node stamped `meta.readonly`. See [`allowedFields` and `set`](/moost/db-controllers#allowedfields-and-set).
+- `lifecycleLocked` (since 0.2.46) — the `@db.writable.create` / `.update` fields that only ops their flag forbids would write (`applyArbacMetaOverlay` derives them per op). Never writable in `/meta`: hidden → pruned, visible → marked `readOnly`. See [`allowedFields` and `set`](/moost/db-controllers#allowedfields-and-set).
 
 `VisibilityTableSource` gained optional `type`, `fieldDescriptors`, `jsonParents` and `isSearchable()` in 0.1.72 — a moost-db `this.readable` (atscript-db ≥ 0.1.143) has them.
 

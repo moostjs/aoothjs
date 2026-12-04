@@ -158,6 +158,7 @@ export interface MetaDecisionInput {
   writable?: ReadonlySet<string> | "all";
   nestedWrites?: ReadonlySet<string>;
   forced?: ReadonlySet<string>;
+  lifecycleLocked?: ReadonlySet<string>;
   /** Absent when no read op is allowed (no read pruning). */
   projection?: {
     vis: MetaVisibility;
@@ -170,11 +171,17 @@ export interface MetaDecisionInput {
 }
 
 /** The write half of a decision as key pieces (a whitelist: `0` none, `1` unrestricted). */
-function writeKey({ writable, nestedWrites, forced }: MetaDecisionInput): unknown[] {
+function writeKey({
+  writable,
+  nestedWrites,
+  forced,
+  lifecycleLocked,
+}: MetaDecisionInput): unknown[] {
   return [
     writable === undefined ? 0 : writable === "all" ? 1 : sortedNames(writable),
     nestedWrites ? sortedNames(nestedWrites) : 0,
     forced ? sortedNames(forced) : 0,
+    lifecycleLocked ? sortedNames(lifecycleLocked) : 0,
   ];
 }
 

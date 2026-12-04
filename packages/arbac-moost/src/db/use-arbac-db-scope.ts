@@ -12,6 +12,7 @@ import { notFoundError } from "@atscript/moost-db";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { navFieldsOf } from "./helpers";
 import { isScopedFieldVisible, resolveRequestScopes } from "./request-scopes";
+import { canSetIn } from "./visibility";
 import type { VisibilityTableSource } from "./visibility";
 import {
   assertIdFiltersInScope,
@@ -53,6 +54,15 @@ export interface ArbacDbScopeHelpers<T = unknown> {
   filter(extra?: TScopeFilter): TScopeFilter;
   /** Merged `set` overrides (later scopes win) — overlay them on inserted / updated data. */
   set(): Record<string, unknown>;
+  /**
+   * The same without the keys `write` may not set on `table` — under a
+   * `@db.writable.create` field for an `"update"` (patch / replace), a
+   * `.update` one for an `"insert"` — so a space with `unwritable: "reject"`
+   * accepts the spread. The row keeps its value.
+   *
+   * @since 0.2.46
+   */
+  set(table: VisibilityTableSource, write: "insert" | "update"): Record<string, unknown>;
   /**
    * Union of the scopes' effective WITH CHECK filters (`check`, defaulting to
    * `filter`; `{}` = none) — what a written row must match. `{}` when unrestricted.
@@ -117,9 +127,15 @@ export interface ArbacDbScopeHelpers<T = unknown> {
  * ```ts
  * const scope = await useArbacDbScope<typeof Task>();
  * await scope.assertRowsInScope(this.table, [id]);
- * await this.table.updateMany(scope.filter({ id }), { ...patch, ...scope.set() });
+ * await this.table.updateMany(scope.filter({ id }), {
+ *   ...patch,
+ *   ...scope.set(this.table, "update"),
+ * });
  * // A handler-side insert with the CRUD endpoints' write enforcement.
- * await this.table.insertOne({ ...row, ...scope.set() }, scope.writeOptions(this.table));
+ * await this.table.insertOne(
+ *   { ...row, ...scope.set(this.table, "insert") },
+ *   scope.writeOptions(this.table),
+ * );
  * ```
  */
 // `T` only types the returned scopes (a caller-side witness, like `useArbac().evaluate`).
@@ -135,7 +151,11 @@ export async function useArbacDbScope<T = unknown>(): Promise<ArbacDbScopeHelper
   return {
     scopes: scopes as ArbacDbScope<T>[],
     filter: (extra) => conjoinScopeFilters(eff.filter, extra) ?? {},
-    set: () => ({ ...eff.set }),
+    set: (table?: VisibilityTableSource, write?: "insert" | "update") => {
+      if (!table || !write) return { ...eff.set };
+      const canSet = canSetIn(table, write);
+      return Object.fromEntries(Object.entries(eff.set ?? {}).filter(([path]) => canSet(path)));
+    },
     check: () => eff.check ?? {},
     async assertRowsInScope(table, ids) {
       const isFieldVisible = visibleOn(table);

@@ -30,6 +30,9 @@ import { getOrCreate } from "./helpers";
  * kept for that row like `preserveFields`. Any other identification follows
  * the whitelist like every field, so a whitelist never lets a write rewrite
  * a unique key it does not list.
+ *
+ * `canSet` given: a `set` key it rejects is skipped — a field the write may
+ * not set (`@db.writable.create` on an update, `.update` on an insert).
  */
 export function applyAllowedFieldsAndSet(
   data: unknown,
@@ -37,10 +40,11 @@ export function applyAllowedFieldsAndSet(
   preserveFields: readonly string[] = [],
   isMergePatch?: (objectPath: string) => boolean,
   rowLocator?: (row: Record<string, unknown>) => readonly string[],
+  canSet?: (path: string) => boolean,
 ): unknown {
   if (scopes.length === 0) return data;
   // Computed once per call, reused across every row of a batch.
-  const prepared = prepareScopeOverlay(scopes, preserveFields, isMergePatch, rowLocator);
+  const prepared = prepareScopeOverlay(scopes, preserveFields, isMergePatch, rowLocator, canSet);
   return applyPreparedOverlay(data, prepared);
 }
 
@@ -62,10 +66,13 @@ function prepareScopeOverlay(
   preserveFields: readonly string[],
   isMergePatch?: (objectPath: string) => boolean,
   rowLocator?: (row: Record<string, unknown>) => readonly string[],
+  canSet?: (path: string) => boolean,
 ): PreparedScopeOverlay {
   const { allowedFields, set } = effectiveScope(scopes);
   const setOverrides = set
-    ? Object.entries(set).map(([k, v]): [string[], unknown] => [k.split("."), v])
+    ? Object.entries(set)
+        .filter(([k]) => !canSet || canSet(k))
+        .map(([k, v]): [string[], unknown] => [k.split("."), v])
     : null;
   if (!allowedFields) return { treeFor: () => null, setOverrides, isMergePatch };
   const kept = [...allowedFields, ...preserveFields];

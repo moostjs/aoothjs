@@ -43,13 +43,16 @@ import type { MetaVisibility, VisibilityTableSource } from "./visibility";
  * writable only when the relation is opted into nested writes
  * ({@link MetaVisibility.nestedWrites}); a field a write never carries never
  * is — a `@db.column.derived` / `@db.compute` / `@db.compute.host` field, a
- * writable view's own field (a join column): its payload value is dropped.
+ * writable view's own field (a join column): its payload value is dropped —
+ * nor is one only the ops its `@db.writable.*` flag bars would write
+ * ({@link MetaVisibility.lifecycleLocked}).
  */
 function isPathWritable(path: string, vis: MetaVisibility): boolean {
   const writable = vis.writable;
   if (!writable) return false;
   const readOnly = tablePolicy(vis.table).readOnly;
   if (readOnly.size > 0 && hasSelfOrAncestor(readOnly, path)) return false;
+  if (vis.lifecycleLocked && hasSelfOrAncestor(vis.lifecycleLocked, path)) return false;
   if (isForced(path, vis)) return false;
   const dot = path.indexOf(".");
   const head = dot === -1 ? path : path.slice(0, dot);
@@ -804,7 +807,11 @@ function crudHandlers(op: TCrudOp, methods: ReadonlySet<string>): readonly strin
  *    With a write grant, a visible field no field-writing op (insert /
  *    update / replace — `remove` writes no field) writes is marked
  *    `fields[path].readOnly` (see `collectWriteVisibility`, `isWriteLocked`);
- *    a `set`-pinned one is also stamped `meta.readonly` in the type.
+ *    a `set`-pinned one is also stamped `meta.readonly` in the type. An op
+ *    never writes a field its `@db.writable.create` / `.update` flag bars
+ *    from it (an update / replace, an insert): one only such ops would write
+ *    is marked; one some op may write is not (the served flags let a form
+ *    decide per mode).
  *
  * 3. The capabilities (`crud[op]` control lists, field `groupable` /
  *    `bucketable` / `numeric` / `sortable`, relation `filterable`, the
@@ -846,13 +853,19 @@ export async function applyArbacMetaOverlay(
   const readScopes: ArbacDbScope[] = [];
   // Per field-writing op (`remove` writes no field): see `collectWriteVisibility`.
   const fieldWrites: ArbacDbScope[][] = [];
+  // Per such op, the fields its `@db.writable.*` flag bars.
+  const { unwritableIn } = tablePolicy(isIdentifierSet(source) ? undefined : source);
+  const barred: ReadonlySet<string>[] = [];
   // Each read op's own policy: `validateControls` enforces the op's scopes, not the union.
   const controls: Partial<Record<TCrudOp, Record<string, ControlGate>>> = {};
   for (let i = 0; i < crudKeys.length; i++) {
     const scopes = crudScopes[i];
     if (!scopes) continue;
     if (WRITE_CRUD_OPS.has(crudKeys[i])) {
-      if (crudKeys[i] !== "remove") fieldWrites.push(scopes);
+      if (crudKeys[i] !== "remove") {
+        fieldWrites.push(scopes);
+        barred.push(unwritableIn[crudKeys[i] === "insert" ? "insert" : "update"]);
+      }
     } else {
       readScopes.push(...scopes);
       controls[crudKeys[i]] = effectiveScope(scopes).controls;
@@ -866,7 +879,7 @@ export async function applyArbacMetaOverlay(
     return { ...meta, actions: meta.actions.filter((_, i) => actionBits[i]), crud };
   };
   // The write half of every branch's visibility and memo key (`forced` implies `writable`).
-  const writeVis = collectWriteVisibility(fieldWrites);
+  const writeVis = collectWriteVisibility(fieldWrites, barred);
   const writeScopes = fieldWrites.flat();
   const decision = { actions: actionBits, crud: crudBits, readScopes, writeScopes, ...writeVis };
   if (readScopes.length === 0) {
