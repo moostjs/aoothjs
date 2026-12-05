@@ -14,6 +14,7 @@ import {
   handlerArbacIds,
   insufficientPrivileges,
   setArbacScopes,
+  startArbacHandlerChain,
 } from "./arbac.evaluate";
 import { ARBAC_DELEGATED_AUTH, getArbacMate } from "./arbac.mate";
 import type { ArbacDelegatedAuth } from "./arbac.mate";
@@ -34,6 +35,9 @@ export const arbacAuthorizeInterceptor: TAuthGuardDef = Object.assign(
   // without a Promise (moost keeps a sync interceptor chain sync).
   defineBeforeInterceptor(() => {
     const ctx = current();
+    // Before the early returns: a public or delegated chain must not see an
+    // earlier chain's principal or outcomes either.
+    startArbacHandlerChain(ctx);
     const cc = useControllerContext(ctx);
     const controller = cc.getController();
     const method = cc.getMethod();
@@ -51,11 +55,11 @@ export const arbacAuthorizeInterceptor: TAuthGuardDef = Object.assign(
   { __authTransports: {} },
 );
 
-/** The evaluation `useArbac().evaluate()` / `setScopes` run, on the ids the interceptor resolved. */
+/** Evaluate the ids the interceptor resolved (principal source `seed`); on allow, set the scopes. */
 async function authorize(ctx: EventContext, resource: string, action: string): Promise<void> {
   const logger = useLogger("arbac", ctx);
   try {
-    const { allowed, scopes, userId } = await evaluateArbac(ctx, { resource, action });
+    const { allowed, scopes, userId } = await evaluateArbac(ctx, { resource, action }, "seed");
     logger.debug(`[${userId}] ${allowed ? "Authorized" : "Blocked"} "${resource}" : "${action}"`);
     if (!allowed) throw insufficientPrivileges(resource, action);
     setArbacScopes(ctx, scopes, resource, action);

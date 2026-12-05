@@ -2,7 +2,7 @@ import { ScopeFieldConfigError } from "@aooth/arbac";
 import type { TScopeFieldRules } from "@aooth/arbac";
 import { HttpError } from "@moostjs/event-http";
 import type { EventContext } from "@wooksjs/event-core";
-import { cached, cachedBy, current, eventTypeKey, key } from "@wooksjs/event-core";
+import { cached, current, eventTypeKey, key } from "@wooksjs/event-core";
 import { getConstructor, getMoostMate, useControllerContext, useLogger } from "moost";
 
 import type { TArbacMeta } from "./arbac.mate";
@@ -177,15 +177,32 @@ async function loadPrincipal(user: ArbacUserProvider): Promise<Principal> {
   };
 }
 
-// Per (event, controller): the user provider + `MoostArbac` the controller's
-// DI resolves — one resolution per event instead of one per evaluation
-// (`/meta` evaluates every crud op, action and relation).
-const arbacDeps = cachedBy((_controller: object | undefined, ctx: EventContext) =>
-  Promise.all([
+function resolveArbacDeps(ctx: EventContext) {
+  return Promise.all([
     useControllerContext(ctx).instantiate(ArbacUserProviderToken),
     useControllerContext(ctx).instantiate(MoostArbac),
-  ]),
+  ]);
+}
+
+// Per (event context, controller): the user provider + `MoostArbac` the
+// controller's DI resolves — one resolution per event instead of one per
+// evaluation (`/meta` evaluates every crud op, action and relation). Own to
+// each context: a child event (an invoke has its own `FOR_EVENT` scope)
+// resolves its own and never fills its parent's.
+const depsKey = key<Map<object | undefined, ReturnType<typeof resolveArbacDeps>> | undefined>(
+  "arbac.deps",
 );
+
+function arbacDeps(
+  controller: object | undefined,
+  ctx: EventContext,
+): ReturnType<typeof resolveArbacDeps> {
+  let byController = ctx.hasOwn(depsKey) ? ctx.getOwn(depsKey) : undefined;
+  if (!byController) ctx.setOwn(depsKey, (byController = new Map()));
+  let deps = byController.get(controller);
+  if (!deps) byController.set(controller, (deps = resolveArbacDeps(ctx)));
+  return deps;
+}
 
 /** Load the current principal through the controller's user provider (fresh, no memo). */
 export async function loadCurrentPrincipal(ctx: EventContext): Promise<Principal> {
@@ -193,20 +210,82 @@ export async function loadCurrentPrincipal(ctx: EventContext): Promise<Principal
   return loadPrincipal(user);
 }
 
-// Per-event principal memo — only the DB layer opts in, and only on HTTP
-// events: a WF event spans steps whose principal may change, so neither the
-// general `evaluate()` nor a non-HTTP event ever reads it.
-const principalKey = key<Promise<Principal>>("arbac.principal");
+// Per-event principal memo, HTTP events only: a WF event spans steps whose
+// principal may change. Who fills and reads it: {@link PrincipalSource}. It
+// records the provider that loaded it: a child event (a moost-db delegation,
+// `MoostHttp.invoke`) may resolve another provider for its controller.
+const principalKey = key<{ user: ArbacUserProvider; principal: Promise<Principal> } | undefined>(
+  "arbac.principal",
+);
+
+/**
+ * Where an evaluation takes the principal from (off HTTP events: always a
+ * fresh load).
+ * - `fresh`: load it (the public `evaluate()`).
+ * - `seed`: load it; once loaded, it is this event's memo (the authorize interceptor).
+ * - `memo`: read the memo, else load and store it (the DB layer).
+ */
+type PrincipalSource = "fresh" | "seed" | "memo";
 
 function isHttpEvent(ctx: EventContext): boolean {
   return ctx.has(eventTypeKey) && ctx.get(eventTypeKey) === "http";
 }
 
+function principalFor(
+  ctx: EventContext,
+  user: ArbacUserProvider,
+  source: PrincipalSource,
+): Promise<Principal> {
+  if (source === "fresh" || !isHttpEvent(ctx)) return loadPrincipal(user);
+  if (source === "memo") {
+    // Read through to a parent event's memo only when the same provider loaded it.
+    const memo = ctx.has(principalKey) ? ctx.get(principalKey) : undefined;
+    if (memo?.user === user) return memo.principal;
+    const principal = loadPrincipal(user);
+    ctx.setOwn(principalKey, { user, principal });
+    return principal;
+  }
+  // `seed`: the gate decides on its own load and, once loaded, makes it this
+  // event's own memo: it shadows a parent event's (a child's own gate) and
+  // replaces an earlier handler chain's. A failed load is never stored.
+  const principal = loadPrincipal(user);
+  return principal.then((p) => {
+    ctx.setOwn(principalKey, { user, principal });
+    return p;
+  });
+}
+
 // Per-event evaluation memo: normalized table → `resource\0action` → outcome.
-// Filled by every evaluation, read only by {@link evaluateArbacCached}.
-const evalMemo = cachedBy(
-  (_table: VisibilityTableSource | undefined) => new Map<string, Promise<ArbacOutcome>>(),
-);
+// Filled by every evaluation, read only by {@link evaluateArbacCached}. The
+// public `evaluate()` fills it too: after a mid-request role change, the DB
+// layer sees the change only for a pair the handler evaluates again that way.
+// Own to each event context: a child event never reads or fills its parent's.
+const outcomesKey = key<
+  Map<VisibilityTableSource | undefined, Map<string, Promise<ArbacOutcome>>> | undefined
+>("arbac.outcomes");
+
+function outcomeMemo(
+  ctx: EventContext,
+  table: VisibilityTableSource | undefined,
+): Map<string, Promise<ArbacOutcome>> {
+  let byTable = ctx.hasOwn(outcomesKey) ? ctx.getOwn(outcomesKey) : undefined;
+  if (!byTable) ctx.setOwn(outcomesKey, (byTable = new Map()));
+  let outcomes = byTable.get(table);
+  if (!outcomes) byTable.set(table, (outcomes = new Map()));
+  return outcomes;
+}
+
+/**
+ * A handler chain starts on an HTTP event (the authorize interceptor, before
+ * any early return): drop this context's own principal and outcomes. Only an
+ * earlier handler chain of the same event (wooks runs the next one when a
+ * handler declines) can have filled them, for that chain's provider.
+ */
+export function startArbacHandlerChain(ctx: EventContext): void {
+  if (!isHttpEvent(ctx)) return;
+  if (ctx.hasOwn(principalKey)) ctx.setOwn(principalKey, undefined);
+  if (ctx.hasOwn(outcomesKey)) ctx.setOwn(outcomesKey, undefined);
+}
 
 /**
  * Evaluate `target` for the current principal. Attenuated + allowed: the
@@ -217,7 +296,7 @@ const evalMemo = cachedBy(
 export function evaluateArbac<TScope extends object>(
   ctx: EventContext,
   target: ArbacTarget,
-  memoPrincipal = false,
+  source: PrincipalSource = "fresh",
 ): Promise<ArbacOutcome<TScope>> {
   const cc = useControllerContext(ctx);
   // The evaluated table's schema (default: the DB controller's) lets a nested
@@ -231,11 +310,7 @@ export function evaluateArbac<TScope extends object>(
       ArbacUserProvider,
       MoostArbac<object, TScope>,
     ];
-    let principal: Promise<Principal>;
-    if (!memoPrincipal || !isHttpEvent(ctx)) principal = loadPrincipal(user);
-    else if (ctx.has(principalKey)) principal = ctx.get(principalKey);
-    else ctx.set(principalKey, (principal = loadPrincipal(user)));
-    const p = await principal;
+    const p = await principalFor(ctx, user, source);
     const result = await arbac.evaluate(
       { resource: target.resource, action: target.action },
       { id: p.userId, roles: p.roles, attrs: p.attrs, attenuate: p.attenuate },
@@ -253,7 +328,7 @@ export function evaluateArbac<TScope extends object>(
     }
     return { allowed: result.allowed, scopes: result.scopes, userId: p.userId };
   })();
-  evalMemo(table, ctx).set(`${target.resource}\u0000${target.action}`, pending);
+  outcomeMemo(ctx, table).set(`${target.resource}\u0000${target.action}`, pending);
   return pending;
 }
 
@@ -338,7 +413,7 @@ export function evaluateArbacCached(
     (useControllerContext(ctx).getController() as { readable?: VisibilityTableSource } | undefined)
       ?.readable;
   const pending = isHttpEvent(ctx)
-    ? evalMemo(normalized, ctx).get(`${resource}\u0000${action}`)
+    ? outcomeMemo(ctx, normalized).get(`${resource}\u0000${action}`)
     : undefined;
-  return pending ?? evaluateArbac(ctx, { resource, action, table: normalized }, true);
+  return pending ?? evaluateArbac(ctx, { resource, action, table: normalized }, "memo");
 }

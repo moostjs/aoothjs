@@ -164,6 +164,8 @@ Returns `ArbacBindings`. **Not** a `defineWook` — re-resolves metadata per cal
 
 `arbacAuthorizeInterceptor` short-circuits when `!action || !resource || isPublic` — public bypass works across HTTP / WF / CLI / WS event kinds.
 
+One user read per HTTP request (since 0.2.49): the DB controller's later checks in that request (e.g. `/meta` overlay, `$with`, `$actions`, `checkRefs`, write read-back) reuse the interceptor's read; `evaluate()` / `principal()` still read fresh, so with a provider that reads its store every call a mid-request role change reaches them but not the DB controller's checks until the next request — except a resource/action pair the handler itself re-evaluates with `evaluate()` after the change. Non-HTTP events read on every check.
+
 ## Decorators
 
 | Decorator              | Target             | Writes                                   | Notes                                                                                                    |
@@ -186,7 +188,7 @@ Returns `ArbacBindings`. **Not** a `defineWook` — re-resolves metadata per cal
 | ------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 401    | `authGuardInterceptor`                           | Protected route + no token / invalid token.                                                                                                                                                   |
 | 401    | `useAuth().getUserId()`                          | Public route ran the handler with null context, then handler called `getUserId()`.                                                                                                            |
-| 401    | `arbacAuthorizeInterceptor`                      | Any non-`HttpError` raised during `evaluate()` (e.g. user provider rejection) is rethrown as `HttpError(401)` preserving the original message.                                                |
+| 401    | `arbacAuthorizeInterceptor`                      | Any non-`HttpError` raised during `evaluate()` (e.g. user provider rejection) is rethrown as `HttpError(401)`; the original error is logged, never sent to the caller.                        |
 | 403    | `arbacAuthorizeInterceptor`                      | `evaluate({...})` returned `{ allowed: false }`. Message: `Insufficient privileges for action "${action}" on resource "${resource}"`.                                                         |
 | 403    | `useArbac().evaluateOrThrow()`                   | Manual deny path.                                                                                                                                                                             |
 | 404    | `AsArbacDbController.guardWrite` / `guardRemove` | Caller knows PK but the stored row falls outside the union of role scope filters — same response as a missing row. (Hides existence — see [db-controllers.md](db-controllers.md).)            |
