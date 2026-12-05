@@ -165,7 +165,7 @@ Default process:
 1. `init-login`.
 2. `credentials`.
 3. Prepare login policies.
-4. `prepare-semantic-flags` computes `isFirstLogin`, `newPasswordRequired`, and `password.changeReason`.
+4. `prepare-semantic-flags` computes `newPasswordRequired` and `password.changeReason`, and `isFirstLogin` unless `credentials` already decided it (a password sign-in takes it from the row read before `lastLogin` is stamped).
 5. Optional email/phone channel enrolment.
 6. Shared MFA loop: trusted-device check, existing-method challenge, or enrolment.
 7. Device-trust issuance, with server guard preventing trust when `newPasswordRequired`.

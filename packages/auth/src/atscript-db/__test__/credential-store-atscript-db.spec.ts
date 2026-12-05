@@ -88,12 +88,34 @@ describe("CredentialStoreAtscriptDb — contract", () => {
     });
 
     it("is a no-op for unknown tokens (does not insert a resurrected row)", async () => {
+      // WHY: the store contract — an unknown (or concurrently revoked) token
+      // gets no row and the same return — not which table call achieves it:
+      // since 0.2.49 `update` relies on `replaceOne` never inserting instead of
+      // reading the row first.
       const table = new MockTable();
       const store = new CredentialStoreAtscriptDb({ table });
       const returned = await store.update("ghost", makeState("alice"));
       expect(returned).toBe("ghost");
       expect(await store.retrieve("ghost")).toBeNull();
-      expect(table.opsOf("replaceOne")).toHaveLength(0);
+      expect(table.rows.size).toBe(0);
+      // Same for an already-expired state (the revoke branch).
+      expect(await store.update("ghost", makeState("alice", { expiresAt: Date.now() - 1 }))).toBe(
+        "ghost",
+      );
+      expect(table.rows.size).toBe(0);
+    });
+
+    it("replaces a live row without reading it first", async () => {
+      // WHY: the pre-read only guarded unknown tokens, which `replaceOne`
+      // already leaves alone — dropping it saves one DB read per refresh
+      // rotation (perf round 2026-12, L2).
+      const table = new MockTable();
+      const store = new CredentialStoreAtscriptDb({ table });
+      const token = await store.persist(makeState("alice"));
+      const readsBefore = table.opsOf("findOne").length;
+      await store.update(token, makeState("alice", { rotatedAt: 7 }));
+      expect(table.opsOf("findOne")).toHaveLength(readsBefore);
+      expect((await store.retrieve(token))?.rotatedAt).toBe(7);
     });
 
     // Intent 9: update with a past-expiry state calls deleteOne, NOT
@@ -426,6 +448,45 @@ describe("CredentialStoreAtscriptDb — metadata column resolution (S4)", () => 
       expect((err as AuthError).type).toBe("INVALID_CONFIG");
     }
     expect(opts.table.rows.size).toBe(0);
+  });
+
+  it.each([
+    "token",
+    "userId",
+    "issuedAt",
+    "expiresAt",
+    "kind",
+    "parentCredentialId",
+    "rotatedAt",
+    "successor",
+    "sessionId",
+    "lastSeenAt",
+  ])("refuses a metadataField naming the row's own column %s", (field) => {
+    // WHY: `stateToRow` writes the metadata under that name over the row's
+    // own value (e.g. `userId`), so every credential would be corrupt — the
+    // constructor fails closed and names the field, given or resolved.
+    for (const build of [
+      () => new CredentialStoreAtscriptDb({ table: tableOf(), metadataField: field }),
+      () =>
+        new CredentialStoreAtscriptDb({
+          table: tableOf(modelWith({ [field]: annotated })),
+          onWarning: () => {},
+        }),
+    ]) {
+      let err: unknown;
+      try {
+        build();
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(AuthError);
+      expect((err as AuthError).type).toBe("INVALID_CONFIG");
+      expect((err as AuthError).message).toContain(`"${field}"`);
+    }
+    // A column of its own (as `metadata`) is fine.
+    expect(
+      () => new CredentialStoreAtscriptDb({ table: tableOf(), metadataField: "metadata" }),
+    ).not.toThrow();
   });
 
   it("drops other metadata with a single warning (none when opted out)", async () => {

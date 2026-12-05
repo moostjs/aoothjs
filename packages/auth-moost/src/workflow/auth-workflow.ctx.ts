@@ -829,6 +829,15 @@ export interface AuthWfCtx {
   aborted?: boolean;
 
   // ── Semantic flags ──
+  /**
+   * The account had never completed a sign-in before this login (its
+   * `account.lastLogin`, stamped when a sign-in completes, was unset), whatever
+   * the credential: password, magic link, federated, invite accept, signup,
+   * recovery auto-login. Gates `extra-step` on login and suppresses the
+   * new-device notice. Always `false` on a silent consent-only authorize run
+   * (not a login). Since 0.2.49 also on password sign-ins, where it used to be
+   * always `false`.
+   */
   isFirstLogin?: boolean;
   newPasswordRequired?: boolean;
   /**
@@ -852,17 +861,18 @@ export interface AuthWfCtx {
    */
   passwordFormStamp?: number;
   /**
-   * Idempotency latch for the single `record-login` funnel step. Set true once
-   * a login has been stamped this run — by the `credentials` step (the password
-   * path stamps eagerly via `users.login()`) or by `record-login` itself — so
-   * the funnel never double-writes `account.lastLogin`. Server-only flow
+   * Idempotency latch for the single `record-login` funnel step: set once it
+   * stamped the login, so the funnel never double-writes `account.lastLogin`.
+   * (Before 0.2.49 the `credentials` step stamped via `users.login()` and set
+   * it; a run paused under that version still carries it.) Server-only flow
    * control; never `@wf.context.pass`-ed to the client.
    */
   loginRecorded?: boolean;
   /**
-   * The password step stamped the login but kept the failed sign-in count,
-   * because a second factor was still due (`users.login` → `mfaRequired`):
-   * `record-login` resets the count once the sign-in completes. Server-only.
+   * Only on a run paused under a version before 0.2.49, whose password step
+   * stamped the login but kept the failed sign-in count (a second factor was
+   * due): `record-login` resets the count once the sign-in completes.
+   * Server-only.
    */
   failedCountKept?: boolean;
   /**

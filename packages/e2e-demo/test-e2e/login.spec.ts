@@ -1649,13 +1649,13 @@ test.describe("LoginWorkflow / variant=notify-new-device (P1)", () => {
   //     ONLY from a confirmed email-MFA method on the row — so the test user
   //     must be henry (`mfaEmail: true` in seed.ts), not alice (no email
   //     method → the notify step silently no-ops on `!ctx.email`).
-  //   - `isFirstLogin` is FALSE even on the literal first login after reset:
-  //     `UserService.verifyPassword` stamps `account.lastLogin = now` on
-  //     success BEFORE `prepare-semantic-flags` re-reads the user and
-  //     computes `isFirstLogin = !account.lastLogin`. So login #1 from a
-  //     fresh context DOES email — the suppression under test is purely the
-  //     recognition-cookie leg.
-  test("WF-LOGIN-038: new-device email fires once per unrecognized browser, suppressed on repeat logins (no remember-me, trust disabled)", async ({
+  //   - `isFirstLogin` is TRUE on henry's literal first sign-in after reset
+  //     (the seed leaves `account.lastLogin` at 0; since 0.2.49 the password
+  //     path decides it from the row `users.login()` read, and `lastLogin` is
+  //     stamped only once the sign-in completes). So login #1 sends NO notice — an account's very first
+  //     sign-in is not a "new device" — and login #2, from another fresh
+  //     context, is the first to email.
+  test("WF-LOGIN-038: new-device email fires once per unrecognized browser, never on the account's first sign-in, suppressed on repeat logins (no remember-me, trust disabled)", async ({
     browser,
     request,
   }) => {
@@ -1663,20 +1663,21 @@ test.describe("LoginWorkflow / variant=notify-new-device (P1)", () => {
     const noticeCount = () => newDeviceNoticeCount(request, "henry@acme.test");
     const plainLogin = (p: Page) => plainNotifyLogin(p, USERS.henry.username, USERS.henry.password);
 
-    // Login 1 — browser/"device" #1, fresh context, no recognition cookie →
-    // exactly one new-device-notice (MFA never pauses: mode is disabled on
-    // this variant, despite henry's confirmed email method).
+    // Login 1 — browser/"device" #1, fresh context, no recognition cookie —
+    // but henry's FIRST sign-in → no notice (MFA never pauses: mode is
+    // disabled on this variant, despite henry's confirmed email method).
     const ctx1 = await browser.newContext({ baseURL });
     const page1 = await ctx1.newPage();
     await plainLogin(page1);
-    await expect.poll(noticeCount, { timeout: 8000 }).toBe(1);
+    await page1.waitForTimeout(1500);
+    expect(await noticeCount(), "first sign-in → no new-device notice").toBe(0);
     await ctx1.close();
 
-    // Login 2 — a genuinely NEW device (second fresh context) → one more.
+    // Login 2 — a genuinely NEW device (second fresh context) → one notice.
     const ctx2 = await browser.newContext({ baseURL });
     const page2 = await ctx2.newPage();
     await plainLogin(page2);
-    await expect.poll(noticeCount, { timeout: 8000 }).toBe(2);
+    await expect.poll(noticeCount, { timeout: 8000 }).toBe(1);
     // The recognition cookie was minted WITHOUT any remember-me opt-in —
     // device trust is disabled on this variant, so only the always-on
     // `device-recognition` step can have set it.
@@ -1691,7 +1692,7 @@ test.describe("LoginWorkflow / variant=notify-new-device (P1)", () => {
     // login, then poll briefly and assert the count did not grow.
     await plainLogin(page2);
     await page2.waitForTimeout(1500);
-    expect(await noticeCount(), "recognized browser → no third notice").toBe(2);
+    expect(await noticeCount(), "recognized browser → no second notice").toBe(1);
     await ctx2.close();
   });
 });
@@ -1708,6 +1709,7 @@ test.describe("LoginWorkflow / variant=device-trust-short-ttl-notify (P1)", () =
   // test locks.
   test("WF-LOGIN-039: expired trust cookie re-requires MFA on 2nd login but does NOT re-send the new-device email", async ({
     page,
+    browser,
     request,
   }) => {
     const VARIANT = "device-trust-short-ttl-notify";
@@ -1738,13 +1740,23 @@ test.describe("LoginWorkflow / variant=device-trust-short-ttl-notify (P1)", () =
       await expect(p.getByText("Workflow finished")).toBeVisible({ timeout: 15_000 });
     };
 
+    // Login 0 — henry's FIRST sign-in (seeded `lastLogin` 0), from another
+    // browser: since 0.2.49 a first login sends no notice (see WF-LOGIN-038's
+    // notes), so it is spent here to make login 1 — the positive control — an
+    // ordinary sign-in. The wait also clears the variant's 1s pincode resend
+    // window.
+    const firstCtx = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+    const firstPage = await firstCtx.newPage();
+    await mfaLogin(firstPage, false);
+    await firstPage.waitForTimeout(1500);
+    expect(await noticeCount(), "first sign-in → no new-device notice").toBe(0);
+    await firstCtx.close();
+
     // Login 1 (fresh context): MFA + rememberDevice → 1ms trust cookie
     // minted, recognition cookie minted alongside. Exactly ONE new-device
-    // notice fires — `isFirstLogin` is empirically FALSE even on the literal
-    // first login (verifyPassword stamps `account.lastLogin` before
-    // `prepare-semantic-flags` re-reads it — see WF-LOGIN-038's notes), and
-    // the fresh jar has no recognition cookie. This doubles as the positive
-    // control proving the variant's notification wiring is live.
+    // notice fires — not a first login, and the fresh jar has no recognition
+    // cookie. This doubles as the positive control proving the variant's
+    // notification wiring is live.
     await mfaLogin(page, true);
     await expect.poll(noticeCount, { timeout: 8000 }).toBe(1);
 

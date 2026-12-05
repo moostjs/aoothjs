@@ -9,7 +9,7 @@ import {
 import { current } from "@wooksjs/event-core";
 import { prepareTestHttpContext } from "@wooksjs/event-http";
 import { getMoostMate } from "moost";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { setAuthContext } from "../auth.composables";
 import { ConsentStore } from "../consent.store";
@@ -991,11 +991,11 @@ describe("AuthWorkflow sendSecurityAlert", () => {
 // record-login funnel + afterLogin lifecycle hook.
 // WHY: this single step is the sole workflow writer of `account.lastLogin` AND
 // the uniform firing point for `afterLogin`, reached by every login flow before
-// its delivery terminal. Its idempotency latch (`ctx.loginRecorded`) must skip a
-// redundant stamp on the password path (which stamped via `users.login()`) yet
-// STILL fire the hook, and a federated / auto-login path must get its sole stamp
-// here. recovery-lock-check is the guard extracted out of the (now-pure)
-// finalize terminals.
+// its delivery terminal — for every credential since 0.2.49 (the password steps
+// verify without stamping). Its idempotency latch (`ctx.loginRecorded`) must skip
+// a redundant stamp — a run paused under an earlier version, whose `credentials`
+// step stamped via `users.login()` — yet STILL fire the hook. recovery-lock-check
+// is the guard extracted out of the (now-pure) finalize terminals.
 // ───────────────────────────────────────────────────────────────────────────
 
 describe("record-login funnel + afterLogin hook (WF-AUTH-LASTLOGIN)", () => {
@@ -1021,14 +1021,36 @@ describe("record-login funnel + afterLogin hook (WF-AUTH-LASTLOGIN)", () => {
     expect(wf.afterLoginCalls).toBe(1);
   });
 
-  it("does NOT re-stamp when loginRecorded is already set (password path), but STILL fires afterLogin", async () => {
+  it("does NOT re-stamp when loginRecorded is already set, but STILL fires afterLogin", async () => {
     const { wf, users } = make();
     const { id } = await users.createUser("bob", "pw");
-    // Simulate the `credentials` step having already stamped + latched.
+    // A run paused under 0.2.48, whose `credentials` step stamped + latched.
     const ctx: AuthWfCtx = { subject: id, loginRecorded: true };
     await wf.recordLogin(ctx);
     expect((await users.getUser(id)).account.lastLogin).toBe(0); // no second write
     expect(wf.afterLoginCalls).toBe(1); // hook still fires exactly once
+  });
+
+  it("a run resumed from 0.2.48 with failedCountKept stamps once more to reset the count", async () => {
+    // WHY: a run paused under 0.2.48 at its second factor had its login stamped
+    // by `credentials` with the failed count kept (`failedCountKept`). Resumed
+    // under 0.2.49, whose `credentials` no longer stamps, `record-login` must
+    // still reset that count when the sign-in completes — one stamp, the flag
+    // cleared, the hook fired once.
+    const { wf, users } = make();
+    const { id } = await users.createUser("dora", "pw");
+    await users.update(id, { account: { failedLoginAttempts: 2 } } as never);
+    const recordLogin = vi.spyOn(users, "recordLogin");
+    const ctx: AuthWfCtx = { subject: id, loginRecorded: true, failedCountKept: true };
+    await wf.recordLogin(ctx);
+    expect(recordLogin).toHaveBeenCalledTimes(1);
+    expect(recordLogin).toHaveBeenCalledWith(id);
+    const { account } = await users.getUser(id);
+    expect(account.failedLoginAttempts).toBe(0);
+    expect(account.lastLogin).toBeGreaterThan(0);
+    expect(ctx).not.toHaveProperty("failedCountKept");
+    expect(ctx.loginRecorded).toBe(true);
+    expect(wf.afterLoginCalls).toBe(1);
   });
 
   it("no-ops with neither stamp nor hook when there is no subject", async () => {
@@ -2530,6 +2552,21 @@ describe("Consent-only authorize (silent session → consent)", () => {
     // the shared enrolment / notice gates behave as after a fresh login.
     expect(ctx.channel?.emailConfirmed).toBe(true);
     expect(ctx.notice?.email).toBe("alice@example.com");
+  });
+
+  // WHY: a silent consent is not a login, so no `isFirstLogin`-gated step may
+  // run for it — even for a session minted outside the workflow logins (the
+  // account's `lastLogin` still unset), which used to read as a first login.
+  it("a silent bind is never a first login, whatever the account's lastLogin", async () => {
+    const { wf, users } = makeWorkflowWithDeps();
+    const row = await users.createUser("alice", "pw");
+    await users.activateAccount(row.id);
+    expect((await users.getUser(row.id)).account.lastLogin).toBe(0);
+    const ctx: AuthWfCtx = { authz: { handle: "h" } };
+    expect(await probe(wf, ctx, { mode: "consent-only" }, liveSession(row.id))).toBe(true);
+    await prepareTestHttpContext({ url: "/auth/trigger" })(() => wf.prepareSemanticFlags(ctx));
+    expect(ctx.isFirstLogin).toBe(false);
+    expect(evalCondition(findNode(loginSchema, "extra-step"), ctx)).toBe(false);
   });
 
   it("probe with requireMfa leaves otp unverified so the challenge loop still runs", async () => {

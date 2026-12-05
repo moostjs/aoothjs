@@ -82,7 +82,7 @@ Losing the pepper invalidates every stored hash. Treat it like a database master
    Each of these early exits still verifies the submitted password against a throwaway hash (same hasher, same cost), so response time does not reveal whether the account exists, is inactive or is locked. Map all three to one client-facing answer yourself if you call `login()` directly; `AuthWorkflow` does it for you (see [lockout disclosure](/moost/workflows#lockout-disclosure)).
 
 4. Verify the password:
-   - On success: stamps `lastLogin`, returns `{ user, mfaRequired }` where `mfaRequired` is `true` iff at least one confirmed MFA method exists, and resets `failedLoginAttempts` — unless `mfaRequired`: then the count stays until the sign-in completes (a correct `verifyMfa` code resets it; after a second factor of your own, call `recordLogin(id)`), so a known password does not restart the second factor's guesses (since 0.2.24).
+   - On success: stamps `lastLogin`, returns `{ user, mfaRequired, firstLogin }` where `mfaRequired` is `true` iff at least one confirmed MFA method exists and `firstLogin` is `true` iff `lastLogin` was unset before this stamp (since 0.2.49), and resets `failedLoginAttempts` — unless `mfaRequired`: then the count stays until the sign-in completes (a correct `verifyMfa` code resets it; after a second factor of your own, call `recordLogin(id)`), so a known password does not restart the second factor's guesses (since 0.2.24). With `{ recordLogin: false }` (since 0.2.49) a correct password writes nothing — no stamp, no reset (a lapsed lock is still lifted first, step 3) — call `recordLogin(id)` once your sign-in completes (`AuthWorkflow` does, in `record-login`).
    - On failure: increments `failedLoginAttempts`; if the configured threshold is hit, sets `locked`/`lockReason`/`lockEnds`; throws `INVALID_CREDENTIALS` (with `details.lockEnds` when the lock fired on this attempt).
 
 `verifyMfa` shares this exact lockout counter — total tries across `login + verifyMfa` is `threshold`, not `2 × threshold`.
@@ -198,12 +198,17 @@ const off = users.onUserWrite((id) => arbacUserCache.invalidate(id));
 ### `login`
 
 ```ts
-login(handle: string, password: string, lockoutOverride?: Partial<LockoutConfig>): Promise<LoginResult<T>>
+login(
+  handle: string,
+  password: string,
+  lockoutOverride?: Partial<LockoutConfig>,
+  opts?: { recordLogin?: boolean }, // since 0.2.49 — false: no write on a correct password
+): Promise<LoginResult<T>>
 // handle = username OR a configured handle field (resolved via findByHandle)
-// LoginResult<T> = { user: UserCredentials & T; mfaRequired: boolean }
+// LoginResult<T> = { user: UserCredentials & T; mfaRequired: boolean; firstLogin: boolean }
 ```
 
-`mfaRequired` is `true` iff the user has at least one **confirmed** MFA method. Source: [`user-service.ts`](https://github.com/moostjs/aoothjs/blob/main/packages/user/src/user-service.ts).
+`mfaRequired` is `true` iff the user has at least one **confirmed** MFA method. `firstLogin` (since 0.2.49) is `true` iff the account had never signed in: its `account.lastLogin` was unset when `login` read it, before stamping it — `user.account.lastLogin` already carries the new stamp, so read this instead. `recordLogin: false` writes nothing on a correct password — no stamp, no failed-count reset (a lapsed lock is still lifted first) — for a sign-in that completes later (a second factor, a forced password change): call `recordLogin(id)` then, so an abandoned attempt records nothing. Source: [`user-service.ts`](https://github.com/moostjs/aoothjs/blob/main/packages/user/src/user-service.ts).
 
 ```ts
 try {

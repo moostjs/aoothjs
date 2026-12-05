@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from "vite-plus/test";
+import { describe, expect, it, beforeEach, vi } from "vite-plus/test";
 import { UserAuthError } from "./errors";
 import { generateTotpCode, generateTotpSecret } from "./mfa/totp";
 import { ppHasMinLength, ppHasUpperCase } from "./password/policies";
@@ -59,6 +59,42 @@ describe("UserService", () => {
       now += 2000;
       expect((await svc.assertCanSignIn(user.id)).account.locked).toBe(false);
       expect((await svc.getUser(user.id)).account.locked).toBe(false);
+    });
+
+    it("with a fresh row it runs the same checks without reading the row again", async () => {
+      // WHY: a caller that runs another check on one fresh read first (the
+      // login's password-unchanged check) passes that row as `fresh` and must
+      // get the same INACTIVE / LOCKED outcomes and lapsed-lock lift without a
+      // second read — through `assertCanSignIn` itself, so an app's override of
+      // it is still the one consulted.
+      const findById = vi.spyOn(store, "findById");
+      const pending = await svc.createUser("bob");
+      const locked = await createActiveUser(svc, "carol", "Password1");
+      await svc.lockAccount(locked.id, "admin", 60_000);
+      const lapsed = await createActiveUser(svc, "dave", "Password1");
+      await svc.lockAccount(lapsed.id, "admin", 1000);
+      const rows = {
+        pending: await svc.getUser(pending.id),
+        locked: await svc.getUser(locked.id),
+        lapsed: await svc.getUser(lapsed.id),
+      };
+      now += 2000;
+      findById.mockClear();
+      await expect(svc.assertCanSignIn(pending.id, rows.pending)).rejects.toMatchObject({
+        type: "INACTIVE",
+      });
+      await expect(svc.assertCanSignIn(locked.id, rows.locked)).rejects.toMatchObject({
+        type: "LOCKED",
+      });
+      expect(findById).not.toHaveBeenCalled();
+      // A row of another account is never judged in its place: read instead.
+      await expect(svc.assertCanSignIn(locked.id, rows.pending)).rejects.toMatchObject({
+        type: "LOCKED",
+      });
+      expect(findById).toHaveBeenCalledTimes(1);
+      // The lift is a compare-and-set write (it re-reads under CAS), as before.
+      expect((await svc.assertCanSignIn(lapsed.id, rows.lapsed)).account.locked).toBe(false);
+      expect((await svc.getUser(lapsed.id)).account.locked).toBe(false);
     });
   });
 
@@ -200,6 +236,46 @@ describe("UserService", () => {
       expect(result.user.username).toBe("alice");
       expect(result.user.account.lastLogin).toBe(now);
       expect(result.mfaRequired).toBe(false);
+    });
+
+    it("reports firstLogin from the row as it was before the stamp", async () => {
+      // WHY: `login` stamps `lastLogin` itself, so a caller reading the row
+      // afterwards can never tell a first sign-in; `firstLogin` carries the
+      // fact from the read `login` already made (no extra read or write).
+      await createActiveUser(svc, "alice", "pass123");
+      const first = await svc.login("alice", "pass123");
+      expect(first.firstLogin).toBe(true);
+      expect(first.user.account.lastLogin).toBe(now);
+      now += 1000;
+      expect((await svc.login("alice", "pass123")).firstLogin).toBe(false);
+      // A sign-in recorded another way (auto-login, federated) counts too.
+      const bob = await createActiveUser(svc, "bob", "pass123");
+      await svc.recordLogin(bob.id);
+      expect((await svc.login("bob", "pass123")).firstLogin).toBe(false);
+    });
+
+    it("recordLogin: false verifies without writing; the caller stamps when the sign-in completes", async () => {
+      // WHY: a sign-in that continues past the password (MFA, a forced password
+      // change …) must not record a login it may never complete — the workflow
+      // verifies this way and stamps in its `record-login` funnel.
+      const user = await createActiveUser(svc, "alice", "pass123");
+      await failLogins(svc, "alice", 2);
+      const update = vi.spyOn(store, "update");
+      const verified = await svc.login("alice", "pass123", undefined, { recordLogin: false });
+      expect(verified).toMatchObject({ firstLogin: true, mfaRequired: false });
+      expect(update).not.toHaveBeenCalled();
+      expect((await svc.getUser(user.id)).account).toMatchObject({
+        lastLogin: 0,
+        failedLoginAttempts: 2,
+      });
+      // Abandoned: the next attempt is still the first login.
+      const again = await svc.login("alice", "pass123", undefined, { recordLogin: false });
+      expect(again.firstLogin).toBe(true);
+      await svc.recordLogin(user.id);
+      expect((await svc.getUser(user.id)).account).toMatchObject({
+        lastLogin: now,
+        failedLoginAttempts: 0,
+      });
     });
 
     it("should throw INVALID_CREDENTIALS for wrong password", async () => {

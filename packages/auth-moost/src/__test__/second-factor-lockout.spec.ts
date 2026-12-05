@@ -157,13 +157,18 @@ describe("a second factor's failures are not wiped by the password", () => {
     expect(await count(app, id)).toBe(0);
   });
 
-  it("a single-factor sign-in still resets the count at the password", async () => {
+  it("a single-factor sign-in resets the count when it completes, not at the password", async () => {
+    // WHY: since 0.2.49 the password step records nothing (an attempt
+    // abandoned at a later pause — here the optional MFA offer — must not count
+    // as a sign-in), so the count, like `lastLogin`, is reset by `record-login`.
     const app = await boot();
     const id = await app.seedUser("carol", PASSWORD);
     for (let i = 0; i < 2; i++) await app.login("carol", "wrong-password");
-    // No factor to pass: the password completes the first factor's check.
-    const after = await app.login("carol", PASSWORD);
-    expect(after.status).toBeLessThan(300);
+    const atOffer = await app.login("carol", PASSWORD);
+    expect(atOffer.body.inputRequired?.payload?.id).toBe("EnrollPickMethodForm");
+    expect(await count(app, id)).toBe(2);
+    const done = await app.submit(atOffer.body.wfs, { action: "skip" });
+    expect(done.body.finished, JSON.stringify(done.body).slice(0, 300)).toBe(true);
     expect(await count(app, id)).toBe(0);
   });
 });

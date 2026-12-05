@@ -4,7 +4,7 @@ import { UserService } from "@aooth/user";
 import { HttpError } from "@moostjs/event-http";
 import { useRequest } from "@wooksjs/event-http";
 import { Controller, getMoostMate, Inherit, Optional } from "moost";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { AuthController, DEFAULT_AUTH_WORKFLOWS } from "../auth.controller";
 import { WfTrigger } from "../wf-trigger/decorator";
@@ -297,6 +297,52 @@ describe("AuthController", () => {
         json: { refreshToken: body.refreshToken },
       });
       expect(next.status).toBe(201);
+    });
+
+    it("does not read back the access token it just minted", async () => {
+      // WHY: `refresh()` already reports whose token was redeemed; validating
+      // the new access token just to learn the userId cost one store read per
+      // refresh (and a `touch` write under `trackLastSeen: 'validate'`).
+      const store = new CredentialStoreMemory<MyClaims>();
+      const retrieve = vi.spyOn(store, "retrieve");
+      const touch = vi.spyOn(store, "touch");
+      const tokenApp = await prepareControllerApp({
+        enableCookie: false,
+        authOptions: { store, trackLastSeen: "validate" },
+      });
+      const seeded = await seedAndIssue(tokenApp, "erin", "Password123");
+      const res = await tokenApp.request("/auth/refresh", junk(seeded.refreshToken));
+      expect(res.status).toBe(201);
+      const body = res.body as AuthLoginResponse;
+      expect(body.userId).toBe(seeded.userId);
+      expect(retrieve).not.toHaveBeenCalledWith(body.accessToken);
+      expect(touch).not.toHaveBeenCalled();
+    });
+
+    it("a revocation landing right after the rotation: the body names the user, its pair is dead", async () => {
+      // WHY: the body's userId now comes from `refresh()` (it was `""` when the
+      // re-validation lost this race). Either way the pair was handed out, so
+      // what must hold is that it cannot be used.
+      const tokenApp = await prepareControllerApp({ enableCookie: false });
+      const seeded = await seedAndIssue(tokenApp, "frank", "Password123");
+      const realRefresh = tokenApp.auth.refresh.bind(tokenApp.auth);
+      const spy = vi.spyOn(tokenApp.auth, "refresh").mockImplementation(async (token, opts) => {
+        const rotated = await realRefresh(token, opts);
+        await tokenApp.auth.revokeAllForUser(seeded.userId);
+        return rotated;
+      });
+      const res = await tokenApp.request("/auth/refresh", junk(seeded.refreshToken));
+      expect(res.status).toBe(201);
+      const body = res.body as AuthLoginResponse;
+      expect(body.userId).toBe(seeded.userId);
+      expect(await tokenApp.auth.validate(body.accessToken as string)).toBeNull();
+      const status = await tokenApp.request("/auth/status", {
+        headers: { authorization: `Bearer ${body.accessToken}` },
+      });
+      expect(status.status).toBe(401);
+      spy.mockRestore();
+      const again = await tokenApp.request("/auth/refresh", junk(body.refreshToken as string));
+      expect(again.status).toBe(401);
     });
 
     it("returns 401 on missing refresh token", async () => {

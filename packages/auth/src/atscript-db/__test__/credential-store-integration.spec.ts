@@ -1,6 +1,6 @@
 import { AtscriptDbTable } from "@atscript/db";
 import { BetterSqlite3Driver, SqliteAdapter } from "@atscript/db-sqlite";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { AuthCredential } from "../../credential/auth-credential";
 import type { CredentialState } from "../../credential/types";
@@ -171,6 +171,23 @@ describe("CredentialStoreAtscriptDb — integration against real SQLite", () => 
     expect(list).toHaveLength(2);
     expect(list.map((e) => e.token).toSorted()).toEqual([t1, t2].toSorted());
     for (const e of list) expect(e.userId).toBe("alice");
+  });
+
+  it("update replaces without a read, and never re-creates a revoked row", async () => {
+    // WHY: since 0.2.49 `update` relies on atscript-db's `replaceOne` being an
+    // UPDATE that never inserts (no pre-read) — proven here on the real
+    // SQLite adapter: a live row is replaced, a revoked one stays gone.
+    const findOne = vi.spyOn(table, "findOne");
+    const live = await store.persist(makeState("alice"));
+    const revoked = await store.persist(makeState("alice"));
+    await store.revoke(revoked);
+    findOne.mockClear();
+    expect(await store.update(live, makeState("alice", { rotatedAt: 7 }))).toBe(live);
+    expect(await store.update(revoked, makeState("alice", { rotatedAt: 7 }))).toBe(revoked);
+    expect(findOne).not.toHaveBeenCalled();
+    expect((await store.retrieve(live))?.rotatedAt).toBe(7);
+    expect(await store.retrieve(revoked)).toBeNull();
+    expect((await store.listForUser("alice")).map((e) => e.token)).toEqual([live]);
   });
 
   it("revoke deletes the row by its PK and retrieve returns null after", async () => {

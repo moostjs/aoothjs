@@ -1,5 +1,5 @@
 import { ArbacAction, ArbacResource } from "@aooth/arbac-moost";
-import { type AuthContext, AuthCredential, AuthError, type IssueResult } from "@aooth/auth";
+import { type AuthContext, AuthCredential, AuthError, type RefreshResult } from "@aooth/auth";
 import { UserAuthError, type UserCredentials, UserService } from "@aooth/user";
 import type { WfFinished } from "@atscript/moost-wf";
 import { current } from "@wooksjs/event-core";
@@ -204,6 +204,13 @@ export class AuthController {
    * of junk tokens costs no lookups), and `aooth.refresh-token` per presented
    * refresh token from any IP (a request without one skips it — the handler
    * answers 401).
+   *
+   * The response's `userId` is the owner of the redeemed refresh token, as
+   * `AuthCredential.refresh()` reports it — the minted access token is not
+   * read back. If a revocation lands after the rotation, the body still names
+   * that user, but the pair it carries is already dead: the revocation removed
+   * its rows (or, on a stateless store, its epoch rejects them), so it cannot
+   * be used.
    */
   @Post("refresh")
   @Public()
@@ -218,7 +225,7 @@ export class AuthController {
     if (!refreshToken) throw aoothHttpError(401, "MISSING_REFRESH_TOKEN");
     const fromBody = typeof body?.refreshToken === "string";
 
-    let issue: IssueResult;
+    let issue: RefreshResult;
     try {
       issue = await this.auth.refresh(refreshToken);
     } catch (err) {
@@ -233,13 +240,11 @@ export class AuthController {
     }
 
     auth.writeCookies(issue);
-    // userId is preserved across refresh — recover it from the new access token.
-    const validated = await this.auth.validate(issue.accessToken);
     // A client that SENT its refresh token in the body already holds token
     // material (a CLI / mobile client on a cookie deployment): hand the
     // rotated pair back the same way, or it would lose its session.
     return auth.buildLoginResponse(
-      validated?.userId ?? "",
+      issue.userId,
       issue,
       fromBody ? { exposeTokens: true } : undefined,
     );

@@ -65,7 +65,7 @@ import {
 } from "@moostjs/event-wf";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 
-import { current, tryGetCurrent } from "@wooksjs/event-core";
+import { current, key, tryGetCurrent } from "@wooksjs/event-core";
 import { useCookies, useHeaders, useResponse, useUrlParams } from "@wooksjs/event-http";
 import { ArbacAction, ArbacResource, useArbac } from "@aooth/arbac-moost";
 import { Controller, Inherit, Param, useControllerContext, useLogger } from "moost";
@@ -319,6 +319,20 @@ const MAGIC_LINK_BROWSER_COOKIE = "aooth_magic_link";
 
 /** The id an unknown identifier's recovery reads, so its lookups match a known one's. */
 const UNKNOWN_ACCOUNT_ID = "00000000-0000-4000-8000-000000000000";
+
+/**
+ * Per event: the fresh `getUserSnapshot` scope `check-password-unchanged` read
+ * the account through, taken (once) by the account check after it.
+ */
+const signInScopeKey = key<object | undefined>("aooth.signInScope");
+
+function takeSignInScope(): object | undefined {
+  const event = current();
+  if (!event.has(signInScopeKey)) return undefined;
+  const scope = event.get(signInScopeKey);
+  event.set(signInScopeKey, undefined);
+  return scope;
+}
 
 /** Key prefixes of a code's attempt counter and single-use marker (in `lockoutShadowStore`). */
 const PIN_ATTEMPT_PREFIX = "code-attempts:";
@@ -2907,21 +2921,18 @@ export class AuthWorkflow {
     const input = wf.resolveInput() as { username: string; password: string };
 
     try {
+      // Verify only: the login is stamped (`lastLogin`, failed count reset) by
+      // the `record-login` funnel once the sign-in completes, as for every
+      // other credential — an attempt abandoned at a later pause (MFA, a forced
+      // password change, enrolment, consents …) records no login.
       const result = await this.users.login(
         input.username,
         input.password,
         this.lockoutOverride(ctx),
+        { recordLogin: false },
       );
-      // `users.login()` already stamped `account.lastLogin` on this valid verify,
-      // so latch the `record-login` funnel to a no-op stamp (it still fires
-      // `afterLogin`) — no redundant second write. Federated / auto-login paths
-      // never call `login()`, so they leave this unset and `record-login` does
-      // the stamp. Stamping here (before `prepare-semantic-flags`) also keeps
-      // the password path's `isFirstLogin` derivation byte-identical to before.
-      ctx.loginRecorded = true;
-      // With a second factor due, `login()` kept the failed count: it is reset
-      // when the sign-in completes (`record-login`), not by the password alone.
-      if (result.mfaRequired) ctx.failedCountKept = true;
+      // `prepare-semantic-flags` keeps this decision.
+      ctx.isFirstLogin = result.firstLogin;
       // First validated input passed → move off the cheap encapsulated start to
       // the durable store strategy, so the MFA / enrollment / password-change
       // pauses survive restarts. Pre-validation stays encapsulated (no server row),
@@ -3232,6 +3243,9 @@ export class AuthWorkflow {
    * Canonical writer of `ctx.password.changeReason` + `isFirstLogin` /
    * `newPasswordRequired`. Discriminates by ctx-slot presence (§10):
    * `ctx.accept` → invite-accept; `ctx.postReset` → recovery; otherwise login.
+   * On login, `isFirstLogin` = the account had never signed in before this
+   * run — kept when an earlier step already decided it, else read from the
+   * row (`!account.lastLogin`); `false` on a silent consent run (not a login).
    * Idempotent on re-entry.
    */
   @Step("prepare-semantic-flags")
@@ -3258,10 +3272,14 @@ export class AuthWorkflow {
     if (ctx.isPasswordInitial) reason.changeReason = "initial";
     else if (ctx.isPasswordExpired) reason.changeReason = "expired";
     else delete reason.changeReason;
-    if (!ctx.subject) {
+    if (!ctx.subject || ctx.authz?.silent) {
       ctx.isFirstLogin = false;
       return undefined;
     }
+    // Decided upstream by the password steps (from the row `login()` read) and
+    // by `sso-callback` for an account it created. `lastLogin` is stamped
+    // later, in `record-login`, so a read here sees the account as it was.
+    if (ctx.isFirstLogin !== undefined) return undefined;
     return this.users.getUserSnapshot(ctx.subject, current()).then(
       (user) => {
         ctx.isFirstLogin = !user?.account?.lastLogin;
@@ -6045,18 +6063,25 @@ export class AuthWorkflow {
   @Public()
   async checkPasswordUnchanged(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     this.requireSubject(ctx);
-    const user = await this.users.getUser(ctx.subject);
+    // A new scope object, so a fresh store read; the account check that
+    // follows in this event (`check-can-sign-in`, or `mint-authz-code` on the
+    // authorize tail) reuses it, or reads again after a write through `users`.
+    const scope = {};
+    const user = await this.users.getUserSnapshot(ctx.subject, scope);
     if ((user.password.lastChanged ?? 0) !== ctx.passwordStamp) {
       ctx.aborted = true;
       finishWf({ message: { level: "error", text: this.msg("PASSWORD_CHANGED_SIGN_IN_AGAIN") } });
+      return undefined;
     }
+    current().set(signInScopeKey, scope);
     return undefined;
   }
 
   /**
    * Login-only guard before the `record-login` funnel: an account deactivated
    * or locked while the run was paused (MFA, enrolment, consents …) is not
-   * stamped, announced or signed in — the run finishes with an error.
+   * stamped, announced or signed in — the run finishes with an error. Shares
+   * `check-password-unchanged`'s fresh read when that step ran.
    */
   @Step("check-can-sign-in")
   @Public()
@@ -6074,7 +6099,11 @@ export class AuthWorkflow {
   private async loginAccountBlocked(ctx: AuthWfCtx): Promise<boolean> {
     this.requireSubject(ctx);
     try {
-      await this.users.assertCanSignIn(ctx.subject);
+      // The row `check-password-unchanged` just read, when it ran in this event;
+      // else `assertCanSignIn` reads it (an app override is consulted either way).
+      const scope = takeSignInScope();
+      const fresh = scope && (await this.users.getUserSnapshot(ctx.subject, scope));
+      await this.users.assertCanSignIn(ctx.subject, fresh);
       return false;
     } catch (err) {
       if (!(err instanceof UserAuthError)) throw err;
@@ -6099,14 +6128,17 @@ export class AuthWorkflow {
    *   1. Stamp `account.lastLogin` exactly once (the sole workflow writer of it).
    *   2. Fire the `afterLogin` customer hook.
    *
-   * Idempotent per run via `ctx.loginRecorded`: the password `credentials` path
-   * already stamped eagerly through `users.login()` and latched the flag, so the
-   * stamp NO-OPS there (no double write) — but `afterLogin` still fires, so the
-   * hook runs exactly once for password logins too. Federated (`sso-callback`)
-   * and auto-login (invite/signup/recovery) paths never call `login()`, so this
-   * is their sole stamp. Self-gates on `ctx.subject`. Runs AFTER
-   * `prepare-semantic-flags` derived `isFirstLogin`, so a genuine first
-   * federated login still observes `isFirstLogin === true`.
+   * The sole stamp for every credential since 0.2.49: the password steps
+   * (`credentials`, `prove-control`) verify with `users.login(…, { recordLogin:
+   * false })`, so an attempt abandoned at a later pause records no login and the
+   * failed sign-in count is reset here, when the sign-in completes. Idempotent
+   * per run via `ctx.loginRecorded`; a run paused under an earlier version whose
+   * `credentials` step had already stamped and latched it (keeping the count
+   * when a second factor was due: `ctx.failedCountKept`) only fires the hook,
+   * or stamps once more to reset that count. Self-gates on `ctx.subject`. Runs AFTER every flow
+   * decided `isFirstLogin` (from the account as it was before this login), so
+   * a genuine first login — password, federated, invite, signup — still
+   * observes `isFirstLogin === true` here and in `afterLogin`.
    *
    * A throw (from the stamp or the hook) aborts the flow BEFORE delivery, so the
    * login fails atomically — no half-issued session.
@@ -6118,15 +6150,15 @@ export class AuthWorkflow {
     if (!ctx.loginRecorded || ctx.failedCountKept) {
       ctx.loginRecorded = true;
       delete ctx.failedCountKept;
-      // Stamp branch (federated / auto-login, or a password sign-in that kept
-      // the failed count until its second factor): genuinely async (store write).
+      // Stamp branch — every sign-in of this version: genuinely async (store write).
       return this.users
         .recordLogin(ctx.subject)
         .then(() => this.afterLogin(ctx))
         .then(() => undefined);
     }
-    // Password path: `credentials` already stamped + latched, so the hook is the
-    // only work left — stay on the sync fast path when afterLogin is the default
+    // Already stamped this run (a run paused under an earlier version, whose
+    // `credentials` stamped + latched): the hook is the only work left — stay
+    // on the sync fast path when afterLogin is the default
     // no-op (house "no async on a sync-default @Step body" rule; mirrors the
     // fire* dispatcher steps below).
     const hook = this.afterLogin(ctx);
@@ -6160,13 +6192,18 @@ export class AuthWorkflow {
    * session for an account that is no longer active (deactivated meanwhile —
    * every flow reaching here activated or verified it first). Recovery and
    * invite fall back to the fresh-login finish (no session); signup fails.
+   * Also decides `isFirstLogin` where the flow has not (signup, recovery) from
+   * the same read, before `record-login` stamps `lastLogin`.
    */
   @Step("auto-login-check")
   @Public()
   async autoLoginCheck(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     this.requireSubject(ctx);
     const { account } = await this.users.getUser(ctx.subject);
-    if (account.active) return undefined;
+    if (account.active) {
+      ctx.isFirstLogin ??= !account.lastLogin;
+      return undefined;
+    }
     if (!ctx.postReset && !ctx.accept) throw new HttpError(403, "Account is not active");
     this.finalizeFreshLogin(ctx);
     // The run no longer logs in: `record-login` and `finalize-auto-login` skip.
@@ -7481,7 +7518,14 @@ export class AuthWorkflow {
       if (pinErr) throw this.throwPublic(ctx, wf, { errors: pinErr });
     } else {
       try {
-        await this.users.login(candidate.username, input.password ?? "", this.lockoutOverride(ctx));
+        // Verify only, as `credentials` does: `record-login` stamps the login.
+        const proof = await this.users.login(
+          candidate.username,
+          input.password ?? "",
+          this.lockoutOverride(ctx),
+          { recordLogin: false },
+        );
+        ctx.isFirstLogin = proof.firstLogin;
       } catch (err) {
         if (err instanceof UserAuthError && err.type === "LOCKED") {
           throw this.throwPublic(ctx, wf, {

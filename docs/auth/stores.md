@@ -367,6 +367,8 @@ Pass the table of your extending model — `new CredentialStoreAtscriptDb({ tabl
 
 `onWarning` (default `console.warn`) receives configuration warnings.
 
+The metadata column must be a column of its own. A `metadataField` that names one of the row's own columns — `token`, `userId`, `issuedAt`, `expiresAt`, `kind`, `parentCredentialId`, `rotatedAt`, `successor`, `sessionId`, `lastSeenAt` — whether passed or resolved from the `@aooth.auth.metadata` field, throws `AuthError('INVALID_CONFIG')` naming the field when the store is constructed (since 0.2.49): the metadata would overwrite that column on every write.
+
 ::: warning Since 0.2: no metadata column = fail closed for restricted credentials
 Some credentials carry their **restrictions** in metadata — a per-mint access TTL or rotation mode (`issue(userId, { ttl, refresh })`), `credentialKind` (PATs), and the OAuth client binding of [authorization-server](/moost/authorization-server) families. The keys are exported as `AUTHORITY_METADATA_KEYS` (`accessTtl`, `refreshRotation`, `rotationGraceMs`, `credentialKind`, `authzClientId`). Dropping them would silently widen what the token can do (e.g. a fixed-lifetime family would slide forever), so a store **without** a metadata column now throws `AuthError('INVALID_CONFIG')` when asked to persist such a credential. Other metadata (`ip`, `userAgent`, `label`, …) is dropped with a one-time warning, so ordinary sign-in sessions still persist. Fix: declare the `@aooth.auth.metadata` `@db.json` column on your credential model.
 :::
@@ -383,7 +385,7 @@ interface AuthCredentialTable<TPayload = object> {
     filter?: Record<string, unknown>;
     controls?: Record<string, unknown>;
   }): Promise<AuthCredentialRow<TPayload>[]>;
-  /** Replaces by PK on the row itself — no `{ filter, row }` wrapper. */
+  /** Replaces by PK on the row itself — no `{ filter, row }` wrapper. Never inserts. */
   replaceOne(
     row: AuthCredentialRow<TPayload>,
   ): Promise<{ matchedCount: number; modifiedCount: number }>;
@@ -393,7 +395,7 @@ interface AuthCredentialTable<TPayload = object> {
 }
 ```
 
-Any class with those six methods is acceptable. The atscript-db generated table type satisfies the structure naturally. The table's optional `type` (atscript-db's `table.type`, the annotated model) is read once to find the metadata column; a hand-rolled table without it should pass `metadataField` explicitly.
+Any class with those six methods is acceptable. The atscript-db generated table type satisfies the structure naturally. `replaceOne` must only update: `update` relies on an unknown or revoked token matching nothing (it does not read the row first, since 0.2.49), so a `replaceOne` that inserts a missing row could write a revoked token back. The table's optional `type` (atscript-db's `table.type`, the annotated model) is read once to find the metadata column; a hand-rolled table without it should pass `metadataField` explicitly.
 
 ### Operation costs
 

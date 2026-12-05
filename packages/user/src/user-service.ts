@@ -270,10 +270,23 @@ export class UserService<T extends object = object> {
     return this.store.findByIdentifier(value);
   }
 
+  /**
+   * Password sign-in: resolves `handle`, checks the account, verifies the
+   * password, and on success stamps the login ({@link recordLogin}: sets
+   * `lastLogin`, resets the failed count unless a second factor is due).
+   *
+   * `opts.recordLogin: false` (since 0.2.49) verifies without stamping — no
+   * write on a correct password (a lapsed lock is still lifted first), so
+   * `lastLogin` and the failed count are left as they are — for
+   * a caller that completes the sign-in later (MFA, a forced password change …)
+   * and calls `recordLogin(id)` only then, so an abandoned attempt records
+   * no login. `firstLogin` is reported either way.
+   */
   async login(
     handle: string,
     password: string,
     lockoutOverride?: Partial<LockoutConfig>,
+    opts?: { recordLogin?: boolean },
   ): Promise<LoginResult<T>> {
     const user = await this.store.findByHandle(handle);
     // Every early exit still spends one password hash: response time must not
@@ -291,6 +304,9 @@ export class UserService<T extends object = object> {
 
     if (valid) {
       const mfaRequired = this.hasConfirmedMfaMethods(user.mfa);
+      // Read before the stamp below overwrites it.
+      const firstLogin = !user.account.lastLogin;
+      if (opts?.recordLogin === false) return { user, mfaRequired, firstLogin };
       // With a second factor still due the failed count stays: it is reset when
       // the sign-in completes (`verifyMfa` success, or the caller's
       // `recordLogin`) — else each correct password would restart the second
@@ -299,7 +315,7 @@ export class UserService<T extends object = object> {
       // Patch in-memory instead of re-reading from store
       user.account.lastLogin = now;
       if (!mfaRequired) user.account.failedLoginAttempts = 0;
-      return { user, mfaRequired };
+      return { user, mfaRequired, firstLogin };
     }
 
     return this.incrementAndMaybeLock(
@@ -316,9 +332,14 @@ export class UserService<T extends object = object> {
    * `NOT_FOUND`, `INACTIVE` (incl. a pending invitation) or `LOCKED`, and
    * lifts a lapsed timed lock like `login` does (the failed-attempt count
    * starts over). Returns the fresh row.
+   *
+   * `fresh` (since 0.2.49): the account's row the caller has just read fresh
+   * (e.g. to run another check on the same read first) — used instead of a
+   * read of its own when its `id` is `id`. The lapsed-lock lift still re-reads
+   * under compare-and-set.
    */
-  async assertCanSignIn(id: string): Promise<UserCredentials & T> {
-    const user = await this.getUser(id);
+  async assertCanSignIn(id: string, fresh?: UserCredentials & T): Promise<UserCredentials & T> {
+    const user = fresh?.id === id ? fresh : await this.getUser(id);
     if (!user.account.active) throw new UserAuthError("INACTIVE");
     await this.ensureNotLockedOrThrow(user.id, user.account);
     return user;
@@ -331,11 +352,12 @@ export class UserService<T extends object = object> {
    *
    * Called by {@link login} on a valid password verify — keeping the count
    * while a second factor is still due — AND by a sign-in that completes after
-   * one (call it once the second factor passed), AND by passwordless
+   * one (call it once the second factor passed), AND by a caller that ran
+   * `login(…, { recordLogin: false })` once its sign-in completes, AND by passwordless
    * auto-login terminals (invite-accept / signup) which issue a session without
-   * going through `login()`. Stamping there closes out that first login so the
-   * derived `isFirstLogin = !lastLogin` check stops re-classifying the user's
-   * first *credentialed* sign-in as a first login.
+   * going through `login()`. Stamping there closes out that first login, so
+   * the user's first *credentialed* sign-in afterwards is not classified as a
+   * first login (`login()` reports `firstLogin: false`).
    *
    * Returns the timestamp written, so callers holding an in-memory row can patch
    * it without re-reading the store.

@@ -42,6 +42,23 @@ export type AuthCredentialRow<TPayload extends object = object> = {
 } & TPayload;
 
 /**
+ * The row's own columns (what {@link stateToRow} writes) — never a metadata
+ * column. A `Record` over the row's keys, so a new column must be listed here.
+ */
+const ROW_COLUMNS: Record<keyof AuthCredentialRow, true> = {
+  token: true,
+  userId: true,
+  issuedAt: true,
+  expiresAt: true,
+  kind: true,
+  parentCredentialId: true,
+  rotatedAt: true,
+  successor: true,
+  sessionId: true,
+  lastSeenAt: true,
+};
+
+/**
  * Structural surface of `AtscriptDbTable` covering exactly the methods this
  * adapter calls. Kept loose to avoid pulling `@atscript/db` types into the
  * `@aooth/auth` public surface — consumers pass `db.getTable(AoothAuthCredential)`
@@ -54,6 +71,11 @@ export interface AuthCredentialTable<TPayload extends object = object> {
     filter?: Record<string, unknown>;
     controls?: Record<string, unknown>;
   }): Promise<AuthCredentialRow<TPayload>[]>;
+  /**
+   * Replace the row whose `token` (PK) matches. Never inserts: `update` relies
+   * on an unknown token matching nothing, so a revoked token is not
+   * resurrected (atscript-db's `replaceOne` is an UPDATE on every engine).
+   */
   replaceOne(
     row: AuthCredentialRow<TPayload>,
   ): Promise<{ matchedCount: number; modifiedCount: number }>;
@@ -85,6 +107,11 @@ interface CredentialStoreAtscriptDbOptions<TPayload extends object> {
    * `rotationGraceMs`, `credentialKind`, `authzClientId`) throws `AuthError('INVALID_CONFIG')` — dropping
    * it would let e.g. a fixed-lifetime token family slide forever. Other
    * metadata (ip, user agent, label…) is dropped with a one-time warning.
+   *
+   * A column the row already uses (`token`, `userId`, `issuedAt`, `expiresAt`,
+   * `kind`, `parentCredentialId`, `rotatedAt`, `successor`, `sessionId`,
+   * `lastSeenAt`) — given here or resolved from `table.type` — throws
+   * `AuthError('INVALID_CONFIG')` in the constructor (since 0.2.49).
    */
   metadataField?: string | false;
   /** Receives configuration warnings. Default: `console.warn`. */
@@ -194,6 +221,15 @@ export class CredentialStoreAtscriptDb<
       for (const warning of spec.warnings) this.warn(warning);
       this.metadataField = spec.metadataField;
     }
+    // Fail closed: the metadata would be written over that column of every row.
+    if (this.metadataField !== undefined && Object.hasOwn(ROW_COLUMNS, this.metadataField)) {
+      throw new AuthError(
+        "INVALID_CONFIG",
+        `CredentialStoreAtscriptDb: metadataField "${this.metadataField}" names a column the credential row already uses (${Object.keys(
+          ROW_COLUMNS,
+        ).join(", ")}), so the metadata would overwrite it. Give the metadata a column of its own.`,
+      );
+    }
   }
 
   /**
@@ -252,17 +288,15 @@ export class CredentialStoreAtscriptDb<
 
   async update(token: string, state: CredentialState & TPayload): Promise<string> {
     this.checkMetadata(state);
-    const existing = await this.table.findOne({ filter: { token } });
-    if (!existing) {
-      // Mirror the memory/Redis stores: unknown tokens are no-ops.
-      return token;
-    }
     if (state.expiresAt <= Date.now()) {
       // Parity with the Redis adapter: an update that pushes the credential
       // past expiry is treated as a revoke, not a write of a dead row.
       await this.revoke(token);
       return token;
     }
+    // `replaceOne` updates the row keyed by `token` and never inserts, so an
+    // unknown (or concurrently revoked) token stays absent — the memory/Redis
+    // stores' no-op, without reading the row first.
     await this.table.replaceOne(stateToRow(state, token, state.expiresAt, this.metadataField));
     return token;
   }

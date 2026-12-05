@@ -93,13 +93,13 @@ Cancel a pending invite: one CAS write rotates `account.inviteNonce` while `acco
 
 ## Login + password flow
 
-### `login(handle, password, lockoutOverride?) → Promise<LoginResult<T>>`
+### `login(handle, password, lockoutOverride?, opts?) → Promise<LoginResult<T>>`
 
-`handle` = `username` OR any configured secondary handle field (resolved via `store.findByHandle`). `LoginResult<T> = { user: UserCredentials & T; mfaRequired: boolean }`. `mfaRequired` is `true` iff at least one MFA method on the user is `confirmed`. See [the login sequence](#the-login-sequence).
+`handle` = `username` OR any configured secondary handle field (resolved via `store.findByHandle`). `LoginResult<T> = { user: UserCredentials & T; mfaRequired: boolean; firstLogin: boolean }`. `mfaRequired` is `true` iff at least one MFA method on the user is `confirmed`. `firstLogin` (since 0.2.49) = `account.lastLogin` was unset when `login` read the row, BEFORE stamping it — `user.account.lastLogin` already carries the new stamp, so a first sign-in is only knowable from this. `opts.recordLogin: false` (since 0.2.49) = NO write on a correct password (no `lastLogin` stamp, no failed-count reset; a lapsed lock is still lifted first, step 3) — the caller calls `recordLogin(id)` once its sign-in completes, so an abandoned attempt records no login (`AuthWorkflow`'s `credentials` / `prove-control` do this; `record-login` stamps). See [the login sequence](#the-login-sequence).
 
 ### `recordLogin(id) → Promise<number>`
 
-The SINGLE writer of `lastLogin`: stamps `account.lastLogin = clock()` + resets `account.failedLoginAttempts = 0` (`{ keepFailedCount: true }` keeps it — since 0.2.24), by `id`; returns the timestamp. `login()` calls it internally on a valid verify. **A passwordless login that bypasses `login()` (federated / magic-link / invite-signup auto-login) MUST call it — else `lastLogin` stays `0`** and anything keyed on it breaks (e.g. a derived `isFirstLogin = !lastLogin` re-fires first-login UX every sign-in). In `@aooth/auth-moost` this is already handled: every workflow login routes through the `record-login` funnel step (see [workflows](./workflows.md) invariant 25) — call `recordLogin` directly only for a bespoke login OUTSIDE that workflow.
+The SINGLE writer of `lastLogin`: stamps `account.lastLogin = clock()` + resets `account.failedLoginAttempts = 0` (`{ keepFailedCount: true }` keeps it — since 0.2.24), by `id`; returns the timestamp. `login()` calls it internally on a valid verify (not with `{ recordLogin: false }`). **A passwordless login that bypasses `login()` (federated / magic-link / invite-signup auto-login) MUST call it — else `lastLogin` stays `0`** and anything keyed on it breaks (e.g. a derived `isFirstLogin = !lastLogin` re-fires first-login UX every sign-in). In `@aooth/auth-moost` this is already handled: every workflow login routes through the `record-login` funnel step (see [workflows](./workflows.md) invariant 25) — call `recordLogin` directly only for a bespoke login OUTSIDE that workflow.
 
 ### `verifyPassword(id, password) → Promise<boolean>`
 
@@ -126,6 +126,8 @@ Admin-style. Same policy + history checks, no current-password verification; als
 | `lockAccount(id, reason, duration?)` | `duration` ms → `lockEnds = clock() + duration`. Omitted / `0` → `lockEnds: 0` = permanent lock.                         |
 | `unlockAccount(id)`                  | Clears `locked` / `lockReason` / `lockEnds` and resets `failedLoginAttempts`.                                            |
 | `getLockStatus(account)`             | **Sync.** Returns `{ locked, expired, reason, lockEnds }`. `expired` is `true` iff `lockEnds > 0 && lockEnds < clock()`. |
+
+`assertCanSignIn(id, fresh?)` — `fresh` (since 0.2.49) = the account's row you just read fresh (its `id` must be `id`, else it reads): same `INACTIVE` / `LOCKED` checks and CAS lift, without its own read. It stays the ONE override seam: the workflow's `check-can-sign-in` / `mint-authz-code` pass `check-password-unchanged`'s row through it.
 
 `login`, `verifyMfa` and `assertCanSignIn` lift a lock when `expired` is true (any timed lock — tripped or `lockAccount` with a duration) and the failed count STARTS OVER (since 0.2.24; was: kept → every wrong password after a lock re-locked). One `withCas` write against a fresh read: a racing request never zeroes a counted failure nor lifts a lock that re-tripped (it gets `LOCKED`). Permanent locks never lapse, count kept.
 
@@ -228,9 +230,9 @@ Where security notices go. PROVEN-first chain: `account.verifiedEmail` → first
    Steps 1–3 still verify the password against a throwaway hash before throwing (same cost), so timing does not reveal account existence / state. Callers of `login()` must map `NOT_FOUND` / `INACTIVE` (and, unless deliberately revealing, `LOCKED`) to one client answer — `AuthWorkflow` does this via `lockoutDisclosure` ([workflows.md](workflows.md) #26).
 
 4. Verify the password using the parameters baked into the stored hash + the configured pepper.
-5. On success:
+5. On success (with `{ recordLogin: false }`: skip the write, just return):
    - Persist `{ set: { account: { lastLogin: clock(), failedLoginAttempts: 0 } } }` — WITHOUT the count reset when a confirmed MFA method exists (since 0.2.24): the count is reset when the sign-in completes (`verifyMfa` success; `AuthWorkflow` `record-login`; your own second factor → call `recordLogin(id)`).
-   - Return `{ user, mfaRequired: mfa.methods.some(m => m.confirmed) }`.
+   - Return `{ user, mfaRequired: mfa.methods.some(m => m.confirmed), firstLogin: !lastLogin /* as read, before the stamp */ }`.
 6. On failure:
    - Always increment `account.failedLoginAttempts`.
    - If the configured threshold is hit, also set `locked`/`lockReason`/`lockEnds` and throw `INVALID_CREDENTIALS` with `details = { lockEnds }`.
