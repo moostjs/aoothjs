@@ -2,17 +2,13 @@ import { current } from "@wooksjs/event-core";
 import type { EventContext } from "@wooksjs/event-core";
 import type { TAuthGuardDef } from "@moostjs/event-http";
 import { Authenticate, HttpError } from "@moostjs/event-http";
-import {
-  defineBeforeInterceptor,
-  TInterceptorPriority,
-  useControllerContext,
-  useLogger,
-} from "moost";
+import { defineBeforeInterceptor, TInterceptorPriority, useLogger } from "moost";
 
 import {
   evaluateArbac,
   handlerArbacIds,
   insufficientPrivileges,
+  requireControllerContext,
   setArbacScopes,
   startArbacHandlerChain,
 } from "./arbac.evaluate";
@@ -38,9 +34,7 @@ export const arbacAuthorizeInterceptor: TAuthGuardDef = Object.assign(
     // Before the early returns: a public or delegated chain must not see an
     // earlier chain's principal or outcomes either.
     startArbacHandlerChain(ctx);
-    const cc = useControllerContext(ctx);
-    const controller = cc.getController();
-    const method = cc.getMethod();
+    const { instance: controller, method } = requireControllerContext(ctx);
     const { resource, action, isPublic } = handlerArbacIds(controller, method);
 
     if (!action || !resource || isPublic) {

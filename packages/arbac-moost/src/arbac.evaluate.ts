@@ -3,7 +3,14 @@ import type { TScopeFieldRules } from "@aooth/arbac";
 import { HttpError } from "@moostjs/event-http";
 import type { EventContext } from "@wooksjs/event-core";
 import { cached, current, eventTypeKey, key } from "@wooksjs/event-core";
-import { getConstructor, getMoostMate, useControllerContext, useLogger } from "moost";
+import {
+  getConstructor,
+  getControllerContext,
+  getMoostMate,
+  useControllerContext,
+  useLogger,
+} from "moost";
+import type { TControllerContext } from "moost";
 
 import type { TArbacMeta } from "./arbac.mate";
 import { conjoinArbacDbScopes } from "./attenuation";
@@ -20,6 +27,19 @@ import { arbacHttpError } from "./messages";
  * Internal evaluation core shared by `useArbac().evaluate()` and the DB
  * layer's per-event evaluation memo. Not part of the public entry.
  */
+
+/**
+ * The current dispatch's controller record (moost's `getControllerContext`:
+ * no API object per call). Without one it throws the error
+ * `useControllerContext().getController()` throws.
+ */
+export function requireControllerContext(
+  ctx: EventContext = current(),
+): TControllerContext<object> {
+  const cc = getControllerContext<object>(ctx);
+  if (!cc) throw new Error('Key "controller.instance" is not set');
+  return cc;
+}
 
 type HandlerMeta = TArbacMeta & { id?: string; atscript_db_action?: { name?: string } };
 
@@ -178,10 +198,8 @@ async function loadPrincipal(user: ArbacUserProvider): Promise<Principal> {
 }
 
 function resolveArbacDeps(ctx: EventContext) {
-  return Promise.all([
-    useControllerContext(ctx).instantiate(ArbacUserProviderToken),
-    useControllerContext(ctx).instantiate(MoostArbac),
-  ]);
+  const cc = useControllerContext(ctx);
+  return Promise.all([cc.instantiate(ArbacUserProviderToken), cc.instantiate(MoostArbac)]);
 }
 
 // Per (event context, controller): the user provider + `MoostArbac` the
@@ -206,7 +224,7 @@ function arbacDeps(
 
 /** Load the current principal through the controller's user provider (fresh, no memo). */
 export async function loadCurrentPrincipal(ctx: EventContext): Promise<Principal> {
-  const [user] = await arbacDeps(useControllerContext(ctx).getController(), ctx);
+  const [user] = await arbacDeps(requireControllerContext(ctx).instance, ctx);
   return loadPrincipal(user);
 }
 
@@ -298,15 +316,15 @@ export function evaluateArbac<TScope extends object>(
   target: ArbacTarget,
   source: PrincipalSource = "fresh",
 ): Promise<ArbacOutcome<TScope>> {
-  const cc = useControllerContext(ctx);
   // The evaluated table's schema (default: the DB controller's) lets a nested
   // exclusion be subtracted exactly (without one the conjunction fails
   // closed) and resolves `checkRefs` names to its foreign keys.
   const table =
     target.table ??
-    (cc.getController() as { readable?: VisibilityTableSource } | undefined)?.readable;
+    (requireControllerContext(ctx).instance as { readable?: VisibilityTableSource }).readable;
   const pending = (async (): Promise<ArbacOutcome<TScope>> => {
-    const [user, arbac] = (await arbacDeps(cc.getController(), ctx)) as [
+    // Read here, not hoisted: with `target.table` given, no controller context rejects.
+    const [user, arbac] = (await arbacDeps(requireControllerContext(ctx).instance, ctx)) as [
       ArbacUserProvider,
       MoostArbac<object, TScope>,
     ];
@@ -377,7 +395,7 @@ export function conjoinForTable(
 
 const scopeFieldsSlot = cached(async (ctx): Promise<TScopeFieldRules<ArbacDbScope>> =>
   (
-    (await arbacDeps(useControllerContext(ctx).getController(), ctx))[1] as MoostArbac<
+    (await arbacDeps(requireControllerContext(ctx).instance, ctx))[1] as MoostArbac<
       object,
       ArbacDbScope
     >
@@ -387,7 +405,7 @@ const scopeFieldsSlot = cached(async (ctx): Promise<TScopeFieldRules<ArbacDbScop
 /** The current controller's `MoostArbac` — resolved once per (event, controller). */
 export async function currentMoostArbac(): Promise<MoostArbac<object, object>> {
   const ctx = current();
-  return (await arbacDeps(useControllerContext(ctx).getController(), ctx))[1];
+  return (await arbacDeps(requireControllerContext(ctx).instance, ctx))[1];
 }
 
 /** The current app's custom scope field rules — resolved once per event. */
@@ -410,8 +428,7 @@ export function evaluateArbacCached(
   const ctx = current();
   const normalized =
     table ??
-    (useControllerContext(ctx).getController() as { readable?: VisibilityTableSource } | undefined)
-      ?.readable;
+    (requireControllerContext(ctx).instance as { readable?: VisibilityTableSource }).readable;
   const pending = isHttpEvent(ctx)
     ? outcomeMemo(ctx, normalized).get(`${resource}\u0000${action}`)
     : undefined;

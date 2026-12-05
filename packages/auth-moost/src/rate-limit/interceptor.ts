@@ -13,6 +13,7 @@ import { useRequest, useResponse } from "@wooksjs/event-http";
 import {
   defineBeforeInterceptor,
   formatMessage,
+  getControllerContext,
   registerMessages,
   type TInterceptorDef,
   TInterceptorPriority,
@@ -204,9 +205,12 @@ export function rateLimitInterceptors(opts?: RateLimitInterceptorOptions): TInte
   // WeakMap + Map lookup instead of two Mate metadata walks per phase.
   const routeConfigs = new WeakMap<object, Map<string, RouteConfig | null>>();
 
-  const resolveRouteConfig = (cc: ReturnType<typeof useControllerContext>): RouteConfig | null => {
-    const ctor = cc.getController().constructor;
-    const method = String(cc.getMethod());
+  const resolveRouteConfig = (ctx: EventContext): RouteConfig | null => {
+    const record = getControllerContext<object>(ctx);
+    // No controller context: the error `useControllerContext().getController()` throws.
+    if (!record) throw new Error('Key "controller.instance" is not set');
+    const ctor = record.instance.constructor;
+    const method = record.method;
     let byMethod = routeConfigs.get(ctor);
     if (!byMethod) {
       byMethod = new Map();
@@ -215,6 +219,7 @@ export function rateLimitInterceptors(opts?: RateLimitInterceptorOptions): TInte
     const cached = byMethod.get(method);
     if (cached !== undefined) return cached;
 
+    const cc = useControllerContext(ctx);
     const cMeta = cc.getControllerMeta<TRateLimitMeta>();
     const mMeta = cc.getMethodMeta<TRateLimitMeta>();
     let config: RouteConfig | null = null;
@@ -269,7 +274,7 @@ export function rateLimitInterceptors(opts?: RateLimitInterceptorOptions): TInte
     // Policies enforced from inside a handler (the auth workflow's sends) use
     // the same limiter and overrides — see `enforceRateLimit`.
     if (!ctx.has(rateLimitRuntimeKey)) ctx.set(rateLimitRuntimeKey, runtime);
-    const config = resolveRouteConfig(useControllerContext(ctx));
+    const config = resolveRouteConfig(ctx);
     if (!config) return undefined;
     const owned = config[phase];
     if (owned.length === 0) return undefined; // the other phase owns this route

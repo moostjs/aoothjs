@@ -11,8 +11,8 @@ import {
   writableViewReadOnlyFields,
 } from "@atscript/db";
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
-import { current, key } from "@wooksjs/event-core";
-import { getConstructor, useControllerContext } from "moost";
+import { current, key, tryGetCurrent } from "@wooksjs/event-core";
+import { getConstructor, getControllerContext } from "moost";
 
 import {
   conjoinForTable,
@@ -108,12 +108,10 @@ export function registerArbacValueHelpTarget(
 
 /** The controllers answering for `target`: its own, else its read models. */
 function registeredControllers(target: object): object[] {
-  let app: object = NO_APP;
-  try {
-    app = (useControllerContext().getController() as { app?: object } | undefined)?.app ?? NO_APP;
-  } catch {
-    // No controller in context — the app-less bucket.
-  }
+  const ctx = tryGetCurrent();
+  // No event or controller context: the app-less bucket.
+  const app =
+    (ctx && (getControllerContext(ctx)?.instance as { app?: object } | undefined)?.app) ?? NO_APP;
   const perTarget = registry.get(app)?.get(target) ?? readModels.get(app)?.get(target);
   return perTarget ? [...perTarget.values()] : [];
 }

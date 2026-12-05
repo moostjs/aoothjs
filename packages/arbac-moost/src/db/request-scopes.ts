@@ -18,11 +18,16 @@ import type { TDbRequestContext } from "@atscript/moost-db";
 import { cached, current, key, tryGetCurrent } from "@wooksjs/event-core";
 import type { EventContext } from "@wooksjs/event-core";
 import { HttpError } from "@moostjs/event-http";
-import { getConstructor, getMoostMate, useControllerContext, useLogger } from "moost";
+import { getConstructor, getControllerContext, getMoostMate, useLogger } from "moost";
 import type { Moost, TConsoleBase } from "moost";
 
 import { useArbac } from "../arbac.composables";
-import { evaluateArbacCached, insufficientPrivileges, scopesOwnedBy } from "../arbac.evaluate";
+import {
+  evaluateArbacCached,
+  insufficientPrivileges,
+  requireControllerContext,
+  scopesOwnedBy,
+} from "../arbac.evaluate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { getOrCreate, isClassMethod, isKeyObject } from "./helpers";
 import { actionArbacIds, grantedActions, readHandlerIds, WRITE_CRUD_OPS } from "./meta-projection";
@@ -286,8 +291,10 @@ const WRITE_HANDLERS: ReadonlySet<string> = new Set(
 );
 
 function underWriteHandler(): boolean {
-  const method = useControllerContext().getMethod();
-  return method !== undefined && WRITE_HANDLERS.has(method);
+  const cc = getControllerContext();
+  // No controller context: the error `useControllerContext().getMethod()` throws.
+  if (!cc) throw new Error('Key "controller.method" is not set');
+  return WRITE_HANDLERS.has(cc.method);
 }
 
 // Decorator metadata is taken as static: unlike Mate's read cache, this memo is
@@ -346,7 +353,7 @@ export async function readBackUnderReadGrant<R>(
   const prior = resolved();
   if (!prior) return undefined;
   try {
-    const instance = useControllerContext(ctx).getController();
+    const { instance } = requireControllerContext(ctx);
     const method = isKeyObject(id) ? "getOneComposite" : "getOne";
     if (getMoostMate().read(instance, method)?.interceptors?.length) return undefined;
     const ids = resolveHandlerArbacIds(instance, method);
@@ -380,7 +387,7 @@ export async function authorizeArbacForm(actionNames: readonly string[]): Promis
 
 /** The ARBAC ids of `names` on the current controller ({@link actionArbacIds}). */
 function actionsIds(names: readonly string[]): ArbacHandlerIds[] {
-  const instance = useControllerContext().getController();
+  const { instance } = requireControllerContext();
   return names.flatMap((name) => actionArbacIds(instance, name));
 }
 
@@ -401,7 +408,7 @@ function actionsIds(names: readonly string[]): ArbacHandlerIds[] {
  */
 async function authorizeAvailableActions(): Promise<void> {
   const ctx = current();
-  const instance = useControllerContext(ctx).getController() as {
+  const instance = requireControllerContext(ctx).instance as {
     app: Moost;
     logger: TConsoleBase;
   };
@@ -434,7 +441,7 @@ const NO_OWN_ACTIONS: ArbacDbScope[] = [{ filter: DENY_FILTER, check: DENY_FILTE
 async function authorizeDelegatedQueryTarget(): Promise<void> {
   const ctx = current();
   const arbac = useArbac(ctx);
-  const ids = readHandlerIds(useControllerContext(ctx).getController());
+  const ids = readHandlerIds(requireControllerContext(ctx).instance);
   const scopes = ids.length > 0 ? await evaluateHandlers(ids) : undefined;
   if (!scopes)
     throw insufficientPrivileges(ids[0]?.resource ?? arbac.resource, ids[0]?.action ?? "query");
@@ -458,7 +465,7 @@ function withoutRowPolicy(scope: ArbacDbScope): ArbacDbScope {
  * @since 0.1.72
  */
 export function arbacAllowedActions(names: readonly string[]): Promise<string[]> {
-  return grantedActions(useControllerContext().getController(), names);
+  return grantedActions(requireControllerContext().instance, names);
 }
 
 // Per event: action row filters by structure — equal grants share ONE

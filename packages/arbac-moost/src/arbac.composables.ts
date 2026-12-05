@@ -1,12 +1,12 @@
 import type { EventContext } from "@wooksjs/event-core";
 import { current } from "@wooksjs/event-core";
-import { useControllerContext } from "moost";
 
 import {
   arbacScopesKey,
   evaluateArbac,
   handlerArbacIds,
   loadCurrentPrincipal,
+  requireControllerContext,
   setArbacScopes,
 } from "./arbac.evaluate";
 import type { VisibilityTableSource } from "./db/visibility";
@@ -124,7 +124,6 @@ interface ArbacBindings {
  */
 export const useArbac = (_ctx?: EventContext): ArbacBindings => {
   const ctx = _ctx ?? current();
-  const cc = useControllerContext(ctx);
 
   const getScopes = <TScope extends object>(): TScope[] | undefined => getArbacScopes<TScope>(ctx);
 
@@ -138,7 +137,8 @@ export const useArbac = (_ctx?: EventContext): ArbacBindings => {
   // `@ArbacAction` is honoured so a workflow consumer can pin a single action
   // id for every step event (e.g. `@ArbacResource('auth')
   // @ArbacAction('admin.invite')` on the workflow class).
-  const { resource, action, isPublic } = handlerArbacIds(cc.getController(), cc.getMethod());
+  const { instance, method } = requireControllerContext(ctx);
+  const { resource, action, isPublic } = handlerArbacIds(instance, method);
 
   // TScope is a deliberate caller-side type witness: it appears only in the
   // return type so callers (`arbac.evaluate<ArbacDbScope>()`) name the scope

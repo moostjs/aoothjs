@@ -10,9 +10,9 @@ import type {
   TSerializedAnnotatedType,
   TSerializedAnnotatedTypeInner,
 } from "@atscript/typescript/utils";
-import { getConstructor, getMoostMate, useControllerContext } from "moost";
+import { getConstructor, getMoostMate } from "moost";
 
-import { arbacIdsFromMeta, currentMoostArbac } from "../arbac.evaluate";
+import { arbacIdsFromMeta, currentMoostArbac, requireControllerContext } from "../arbac.evaluate";
 import type { TArbacMeta } from "../arbac.mate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { getOrCreate, hasSelfOrAncestor, navFieldsOf } from "./helpers";
@@ -833,7 +833,7 @@ export async function applyArbacMetaOverlay(
   source: VisibilityTableSource | ReadonlySet<string>,
   _indexes?: readonly TDbIndexFieldPaths[],
 ): Promise<TMetaResponse> {
-  const instance = useControllerContext().getController();
+  const { instance } = requireControllerContext();
   const { methods } = controllerMethodIndex(instance);
 
   const crudKeys = Object.keys(meta.crud) as TCrudOp[];
