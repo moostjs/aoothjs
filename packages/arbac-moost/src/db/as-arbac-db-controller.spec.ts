@@ -1,5 +1,6 @@
 import { unionControlsPolicy } from "@aooth/arbac";
 import { DbError } from "@atscript/db";
+import { getAtscriptDbMate, getDbEndpoint } from "@atscript/moost-db";
 import { HttpError } from "@moostjs/event-http";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -10,6 +11,9 @@ import {
   enforceControlsPolicy,
   extractUsedControlValues,
 } from "./as-arbac-db-controller";
+import { AsArbacDbReadableController } from "./as-arbac-db-readable-controller";
+import { ARBAC_DELEGATED_AUTH } from "../arbac.mate";
+import type { ArbacDelegatedAuth } from "../arbac.mate";
 
 describe("applyAllowedFieldsAndSet", () => {
   it("returns the data untouched when no scopes are provided", () => {
@@ -338,5 +342,46 @@ describe("the write helpers read the table (writable-view read model)", () => {
     });
     expect(ctrl.isMergeBlock("settings")).toBe(true);
     expect(ctrl.isMergeBlock("profile")).toBe(false);
+  });
+});
+
+describe("[ARBAC_DELEGATED_AUTH] (the authorize interceptor's delegated-handler check)", () => {
+  // WHY: the verdict is memoized per controller class + method — every call
+  // (first and repeated, base and subclass, both controller kinds) must answer
+  // exactly what an uncached `getDbEndpoint` walk answers.
+  it("memoized per class + method: agrees with getDbEndpoint on every call", () => {
+    class SubController extends AsArbacDbController {}
+    class SubReadable extends AsArbacDbReadableController {}
+    const methods = ["availableActionsById", "availableActions", "query", "getOne", "nope"];
+    for (const ctor of [
+      AsArbacDbController,
+      SubController,
+      AsArbacDbReadableController,
+      SubReadable,
+    ]) {
+      const ctrl = Object.create(ctor.prototype) as ArbacDelegatedAuth;
+      for (const method of methods) {
+        const expected = getDbEndpoint(ctrl, method) !== undefined;
+        expect(ctrl[ARBAC_DELEGATED_AUTH](method)).toBe(expected);
+        expect(ctrl[ARBAC_DELEGATED_AUTH](method)).toBe(expected);
+      }
+      expect(ctrl[ARBAC_DELEGATED_AUTH]("availableActions")).toBe(true);
+      expect(ctrl[ARBAC_DELEGATED_AUTH]("query")).toBe(false);
+    }
+  });
+
+  // WHY: the memo keeps only the class's methods, so a caller passing
+  // arbitrary names cannot grow it — a non-method name is still answered, but
+  // uncached (a tag added for it later is read).
+  it("answers a non-method name uncached: never retained in the memo", () => {
+    class GhostController extends AsArbacDbController {}
+    const ctrl = Object.create(GhostController.prototype) as ArbacDelegatedAuth;
+    expect(ctrl[ARBAC_DELEGATED_AUTH]("ghost")).toBe(false);
+    // What moost-db's internal `DbEndpoint` tag writes.
+    getAtscriptDbMate().decorate("atscript_db_endpoint", "availableActions")(
+      GhostController.prototype,
+      "ghost",
+    );
+    expect(ctrl[ARBAC_DELEGATED_AUTH]("ghost")).toBe(true);
   });
 });

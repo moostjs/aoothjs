@@ -3,12 +3,13 @@ import type { TScopeFieldRules } from "@aooth/arbac";
 import { HttpError } from "@moostjs/event-http";
 import type { EventContext } from "@wooksjs/event-core";
 import { cached, cachedBy, current, eventTypeKey, key } from "@wooksjs/event-core";
-import { getConstructor, useControllerContext, useLogger } from "moost";
+import { getConstructor, getMoostMate, useControllerContext, useLogger } from "moost";
 
 import type { TArbacMeta } from "./arbac.mate";
 import { conjoinArbacDbScopes } from "./attenuation";
 import type { ArbacDbScope } from "./db/as-arbac-db-controller";
 import { fieldChildrenOf } from "./db/field-children";
+import { isClassMethod } from "./db/helpers";
 import type { VisibilityTableSource } from "./db/visibility";
 import type { RefTableSource } from "./db/write-refs";
 import { MoostArbac } from "./moost-arbac";
@@ -51,12 +52,69 @@ export function arbacIdsFromMeta(
   };
 }
 
+/** A handler's ARBAC ids ({@link arbacIdsFromMeta}) and its `arbacPublic` flag. */
+interface HandlerArbacIds {
+  resource: string;
+  action: string;
+  isPublic: boolean;
+}
+
+// Decorator metadata is taken as static: unlike Mate's read cache, this memo is
+// never cleared, so a decorator applied after the class served a request is unseen.
+const handlerIdsMemo = new WeakMap<object, Map<string | undefined, HandlerArbacIds>>();
+
+/**
+ * The ARBAC ids and `arbacPublic` flag of `controller`'s `method` handler.
+ * Memoized per controller class + method (never per event): a pure function
+ * of static decorator metadata, keyed by method so each step handler of a WF
+ * event resolves its own. Only the class level and the class's methods are
+ * kept (any other name is resolved uncached), so public callers passing
+ * arbitrary names cannot grow the memo. Do not mutate the returned record.
+ */
+export function handlerArbacIds(controller: object, method: string | undefined): HandlerArbacIds {
+  const ctor = getConstructor(controller);
+  let byMethod = handlerIdsMemo.get(ctor);
+  if (!byMethod) handlerIdsMemo.set(ctor, (byMethod = new Map()));
+  let ids = byMethod.get(method);
+  if (!ids) {
+    const mate = getMoostMate();
+    const cMeta = mate.read(controller);
+    const mMeta = mate.read(controller, method);
+    ids = {
+      ...arbacIdsFromMeta(cMeta, mMeta, controller, method ?? ""),
+      isPublic: mMeta?.arbacPublic || cMeta?.arbacPublic || false,
+    };
+    if (method === undefined || isClassMethod(ctor.prototype as object, method)) {
+      byMethod.set(method, ids);
+    }
+  }
+  return ids;
+}
+
 // Which handler (`resource\0action`) each cached scopes list was set for.
 const scopeOwners = new WeakMap<object, string>();
 
 /** Record that `scopes` were evaluated for `resource` / `action` (see {@link scopesOwnedBy}). */
 export function tagScopesOwner(scopes: object, resource: string, action: string): void {
   scopeOwners.set(scopes, `${resource}\u0000${action}`);
+}
+
+/**
+ * Writable slot holding the evaluated scopes for the current event: the
+ * authorize interceptor stores them after a successful evaluation;
+ * `@ArbacScopes()` resolvers / `getArbacScopes` read them back.
+ */
+export const arbacScopesKey = key<unknown[] | undefined>("arbac.scopes");
+
+/** Cache `scopes` on the event as evaluated for `resource` / `action` (`useArbac().setScopes`). */
+export function setArbacScopes(
+  ctx: EventContext,
+  scopes: unknown[] | undefined,
+  resource: string,
+  action: string,
+): void {
+  if (scopes) tagScopesOwner(scopes, resource, action);
+  ctx.set(arbacScopesKey, scopes);
 }
 
 /**

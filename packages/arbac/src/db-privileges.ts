@@ -169,10 +169,10 @@ export interface TTableAccessDef<TUserAttrs, TScope> {
  * `with`, …) comes from the part when it sets it, else from the shared scope.
  */
 function mergePartScope<TScope extends TTableAccessScope>(shared: TScope, part: TScope): TScope {
-  const merged: TScope = { ...shared, ...part };
-  delete merged.filter;
-  delete merged.check;
-  return Object.assign(merged, conjoinRowPolicies(shared, part));
+  // Rest-destructured, not `delete`d: a deleted key would turn the scope into
+  // a slow dictionary-mode object for every scope helper that reads it.
+  const { filter: _filter, check: _check, ...merged } = { ...shared, ...part };
+  return Object.assign(merged as TScope, conjoinRowPolicies(shared, part));
 }
 
 function composeScope<TUserAttrs, TScope extends TTableAccessScope>(

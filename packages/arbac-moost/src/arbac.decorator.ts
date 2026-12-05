@@ -9,8 +9,12 @@ import {
   useLogger,
 } from "moost";
 
-import { useArbac } from "./arbac.composables";
-import { insufficientPrivileges } from "./arbac.evaluate";
+import {
+  evaluateArbac,
+  handlerArbacIds,
+  insufficientPrivileges,
+  setArbacScopes,
+} from "./arbac.evaluate";
 import { ARBAC_DELEGATED_AUTH, getArbacMate } from "./arbac.mate";
 import type { ArbacDelegatedAuth } from "./arbac.mate";
 import { arbacHttpError } from "./messages";
@@ -26,41 +30,48 @@ import { arbacHttpError } from "./messages";
  * evaluated rule (e.g. login/recovery workflows, health probes).
  */
 export const arbacAuthorizeInterceptor: TAuthGuardDef = Object.assign(
-  defineBeforeInterceptor(async () => {
+  // Sync until the evaluation: a public or delegated handler returns at once,
+  // without a Promise (moost keeps a sync interceptor chain sync).
+  defineBeforeInterceptor(() => {
     const ctx = current();
-    const { setScopes, evaluate, resource, action, isPublic } = useArbac(ctx);
+    const cc = useControllerContext(ctx);
+    const controller = cc.getController();
+    const method = cc.getMethod();
+    const { resource, action, isPublic } = handlerArbacIds(controller, method);
 
     if (!action || !resource || isPublic) {
-      return;
+      return undefined;
     }
     // A moost-db handler that delegates its authorization to the controller's
     // ARBAC `prepareRequest` (no grant of its own) — it authorizes there.
-    if (delegatesToArbacPrepareRequest(ctx)) return;
+    if (delegatesToArbacPrepareRequest(controller, method)) return undefined;
 
-    const logger = useLogger("arbac", ctx);
-    try {
-      const { allowed, scopes, userId } = await evaluate();
-      logger.debug(`[${userId}] ${allowed ? "Authorized" : "Blocked"} "${resource}" : "${action}"`);
-      if (!allowed) throw insufficientPrivileges(resource, action);
-      setScopes(scopes);
-    } catch (error) {
-      if (error instanceof HttpError) {
-        throw error;
-      }
-      // The cause is logged, never echoed: internal error text (a failing
-      // user lookup, a scope bug) must not reach an unauthenticated caller.
-      logger.warn(String(error));
-      throw arbacHttpError(401, "ARBAC_NOT_AUTHORIZED");
-    }
+    return authorize(ctx, resource, action);
   }, TInterceptorPriority.GUARD),
   { __authTransports: {} },
 );
 
-function delegatesToArbacPrepareRequest(ctx: EventContext): boolean {
-  const cc = useControllerContext(ctx);
-  const controller = cc.getController() as Partial<ArbacDelegatedAuth> | undefined;
-  const method = cc.getMethod();
-  const check = controller?.[ARBAC_DELEGATED_AUTH];
+/** The evaluation `useArbac().evaluate()` / `setScopes` run, on the ids the interceptor resolved. */
+async function authorize(ctx: EventContext, resource: string, action: string): Promise<void> {
+  const logger = useLogger("arbac", ctx);
+  try {
+    const { allowed, scopes, userId } = await evaluateArbac(ctx, { resource, action });
+    logger.debug(`[${userId}] ${allowed ? "Authorized" : "Blocked"} "${resource}" : "${action}"`);
+    if (!allowed) throw insufficientPrivileges(resource, action);
+    setArbacScopes(ctx, scopes, resource, action);
+  } catch (error) {
+    if (error instanceof HttpError) {
+      throw error;
+    }
+    // The cause is logged, never echoed: internal error text (a failing
+    // user lookup, a scope bug) must not reach an unauthenticated caller.
+    logger.warn(String(error));
+    throw arbacHttpError(401, "ARBAC_NOT_AUTHORIZED");
+  }
+}
+
+function delegatesToArbacPrepareRequest(controller: object, method: string | undefined): boolean {
+  const check = (controller as Partial<ArbacDelegatedAuth>)[ARBAC_DELEGATED_AUTH];
   return (
     typeof method === "string" && typeof check === "function" && check.call(controller, method)
   );

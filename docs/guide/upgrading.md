@@ -2,6 +2,10 @@
 
 What to check when you move to a newer aooth release. Each entry lists the changes that can break an app or change what users see, and links to the page that documents the current behaviour. All `@aooth/*` packages share one version number — upgrade them together.
 
+## To 0.2.48
+
+Peers: `moost` / `@moostjs/*` 0.7.15, `@wooksjs/*` 0.8.10, `@atscript/core` / `@atscript/typescript` 0.2.36, `@atscript/db` / `@atscript/moost-db` 0.1.215, `@uniqu/core` 0.4.2, `@atscript/moost-wf` 0.1.212 (atscript-ui client packages: 0.1.212). No aooth API changes: a faster request path (public routes, a route without a rate-limit policy, a delegated db endpoint). Read the [atscript-db 0.1.215 upgrade notes](https://db.atscript.dev/guide/upgrading#v0-1-215): a performance release; a SQLite write by exact primary key relies on the table's primary-key constraint.
+
 ## To 0.2.47
 
 Peers: `@atscript/db` / `@atscript/moost-db` 0.1.214, `@uniqu/core` 0.4.1, `@atscript/moost-wf` 0.1.211 (atscript-ui client packages: 0.1.211). No aooth API changes. Read the [atscript-db 0.1.214 upgrade notes](https://db.atscript.dev/guide/upgrading): aggregate rows that may read no row (ungrouped, a `$where` condition, a `sum` / `avg` over an optional or nullable field) are typed `| null`. Then the [atscript-ui 0.1.211 upgrade notes](https://ui.atscript.dev/guide/installation#ecosystem-versions): an error of a hidden field shows in the form's error banner instead of blocking the submit invisibly; `string.date` / `string.isoDate` fields get date pickers; `decimal` / `long` values compare by value in change tracking.

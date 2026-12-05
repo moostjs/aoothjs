@@ -357,18 +357,17 @@ function rowToState<TPayload extends object>(
   row: AuthCredentialRow<TPayload>,
   metadataField: string | undefined,
 ): CredentialState & TPayload {
-  // Typed payload columns first (excludes envelope keys + `token`); the
-  // explicit envelope assignments below win any clash.
-  const state: CredentialState = {
-    ...credentialPayloadOf<TPayload>(row),
-    userId: row.userId,
-    issuedAt: row.issuedAt,
-    expiresAt: row.expiresAt,
-  };
+  // Typed payload columns first (excludes envelope keys + `token`, and the
+  // metadata column — skipped, not deleted, which would make the state a slow
+  // dictionary-mode object); the explicit envelope assignments below win any
+  // clash.
+  const state = credentialPayloadOf<CredentialState>(row, metadataField);
+  state.userId = row.userId;
+  state.issuedAt = row.issuedAt;
+  state.expiresAt = row.expiresAt;
   // The DB returns an unset optional column as `null` on SQL engines; treat
   // null as absent (omit it) so the state matches the `field?` contract.
   if (metadataField !== undefined) {
-    delete (state as unknown as Record<string, unknown>)[metadataField];
     const metadata = (row as Record<string, unknown>)[metadataField];
     if (metadata != null) state.metadata = metadata as CredentialState["metadata"];
   }

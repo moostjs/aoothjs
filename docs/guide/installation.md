@@ -52,13 +52,13 @@ Every `@atscript/*`, `@moostjs/*`, `@wooksjs/*` and `moost` peer is pinned to th
 
 | Peer                    | Required when                              |
 | ----------------------- | ------------------------------------------ |
-| `@atscript/db ^0.1.214` | optional — using `@aooth/user/atscript-db` |
+| `@atscript/db ^0.1.215` | optional — using `@aooth/user/atscript-db` |
 
 ### `@aooth/auth`
 
 | Peer                    | Required when                              |
 | ----------------------- | ------------------------------------------ |
-| `@atscript/db ^0.1.214` | optional — using `@aooth/auth/atscript-db` |
+| `@atscript/db ^0.1.215` | optional — using `@aooth/auth/atscript-db` |
 
 `jose ^6.2.3` is shipped as a regular dependency (not a peer) since `CredentialStoreJwt` always uses it — no manual install required.
 
@@ -80,18 +80,18 @@ Single dependency — `@aooth/arbac-core`. Re-exports everything from it; no add
 
 | Peer                           | Required when                                                                  |
 | ------------------------------ | ------------------------------------------------------------------------------ |
-| `moost ^0.7.14`                | always                                                                         |
-| `@moostjs/event-http ^0.7.14`  | always                                                                         |
-| `@moostjs/event-wf ^0.7.14`    | always — workflows are mandatory for the bundled `AuthController`              |
-| `@wooksjs/event-core ^0.8.9`   | always                                                                         |
-| `@wooksjs/event-http ^0.8.9`   | always                                                                         |
-| `@wooksjs/http-body ^0.8.9`    | always                                                                         |
-| `@atscript/moost-wf ^0.1.211`  | always — provides `formInputInterceptor`, `AsWfStore`, the form-input plumbing |
-| `@atscript/core ^0.2.35`       | always — install it where the server runs                                      |
-| `@atscript/db ^0.1.214`        | always                                                                         |
-| `@atscript/moost-db ^0.1.214`  | always                                                                         |
-| `@atscript/typescript ^0.2.35` | always — the compiled forms import its runtime (since 0.2.42; was optional)    |
-| `@uniqu/core ^0.4.1`           | always — passed through from `@aooth/arbac-moost`                              |
+| `moost ^0.7.15`                | always                                                                         |
+| `@moostjs/event-http ^0.7.15`  | always                                                                         |
+| `@moostjs/event-wf ^0.7.15`    | always — workflows are mandatory for the bundled `AuthController`              |
+| `@wooksjs/event-core ^0.8.10`  | always                                                                         |
+| `@wooksjs/event-http ^0.8.10`  | always                                                                         |
+| `@wooksjs/http-body ^0.8.10`   | always                                                                         |
+| `@atscript/moost-wf ^0.1.212`  | always — provides `formInputInterceptor`, `AsWfStore`, the form-input plumbing |
+| `@atscript/core ^0.2.36`       | always — install it where the server runs                                      |
+| `@atscript/db ^0.1.215`        | always                                                                         |
+| `@atscript/moost-db ^0.1.215`  | always                                                                         |
+| `@atscript/typescript ^0.2.36` | always — the compiled forms import its runtime (since 0.2.42; was optional)    |
+| `@uniqu/core ^0.4.2`           | always — passed through from `@aooth/arbac-moost`                              |
 
 `@aooth/auth`, `@aooth/user`, `@aooth/idp` and `@aooth/arbac-moost` are regular dependencies, installed with it.
 
@@ -99,13 +99,13 @@ Single dependency — `@aooth/arbac-core`. Re-exports everything from it; no add
 
 | Peer                           | Required when                                                              |
 | ------------------------------ | -------------------------------------------------------------------------- |
-| `moost ^0.7.14`                | always                                                                     |
-| `@moostjs/event-http ^0.7.14`  | always                                                                     |
-| `@wooksjs/event-core ^0.8.9`   | always                                                                     |
-| `@atscript/core ^0.2.35`       | always — install it where the server runs                                  |
-| `@atscript/db ^0.1.214`        | always                                                                     |
-| `@atscript/moost-db ^0.1.214`  | always                                                                     |
-| `@atscript/typescript ^0.2.35` | always — its types are part of the public API (since 0.2.42; was optional) |
+| `moost ^0.7.15`                | always                                                                     |
+| `@moostjs/event-http ^0.7.15`  | always                                                                     |
+| `@wooksjs/event-core ^0.8.10`  | always                                                                     |
+| `@atscript/core ^0.2.36`       | always — install it where the server runs                                  |
+| `@atscript/db ^0.1.215`        | always                                                                     |
+| `@atscript/moost-db ^0.1.215`  | always                                                                     |
+| `@atscript/typescript ^0.2.36` | always — its types are part of the public API (since 0.2.42; was optional) |
 | `@uniqu/core ^0.4.1`           | always — its types are part of the public API (`NavTarget`)                |
 
 `@aooth/arbac`, `@aooth/arbac-core` and `@aooth/user` are regular dependencies, installed with it.

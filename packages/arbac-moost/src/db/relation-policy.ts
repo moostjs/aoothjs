@@ -12,13 +12,13 @@ import {
 } from "@atscript/db";
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import { current, key } from "@wooksjs/event-core";
-import { getConstructor, getMoostMate, useControllerContext } from "moost";
+import { getConstructor, useControllerContext } from "moost";
 
 import {
-  arbacIdsFromMeta,
   conjoinForTable,
   currentScopeFields,
   evaluateArbacCached,
+  handlerArbacIds,
 } from "../arbac.evaluate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { filterFieldPaths, getOrCreate, hasSelfOrAncestor } from "./helpers";
@@ -139,13 +139,8 @@ export function resolveHandlerArbacIds(
   instance: object,
   methodName: string,
 ): { resource: string; action: string } {
-  const mate = getMoostMate();
-  return arbacIdsFromMeta(
-    mate.read(instance),
-    mate.read(instance, methodName),
-    instance,
-    methodName,
-  );
+  const { resource, action } = handlerArbacIds(instance, methodName);
+  return { resource, action };
 }
 
 /** A handler to evaluate: its ARBAC ids, plus the readable it serves when not the current controller's. */

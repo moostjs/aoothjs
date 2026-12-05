@@ -28,15 +28,23 @@ const ENVELOPE_KEYS: ReadonlySet<string> = new Set(Object.keys(ENVELOPE_KEY_FLAG
 
 /**
  * Extract a credential's typed payload — every own enumerable key that is not a
- * reserved {@link CredentialState} envelope key. Used by the field-mapping
- * stores (JWT codec, atscript-db row adapter) to round-trip customer root
- * fields, and by the orchestrator to surface them on `AuthContext` without
- * leaking envelope internals (e.g. `parentCredentialId`).
+ * reserved {@link CredentialState} envelope key (nor `exclude`). Used by the
+ * field-mapping stores (JWT codec, atscript-db row adapter, which excludes its
+ * metadata column) to round-trip customer root fields, and by the orchestrator
+ * to surface them on `AuthContext` without leaking envelope internals (e.g.
+ * `parentCredentialId`). An own `__proto__` key is skipped: assigning it would
+ * set the result's prototype.
  */
-export function credentialPayloadOf<TPayload extends object = object>(state: object): TPayload {
+export function credentialPayloadOf<TPayload extends object = object>(
+  state: object,
+  exclude?: string,
+): TPayload {
   const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(state)) {
-    if (!ENVELOPE_KEYS.has(key)) out[key] = value;
+  // `Object.keys`, not `Object.entries`: no [key, value] pair per key (per request).
+  for (const key of Object.keys(state)) {
+    if (!ENVELOPE_KEYS.has(key) && key !== exclude && key !== "__proto__") {
+      out[key] = (state as Record<string, unknown>)[key];
+    }
   }
   return out as TPayload;
 }

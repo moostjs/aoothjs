@@ -8,7 +8,7 @@ import type {
   TMetaResponse,
   UniqueryControls,
 } from "@atscript/db";
-import { AsDbController, getControllerFormType, getDbEndpoint } from "@atscript/moost-db";
+import { AsDbController, getControllerFormType } from "@atscript/moost-db";
 import type { TDbActionScopeContext, TDbControlsType, TDbRequestContext } from "@atscript/moost-db";
 import type {
   NavPropsOf,
@@ -30,6 +30,7 @@ import {
   arbacRelationFilter,
   arbacRowFilter,
   authorizeArbacForm,
+  isDbEndpointHandler,
   isInsertIgnoreRequest,
   prepareArbacRequest,
   readBackUnderReadGrant,
@@ -401,7 +402,7 @@ export class AsArbacDbController<
    * one row-level action (else 403). Since 0.1.72.
    */
   [ARBAC_DELEGATED_AUTH](method: string): boolean {
-    return getDbEndpoint(this, method) !== undefined;
+    return isDbEndpointHandler(this, method);
   }
 
   /**

@@ -1,25 +1,16 @@
 import type { EventContext } from "@wooksjs/event-core";
-import { current, key } from "@wooksjs/event-core";
+import { current } from "@wooksjs/event-core";
 import { useControllerContext } from "moost";
 
 import {
-  arbacIdsFromMeta,
+  arbacScopesKey,
   evaluateArbac,
+  handlerArbacIds,
   loadCurrentPrincipal,
-  tagScopesOwner,
+  setArbacScopes,
 } from "./arbac.evaluate";
-import type { TArbacMeta } from "./arbac.mate";
 import type { VisibilityTableSource } from "./db/visibility";
 import { arbacHttpError } from "./messages";
-
-/**
- * Writable slot holding the evaluated scopes for the current event.
- *
- * Module-level `key()` per the `@wooksjs/event-core` slot system. The
- * authorize interceptor calls `setScopes(...)` after a successful evaluate;
- * downstream `@ArbacScopes()` resolvers read it back from the same event context.
- */
-const arbacScopesKey = key<unknown[] | undefined>("arbac.scopes");
 
 /**
  * The scopes cached for the current event (`undefined` before the authorize
@@ -122,13 +113,14 @@ interface ArbacBindings {
  * resource/action/public flags derived from the current controller +
  * method metadata.
  *
- * Resource/action/isPublic are recomputed on every call because WF events
- * dispatch multiple step handlers under one `EventContext` — each step
- * mutates the controller-context method via `setControllerContext`, so any
- * per-ctx memo would lock in the first dispatched method's metadata (e.g.
- * the `@Public()` WF_FLOW body) and incorrectly bypass ARBAC on the gated
- * step handlers. Scope read/write goes through `arbacScopesKey` directly
- * so it still lives on the per-event slot.
+ * Resource/action/isPublic are resolved on every call from the CURRENT
+ * controller + method (memoized per controller class + method, never per
+ * event) because WF events dispatch multiple step handlers under one
+ * `EventContext` — each step mutates the controller-context method via
+ * `setControllerContext`, so any per-ctx memo would lock in the first
+ * dispatched method's metadata (e.g. the `@Public()` WF_FLOW body) and
+ * incorrectly bypass ARBAC on the gated step handlers. Scope read/write goes
+ * through `arbacScopesKey` directly so it still lives on the per-event slot.
  */
 export const useArbac = (_ctx?: EventContext): ArbacBindings => {
   const ctx = _ctx ?? current();
@@ -136,13 +128,8 @@ export const useArbac = (_ctx?: EventContext): ArbacBindings => {
 
   const getScopes = <TScope extends object>(): TScope[] | undefined => getArbacScopes<TScope>(ctx);
 
-  const setScopes = <TScope extends object>(scope: TScope[] | undefined): void => {
-    if (scope) tagScopesOwner(scope, resource, action);
-    ctx.set(arbacScopesKey, scope);
-  };
-
-  const cMeta = cc.getControllerMeta<TArbacMeta>();
-  const mMeta = cc.getMethodMeta<TArbacMeta>();
+  const setScopes = <TScope extends object>(scope: TScope[] | undefined): void =>
+    setArbacScopes(ctx, scope, resource, action);
 
   // Strict-by-default per ACT-04: undecorated controllers fall back to the
   // class name as resource and the method name as action, so a globally
@@ -151,13 +138,7 @@ export const useArbac = (_ctx?: EventContext): ArbacBindings => {
   // `@ArbacAction` is honoured so a workflow consumer can pin a single action
   // id for every step event (e.g. `@ArbacResource('auth')
   // @ArbacAction('admin.invite')` on the workflow class).
-  const { resource, action } = arbacIdsFromMeta(
-    cMeta,
-    mMeta,
-    cc.getController(),
-    cc.getMethod() ?? "",
-  );
-  const isPublic = mMeta?.arbacPublic || cMeta?.arbacPublic || false;
+  const { resource, action, isPublic } = handlerArbacIds(cc.getController(), cc.getMethod());
 
   // TScope is a deliberate caller-side type witness: it appears only in the
   // return type so callers (`arbac.evaluate<ArbacDbScope>()`) name the scope

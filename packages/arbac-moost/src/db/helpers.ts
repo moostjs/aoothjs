@@ -17,6 +17,18 @@ export function getOrCreate<K, V>(
   return value;
 }
 
+/**
+ * `name` is a method on the prototype chain from `proto` (Object.prototype
+ * excluded) — read from property descriptors, never invoking an accessor.
+ */
+export function isClassMethod(proto: object | null, name: string): boolean {
+  for (let p = proto; p && p !== Object.prototype; p = Object.getPrototypeOf(p) as object | null) {
+    const desc = Object.getOwnPropertyDescriptor(p, name);
+    if (desc) return typeof desc.value === "function";
+  }
+  return false;
+}
+
 /** `path` or one of its dotted ancestors is in `set`. */
 export function hasSelfOrAncestor(set: ReadonlySet<string>, path: string): boolean {
   return set.has(path) || findAncestorInSet(path, set) !== undefined;

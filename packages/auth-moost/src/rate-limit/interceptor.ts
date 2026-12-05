@@ -261,17 +261,26 @@ export function rateLimitInterceptors(opts?: RateLimitInterceptorOptions): TInte
     message: opts?.message,
   };
 
-  const evaluate = async (phase: "pre" | "post"): Promise<void> => {
+  // Sync up to the decision point: a route owning no policy in this phase
+  // returns at once, without a Promise (moost keeps a sync chain sync).
+  const evaluate = (phase: "pre" | "post"): Promise<void> | undefined => {
     const ctx = current();
-    if (ctx.get(eventTypeKey) !== "http") return;
+    if (ctx.get(eventTypeKey) !== "http") return undefined;
     // Policies enforced from inside a handler (the auth workflow's sends) use
     // the same limiter and overrides — see `enforceRateLimit`.
     if (!ctx.has(rateLimitRuntimeKey)) ctx.set(rateLimitRuntimeKey, runtime);
     const config = resolveRouteConfig(useControllerContext(ctx));
-    if (!config) return;
+    if (!config) return undefined;
     const owned = config[phase];
-    if (owned.length === 0) return; // the other phase owns this route
+    if (owned.length === 0) return undefined; // the other phase owns this route
+    return enforce(ctx, phase, owned);
+  };
 
+  const enforce = async (
+    ctx: EventContext,
+    phase: "pre" | "post",
+    owned: PolicyConfig[],
+  ): Promise<void> => {
     // Each policy is checked once per event per limiter, whoever registered the
     // pair (global + per-controller, or the interceptors of two apps on one
     // router, where wooks runs the next app's chain when a handler throws). A

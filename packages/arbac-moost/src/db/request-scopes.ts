@@ -10,6 +10,7 @@ import type { FilterExpr } from "@atscript/db";
 import {
   DB_CRUD_HANDLERS,
   discoverRowLevelActions,
+  getDbEndpoint,
   hasActionDelegations,
   unknownFieldError,
 } from "@atscript/moost-db";
@@ -23,7 +24,7 @@ import type { Moost, TConsoleBase } from "moost";
 import { useArbac } from "../arbac.composables";
 import { evaluateArbacCached, insufficientPrivileges, scopesOwnedBy } from "../arbac.evaluate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
-import { getOrCreate, isKeyObject } from "./helpers";
+import { getOrCreate, isClassMethod, isKeyObject } from "./helpers";
 import { actionArbacIds, grantedActions, readHandlerIds, WRITE_CRUD_OPS } from "./meta-projection";
 import { enforceRelationGates } from "./shared-read-helpers";
 import {
@@ -181,8 +182,8 @@ export function requireRequestScopes(): ArbacDbScope[] {
 export function visibilityFor(
   scopes: ArbacDbScope[],
   source: VisibilityTableSource | ReadonlySet<string> | undefined,
+  request: ResolvedScopes | undefined = resolved(),
 ): MetaVisibility {
-  const request = resolved();
   if (source && !isIdentifierSet(source) && request?.scopes === scopes) {
     return getOrCreate(request.visibility, source, () =>
       buildScopeVisibility(scopes, source, { relations: requestRelations(source) }),
@@ -205,8 +206,10 @@ export function requestFieldVisible(
   path: string,
   source: VisibilityTableSource | ReadonlySet<string>,
 ): boolean {
-  const scopes = cachedRequestScopes();
-  return scopes !== undefined && isMetaFieldVisible(path, visibilityFor(scopes, source));
+  // One slot read per checked field (moost-db asks for every referenced field).
+  const request = resolved();
+  const scopes = request?.scopes;
+  return scopes !== undefined && isMetaFieldVisible(path, visibilityFor(scopes, source, request));
 }
 
 /**
@@ -285,6 +288,30 @@ const WRITE_HANDLERS: ReadonlySet<string> = new Set(
 function underWriteHandler(): boolean {
   const method = useControllerContext().getMethod();
   return method !== undefined && WRITE_HANDLERS.has(method);
+}
+
+// Decorator metadata is taken as static: unlike Mate's read cache, this memo is
+// never cleared, so a decorator applied after the class served a request is unseen.
+const dbEndpointHandlers = new WeakMap<object, Map<string, boolean>>();
+
+/**
+ * Body of the ARBAC DB controllers' `[ARBAC_DELEGATED_AUTH]`: `method` is a
+ * moost-db handler that delegates its authorization to `prepareRequest`
+ * (`getDbEndpoint`, a prototype-chain walk the authorize interceptor asks for
+ * on every request to a DB controller). Memoized per controller class + method;
+ * only the class's methods are kept (any other name is answered uncached), so
+ * a public caller passing arbitrary names cannot grow the memo.
+ */
+export function isDbEndpointHandler(controller: object, method: string): boolean {
+  const ctor = getConstructor(controller);
+  let byMethod = dbEndpointHandlers.get(ctor);
+  if (!byMethod) dbEndpointHandlers.set(ctor, (byMethod = new Map()));
+  let delegated = byMethod.get(method);
+  if (delegated === undefined) {
+    delegated = getDbEndpoint(controller, method) !== undefined;
+    if (isClassMethod(ctor.prototype as object, method)) byMethod.set(method, delegated);
+  }
+  return delegated;
 }
 
 /**

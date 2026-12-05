@@ -1,4 +1,4 @@
-import { AsDbReadableController, getControllerFormType, getDbEndpoint } from "@atscript/moost-db";
+import { AsDbReadableController, getControllerFormType } from "@atscript/moost-db";
 import type { TDbActionScopeContext, TDbControlsType, TDbRequestContext } from "@atscript/moost-db";
 import type { TAtscriptAnnotatedType, TSerializedAnnotatedType } from "@atscript/typescript/utils";
 import { Inherit } from "moost";
@@ -14,6 +14,7 @@ import {
   arbacRelationFilter,
   arbacRowFilter,
   authorizeArbacForm,
+  isDbEndpointHandler,
   prepareArbacRequest,
   requestFieldVisible,
   requireRequestScopes,
@@ -115,7 +116,7 @@ export class AsArbacDbReadableController<
 
   /** Same contract as {@link AsArbacDbController.[ARBAC_DELEGATED_AUTH]}. */
   [ARBAC_DELEGATED_AUTH](method: string): boolean {
-    return getDbEndpoint(this, method) !== undefined;
+    return isDbEndpointHandler(this, method);
   }
 
   /** Same contract as {@link AsArbacDbController.hasField}. */

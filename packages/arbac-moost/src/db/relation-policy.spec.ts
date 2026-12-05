@@ -111,6 +111,49 @@ describe("resolveHandlerArbacIds — useArbac precedence", () => {
       action: "query",
     });
   });
+
+  // WHY: the ids are memoized per controller class + method — repeated reads
+  // (any instance) must answer what the first read did, per method, a subclass
+  // with its own metadata must not read its parent's entry, and every call
+  // returns a fresh object.
+  it("memoized per class + method: repeated, per-method and subclass reads agree", () => {
+    @Controller()
+    @ArbacResource("sub-docs")
+    class SubDocs extends Docs {}
+
+    const first = resolveHandlerArbacIds(docs, "flag");
+    const again = resolveHandlerArbacIds(new Docs(), "flag");
+    expect(again).toEqual({ resource: "docs", action: "docs.flag" });
+    expect(again).toEqual(first);
+    expect(again).not.toBe(first);
+    expect(resolveHandlerArbacIds(docs, "query")).toEqual({ resource: "docs", action: "query" });
+    expect(resolveHandlerArbacIds(new SubDocs(), "query")).toEqual({
+      resource: "sub-docs",
+      action: "query",
+    });
+    expect(resolveHandlerArbacIds(docs, "query")).toEqual({ resource: "docs", action: "query" });
+  });
+
+  // WHY: the memo keeps only the class's methods, so a public caller passing
+  // arbitrary names cannot grow it — a non-method name is still answered with
+  // the same precedence, but uncached (metadata added for it later is read).
+  it("answers a non-method name uncached: never retained in the memo", () => {
+    @Controller()
+    @ArbacResource("ghosts")
+    class Ghosts {
+      query() {}
+    }
+    const ghosts = new Ghosts();
+    expect(resolveHandlerArbacIds(ghosts, "ghost")).toEqual({
+      resource: "ghosts",
+      action: "ghost",
+    });
+    ArbacAction("ghost.read")(Ghosts.prototype, "ghost");
+    expect(resolveHandlerArbacIds(ghosts, "ghost")).toEqual({
+      resource: "ghosts",
+      action: "ghost.read",
+    });
+  });
 });
 
 describe("registerArbacDbTarget", () => {
