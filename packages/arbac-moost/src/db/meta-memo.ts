@@ -5,7 +5,7 @@ import { isBuiltVisibility } from "./visibility";
 import type { MetaVisibility } from "./visibility";
 
 /*
- * `/meta` projection memo (since 0.1.78).
+ * `/meta` projection memo.
  *
  * The ARBAC `/meta` overlay keeps evaluating the principal's grants on every
  * request (that is the correctness boundary). Only the PURE part after it —
@@ -25,8 +25,7 @@ import type { MetaVisibility } from "./visibility";
  * identity-stable), so moost-db's later `/meta` steps (the pruning of
  * host-computed fields with a hidden input, the index-visibility narrowing,
  * the own-mount path) memoize on them too and the final object is sent from
- * JSON serialized once, with a weak ETag (since 0.1.81; before, those steps
- * rebuilt it per request — no ETag, no 304). The projection itself already
+ * JSON serialized once, with a weak ETag. The projection itself already
  * drops a host-computed field whose input the read scopes hide (the visibility
  * rule of derived fields), so a memoized output never carries one.
  */

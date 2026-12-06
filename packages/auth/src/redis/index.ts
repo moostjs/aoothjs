@@ -33,7 +33,7 @@ import type { CredentialStore, DenylistStore } from "../stores/store";
  * }
  * ```
  *
- * Structural compatibility with `ioredis` hinges on two things, both load-
+ * Structural compatibility with `ioredis` hinges on three things, all load-
  * bearing — a real `import('ioredis').Redis` is assignable to `RedisLike`
  * with no cast (see `__test__/ioredis-compat.spec.ts`, which guards it):
  *
@@ -46,10 +46,10 @@ import type { CredentialStore, DenylistStore } from "../stores/store";
  *      `set(key, value, "PX", ms, cb?)`, with `"PX"` and `ms` required
  *      together — a `mode?`/`ttlMs?` shape matches *no* single ioredis
  *      overload (it collides with the `set(key, value, cb?)` overload
- *      instead), which is exactly what broke structural assignment before.
+ *      instead), which breaks structural assignment.
  *      Every adapter call site already passes all four arguments.
- *   3. The conditional `set(key, value, "PX", ms, "XX")` overload is REQUIRED
- *      (since 0.2.1): `CredentialStoreRedis` rewrites existing credentials
+ *   3. The conditional `set(key, value, "PX", ms, "XX")` overload is REQUIRED:
+ *      `CredentialStoreRedis` rewrites existing credentials
  *      (rotation stamp, `lastSeenAt`) only if the key still exists, so a write
  *      racing a revocation can never re-create a deleted credential. An
  *      adapter must forward `XX` and resolve `null` when the key is missing.
@@ -68,7 +68,7 @@ export interface RedisLike {
   set(key: string, value: string, mode: "PX", ttlMs: number): Promise<string | null>;
   /**
    * `SET key value PX ms XX` — write only if `key` exists; resolves `null`
-   * (and writes nothing) when it doesn't. Required since 0.2.1.
+   * (and writes nothing) when it doesn't.
    */
   set(
     key: string,

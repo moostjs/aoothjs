@@ -10,7 +10,7 @@ import { evaluateTypeRead } from "./relation-policy";
 import { arbacHttpError } from "../messages";
 
 /*
- * `checkRefs` — FK target checks (opt-in per write scope, since 0.1.72).
+ * `checkRefs` — FK target checks (opt-in per write scope).
  *
  * A write that SETS a foreign key must reference a row the caller can READ on
  * the target table (its own `query` grant there, through the target's
@@ -30,7 +30,7 @@ export interface RefForeignKey {
 /** The table surface `checkRefs` resolves names against (`AtscriptDbReadable` satisfies it). */
 export interface RefTableSource {
   readonly foreignKeys?: ReadonlyMap<string, RefForeignKey>;
-  /** The FK a TO relation is backed by (atscript-db's `readable.foreignKeyOf`). @since 0.1.72 */
+  /** The FK a TO relation is backed by (atscript-db's `readable.foreignKeyOf`). */
   foreignKeyOf?(relationName: string): RefForeignKey | undefined;
 }
 
@@ -204,8 +204,6 @@ async function assertTargetRefs(type: object, refs: TargetRefs[]): Promise<void>
  * `query` grant there) — one count per target table — else 403
  * `Referenced row "<field>" is outside your scope`. No registered ARBAC
  * controller on the target, or no read grant there → 403 as well.
- *
- * @since 0.1.72
  */
 export async function assertRefsInScope(
   ctx: TDbWriteGuardContext,

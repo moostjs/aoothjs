@@ -498,7 +498,8 @@ export interface AuthWfAdminState {
   /**
    * When the emailed link stops working (ms since epoch), recorded by
    * `send-email` from its `@StepTTL`. Every accept-phase pause before the
-   * password is set carries this expiry. Absent on invites issued before 0.2.21.
+   * password is set carries this expiry. Absent when `send-email` has no
+   * `@StepTTL`, and on invites issued by an older release.
    */
   linkExpiresAt?: number;
 }
@@ -835,8 +836,7 @@ export interface AuthWfCtx {
    * the credential: password, magic link, federated, invite accept, signup,
    * recovery auto-login. Gates `extra-step` on login and suppresses the
    * new-device notice. Always `false` on a silent consent-only authorize run
-   * (not a login). Since 0.2.49 also on password sign-ins, where it used to be
-   * always `false`.
+   * (not a login).
    */
   isFirstLogin?: boolean;
   newPasswordRequired?: boolean;
@@ -863,13 +863,13 @@ export interface AuthWfCtx {
   /**
    * Idempotency latch for the single `record-login` funnel step: set once it
    * stamped the login, so the funnel never double-writes `account.lastLogin`.
-   * (Before 0.2.49 the `credentials` step stamped via `users.login()` and set
-   * it; a run paused under that version still carries it.) Server-only flow
+   * (A run paused by an older release, whose `credentials` step stamped via
+   * `users.login()`, may already carry it.) Server-only flow
    * control; never `@wf.context.pass`-ed to the client.
    */
   loginRecorded?: boolean;
   /**
-   * Only on a run paused under a version before 0.2.49, whose password step
+   * Only on a run paused by an older release, whose password step
    * stamped the login but kept the failed sign-in count (a second factor was
    * due): `record-login` resets the count once the sign-in completes.
    * Server-only.

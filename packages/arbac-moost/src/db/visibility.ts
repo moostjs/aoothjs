@@ -36,8 +36,6 @@ export interface VisibilityTableSource {
   /**
    * The readable's annotated type — the `$with` target registry key and the
    * owner a self-`ref` points at.
-   *
-   * @since 0.1.72
    */
   type?: object;
   /**
@@ -46,8 +44,6 @@ export interface VisibilityTableSource {
    * view's `@db.compute` column (its operands and the computed fields it
    * reads through), `hostComputed` a view's `@db.compute.host` field (its
    * inputs — an object input with every path below it).
-   *
-   * @since 0.1.72
    */
   fieldDescriptors?: ReadonlyArray<{
     path: string;
@@ -64,8 +60,6 @@ export interface VisibilityTableSource {
   /**
    * Paths stored as ONE JSON column (atscript-db's `readable.jsonParents`,
    * relational adapters): visible whole or not at all.
-   *
-   * @since 0.1.72
    */
   jsonParents?: ReadonlySet<string>;
 }
@@ -146,8 +140,6 @@ export interface MetaVisibility {
    * `nestedWrites`). A relation path is writable only when listed here (and
    * covered by {@link writable}) — mirroring the 403 the write endpoints
    * answer for any other nav key. Absent → no relation is writable.
-   *
-   * @since 0.1.72
    */
   nestedWrites?: ReadonlySet<string>;
   /**
@@ -156,8 +148,6 @@ export interface MetaVisibility {
    * forbids (see {@link collectWriteVisibility}). Never writable — marked
    * `readOnly` when visible, pruned when hidden. A flagged field some op may
    * write is not listed: the served flags let a form decide per mode.
-   *
-   * @since 0.2.46
    */
   lifecycleLocked?: ReadonlySet<string>;
 }
@@ -194,12 +184,10 @@ export function collectWithGrantNames(scopes: ArbacDbScope[]): ReadonlySet<strin
  * op that writes it freely keeps it writable. No op → no write grant (all
  * absent).
  *
- * `barred[i]` (since 0.2.46): the top-level fields op `i` never writes — its
+ * `barred[i]`: the top-level fields op `i` never writes — its
  * `@db.writable.*` fields for another write ({@link TablePolicy.unwritableIn}).
  * That op neither writes nor pins them (its `set` skips them); one no op
  * writes is `lifecycleLocked`.
- *
- * @since 0.2.42
  */
 export function collectWriteVisibility(
   ops: ReadonlyArray<ArbacDbScope[]>,
@@ -352,7 +340,7 @@ interface TablePolicy {
   /**
    * Per write, the top-level fields its `@db.writable.*` flag bars from it
    * (`writableIn`): `.update` ones from an insert, `.create` ones from an
-   * update / replace. Since 0.2.46.
+   * update / replace.
    */
   unwritableIn: Readonly<Record<"insert" | "update", ReadonlySet<string>>>;
   /** The table's relation names (`undefined` without a table: legacy). */
@@ -511,7 +499,7 @@ function parentAuthorityGrants(eff: ReturnType<typeof effectiveScope>): Readonly
   return names;
 }
 
-/** Options of {@link buildScopeVisibility}. @since 0.1.72 */
+/** Options of {@link buildScopeVisibility}. */
 export interface ScopeVisibilityOptions {
   /** Identifiers exempt from the projection; default: the table's PK + `preferredId`. */
   alwaysVisible?: ReadonlySet<string>;
@@ -534,8 +522,8 @@ export interface ScopeVisibilityOptions {
  * has no node for it). The related table's own PK / `preferredId` stay
  * visible.
  *
- * @param opts - {@link ScopeVisibilityOptions}; a bare identifier set is the
- *   0.1.71 `alwaysVisible` argument
+ * @param opts - {@link ScopeVisibilityOptions}; a bare identifier set is read
+ *   as `alwaysVisible`
  */
 export function buildScopeVisibility(
   scopes: ArbacDbScope[],

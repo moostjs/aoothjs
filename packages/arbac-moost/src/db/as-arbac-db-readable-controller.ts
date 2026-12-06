@@ -52,7 +52,7 @@ export class AsArbacDbReadableController<
     return arbacRowFilter(filter);
   }
 
-  /** Same contract as {@link AsArbacDbController.transformRelationFilter}. Since 0.1.74. */
+  /** Same contract as {@link AsArbacDbController.transformRelationFilter}. */
   protected transformRelationFilter(
     path: string,
     filter: FilterExpr,

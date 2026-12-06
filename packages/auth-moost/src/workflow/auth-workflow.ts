@@ -185,7 +185,7 @@ export type AuthDeliveryPayload = AuthDeliveryPayloadOf & {
 };
 
 /**
- * What {@link AuthWorkflow.deliverSkipped} receives (since 0.2.34): the kind of
+ * What {@link AuthWorkflow.deliverSkipped} receives: the kind of
  * message an anonymous send request would have sent, and the request's locale.
  * Carries no recipient or code — nothing that depends on the account.
  */
@@ -831,8 +831,6 @@ export class AuthWorkflow {
    * `deliver()`; for a link it is logged, like a failed link send. Codes sent
    * after a password (sign-in second factor, enrollment) and signup codes (sent
    * to every address) never call it.
-   *
-   * @since 0.2.34
    */
   protected deliverSkipped(_skip: AuthDeliverySkip): void | Promise<void> {
     return undefined;
@@ -2082,7 +2080,7 @@ export class AuthWorkflow {
    *   ({@link stampRecoveryExpiry}); a retry on the same step (wrong code,
    *   resend wait, refused password or pick, invalid form) keeps that step's
    *   window (`ctx.recoveryStepExpiresAt`) — a fresh one only when none was
-   *   recorded (a run paused before 0.2.21);
+   *   recorded (a run paused by an older release);
    * - invite accept, until the password is set: the expiry of the emailed
    *   link (`ctx.admin.linkExpiresAt`, recorded by `send-email`), so opening
    *   the link neither shortens nor extends it.
@@ -6128,7 +6126,7 @@ export class AuthWorkflow {
    *   1. Stamp `account.lastLogin` exactly once (the sole workflow writer of it).
    *   2. Fire the `afterLogin` customer hook.
    *
-   * The sole stamp for every credential since 0.2.49: the password steps
+   * The sole stamp for every credential: the password steps
    * (`credentials`, `prove-control`) verify with `users.login(…, { recordLogin:
    * false })`, so an attempt abandoned at a later pause records no login and the
    * failed sign-in count is reset here, when the sign-in completes. Idempotent

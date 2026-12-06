@@ -37,8 +37,6 @@ export interface ArbacEvaluateOptions {
    * conjunction uses to subtract nested exclusions exactly — pass the
    * related table when evaluating a grant on it (e.g. a `$with` target).
    * Defaults to the current controller's `readable`.
-   *
-   * @since 0.1.72
    */
   table?: VisibilityTableSource;
 }

@@ -155,8 +155,6 @@ const unsearchable = new WeakMap<TMetaResponse, WeakMap<ValueHelpHost, TMetaResp
  *
  * Implementations of `query` must honor {@link hasField} for `$search` (skip
  * hidden fields) — the ARBAC layer cannot see inside a custom search.
- *
- * @since 0.1.72
  */
 @Inherit()
 export abstract class AsArbacValueHelpController<
@@ -250,8 +248,6 @@ export abstract class AsArbacValueHelpController<
  * }
  * // grant: allowTableRead('dict-status', { scope: () => ({ filter: { active: true } }) })
  * ```
- *
- * @since 0.1.72
  */
 @Inherit()
 export class AsArbacJsonValueHelpController<

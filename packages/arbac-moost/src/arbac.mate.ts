@@ -41,12 +41,10 @@ export function getArbacMate(): ArbacMate {
  * handler (the route has no grant of its own). `AsArbacDbController` /
  * `AsArbacDbReadableController` carry it; a controller without it keeps the
  * interceptor's normal (fail-closed) evaluation.
- *
- * @since 0.1.72
  */
 export const ARBAC_DELEGATED_AUTH: unique symbol = Symbol.for("aooth.arbac.delegatedAuth");
 
-/** A controller carrying {@link ARBAC_DELEGATED_AUTH}. @since 0.1.72 */
+/** A controller carrying {@link ARBAC_DELEGATED_AUTH}. */
 export interface ArbacDelegatedAuth {
   [ARBAC_DELEGATED_AUTH](method: string): boolean;
 }

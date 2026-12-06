@@ -27,7 +27,7 @@ import type { RefTableSource } from "./db/write-refs";
  *   nothing). The result is still conjoined with the user's full authority,
  *   so it never widens beyond the user — it previews the claimed roles'
  *   surface CLIPPED to the user's own. Opt-in: the app decides who may issue
- *   such a credential (e.g. gate it behind a privilege). Since 0.1.72.
+ *   such a credential (e.g. gate it behind a privilege).
  */
 export interface AoothArbacClaims {
   roles?: string[];
@@ -65,7 +65,7 @@ export interface AoothArbacClaims {
  * its `fields` rule; without one this THROWS — never dropped (fail closed).
  *
  * The third argument is the options object, or (legacy form) `childrenOf`.
- * Either list empty THROWS (since 0.2): an empty list means that pass denied,
+ * Either list empty THROWS: an empty list means that pass denied,
  * and must not conjoin as unrestricted.
  */
 export function conjoinArbacDbScopes(
@@ -89,7 +89,7 @@ export function conjoinArbacDbScopes(
   ];
 }
 
-/** Options of {@link conjoinArbacDbScopes}. @since 0.1.72 */
+/** Options of {@link conjoinArbacDbScopes}. */
 export interface ConjoinArbacDbScopesOptions {
   /** The evaluated table's schema lookup — subtracts a nested exclusion exactly. */
   childrenOf?: TProjectionChildren;

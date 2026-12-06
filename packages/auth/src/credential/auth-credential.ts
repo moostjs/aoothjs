@@ -225,8 +225,6 @@ export interface AuthCredentialOptions<TPayload extends object = object> {
    * responses evict their tokens at once. A revocation made elsewhere (another
    * process / instance, or a direct store / denylist write) is seen within
    * `ttlMs` — keep it short (seconds).
-   *
-   * @since 0.1.78
    */
   validateCache?: { ttlMs: number; max?: number };
   /**

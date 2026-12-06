@@ -10,13 +10,12 @@
  * server-side (→ the "cancelled" terminal), which lets the durable wf-state
  * row be cleaned up instead of lingering until it expires.
  *
- * Since `@atscript/vue-wf@0.1.101`, `<AsWfForm>` exposes the host-fired action
- * surface on its component instance: `action(name, data?)` fires the action
- * (auto-classifying data-carrying ones via `@wf.action.withData`), and
- * `supportsAction(name)` reports whether the CURRENT step's form declares that
- * action id. So this shell is now a thin wrapper over `<AsWfForm>` — a template
- * ref plus a Cancel button — instead of the hand-rolled headless `useWfForm()`
- * re-implementation it used to be. Every other flow renders `<AsWfForm>`
+ * `<AsWfForm>` exposes the host-fired action surface on its component
+ * instance: `action(name, data?)` fires the action (auto-classifying
+ * data-carrying ones via `@wf.action.withData`), and `supportsAction(name)`
+ * reports whether the CURRENT step's form declares that action id. So this
+ * shell is a thin wrapper over `<AsWfForm>` — a template ref plus a Cancel
+ * button. Every other flow renders `<AsWfForm>`
  * directly in `WfPage.vue`; this one only adds the Cancel affordance.
  *
  * It is wired in for descriptors flagged `hostCancel` (see `workflows.ts`).

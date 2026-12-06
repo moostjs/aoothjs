@@ -284,7 +284,6 @@ export interface LoginResult<T extends object = object> {
    * Whether the account had never signed in before this login: its
    * `account.lastLogin` was unset (`0`) when `login` read it — before stamping
    * it, so a stamped `user.account.lastLogin` already carries the new value.
-   * @since 0.2.49
    */
   firstLogin: boolean;
 }

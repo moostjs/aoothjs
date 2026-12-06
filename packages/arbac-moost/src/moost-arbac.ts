@@ -45,7 +45,6 @@ export class MoostArbac<TUserAttrs extends object, TScope extends object> extend
    *   },
    * });
    * ```
-   * @since 0.1.72
    */
   registerScopeFields(rules: TScopeFieldRules<TScope>): this {
     // Validate every rule first, then assign once (atomic).
@@ -121,20 +120,18 @@ export class MoostArbac<TUserAttrs extends object, TScope extends object> extend
    * filters), up to `max` projections per envelope (default 64, LRU).
    * Memoized projections are frozen and pre-serialized with a weak ETag.
    * `false` turns it off (every `/meta` is pruned afresh).
-   *
-   * @since 0.1.78
    */
   setMetaMemo(options: false | { max?: number }): this {
     this.metaMemoMax = options === false ? 0 : Math.max(0, options.max ?? DEFAULT_META_MEMO_MAX);
     return this;
   }
 
-  /** Most memoized `/meta` projections per envelope (`0` = memo off). @since 0.1.78 */
+  /** Most memoized `/meta` projections per envelope (`0` = memo off). */
   getMetaMemoMax(): number {
     return this.metaMemoMax;
   }
 
-  /** The registered custom scope field rules. @since 0.1.72 */
+  /** The registered custom scope field rules. */
   getScopeFields(): TScopeFieldRules<TScope> {
     return this.scopeFieldRules;
   }

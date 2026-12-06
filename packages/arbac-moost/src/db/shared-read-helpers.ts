@@ -34,8 +34,6 @@ import type { MetaVisibility, VisibilityTableSource } from "./visibility";
  * (`{ a: 0 }` → `{ "a.b": 0, "a.c": 0 }`): flattening adapters invert an
  * exclusion against their leaf columns, so a parent key alone would strip
  * nothing (a scope `{ a: 0 }` would otherwise return all of `a`).
- *
- * @since 0.1.72
  */
 export function applyArbacProjection(
   projection: unknown,
@@ -56,8 +54,6 @@ function restrictSelect(projection: unknown, vis: MetaVisibility): TProjection |
 /**
  * Enforce the union of per-scope `controls` gates against the parsed
  * Uniquery controls. Throws `HttpError(403)` on the first violation.
- *
- * @since 0.1.72
  */
 export function applyArbacControls(
   controls: Record<string, unknown>,
@@ -73,8 +69,6 @@ export function applyArbacControls(
  * Overlaps `validateControls`' gate for the `$with` entries on purpose: one
  * rule for both. Throws `HttpError(403)` on the first violation; a hidden
  * relation's nested names are left to moost-db (`Unknown field`).
- *
- * @since 0.1.74
  */
 export function enforceRelationGates(
   names: RelationNameTree,
@@ -105,10 +99,8 @@ interface WithEntry {
  *
  * Mutates `controls` in place (matches the `validateControls` contract).
  * Throws `HttpError(403)` if a per-relation control policy is violated. A
- * hidden relation is skipped: moost-db (≥ 0.1.143) rejects it at every
+ * hidden relation is skipped: moost-db rejects it at every
  * level through `hasField`, byte-for-byte like a nonexistent one.
- *
- * @since 0.1.72
  */
 export function applyArbacRelationScopes(
   controls: Record<string, unknown>,

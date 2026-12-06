@@ -91,7 +91,7 @@ type TSelect = UniqueryControls["$select"];
  * rule. Where scope lists are CONJOINED (credential attenuation), each custom
  * field needs a conjunction rule registered once with
  * `MoostArbac.registerScopeFields`; a custom field without one fails the
- * evaluation (it is never silently dropped). Since 0.1.72.
+ * evaluation (it is never silently dropped).
  */
 export interface ArbacDbScope<T = unknown> {
   filter?: TScopeFilter;
@@ -100,7 +100,7 @@ export interface ArbacDbScope<T = unknown> {
    * writes must match it (Postgres RLS semantics). Defaults to `filter`;
    * `{}` disables the check. Conjoined (`$and`) like `filter` by
    * `defineTableAccess` part scopes and credential attenuation; unioned
-   * across roles. Enforced by the ARBAC DB controllers from 0.1.72.
+   * across roles. Enforced by the ARBAC DB controllers.
    */
   check?: TScopeFilter;
   projection?: ProjectionOf<T>;
@@ -116,10 +116,10 @@ export interface ArbacDbScope<T = unknown> {
    *   - `false` — denied entirely.
    *   - `readonly string[]` — whitelist (e.g. `{ $with: ['comments'] }` allows
    *     `?$with=comments`, rejects `?$with=tasks`). Supported only for `$with`
-   *     (relation names) and `$groupBy` (column names) in v1.
+   *     (relation names) and `$groupBy` (column names).
    *
    * An ungrouped aggregate (`$select=sum(amount):total`, no `$groupBy`) counts
-   * as `$groupBy` use (0.1.80+, with atscript-db 0.1.155+): `$groupBy: false`
+   * as `$groupBy` use: `$groupBy: false`
    * denies it; a `$groupBy` whitelist allows it (no column is grouped on).
    *
    * Across roles, gates union additively (silence wins) via {@link unionControlsPolicy}.
@@ -133,7 +133,7 @@ export interface ArbacDbScope<T = unknown> {
    * `?$with=<name>`. Recursive — each sub-scope has the same shape and can
    * declare its own `with` for nested expansions (e.g. tasks → comments → task).
    *
-   * **Which policy the joined rows obey** (0.1.72+):
+   * **Which policy the joined rows obey**:
    * - Declared in any role → the union of those sub-scopes governs the
    *   joined rows (silent roles contribute nothing).
    * - Not declared → the caller's own `query` grant on the related table's
@@ -153,8 +153,7 @@ export interface ArbacDbScope<T = unknown> {
    * Default deny: a write payload carrying a nav key not listed by any of
    * the caller's write scopes is rejected with 403. Parent authority — the
    * related rows are written under the PARENT scope, the related table's
-   * own ARBAC policy is not consulted. Enforced by the ARBAC DB controllers
-   * from 0.1.72.
+   * own ARBAC policy is not consulted. Enforced by the ARBAC DB controllers.
    */
   nestedWrites?: Array<NavRelationKey<T>>;
   /**
@@ -170,8 +169,6 @@ export interface ArbacDbScope<T = unknown> {
    * scope enables it — write scopes grant additively, so a role without the
    * flag grants unconstrained writes of that FK. Credential attenuation
    * enforces what either side enforces.
-   *
-   * @since 0.1.72
    */
   checkRefs?: true | Array<OwnFieldKey<T> | NavRelationKey<T>>;
 }
@@ -242,8 +239,8 @@ export class AsArbacDbController<
   }
 
   /**
-   * The read-back of `Prefer: return=representation` on `POST /` (since
-   * 0.2.4; opt in with `returnRepresentation()`): this controller's own
+   * The read-back of `Prefer: return=representation` on `POST /` (opt in
+   * with `returnRepresentation()`): this controller's own
    * `/one` handler under the caller's grant on it — see
    * {@link readBackUnderReadGrant}.
    */
@@ -265,7 +262,7 @@ export class AsArbacDbController<
     return arbacRowFilter(filter);
   }
 
-  /** A client relational predicate's operand ∧ the related rows the caller may see ({@link arbacRelationFilter}). Since 0.1.74. */
+  /** A client relational predicate's operand ∧ the related rows the caller may see ({@link arbacRelationFilter}). */
   protected transformRelationFilter(
     path: string,
     filter: FilterExpr,
@@ -366,9 +363,9 @@ export class AsArbacDbController<
    * The rows each `@DbAction` may run on: the caller's grant on that action
    * ({@link arbacActionRowScope} — several grants union, attenuation
    * intersects). Enforced by the action gate and reflected in `$actions` and
-   * `GET /meta/actions/:id`. Since 0.1.72.
+   * `GET /meta/actions/:id`.
    *
-   * The grant does not depend on `ctx` (the candidate rows, since 0.1.74).
+   * The grant does not depend on `ctx` (the candidate rows).
    * To bound an action further by the candidates, override and AND your
    * filter onto `super`'s — it must never replace it:
    *
@@ -389,7 +386,7 @@ export class AsArbacDbController<
   /**
    * The row-level actions `$actions` and `GET /meta/actions/:id` may list:
    * those the caller holds a grant on (the `/meta` overlay's rule, without
-   * building the overlay). Since 0.1.72.
+   * building the overlay).
    */
   protected allowedActions(names: readonly string[]): Promise<string[]> {
     return arbacAllowedActions(names);
@@ -399,7 +396,7 @@ export class AsArbacDbController<
    * moost-db handlers that delegate their authorization to `prepareRequest`
    * (`getDbEndpoint` — `GET /meta/actions/:id`): the authorize interceptor
    * skips them; `prepareRequest` serves them iff the caller may run at least
-   * one row-level action (else 403). Since 0.1.72.
+   * one row-level action (else 403).
    */
   [ARBAC_DELEGATED_AUTH](method: string): boolean {
     return isDbEndpointHandler(this, method);
@@ -550,7 +547,7 @@ const preservedFieldsCache = new WeakMap<
  * "Used" means the control key is present AND non-empty (an empty array is
  * treated as not used, matching how the parser leaves missing controls) —
  * except `$groupBy`, whose presence alone marks an aggregate query: moost-db
- * (≥ 0.1.155) gives an ungrouped aggregate (`$select=sum(amount):total`, no
+ * gives an ungrouped aggregate (`$select=sum(amount):total`, no
  * `$groupBy`) `$groupBy: []`, so a `false` gate denies it and a whitelist
  * passes it (no column is grouped on; the aggregated fields go through the
  * field-visibility gate like any other read).

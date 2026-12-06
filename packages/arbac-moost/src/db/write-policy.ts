@@ -51,8 +51,6 @@ export interface ArbacWriteTable {
   /**
    * Flattened schema (dot-paths): a write scope's `filter` / `check` naming a
    * path outside it is refused (403) before the write. Absent → not checked.
-   *
-   * @since 0.2.40
    */
   readonly flatMap?: ReadonlyMap<string, unknown>;
 }
@@ -148,8 +146,7 @@ export async function assertWrittenRowsInCheck(
  * `guard`:
  *
  * - a scope `filter` / `check` naming a field the table does not have (one
- *   only a writable view over it has) → 403 before anything else (since
- *   0.2.40; before, the database's 400 named the policy's field);
+ *   only a writable view over it has) → 403 before anything else;
  * - USING — every update / replace target (the exact record filter the
  *   write uses) must match the scope filter — one count, no pre-image read
  *   (missing or out of scope → 404);
@@ -159,8 +156,8 @@ export async function assertWrittenRowsInCheck(
  *   the write (see {@link checkArbacWrite} for the transactional path);
  * - WITH CHECK of an insert, even on a transactional adapter, evaluated on
  *   the submitted rows before the write when the in-memory evaluator can
- *   model it (a forbidden row → 403, never a duplicate-key 409; since
- *   0.1.75) — and, with `ignoreConflicts` (`?$onConflict=ignore`), refused
+ *   model it (a forbidden row → 403, never a duplicate-key 409) — and,
+ *   with `ignoreConflicts` (`?$onConflict=ignore`), refused
  *   whenever it cannot, since the post-write check never sees skipped rows.
  */
 export async function guardArbacWrite(

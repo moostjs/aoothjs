@@ -7,8 +7,6 @@ import type { ControlGate, TProjection, TScopeFilter } from "./types";
 /**
  * The DB scope shape the scope algebra reads — structurally what
  * `ArbacDbScope` (`@aooth/arbac-moost`) carries. Every facet is optional.
- *
- * @since 0.1.72
  */
 export interface TDbScope {
   filter?: TScopeFilter;
@@ -27,8 +25,6 @@ export interface TDbScope {
  * combines. Any other key is a custom (declaration-merged) scope field, which
  * {@link conjoinScopes} combines only through a registered
  * {@link TScopeFieldRule}.
- *
- * @since 0.1.72
  */
 export const DB_SCOPE_KEYS: readonly string[] = Object.freeze([
   "filter",
@@ -48,8 +44,6 @@ const BUILT_IN_KEYS: ReadonlySet<string> = new Set(DB_SCOPE_KEYS);
  * The conjunction rule of ONE custom scope field (a key an app adds to its
  * scope type by declaration merging). {@link conjoinScopes} calls `conjoin`
  * only when some scope on either side carries the field.
- *
- * @since 0.1.72
  */
 export interface TScopeFieldRule<S extends object = TDbScope> {
   /**
@@ -79,8 +73,6 @@ export interface TScopeFieldRule<S extends object = TDbScope> {
  * Thrown by {@link conjoinScopes} for a custom scope field without a
  * conjunction rule — a server CONFIGURATION error (never a client error):
  * the conjunction fails closed instead of dropping the field.
- *
- * @since 0.1.72
  */
 export class ScopeFieldConfigError extends Error {
   override readonly name = "ScopeFieldConfigError";
@@ -93,7 +85,7 @@ export class ScopeFieldConfigError extends Error {
   }
 }
 
-/** Custom scope field name → its {@link TScopeFieldRule}. @since 0.1.72 */
+/** Custom scope field name → its {@link TScopeFieldRule}. */
 export type TScopeFieldRules<S extends object = TDbScope> = Readonly<
   Record<string, TScopeFieldRule<S>>
 >;
@@ -105,8 +97,6 @@ export type TScopeFieldRules<S extends object = TDbScope> = Readonly<
  * misconfigured facet throws only where it is used). An empty list is the
  * identity (unrestricted) of every union — denial is decided before, by
  * {@link normalizeScopes}.
- *
- * @since 0.1.72
  */
 export interface TEffectiveDbScope<S extends TDbScope = TDbScope> {
   /** Row filter union (`$or`, {@link mergeScopeFilters}); `undefined` = unrestricted. */
@@ -251,8 +241,6 @@ const effectiveCache = new WeakMap<readonly TDbScope[], EffectiveDbScope<TDbScop
 /**
  * The {@link TEffectiveDbScope} of `scopes`, memoized per scopes ARRAY (an
  * identity-stable per-request list reuses every computed facet).
- *
- * @since 0.1.72
  */
 export function effectiveScope<S extends TDbScope>(scopes: readonly S[]): TEffectiveDbScope<S> {
   let eff = effectiveCache.get(scopes);
@@ -266,8 +254,6 @@ export function effectiveScope<S extends TDbScope>(scopes: readonly S[]): TEffec
 /**
  * Intersection of enforcement: an entry is enforced only when EVERY input
  * enables it (`true` enables all). No input → nothing enforced.
- *
- * @since 0.1.72
  */
 export function intersectEnabled<K>(inputs: Iterable<true | ReadonlySet<K>>): true | Set<K> {
   let out: true | Set<K> | undefined;
@@ -293,8 +279,6 @@ function intersect<K>(a: ReadonlySet<K>, b: ReadonlySet<K>): Set<K> {
  * allowed with `scopes` absent (a scope-agnostic evaluator) → `[{}]`
  * (unrestricted); a scope predicate that returned nothing contributes nothing
  * (fail closed for that rule); allowed with no scope left → `undefined` (deny).
- *
- * @since 0.1.72
  */
 export function normalizeScopes<S extends object>(outcome: {
   allowed: boolean;
@@ -313,8 +297,6 @@ export function normalizeScopes<S extends object>(outcome: {
  * Several evaluations served as ONE surface (e.g. the handlers of one crud
  * op): each normalized with {@link normalizeScopes}, the allowed ones'
  * scopes concatenated — `undefined` when none allows.
- *
- * @since 0.1.72
  */
 export function unionOutcomes<S extends object>(
   outcomes: ReadonlyArray<{ allowed: boolean; scopes?: ReadonlyArray<S | null | undefined> }>,
@@ -339,8 +321,6 @@ export interface TRowPolicy {
  * b.filter)`. `check` is set only when it differs from the conjoined
  * `filter` (which an absent `check` defaults to) — `{}` when it is
  * unrestricted while the filter is not.
- *
- * @since 0.1.72
  */
 export function conjoinRowPolicies(a: TRowPolicy, b: TRowPolicy): TRowPolicy {
   const out: TRowPolicy = {};
@@ -389,8 +369,6 @@ export interface TConjoinScopesOptions<S extends TDbScope> {
  *   grant on the related table must be conjoined at resolution time);
  * - a custom field — its `opts.fields` rule; none registered → throws
  *   (fail closed: never silently dropped).
- *
- * @since 0.1.72
  */
 export function conjoinScopes<S extends TDbScope>(
   a: readonly S[],
@@ -494,7 +472,7 @@ const foldStates = new WeakMap<
 >();
 const NO_FIELDS: TScopeFieldRules<never> = Object.freeze({});
 
-/** Options of {@link applyScopeFieldFilters}. @since 0.1.72 */
+/** Options of {@link applyScopeFieldFilters}. */
 export interface TApplyScopeFieldFiltersOptions {
   /**
    * Called for a non-built-in scope key with no rule in `fields` — e.g. to
@@ -514,8 +492,6 @@ export interface TApplyScopeFieldFiltersOptions {
  * Memoized per rule registry and scope object (process-wide), and
  * idempotent (a folded scope folds to itself); without row rules the input
  * list is returned as is (after the `onUnknownField` report, if any).
- *
- * @since 0.1.72
  */
 export function applyScopeFieldFilters<S extends TDbScope>(
   scopes: readonly S[],
@@ -602,12 +578,10 @@ function reportUnknownFields(
  * here. A resolver must conjoin the marked sub-scope with the caller's own
  * grant on the related table (never apply it alone as parent authority);
  * unresolved, the relation is hidden. See {@link needsInheritedConjunction}.
- *
- * @since 0.1.72
  */
 export const INHERITED_CONJUNCTION: unique symbol = Symbol.for("aooth.arbac.inheritedConjunction");
 
-/** A `with` sub-scope marked {@link INHERITED_CONJUNCTION}. @since 0.1.72 */
+/** A `with` sub-scope marked {@link INHERITED_CONJUNCTION}. */
 export function needsInheritedConjunction(scope: object): boolean {
   return (scope as { [INHERITED_CONJUNCTION]?: boolean })[INHERITED_CONJUNCTION] === true;
 }
@@ -637,8 +611,6 @@ function conjoinWith<S extends TDbScope>(
 /**
  * A stable string key for a JSON-like value (bigint-safe) — for
  * de-duplicating filters / tuples and comparing them structurally.
- *
- * @since 0.1.72
  */
 export function stableKey(value: unknown): string {
   return JSON.stringify(value, (_k, v: unknown) => (typeof v === "bigint" ? `${v}n` : v));

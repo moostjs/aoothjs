@@ -422,17 +422,17 @@ function withoutRef(node: TSerializedAnnotatedTypeInner): TSerializedAnnotatedTy
     : rest;
 }
 
-/** The `/meta` annotation key of a dictionary value-help binding (`@ui.valueHelp`, since 0.1.75); a string constant — arbac-moost does not import `@atscript/ui`. */
+/** The `/meta` annotation key of a dictionary value-help binding (`@ui.valueHelp`); a string constant — arbac-moost does not import `@atscript/ui`. */
 const UI_VALUE_HELP = "ui.valueHelp";
 
 /**
- * `@ui.valueHelp.fill` / `@ui.valueHelp.column` (@atscript/ui 0.1.190): they name fields of the
+ * `@ui.valueHelp.fill` / `@ui.valueHelp.column` (@atscript/ui): they name fields of the
  * field's own binding (`ui.valueHelp`, else its `ref`) — fill sources and picker-dialog columns.
  */
 const UI_VALUE_HELP_FILL = "ui.valueHelp.fill";
 const UI_VALUE_HELP_COLUMN = "ui.valueHelp.column";
 /**
- * `@ui.valueHelp.label` (@atscript/ui 0.1.207): the binding's field the bound field shows as its
+ * `@ui.valueHelp.label` (@atscript/ui): the binding's field the bound field shows as its
  * text. Not a picker field ({@link pickerFieldsOf}): hidden, only the key goes — the UI falls back
  * to the dictionary's `@ui.dict.label`, else the code.
  */
@@ -468,7 +468,7 @@ interface Target {
 
 /**
  * Drop the `ui.valueHelp.fill` entries whose `local` (a sibling of the bound field) is no input
- * here: pinned by `set` (a pick writes a `meta.readonly` field since `@atscript/ui` 0.1.191, and
+ * here: pinned by `set` (a pick writes a `meta.readonly` field, and
  * the server overwrites it) or not served.
  */
 function withFillTargets(
@@ -537,7 +537,7 @@ function resolveBinding(
 /**
  * The dictionary fields a value-help filter reads: the left side of each
  * comparison. A right-hand field reference names a field of the form the
- * picker opens in (a host reference, `@atscript/ui` 0.1.190), not of the dictionary.
+ * picker opens in (a host reference), not of the dictionary.
  */
 function collectLeftFields(node: AtscriptQueryNode, out: string[]): void {
   if ("$and" in node) for (const child of node.$and) collectLeftFields(child, out);
@@ -820,13 +820,13 @@ function crudHandlers(op: TCrudOp, methods: ReadonlySet<string>): readonly strin
  *    ({@link gateMetaControls}).
  *
  * The search surface (`searchIndexes`, `searchable`, `vectorSearchable`,
- * `geoSearchable`) is also narrowed by moost-db itself (≥ 0.1.147, under the
- * overridden `hasField`), after this overlay.
+ * `geoSearchable`) is also narrowed by moost-db itself (under the overridden
+ * `hasField`), after this overlay.
  *
  * @param source - the controller's `this.readable` (identifiers, relations
- *   and schema rules are derived from it); an identifier set (the 0.1.67
- *   signature) still works, without them
- * @param _indexes - @deprecated ignored since 0.1.74 (moost-db prunes the search surface)
+ *   and schema rules are derived from it); an `alwaysVisible` identifier set
+ *   is also accepted, without them
+ * @param _indexes - @deprecated ignored (moost-db prunes the search surface)
  */
 export async function applyArbacMetaOverlay(
   meta: TMetaResponse,
@@ -1205,9 +1205,6 @@ const AGGREGATE_ENVELOPE_KEYS = [
  *   listing `with` keeps it and its `$with` whitelist, if any, names it.
  *
  * Returns `meta` itself when nothing changes.
- *
- * @since 0.1.75 (`groupable`), 0.1.80 (the rest), 0.2.5 (`conditionalAggregates`,
- *   `distinctFieldLists`, `nestedAggregates` and `from`), 0.2.44 (loadable `relations`)
  */
 export function gateMetaControls(
   meta: TMetaResponse,
@@ -1428,8 +1425,6 @@ const methodIndexCache = new WeakMap<Function, ControllerMethodIndex>();
  * with `useArbac()` precedence; a class-level `@DbActions` entry (no handler
  * method) → `{ resource: defaultResource, action: name }`. `defaultResource`
  * defaults to the controller's class-level resource.
- *
- * @since 0.1.72
  */
 export function actionArbacIds(
   instance: object,

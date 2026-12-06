@@ -80,8 +80,6 @@ const requestScopesKey = key<ResolvedScopes>("arbac.db.scopes");
  * (`?$onConflict=ignore`): conflicting rows are skipped, so the post-write
  * WITH CHECK never sees them and the write guard must refuse what it cannot
  * check up front.
- *
- * @since 0.1.75
  */
 export function isInsertIgnoreRequest(): boolean {
   return resolved()?.insertIgnore === true;
@@ -111,8 +109,6 @@ function resolved(): ResolvedScopes | undefined {
 /**
  * The scopes resolved for the current event, or `undefined` before
  * {@link resolveRequestScopes} ran.
- *
- * @since 0.1.72
  */
 export function cachedRequestScopes(): ArbacDbScope[] | undefined {
   return resolved()?.scopes;
@@ -125,8 +121,6 @@ export function cachedRequestScopes(): ArbacDbScope[] | undefined {
  * `@aooth/arbac`): an allowed grant without scopes is unrestricted (`[{}]`),
  * a scope predicate returning nothing contributes nothing, and an allowed
  * evaluation left with NO scope is a deny. A deny throws 403.
- *
- * @since 0.1.72
  */
 export async function resolveRequestScopes(): Promise<ArbacDbScope[]> {
   const ctx = current();
@@ -169,8 +163,6 @@ export async function resolveRequestScopes(): Promise<ArbacDbScope[]> {
  * The resolved scopes, synchronously — for the hooks that run after the
  * entry point (`validateControls`, `transformFilter`, the write guards …).
  * Unresolved scopes are a 403, never "unrestricted".
- *
- * @since 0.1.72
  */
 export function requireRequestScopes(): ArbacDbScope[] {
   const scopes = cachedRequestScopes();
@@ -204,8 +196,6 @@ export function visibilityFor(
  * column, a hidden relation, or a `rel.x` path the relation's policy hides —
  * is indistinguishable from a field that does not exist. Unresolved scopes
  * hide every field.
- *
- * @since 0.1.72
  */
 export function requestFieldVisible(
   path: string,
@@ -221,8 +211,8 @@ export function requestFieldVisible(
  * Whether `path` is visible to `scopes` over `source` (see
  * {@link requestFieldVisible}, which reads the request's scopes).
  *
- * @param source - the controller's `this.readable`; an identifier set (the
- *   0.1.67 signature) still works, without relation / schema rules
+ * @param source - the controller's `this.readable`; an `alwaysVisible`
+ *   identifier set is also accepted, without relation / schema rules
  */
 export function isScopedFieldVisible(
   scopes: ArbacDbScope[],
@@ -239,27 +229,25 @@ export function isScopedFieldVisible(
  * action id / row is read): resolve the request's scopes
  * ({@link resolveRequestScopes} — 403 on denial, `arbacPublic` does not
  * bypass) and, on read endpoints, the `$with` relation policy for the
- * requested relations — the `$with` entries and, since 0.1.74, the
- * relations the client filter's relational predicates name (`ctx.filter`):
+ * requested relations — the `$with` entries and the relations the client
+ * filter's relational predicates name (`ctx.filter`):
  * a predicate on a relation is allowed exactly when `$with` of it is (same
  * visibility, same `controls.$with` gates).
  *
  * Delegated endpoints (no grant of their own): `"availableActions"`
  * (`GET /meta/actions…`) — some row-level action grant (or, on a
  * `@DbActionsFrom` controller, none: its own part lists nothing);
- * `"delegatedAction"` (`POST /delegated-actions/:name`, since 0.1.74) — the
+ * `"delegatedAction"` (`POST /delegated-actions/:name`) — the
  * controller's READ grant, since the route only resolves which of the
  * caller's readable rows match the query; the action itself is authorized
  * by its source controller on every batch.
  *
  * A read endpoint (`query`, `pages`, `geo`, `one`) under a moost-db write
  * handler (`insert`, `update`, `replace`, `remove`, `removeComposite`) is
- * served only inside {@link readBackUnderReadGrant} (since 0.2.4), under the
+ * served only inside {@link readBackUnderReadGrant}, under the
  * read grant it installs — otherwise a 403, never the write grant. moost-db's
  * insert read-back (`Prefer: return=representation`) then answers the plain
  * insert result.
- *
- * @since 0.1.72
  */
 export async function prepareArbacRequest(
   ctx: TDbRequestContext,
@@ -323,7 +311,7 @@ export function isDbEndpointHandler(controller: object, method: string): boolean
 
 /**
  * Read back the row `id` after a write, exactly as `GET /one/:id` would
- * answer the caller (since 0.2.4) — the body of
+ * answer the caller — the body of
  * `AsArbacDbController._readRepresentation`, and the way for a write handler
  * override to answer the written row:
  *
@@ -378,8 +366,6 @@ export async function readBackUnderReadGrant<R>(
  * `authorizeForm` for the ARBAC DB controllers: a form is served iff the
  * caller may run at least one of the actions that take it as input — each
  * evaluated as the resource/action its handler is authorized as.
- *
- * @since 0.1.72
  */
 export async function authorizeArbacForm(actionNames: readonly string[]): Promise<boolean> {
   return (await evaluateHandlers(actionsIds(actionNames))) !== undefined;
@@ -402,7 +388,7 @@ function actionsIds(names: readonly string[]): ArbacHandlerIds[] {
  * is never wider than the widest granted action.
  *
  * A `@DbActionsFrom` controller without an own row-level grant is served
- * too (since 0.1.74): its own part lists nothing (a match-nothing row
+ * too: its own part lists nothing (a match-nothing row
  * overlay), and each delegated action is answered by its source controller,
  * under the caller's grants THERE.
  */
@@ -461,8 +447,6 @@ function withoutRowPolicy(scope: ArbacDbScope): ArbacDbScope {
  * caller holds a grant on — each evaluated as {@link actionArbacIds} names
  * it, exactly the `/meta` overlay's action rule (memoized per event, so the
  * evaluations `prepareRequest` / the overlay already ran are reused).
- *
- * @since 0.1.72
  */
 export function arbacAllowedActions(names: readonly string[]): Promise<string[]> {
   return grantedActions(requireControllerContext().instance, names);
@@ -487,8 +471,6 @@ const actionScopes = cached(() => new Map<string, Record<string, unknown>>());
  * Candidate-free on purpose (evaluated once per action per event) — see
  * `AsArbacDbController.actionRowScope` to bound an action by its candidate
  * rows.
- *
- * @since 0.1.72
  */
 export async function arbacActionRowScope(
   name: string,
@@ -520,8 +502,6 @@ export async function arbacActionRowScope(
  * Body of the ARBAC controllers' `transformFilter` (and so of the row
  * overlay `/one`, `DELETE` and `@DbAction` ids use): the user filter
  * CONJOINED with the union of the request's scope filters.
- *
- * @since 0.1.72
  */
 export function arbacRowFilter(
   filter: Record<string, unknown> | undefined,
@@ -530,7 +510,7 @@ export function arbacRowFilter(
 }
 
 /**
- * Body of the ARBAC DB controllers' `transformRelationFilter` (since 0.1.74):
+ * Body of the ARBAC DB controllers' `transformRelationFilter`:
  * the operand of a CLIENT relational predicate at `path` (`ticket`,
  * `ticket.team`, `tickets.issues` inside `$with=tickets(…)`) CONJOINED
  * with the row filter of the related rows the caller may see there — the
@@ -539,8 +519,6 @@ export function arbacRowFilter(
  * `$some` matches, and `$none` excludes, only on rows the caller could
  * load. A relation the request did not resolve answers like an unknown
  * field (400 — the request gate rejects it first).
- *
- * @since 0.1.74
  */
 export function arbacRelationFilter(
   path: string,

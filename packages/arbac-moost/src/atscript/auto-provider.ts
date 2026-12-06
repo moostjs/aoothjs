@@ -234,9 +234,7 @@ function getArbacProjection(type: TAtscriptAnnotatedType): Record<string, 1> {
 // admin handlers that probe multiple user types in one event) get isolated
 // caches, while repeated `getRoles + getAttrs` for the same id share one
 // fetch. The provider class itself stays SINGLETON so it inherits the base
-// `ArbacUserProvider`'s scope metadata. (Before moost 0.6.42 a FOR_EVENT
-// provider also failed in HTTP + WF apps: a workflow run started with
-// `eventContext` released the request's DI scope when it ended.)
+// `ArbacUserProvider`'s scope metadata.
 // Cache holds heterogeneous provider types — erase to `unknown` at the slot
 // level and re-narrow per-instance inside `fetchRecord`.
 type FetchCache = WeakMap<object, Map<string, Promise<unknown>>>;
@@ -250,7 +248,7 @@ const useFetchCache = defineWook((ctx: EventContext): FetchCache => {
   return cache;
 });
 
-/** Options of {@link AtscriptArbacUserProvider}. @since 0.1.78 */
+/** Options of {@link AtscriptArbacUserProvider}. */
 export interface AtscriptArbacUserProviderOptions {
   /**
    * Extra user fields to select in the provider's single per-event user
@@ -268,7 +266,7 @@ export interface AtscriptArbacUserProviderOptions {
   cache?: ArbacUserRecordCache;
 }
 
-/** Options of {@link ArbacUserRecordCache}. @since 0.1.78 */
+/** Options of {@link ArbacUserRecordCache}. */
 export interface ArbacUserRecordCacheOptions {
   /** How long a fetched record is reused, in ms (keep it short — seconds). */
   ttlMs: number;
@@ -291,8 +289,6 @@ export interface ArbacUserRecordCacheOptions {
  * at most `ttlMs`. Only the stored record is cached: credential attenuation
  * (read from the token per request) and every policy evaluation still run
  * per request. A missing user is never cached.
- *
- * @since 0.1.78
  */
 export class ArbacUserRecordCache {
   private readonly ttlMs: number;

@@ -38,8 +38,6 @@ export interface ArbacScopedTable extends VisibilityTableSource {
  * The table surface {@link ArbacDbScopeHelpers.writeOptions} /
  * {@link ArbacDbScopeHelpers.removeOptions} guard — satisfied by
  * `AtscriptDbTable` / a controller's `this.table`.
- *
- * @since 0.1.72
  */
 export type ArbacGuardedTable = ArbacScopedTable & ArbacWriteTable & RefTableSource;
 
@@ -59,8 +57,6 @@ export interface ArbacDbScopeHelpers<T = unknown> {
    * `@db.writable.create` field for an `"update"` (patch / replace), a
    * `.update` one for an `"insert"` — so a space with `unwritable: "reject"`
    * accepts the spread. The row keeps its value.
-   *
-   * @since 0.2.46
    */
   set(table: VisibilityTableSource, write: "insert" | "update"): Record<string, unknown>;
   /**
@@ -80,8 +76,6 @@ export interface ArbacDbScopeHelpers<T = unknown> {
    * enforce (see {@link ArbacDbScope.checkRefs}, union rule included)
    * references a row the caller can read on the target table. Null / absent
    * FKs pass. The same check the ARBAC DB controllers run on their CRUD writes.
-   *
-   * @since 0.1.72
    */
   assertRefsInScope(
     table: RefTableSource,
@@ -95,10 +89,7 @@ export interface ArbacDbScopeHelpers<T = unknown> {
    * and WITH CHECK (403, rolled back). `allowedFields` / `set` are not applied
    * — overlay {@link set} yourself. For `insertMany(rows, { onConflict: "ignore" })`
    * pass the same `{ onConflict: "ignore" }`: conflicting rows are skipped, so
-   * a check that cannot be evaluated before the write refuses the batch
-   * (since 0.1.75).
-   *
-   * @since 0.1.72
+   * a check that cannot be evaluated before the write refuses the batch.
    */
   writeOptions<Row extends object = Record<string, unknown>>(
     table: ArbacGuardedTable,
@@ -108,8 +99,6 @@ export interface ArbacDbScopeHelpers<T = unknown> {
    * `TDeleteOptions` for `table.deleteOne` in a handler: the id is pinned
    * among in-scope rows and the row must match the scope filter (else 404) —
    * the ARBAC DB controllers' `DELETE` enforcement.
-   *
-   * @since 0.1.72
    */
   removeOptions<Row extends object = Record<string, unknown>>(
     table: ArbacGuardedTable,

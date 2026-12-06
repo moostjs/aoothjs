@@ -152,7 +152,6 @@ export class UserService<T extends object = object> {
    * `users.onUserWrite((id) => arbacUserCache.invalidate(id))`.
    *
    * @returns unsubscribe
-   * @since 0.1.78
    */
   onUserWrite(listener: (id: string | undefined) => void): () => void {
     this.writeListeners.add(listener);
@@ -168,8 +167,6 @@ export class UserService<T extends object = object> {
    * through this service (then the next read is fresh). Rejections are not
    * kept. Writes made around this service are not seen — use `getUser` when
    * that matters.
-   *
-   * @since 0.1.78
    */
   getUserSnapshot(id: string, scope: object): Promise<UserCredentials & T> {
     let perScope = this.snapshots.get(scope);
@@ -275,7 +272,7 @@ export class UserService<T extends object = object> {
    * password, and on success stamps the login ({@link recordLogin}: sets
    * `lastLogin`, resets the failed count unless a second factor is due).
    *
-   * `opts.recordLogin: false` (since 0.2.49) verifies without stamping — no
+   * `opts.recordLogin: false` verifies without stamping — no
    * write on a correct password (a lapsed lock is still lifted first), so
    * `lastLogin` and the failed count are left as they are — for
    * a caller that completes the sign-in later (MFA, a forced password change …)
@@ -333,7 +330,7 @@ export class UserService<T extends object = object> {
    * lifts a lapsed timed lock like `login` does (the failed-attempt count
    * starts over). Returns the fresh row.
    *
-   * `fresh` (since 0.2.49): the account's row the caller has just read fresh
+   * `fresh`: the account's row the caller has just read fresh
    * (e.g. to run another check on the same read first) — used instead of a
    * read of its own when its `id` is `id`. The lapsed-lock lift still re-reads
    * under compare-and-set.

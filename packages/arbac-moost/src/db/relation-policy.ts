@@ -26,7 +26,7 @@ import { buildScopeVisibility, identifierSet } from "./visibility";
 import type { ArbacRelationResolution, MetaVisibility, VisibilityTableSource } from "./visibility";
 
 /*
- * `$with` inherit-target policy (since 0.1.72).
+ * `$with` inherit-target policy.
  *
  * A relation some read scope declares `with.<name>` for is governed by the
  * declared sub-scopes only (parent authority; roles silent on it contribute
@@ -71,7 +71,6 @@ function register(into: Registry, app: object, target: object, controller: objec
  * narrowed to it there (`narrowToTable`).
  *
  * @returns `true` (so it can initialize a field)
- * @since 0.1.72
  */
 export function registerArbacDbTarget(controller: object): true {
   const c = controller as { readable?: { type?: object; isWritable?: boolean }; app?: object };
@@ -130,8 +129,6 @@ export function isArbacServedType(type: object): boolean {
  * Resource: method `@ArbacResource` → class `@ArbacResource` → controller id
  * → class name. Action: method `@ArbacAction` → `@DbAction` name → class
  * `@ArbacAction` → method `@Id` → method name.
- *
- * @since 0.1.72
  */
 export function resolveHandlerArbacIds(
   instance: object,
@@ -297,8 +294,6 @@ export function withNameTree(
  * (`ticket=$some(team=$some(…))` → `ticket → { team }`), through
  * `$and` / `$or` / `$not` and nested predicate operands. Only reads
  * `filter` (moost-db hands `prepareRequest` a deep-frozen copy).
- *
- * @since 0.1.74
  */
 export function relationFilterNameTree(
   filter: unknown,
@@ -381,8 +376,8 @@ const requestRelationsKey = key<
 
 /**
  * Per-request `$with` policy for the ARBAC DB controllers' `prepareRequest`:
- * resolves every relation `controls.$with` names (recursively) and — since
- * 0.1.74 — every relation the client `filter`'s relational predicates name
+ * resolves every relation `controls.$with` names (recursively) and every
+ * relation the client `filter`'s relational predicates name
  * (`ticket=$some(…)`, also inside `$with` sub-filters), and stores the
  * resolution the request's visibility reads.
  *

@@ -13,7 +13,7 @@ import { defineConfig } from "vite-plus";
 // vite-node script runs (src/scripts/*) evaluate this config too — without a
 // guard, moost-vite's configureServer boots a SECOND app from `/src/main.ts`
 // alongside the script's own `buildApp`, loading a duplicate moost copy via
-// the dep optimizer (moost ≥ 0.6.32 warns about exactly this). The package
+// the dep optimizer (moost warns about exactly this). The package
 // scripts set SKIP_MOOST_VITE=1.
 const isVitest = !!process.env.VITEST;
 const isPlaywright = process.env.PLAYWRIGHT === "1";

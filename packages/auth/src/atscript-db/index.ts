@@ -111,7 +111,7 @@ interface CredentialStoreAtscriptDbOptions<TPayload extends object> {
    * A column the row already uses (`token`, `userId`, `issuedAt`, `expiresAt`,
    * `kind`, `parentCredentialId`, `rotatedAt`, `successor`, `sessionId`,
    * `lastSeenAt`) — given here or resolved from `table.type` — throws
-   * `AuthError('INVALID_CONFIG')` in the constructor (since 0.2.49).
+   * `AuthError('INVALID_CONFIG')` in the constructor.
    */
   metadataField?: string | false;
   /** Receives configuration warnings. Default: `console.warn`. */
