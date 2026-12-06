@@ -36,6 +36,8 @@ export default defineConfig({
     // This package's tests are Playwright (`test-e2e/`, run via `pnpm test:e2e`);
     // it ships no vitest specs, so a recursive `vp test` must not fail it.
     passWithNoTests: true,
+    // per-package fs module cache: parallel `vp run … test` runs no longer clear one shared dir
+    fsModuleCachePath: "node_modules/.vitest-cache",
   },
   // Dev-only: bundle packages that ship raw `.as` source so unplugin-atscript
   // can transform them.

@@ -12,6 +12,10 @@ import { defineConfig } from "vite-plus";
 // survive a re-install). See CLAUDE.md → "vp check shows vite.config.ts TS2321".
 const config = {
   plugins: [atscriptVite()],
+  test: {
+    // per-package fs module cache: parallel `vp run … test` runs no longer clear one shared dir
+    fsModuleCachePath: "node_modules/.vitest-cache",
+  },
   pack: {
     entry: {
       index: "src/index.ts",

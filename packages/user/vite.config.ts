@@ -3,6 +3,10 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   plugins: [atscriptVite()],
+  test: {
+    // per-package fs module cache: parallel `vp run … test` runs no longer clear one shared dir
+    fsModuleCachePath: "node_modules/.vitest-cache",
+  },
   pack: {
     deps: {
       // tsdown <0.23 compatibility: resolve external dependency subpaths.

@@ -2,6 +2,10 @@
 
 What to check when you move to a newer aooth release. Each entry lists the changes that can break an app or change what users see, and links to the page that documents the current behaviour. All `@aooth/*` packages share one version number — upgrade them together.
 
+## To 0.2.50
+
+Peers: `@atscript/core` / `@atscript/typescript` 0.2.38, `@atscript/db` / `@atscript/moost-db` 0.1.217, `@atscript/moost-wf` 0.1.214 (atscript-ui client packages: 0.1.214); `moost` / `@moostjs/*` 0.7.16 and `@wooksjs/*` 0.8.11 are unchanged. No aooth API or behavior changes. Read the [atscript-db 0.1.217 upgrade notes](https://db.atscript.dev/guide/upgrading#v0-1-217) and the [atscript-ui 0.1.214 notes](https://ui.atscript.dev/guide/installation): value-help compile checks now see bindings, fills and columns that `annotate` blocks give a field.
+
 ## To 0.2.49
 
 Peers: `moost` / `@moostjs/*` 0.7.16, `@wooksjs/*` 0.8.11, `@atscript/core` / `@atscript/typescript` 0.2.37, `@atscript/db` / `@atscript/moost-db` 0.1.216, `@atscript/moost-wf` 0.1.213 (atscript-ui client packages: 0.1.213). Read the [atscript-db 0.1.216 upgrade notes](https://db.atscript.dev/guide/upgrading#v0-1-216). A token refresh makes two fewer reads on the atscript-db credential store (one fewer on the other stores), and a password sign-in makes one fewer read of the user record: its two pre-sign-in checks (password unchanged, account can still sign in) share one fresh read, with the same checks, order and errors; with a second factor due it also writes the user record once less. An HTTP request to an ARBAC DB controller reads the user through the `ArbacUserProvider` once instead of twice when the controller checks more than the route's own grant (for example `/meta`, `$with`, `checkRefs`, a write's read-back). New API: `LoginResult.firstLogin`, `UserService.login(…, { recordLogin: false })` and `UserService.assertCanSignIn(id, fresh?)`.

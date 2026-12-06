@@ -7,6 +7,8 @@ export default defineConfig({
     // https://viteplus.dev/guide/vitest-v5#remove-unneeded-compatibility-settings
     // https://vitest.dev/guide/migration/#clearmocks-is-enabled-by-default
     clearMocks: false,
+    // per-package fs module cache: parallel `vp run … test` runs no longer clear one shared dir
+    fsModuleCachePath: "node_modules/.vitest-cache",
   },
   pack: {
     deps: {
