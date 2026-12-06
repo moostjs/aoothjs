@@ -26,7 +26,7 @@ Every store implements this exact shape:
 ```ts
 interface CredentialStore<TPayload = object> {
   persist(state: CredentialState & TPayload, ttl?: number): Promise<string>;
-  persistAs?(id: string, state: CredentialState & TPayload, ttl?: number): Promise<void>; // since 0.2
+  persistAs?(id: string, state: CredentialState & TPayload, ttl?: number): Promise<void>;
   retrieve(token: string): Promise<(CredentialState & TPayload) | null>;
   consume(token: string): Promise<(CredentialState & TPayload) | null>;
   update(token: string, state: CredentialState & TPayload): Promise<string>;
@@ -55,7 +55,7 @@ interface CredentialStore<TPayload = object> {
 | `listSessions`     | array                    | optional native session grouping (forward-compat; unused today)                                                                                                                           | optional and absent on stateless                                       |
 
 ::: warning `update` and `touch` must never re-create a deleted row
-On a stateful store, `update` and `touch` rewrite a row that exists — a missing token is a no-op. That must also hold when the row is deleted **between** the store's read and its write (a logout or session revocation racing a refresh or a `lastSeenAt` stamp): write conditionally — a matched-only `UPDATE … WHERE`, Redis `SET … XX` — never an upsert. The shipped stores do (Redis since 0.2.1). A custom store that upserts here can bring revoked credentials back.
+On a stateful store, `update` and `touch` rewrite a row that exists — a missing token is a no-op. That must also hold when the row is deleted **between** the store's read and its write (a logout or session revocation racing a refresh or a `lastSeenAt` stamp): write conditionally — a matched-only `UPDATE … WHERE`, Redis `SET … XX` — never an upsert. The shipped stores do. A custom store that upserts here can bring revoked credentials back.
 
 Revocation also relies on read-your-writes: `listForUser` must see every row whose `persist` completed, and `retrieve` must see a completed delete (see [Sessions — revoking sessions](./sessions#revoking-sessions)). Don't serve either from an eventually consistent replica.
 :::
@@ -186,7 +186,7 @@ interface RedisLike {
 }
 ```
 
-**The `XX` form is required (since 0.2.1).** `CredentialStoreRedis` rewrites an existing credential (the rotation stamp, `lastSeenAt`) with `SET … XX`, so a write that races a logout or session revocation can never re-create the deleted key. Your adapter must pass `XX` through and resolve `null` when the key is missing — returning `"OK"` without honouring `XX` silently brings revoked credentials back.
+**The `XX` form is required.** `CredentialStoreRedis` rewrites an existing credential (the rotation stamp, `lastSeenAt`) with `SET … XX`, so a write that races a logout or session revocation can never re-create the deleted key. Your adapter must pass `XX` through and resolve `null` when the key is missing — returning `"OK"` without honouring `XX` silently brings revoked credentials back.
 
 All TTLs are **milliseconds** — that's why the interface exposes `pexpire` rather than `expire`: redis's `EXPIRE` takes seconds, and a raw client passed by shape would satisfy an `expire` signature while silently setting a 1000× TTL. With `pexpire`, a seconds-based double fails to typecheck instead of misbehaving.
 
@@ -367,10 +367,10 @@ Pass the table of your extending model — `new CredentialStoreAtscriptDb({ tabl
 
 `onWarning` (default `console.warn`) receives configuration warnings.
 
-The metadata column must be a column of its own. A `metadataField` that names one of the row's own columns — `token`, `userId`, `issuedAt`, `expiresAt`, `kind`, `parentCredentialId`, `rotatedAt`, `successor`, `sessionId`, `lastSeenAt` — whether passed or resolved from the `@aooth.auth.metadata` field, throws `AuthError('INVALID_CONFIG')` naming the field when the store is constructed (since 0.2.49): the metadata would overwrite that column on every write.
+The metadata column must be a column of its own. A `metadataField` that names one of the row's own columns — `token`, `userId`, `issuedAt`, `expiresAt`, `kind`, `parentCredentialId`, `rotatedAt`, `successor`, `sessionId`, `lastSeenAt` — whether passed or resolved from the `@aooth.auth.metadata` field, throws `AuthError('INVALID_CONFIG')` naming the field when the store is constructed: the metadata would overwrite that column on every write.
 
-::: warning Since 0.2: no metadata column = fail closed for restricted credentials
-Some credentials carry their **restrictions** in metadata — a per-mint access TTL or rotation mode (`issue(userId, { ttl, refresh })`), `credentialKind` (PATs), and the OAuth client binding of [authorization-server](/moost/authorization-server) families. The keys are exported as `AUTHORITY_METADATA_KEYS` (`accessTtl`, `refreshRotation`, `rotationGraceMs`, `credentialKind`, `authzClientId`). Dropping them would silently widen what the token can do (e.g. a fixed-lifetime family would slide forever), so a store **without** a metadata column now throws `AuthError('INVALID_CONFIG')` when asked to persist such a credential. Other metadata (`ip`, `userAgent`, `label`, …) is dropped with a one-time warning, so ordinary sign-in sessions still persist. Fix: declare the `@aooth.auth.metadata` `@db.json` column on your credential model.
+::: warning No metadata column = fail closed for restricted credentials
+Some credentials carry their **restrictions** in metadata — a per-mint access TTL or rotation mode (`issue(userId, { ttl, refresh })`), `credentialKind` (PATs), and the OAuth client binding of [authorization-server](/moost/authorization-server) families. The keys are exported as `AUTHORITY_METADATA_KEYS` (`accessTtl`, `refreshRotation`, `rotationGraceMs`, `credentialKind`, `authzClientId`). Dropping them would silently widen what the token can do (e.g. a fixed-lifetime family would slide forever), so a store **without** a metadata column throws `AuthError('INVALID_CONFIG')` when asked to persist such a credential. Other metadata (`ip`, `userAgent`, `label`, …) is dropped with a one-time warning, so ordinary sign-in sessions still persist. Fix: declare the `@aooth.auth.metadata` `@db.json` column on your credential model.
 :::
 
 ### `AuthCredentialTable<TPayload>` — structural interface
@@ -395,7 +395,7 @@ interface AuthCredentialTable<TPayload = object> {
 }
 ```
 
-Any class with those six methods is acceptable. The atscript-db generated table type satisfies the structure naturally. `replaceOne` must only update: `update` relies on an unknown or revoked token matching nothing (it does not read the row first, since 0.2.49), so a `replaceOne` that inserts a missing row could write a revoked token back. The table's optional `type` (atscript-db's `table.type`, the annotated model) is read once to find the metadata column; a hand-rolled table without it should pass `metadataField` explicitly.
+Any class with those six methods is acceptable. The atscript-db generated table type satisfies the structure naturally. `replaceOne` must only update: `update` relies on an unknown or revoked token matching nothing (it does not read the row first), so a `replaceOne` that inserts a missing row could write a revoked token back. The table's optional `type` (atscript-db's `table.type`, the annotated model) is read once to find the metadata column; a hand-rolled table without it should pass `metadataField` explicitly.
 
 ### Operation costs
 

@@ -151,7 +151,7 @@ const tokenStore = new CredentialStoreAtscriptDb({
 const auth = new AuthCredential({
   store: tokenStore,
   refresh: { ttl: 30 * 24 * 3600_000 },
-  tokens: { hashAtRest: true }, // NEW apps: store token hashes; existing apps: 'migrate' first
+  tokens: { hashAtRest: true }, // NEW apps: store token hashes; apps with live sessions: 'migrate' first
 });
 ```
 
@@ -222,6 +222,8 @@ const auth = new AuthCredential({ store: tokenStore, accessTtl: 5_000, clock });
 now += 6_000;
 expect(await auth.validate(token)).toBeNull();
 ```
+
+Workflow tests — drive `AuthWorkflow` through a flow request (`POST /auth/trigger`), never by calling a step method directly: steps call `swapStrategy()`, which throws outside a workflow run.
 
 Error assertions — the discriminator is `error.type`, never `error.message`:
 

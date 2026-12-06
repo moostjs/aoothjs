@@ -33,8 +33,8 @@ On every call `api(input, init)`:
 
 The retried request never re-enters the refresh path, so a still-401 retry is returned as-is (an expired session can't loop).
 
-::: warning Since 0.2: transient refresh failures no longer log out
-Before 0.2 every failed refresh — including a dropped connection or a 503 during a deploy — called `onLogout()`. Now only an auth failure (400/401/403) does. Set `logoutOn: 'any-failure'` to restore the old behaviour; `onLogout` now receives the failure `reason`.
+::: tip Transient refresh failures keep the session
+A failed refresh caused by a dropped connection or a 503 during a deploy does not call `onLogout()` — only an auth failure (400/401/403) does. Set `logoutOn: 'any-failure'` to end the session on every failed refresh.
 :::
 
 ## Options
@@ -53,7 +53,7 @@ createAuthedFetch({
 | Option           | Default           | Notes                                                                                                                                                                                                    |
 | ---------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `refreshPath`    | `'/auth/refresh'` | Must match where `AuthController` is mounted. Under a prefix (`registerControllers(['api/auth', AuthController])`) use `/api/auth/refresh`.                                                              |
-| `logoutOn`       | `'auth-failure'`  | `'auth-failure'` — only a 400/401/403 from the refresh endpoint ends the session. `'any-failure'` — every failed refresh does (pre-0.2 behaviour).                                                       |
+| `logoutOn`       | `'auth-failure'`  | `'auth-failure'` — only a 400/401/403 from the refresh endpoint ends the session. `'any-failure'` — every failed refresh does.                                                                           |
 | `onLogout`       | `undefined`       | Called once per failed single-flight refresh that ends the session. Redirect to login or clear app state here. Never called on success.                                                                  |
 | `onRefreshError` | `undefined`       | Called once per failed single-flight refresh that does **not** end the session (offline, abort, 429, 5xx). Show a retry / offline hint.                                                                  |
 | `fetch`          | global `fetch`    | Pass a custom fetch (SSR, polyfill, instrumented) — `window.fetch` type-checks as-is. Without it, the global `fetch` is looked up on **every call**, so a test stub or polyfill installed later is used. |

@@ -85,7 +85,7 @@ Inline-role example uses `roles: string[]`. A rel-based shape would replace `rol
 
 If none of these resolves, the constructor throws. This is a hard fail — the provider cannot work without a stable user-id seam.
 
-**Since the id-subject re-key, the auth subject (`useAuth().getUserId()`) IS the base `@meta.id`** — so the chain falls through to step 3 and matches with **no `@arbac.userId`**. Do NOT annotate `@arbac.userId username` (the old pattern when the subject was the username): it would point the lookup at `username` while the subject is the `id`, and every request 401s "user not found".
+**The auth subject (`useAuth().getUserId()`) IS the base `@meta.id`** — so the chain falls through to step 3 and matches with **no `@arbac.userId`**. Do NOT annotate `@arbac.userId username`: it would point the lookup at `username` while the subject is the `id`, and every request 401s "user not found".
 
 ## `AtscriptArbacUserProvider`
 
@@ -129,8 +129,8 @@ Inside `AtscriptArbacUserProvider`, `getRoles(id)` and `getAttrs(id)` both call 
 **Memoized per `(EventContext, this, userId)`** via a wooks slot — so `getRoles + getAttrs` for the same user inside one event collapse to **one** round-trip.
 
 - Two distinct events do **NOT** share the cache by default — role / attribute revocation takes effect on the **next** request.
-- Need a field that is not `@arbac.attribute` (e.g. `username`)? Pass `{ extraSelect: ["username"] }` as the 3rd constructor arg and read it in `extractAttrs` — never fetch the user a second time in `getAttrs` (since 0.1.78).
-- OPT-IN cross-request cache: `{ cache: new ArbacUserRecordCache({ ttlMs, max? }) }` (from `@aooth/arbac-moost/atscript`, since 0.1.78). Off by default. Staleness ≤ `ttlMs` for changes on other processes or written around `UserService`; wire `userService.onUserWrite((id) => cache.invalidate(id))` for local eviction. Only the record is cached — attenuation + evaluations stay per request; missing users / failed fetches never cached. One cache per provider class.
+- Need a field that is not `@arbac.attribute` (e.g. `username`)? Pass `{ extraSelect: ["username"] }` as the 3rd constructor arg and read it in `extractAttrs` — never fetch the user a second time in `getAttrs`.
+- OPT-IN cross-request cache: `{ cache: new ArbacUserRecordCache({ ttlMs, max? }) }` (from `@aooth/arbac-moost/atscript`). Off by default. Staleness ≤ `ttlMs` for changes on other processes or written around `UserService`; wire `userService.onUserWrite((id) => cache.invalidate(id))` for local eviction. Only the record is cached — attenuation + evaluations stay per request; missing users / failed fetches never cached. One cache per provider class.
 - Provider class stays SINGLETON (`@Injectable()` re-applied — moost does not carry class metadata across `extends` without `@Inherit()`).
 - Missing record → `getRoles` returns `[]`, `getAttrs` returns `{}`. **Fail-closed**, not fail-throw.
 

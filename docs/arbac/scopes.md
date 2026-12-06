@@ -24,7 +24,7 @@ interface ArbacDbScope {
 
 `check` merges across roles with `mergeScopeFilters`, exactly like `filter`. `checkRefs` is the one write facet that does **not** union additively: an FK is checked only when EVERY scope enables it — a role without the flag grants unconstrained writes of that FK, so adding it widens access like any other role. How the DB controllers enforce each key: [DB Controllers](/moost/db-controllers#write-pipeline).
 
-`with.<rel>` sub-scopes merge per relation with the same utilities, over the roles that declare it — a role silent on `with.<rel>` contributes nothing. When no role declares it, the DB controllers apply the caller's own grant on the related table instead (0.1.72+; no grant → the relation is unknown). See [Per-relation `with`](/moost/db-controllers#per-relation-with-recursive).
+`with.<rel>` sub-scopes merge per relation with the same utilities, over the roles that declare it — a role silent on `with.<rel>` contributes nothing. When no role declares it, the DB controllers apply the caller's own grant on the related table instead (no grant → the relation is unknown). See [Per-relation `with`](/moost/db-controllers#per-relation-with-recursive).
 
 Each merger below takes a homogeneous slice of `ArbacDbScope` (filters, projections, or controls) and produces a single merged value.
 
@@ -228,10 +228,10 @@ type ControlGate = boolean | readonly string[];
 | `readonly string[]` | Only the listed values are allowed. Whitelist semantics. |
 
 - A `string[]` whitelist is **only** legal for `$with` and `$groupBy`; any other control with a whitelist throws. `$rowOrder`, like `$sort`, takes `true` / `false` only.
-- `false` works for every control key, `$rowOrder` included (since 0.1.75).
-- `$groupBy` also decides which fields `/meta` advertises as `fields[*].groupable`: `false` removes the flag everywhere, a whitelist keeps it on the listed paths (since 0.1.75).
-- Since 0.1.80 the rest of `/meta` follows the policy as well, each read op by its own grant's policy. A `false` control leaves that op's `crud[op]` control list. `$groupBy: false` also removes `bucketable`, `numeric` and the aggregate envelope keys, and a whitelist keeps `bucketable` only on the listed fields. `$sort: false` turns every `sortable` off, and `$search: false` turns search off. See [`/meta`: capabilities](/moost/db-controllers#meta-capabilities-and-value-help-bindings).
-- An ungrouped aggregate (`$select=sum(amount):total` with no `$groupBy`) counts as `$groupBy` use: `$groupBy: false` denies it with 403, and a `$groupBy` whitelist allows it, because no column is grouped on. The aggregated fields still need to be visible to the caller. Since 0.1.80 with atscript-db 0.1.155, which first serves ungrouped aggregates over `/query`.
+- `false` works for every control key, `$rowOrder` included.
+- `$groupBy` also decides which fields `/meta` advertises as `fields[*].groupable`: `false` removes the flag everywhere, a whitelist keeps it on the listed paths.
+- The rest of `/meta` follows the policy as well, each read op by its own grant's policy. A `false` control leaves that op's `crud[op]` control list. `$groupBy: false` also removes `bucketable`, `numeric` and the aggregate envelope keys, and a whitelist keeps `bucketable` only on the listed fields. `$sort: false` turns every `sortable` off, and `$search: false` turns search off. See [`/meta`: capabilities](/moost/db-controllers#meta-capabilities-and-value-help-bindings).
+- An ungrouped aggregate (`$select=sum(amount):total` with no `$groupBy`) counts as `$groupBy` use: `$groupBy: false` denies it with 403, and a `$groupBy` whitelist allows it, because no column is grouped on. The aggregated fields still need to be visible to the caller.
 
 ### Resolution per control key
 
@@ -282,7 +282,7 @@ unionControlsPolicy([{ controls: { $with: false } }, { controls: { $with: ["auth
 
 ## Putting it together
 
-`effectiveScope` applies every per-facet union above to a whole scope list at once (lazily, memoized per array), and `normalizeScopes` turns an evaluation outcome into that list with the empty-scope rule (denied or nothing left → `undefined`; allowed without a `scopes` list → unrestricted; a `scope` function returning nothing contributes nothing). Since 0.1.72:
+`effectiveScope` applies every per-facet union above to a whole scope list at once (lazily, memoized per array), and `normalizeScopes` turns an evaluation outcome into that list with the empty-scope rule (denied or nothing left → `undefined`; allowed without a `scopes` list → unrestricted; a `scope` function returning nothing contributes nothing):
 
 ```ts
 import {
@@ -312,7 +312,7 @@ To combine two independent constraints restrict-only (a credential's narrowed vi
 
 Apps may add their own keys to the scope type by declaration merging and read them from `useArbac().getScopes()` / `evaluate()` with their own union rule — typically "a scope without the field is unrestricted". The framework never reads them unless you register a rule, and hands them over untouched.
 
-Where two scope lists are **conjoined** into one composite scope — credential [attenuation](./attenuation), and the `$with` conjunctions it triggers — the algebra cannot guess a custom field's meaning. Register its rule once per field (since 0.1.72):
+Where two scope lists are **conjoined** into one composite scope — credential [attenuation](./attenuation), and the `$with` conjunctions it triggers — the algebra cannot guess a custom field's meaning. Register its rule once per field:
 
 ```ts
 declare module "@aooth/arbac-moost" {
@@ -362,7 +362,7 @@ Right after evaluation (inside `MoostArbac.evaluate`, so direct engine calls get
 - An absent `check` follows the folded filter (the RLS default), so an update that moves a row out of the caller's teams is rejected with 403.
 - An explicit `check` is left **as written**. If you set one, include the team condition yourself (`check: {}` disables the check entirely).
 - `rowFilter` must depend **only** on `(value, scope)`, never on the request (current user, headers). Its result is cached process-wide per scope object. Put user-dependent data into the field's value from the role's scope function (`scope: (attrs) => ({ teams: attrs.teams })`).
-- The result may be a [relational predicate](/moost/db-controllers#relational-filter-predicates-some-none) (atscript-db ≥ 0.1.147) — e.g. `(teams) => ({ ticket: { $some: { teamId: { $in: teams as string[] } } } })` bounds issues by their ticket's team. Unions (`$or`) and attenuation (`$and`) treat it like any filter. Since 0.1.74. On an adapter without real transactions the default WITH CHECK then fails closed (403) — see the linked section.
+- The result may be a [relational predicate](/moost/db-controllers#relational-filter-predicates-some-none) — e.g. `(teams) => ({ ticket: { $some: { teamId: { $in: teams as string[] } } } })` bounds issues by their ticket's team. Unions (`$or`) and attenuation (`$and`) treat it like any filter. On an adapter without real transactions the default WITH CHECK then fails closed (403) — see the linked section.
 - `MoostArbac` warns once, at evaluation, about a custom scope key with no registered rule. Such a key would otherwise fail the first attenuated request with 500.
 
 ## Gotchas

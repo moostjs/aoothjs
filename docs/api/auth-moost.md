@@ -21,7 +21,7 @@ class AuthWorkflow {
 }
 ```
 
-The single unified workflow class. Replaces the former `LoginWorkflow` / `RecoveryWorkflow` / `InviteWorkflow` quartet. Declares **six** `@Workflow` methods — four `@Public()`, two ARBAC-gated authenticated self-service flows (no `@Public()`; guarded by `@ArbacResource("auth.change-password" | "auth.add-mfa") @ArbacAction("self")` and excluded from `DEFAULT_AUTH_WORKFLOWS`):
+The single unified workflow class. Declares **six** `@Workflow` methods — four `@Public()`, two ARBAC-gated authenticated self-service flows (no `@Public()`; guarded by `@ArbacResource("auth.change-password" | "auth.add-mfa") @ArbacAction("self")` and excluded from `DEFAULT_AUTH_WORKFLOWS`):
 
 | Method               | Workflow id                 | Covers                                                            |
 | -------------------- | --------------------------- | ----------------------------------------------------------------- |
@@ -37,19 +37,19 @@ The single unified workflow class. Replaces the former `LoginWorkflow` / `Recove
 **Protected override surface** (defaults are no-ops or hardcoded policy):
 
 - `deliver(payload: AuthDeliveryPayload): void | Promise<void>` — outbound dispatch for direct sends (MFA / recovery / enroll pincodes, new-device notice, security alerts). Route by `payload.kind` + `payload.channel`. NOT used for the invite magic link (emitted via the wf outlet). There is **no `audit()` method.**
-- `deliverSkipped(skip: AuthDeliverySkip): void | Promise<void>` — since 0.2.34. Called instead of the send (`deliver()`, or the `email` outlet for a magic link) when an anonymous send step sends nothing: a recovery code (`kind: 'recovery-pincode'`) or a recovery / sign-in magic link (`'recovery-link'` / `'login-link'`) with no account it can go to (an unknown or inactive identifier, a locked one for a sign-in link, no channel the message can take) or held back by a send limit (the resend cooldown or the per-destination cap, known accounts too). Each request that reaches the send step runs exactly one of the two; one refused before it (a 429, a resend inside the wait) runs neither, whatever the identifier. `skip` carries `kind`, `locale?` and — for a recovery code to the typed identifier — the `channel` it would have used; nothing about the account. Default no-op; override to enqueue a no-op job of the same size when your sender queues, so response time does not tell known identifiers from unknown ones. An error it throws fails a code request like a failed `deliver()`, and is logged for a link. Never called for codes sent after a password, nor for signup codes (sent to every address).
+- `deliverSkipped(skip: AuthDeliverySkip): void | Promise<void>` — called instead of the send (`deliver()`, or the `email` outlet for a magic link) when an anonymous send step sends nothing: a recovery code (`kind: 'recovery-pincode'`) or a recovery / sign-in magic link (`'recovery-link'` / `'login-link'`) with no account it can go to (an unknown or inactive identifier, a locked one for a sign-in link, no channel the message can take) or held back by a send limit (the resend cooldown or the per-destination cap, known accounts too). Each request that reaches the send step runs exactly one of the two; one refused before it (a 429, a resend inside the wait) runs neither, whatever the identifier. `skip` carries `kind`, `locale?` and — for a recovery code to the typed identifier — the `channel` it would have used; nothing about the account. Default no-op; override to enqueue a no-op job of the same size when your sender queues, so response time does not tell known identifiers from unknown ones. An error it throws fails a code request like a failed `deliver()`, and is logged for a link. Never called for codes sent after a password, nor for signup codes (sent to every address).
 - `magicLinkAddress(ctx, link): Promise<string | undefined>` — where a recovery or sign-in magic link goes: the typed address for recovery M1 (email channel), else the account's proven inbox (`account.verifiedEmail`, then a confirmed email MFA method); `undefined` sends nothing. The account must be active; a sign-in link also needs `UserService.assertCanSignIn` to pass. `magicLinkBrowserCookie(): string` names the opt-in browser-binding cookie (default `aooth_magic_link`, set when `resolveAlternateCredentials` returns `magicLinkSameBrowser: true`). See [Magic links](/moost/workflows#magic-links).
 - `sendSecurityAlert(ctx: AuthWfCtx, reason: string, context?: Record<string, unknown>): Promise<void>` — the blessed one-call alert path for risk overrides (e.g. impossible-travel from `resolveRiskStepUp`): emits a `security-alert` payload through `deliver()`. Recipient is `ctx.notice.email` (the proven-first correspondence chain); silent no-op when no provable inbox exists. Never called by the base class. See [Geo anomalies & impossible travel](/moost/workflows#geo-anomalies).
 - `resolveXxx(ctx: AuthWfCtx)` policy getters — the override seam for context-varying policy. Return `T | Promise<T>` (never `async` on the default). The set: `resolveDeviceTrust`, `resolveMfaPolicy`, `resolveEnrollment`, `resolveSessionPolicy`, `resolveFinalize`, `resolveGuards`, `resolveLockout`, `resolveAlternateCredentials`, `resolveSignupPolicy`, `resolveChangePasswordPolicy`, `resolveOtpDisclosure`, `resolveRiskStepUp`, `resolveRedirect`, `resolveRecoveryUrl`, `resolveRecoveryAltActions`, `resolveAdminForm`, `resolveAccept`, `resolvePostReset`, `resolvePincodeForm` / `resolvePincodeTarget` (in recovery also called for an unknown or inactive identifier, with the placeholder subject `00000000-0000-4000-8000-000000000000`; its result or error is discarded there) / `resolvePincodeAltAction`, `resolveRecoveryChannel` (M1 OTP transport for the typed identifier), `resolveRecoveryDeliverySource` (M1 `typed` vs M2 `registered`), `resolveRecoveryDeliveryMode` (recovery by one-time code `'otp'` — default —, magic link `'magicLink'`, or the user's pick `'choice'`; see [Magic links](/moost/workflows#magic-links)), `resolvePromoteHandleField` (confirmed channel → login-handle column), `resolveEnrollPreConfirmed` (ctx-first extra args `(ctx, method, address)` — vouch a verified-by-construction enrolment address so `enroll-send` skips the pincode and `enroll-confirm` writes the confirmed factor with no code-entry pause; default `false`, see [Pre-seeded enrolment](/moost/workflows#pre-seeded-enrolment)), `resolveEnrollAddress` (ctx-first `(ctx, method)` — return a string to pin the sms/email enrolment address so the free-text form never renders, `'collect'` (default) to keep it; see [Pin the enrolment address](/moost/workflows#pin-enrolment-address)), `resolveTotpAccountLabel` (the account half of the authenticator's "issuer: account" TOTP label, baked into the `otpauth://` URI at provisioning time; default `ctx.email`, else the stored `username`), `resolveStepUpConfirmBeforeSend` (whether the manage-MFA step-up pauses for explicit consent before dispatching its sms/email pincode; default `true` — see [Manage MFA](/moost/workflows#add-mfa-auth-add-mfa-flow)), `resolveLockedMfaTransports`, `resolveFederatedEmailTrust` (does a provider's email claim count as correspondence inbox proof — default trusts exactly `email_verified === true`; see [Where security notices go](/moost/workflows#security-notices)), `resolveAuthzReauthPolicy` (returns `AuthzReauthPolicy { mode: 'consent-only' | 'always-reauth'; maxSessionAgeMs?; requireMfa? }` — whether an authorization-server login with a live browser session skips straight to the consent screen; consulted inline by `init-login` on authz STARTs only; default `{ mode: 'always-reauth' }`, see [Consent-only for live sessions](/moost/authorization-server#consent-only)). `resolveSignupPolicy` returns `{ allowSignup, collectUsername }` — `allowSignup` defaults `false` (self-signup off / invite-only); `prepareUser` is shared with invite (signup passes empty `roles` + no `invitedBy`). The sync helper `selectRecoveryRegisteredMethod(user)` (not a `resolveXxx`) picks the M2 OTP recipient (SMS-first, then email). Recovery-channel / handle-promotion seams are documented in [Phone, recovery channels & handle promotion](/moost/recovery-and-handles).
 - `claimCodeSend(target: string, account?: string): Promise<boolean>` — the server-side gate a custom code send calls before minting: answers `429 AOOTH_CODE_LIMIT_REACHED` once the destination's failure budget is spent (this client IP's, or all IPs' together), applies `aooth.send-user` when `account` is given, and claims this client IP's resend wait plus a slot of the destination's send cap (`pincodeMaxSendsGlobal`) — `false` means "inside the wait or past the cap: mint, send nothing". `mintPin(ctx, binding, length?, ttlMs?)` / `verifyPin(ctx, code, binding, target)` mint and check the code (length and TTL default to `mfa.pincodeLength` / `mfa.pincodeTtlMs`). See [one-time codes](/moost/workflows#one-time-codes).
 - `pincodeKey(): Buffer` — key of the [one-time code](/moost/workflows#one-time-codes) digests. Default: the key `WfTriggerProvider` derives from its `pincodeSecret()` for the request, else the same key a default provider derives (a subkey of `auth.deriveStateKey("wf-state")`, never the state secret itself), so a code minted on one path verifies on the other. Outside a provider, a credential store with no derivable secret throws `INVALID_CONFIG`. Override it when the workflow runs outside a `WfTriggerProvider` whose `wfStateSecret()` or `pincodeSecret()` is overridden: return that provider's key. Every instance must return the same key.
 - `getAvailableRoles(): string[] | undefined` — selectable role whitelist for the admin invite form (default `undefined` = no whitelist).
-- `duplicateInviteCheck(input: { email: string; existingUser: UserCredentials | null; invitedBy?: string; app?: Record<string, unknown>; form?: Record<string, unknown>; pending?: { invitedBy?: string }; resend?: boolean }): 'allow' | 'reject' | 'reuse' | 'resend' | Promise<…>` — structural duplicate rule for the invite admin form. Default: a submit with the `resend` action (`resend: true`, body `{ action: "resend", formData: { email } }`) → `'resend'` (since 0.2.19: the pending account keeps its roles, extras and issuer, `prepareUser` / `inferAdminRoles` are NOT called — do authorization for resends here —, a fresh full-TTL link is dispatched; accepted meanwhile → `409`, revoked or never invited → `410 INVITE_CANCELLED`; by default any holder of the invite permission can resend any pending invite); a `pendingInvitation` row → `'reuse'` (re-invite: picked roles replace the row's, no picked roles keep them; `prepareUser` extras are written over the row; a fresh full-TTL link is dispatched); any other existing row → `'reject'`, none → `'allow'`. Both re-invite verdicts make every earlier link answer `410 INVITE_REPLACED`. When the role picker is on (`collectRoles: true`, the default) and `getAvailableRoles()` returns a list, the roles a pending invite keeps (resend, or `'reuse'` with no roles picked) must be in that list, else the form answers `AOOTH_INVALID_ROLE`. `pending.invitedBy` is the issuer of the invite already on the row (compare with `invitedBy` to refuse cross-issuer takeovers and resends). See [Invites — re-invites](/moost/invites#re-invites).
-- `resolveInviteContext(ctx: AuthWfCtx, startFormData: Record<string, unknown> | undefined): Record<string, unknown> | undefined | Promise<…>` — since 0.2. App context of an invite (e.g. `{ tenantId }`), resolved at `init-invite-admin` from the trigger's start input (`{ wfid, input: { formData } }`); kept server-side as `ctx.admin.app`. Throw an `HttpError` to refuse. Default `undefined`. See [Invites](/moost/invites#issue-phase).
-- `validateChosenUsername(ctx: AuthWfCtx, username: string): AoothMessageCode | undefined` — since 0.2. Policy for `inviteUsername: 'choose'`, applied to the normalised (NFKC, trimmed) pick; return a code (e.g. `"USERNAME_NOT_ALLOWED"`) to refuse. Default: ≤ 256 characters, no whitespace / control characters, no `@` unless it is the invited address. See [Invites](/moost/invites).
-- `prepareUser(input: { email?: string; roles: string[]; invitedBy?: string; app?: Record<string, unknown>; form?: Record<string, unknown> })` / `inferAdminRoles(input: { email: string; invitedBy?: string; app?: Record<string, unknown>; form?: Record<string, unknown> })` — invite / signup row extras and server-derived invite roles. `app` = the `resolveInviteContext` result, `form` = extra fields of an extended `forms.invite` (both since 0.2). A falsy `prepareUser` result means "no extras".
-- `resolveSetPasswordCopy(ctx): SetPasswordCopy | Promise<SetPasswordCopy>` — the set-password screen's heading and intro: `{ heading?, intro?, headingCode?, introCode? }`. Default (since 0.2.5): the `SET_PASSWORD_*` codes, rendered per response in the request's language; `heading` / `intro` text you return is shown as is and wins over the codes. See [Messages](/moost/messages#how-a-workflow-text-is-resolved).
-- `msg(code: AoothMessageCode, params?: AoothMessageParams): string` — since 0.2. Resolves every user-facing text: `opts.messages`, then the moost translator in the request's locale (since 0.2.5), then the English template; override for full control. See [Messages](/moost/messages).
+- `duplicateInviteCheck(input: { email: string; existingUser: UserCredentials | null; invitedBy?: string; app?: Record<string, unknown>; form?: Record<string, unknown>; pending?: { invitedBy?: string }; resend?: boolean }): 'allow' | 'reject' | 'reuse' | 'resend' | Promise<…>` — structural duplicate rule for the invite admin form. Default: a submit with the `resend` action (`resend: true`, body `{ action: "resend", formData: { email } }`) → `'resend'` (the pending account keeps its roles, extras and issuer, `prepareUser` / `inferAdminRoles` are NOT called — do authorization for resends here —, a fresh full-TTL link is dispatched; accepted meanwhile → `409`, revoked or never invited → `410 INVITE_CANCELLED`; by default any holder of the invite permission can resend any pending invite); a `pendingInvitation` row → `'reuse'` (re-invite: picked roles replace the row's, no picked roles keep them; `prepareUser` extras are written over the row; a fresh full-TTL link is dispatched); any other existing row → `'reject'`, none → `'allow'`. Both re-invite verdicts make every earlier link answer `410 INVITE_REPLACED`. When the role picker is on (`collectRoles: true`, the default) and `getAvailableRoles()` returns a list, the roles a pending invite keeps (resend, or `'reuse'` with no roles picked) must be in that list, else the form answers `AOOTH_INVALID_ROLE`. `pending.invitedBy` is the issuer of the invite already on the row (compare with `invitedBy` to refuse cross-issuer takeovers and resends). See [Invites — re-invites](/moost/invites#re-invites).
+- `resolveInviteContext(ctx: AuthWfCtx, startFormData: Record<string, unknown> | undefined): Record<string, unknown> | undefined | Promise<…>` — app context of an invite (e.g. `{ tenantId }`), resolved at `init-invite-admin` from the trigger's start input (`{ wfid, input: { formData } }`); kept server-side as `ctx.admin.app`. Throw an `HttpError` to refuse. Default `undefined`. See [Invites](/moost/invites#issue-phase).
+- `validateChosenUsername(ctx: AuthWfCtx, username: string): AoothMessageCode | undefined` — policy for `inviteUsername: 'choose'`, applied to the normalised (NFKC, trimmed) pick; return a code (e.g. `"USERNAME_NOT_ALLOWED"`) to refuse. Default: ≤ 256 characters, no whitespace / control characters, no `@` unless it is the invited address. See [Invites](/moost/invites).
+- `prepareUser(input: { email?: string; roles: string[]; invitedBy?: string; app?: Record<string, unknown>; form?: Record<string, unknown> })` / `inferAdminRoles(input: { email: string; invitedBy?: string; app?: Record<string, unknown>; form?: Record<string, unknown> })` — invite / signup row extras and server-derived invite roles. `app` = the `resolveInviteContext` result, `form` = extra fields of an extended `forms.invite`. A falsy `prepareUser` result means "no extras".
+- `resolveSetPasswordCopy(ctx): SetPasswordCopy | Promise<SetPasswordCopy>` — the set-password screen's heading and intro: `{ heading?, intro?, headingCode?, introCode? }`. Default: the `SET_PASSWORD_*` codes, rendered per response in the request's language; `heading` / `intro` text you return is shown as is and wins over the codes. See [Messages](/moost/messages#how-a-workflow-text-is-resolved).
+- `msg(code: AoothMessageCode, params?: AoothMessageParams): string` — resolves every user-facing text: `opts.messages`, then the moost translator in the request's locale, then the English template; override for full control. See [Messages](/moost/messages).
 - `loadActiveSessionsCount(username)` — async data fetcher for concurrency-limit policy.
 - `validateMfaAddress(ctx: AuthWfCtx, method: MfaTransport, value: string): string | undefined | Promise<string | undefined>` — server-side validation of the user-typed enrolment address (returned string = the form error). Ctx-first + async-capable so record-based rules (domain allowlists, match-the-account-email) load the row directly. Default: email-shape check / permissive E.164. To pin the address outright use `resolveEnrollAddress` instead.
 - `buildAddMfaFinishEnvelope(ctx): WfFinished` — pure construction of `finish-add-mfa`'s outcome envelope (priority: removed → changed → added → blocked → nothing-available → cancelled); override to customize the manage-flow terminal copy/data.
@@ -64,7 +64,7 @@ The single unified workflow class. Replaces the former `LoginWorkflow` / `Recove
 class WfTriggerProvider {
   constructor(wf: MoostWf, auth: AuthCredential);
   handle(opts?: WfTriggerOpts): Promise<unknown>; // allow governs start AND resume
-  peek(token: string): Promise<WfState | null>; // since 0.2.7 — read a resume token's state, never consumes
+  peek(token: string): Promise<WfState | null>; // read a resume token's state, never consumes
   // override seams:
   protected triggerHooks(): WfTriggerHooks; // default {} — app-wide trigger hooks
   protected storeStrategy(): WfStateStrategy;
@@ -86,18 +86,18 @@ type WfTriggerHooks = Pick<
 
 interface WfTriggerOpts extends WfTriggerHooks {
   allow?: string[]; // start + resume
-  resumeOnly?: string[]; // resume only (since 0.2.7)
-  startOnly?: string[]; // start only (since 0.2.18)
-  block?: string[]; // neither; wins over all (since 0.2.7)
+  resumeOnly?: string[]; // resume only
+  startOnly?: string[]; // start only
+  block?: string[]; // neither; wins over all
   token?: WfOutletTokenConfig;
 }
 ```
 
-`triggerHooks()` returns the workflow-trigger hooks applied to every trigger request; a hook set in `handle(opts)` / `@WfTrigger(opts)` replaces the provider's hook of the same name. `restoreOnError` is opt-in (default off). `beforeResume(state, { strategy })` (since 0.2.18) runs on a resume after the access lists admitted it and before the token is consumed; `strategy` is the name of the strategy that holds the token's state (`encapsulated`, `store`, `magic-link`), `state.context` the flow's data (`state.meta` is internal bookkeeping); a throw reaches the client as thrown and leaves the token usable. See [Workflows — trigger hooks](/moost/workflows#trigger-hooks).
+`triggerHooks()` returns the workflow-trigger hooks applied to every trigger request; a hook set in `handle(opts)` / `@WfTrigger(opts)` replaces the provider's hook of the same name. `restoreOnError` is opt-in (default off). `beforeResume(state, { strategy })` runs on a resume after the access lists admitted it and before the token is consumed; `strategy` is the name of the strategy that holds the token's state (`encapsulated`, `store`, `magic-link`), `state.context` the flow's data (`state.meta` is internal bookkeeping); a throw reaches the client as thrown and leaves the token usable. See [Workflows — trigger hooks](/moost/workflows#trigger-hooks).
 
-`peek(token)` (since 0.2.7) reads the paused state behind a resume token without consuming it, resolving the token exactly as a resume does (strategy prefix, hashed handles, strategy tag); unknown, expired, malformed or foreign tokens are `null`. The state holds server-only context — project it. For invite links use [`peekInvite`](#peekinvite). To refuse a resume before its token is consumed, use the `beforeResume` hook instead.
+`peek(token)` reads the paused state behind a resume token without consuming it, resolving the token exactly as a resume does (strategy prefix, hashed handles, strategy tag); unknown, expired, malformed or foreign tokens are `null`. The state holds server-only context — project it. For invite links use [`peekInvite`](#peekinvite). To refuse a resume before its token is consumed, use the `beforeResume` hook instead.
 
-`handle({ allow })` checks the workflow id on **start and resume** (since 0.2): a `wfs` minted for a workflow outside `allow` is refused with 403 before it is consumed. Ids match with or without a leading `/`; omitted `allow` = unrestricted, `allow: []` = deny every workflow. Since 0.2.7 the wooks trigger judges the **registered flow a request resolves to** (an `onNotFound` flow or a parametric route counts as that flow), `resumeOnly` flows can be resumed but never started, `startOnly` flows (since 0.2.18) started but never resumed, `block` wins; a refused start is 403 `AOOTH_WORKFLOW_NOT_ALLOWED`, a refused resume 403 `AOOTH_WORKFLOW_RESUME_NOT_ALLOWED` (no params; the token is not consumed). See [Workflows — trigger allow lists](/moost/workflows#trigger-allow-lists-start-and-resume).
+`handle({ allow })` checks the workflow id on **start and resume**: a `wfs` minted for a workflow outside `allow` is refused with 403 before it is consumed. Ids match with or without a leading `/`; omitted `allow` = unrestricted, `allow: []` = deny every workflow. The wooks trigger judges the **registered flow a request resolves to** (an `onNotFound` flow or a parametric route counts as that flow), `resumeOnly` flows can be resumed but never started, `startOnly` flows started but never resumed, `block` wins; a refused start is 403 `AOOTH_WORKFLOW_NOT_ALLOWED`, a refused resume 403 `AOOTH_WORKFLOW_RESUME_NOT_ALLOWED` (no params; the token is not consumed). See [Workflows — trigger allow lists](/moost/workflows#trigger-allow-lists-start-and-resume).
 
 Singleton owning workflow-state persistence, outlets, and the token wire. State is a **named-strategy registry**, not a single strategy: every workflow **starts** on the `encapsulated` strategy (the registry default) — state rides inside the SPA-held token, so an idle login form persists **zero** server-side rows and a restart can never `410 Gone` it. A later step calls `swapStrategy('store')` to move durable.
 
@@ -141,11 +141,11 @@ REST surface — see [REST endpoints](#rest-endpoints) below for the seven route
 Protected seams:
 
 ```ts
-protected invitePostRedemptionEnabled(): boolean; // since 0.2 — default true; false → the route 404s for every id
+protected invitePostRedemptionEnabled(): boolean; // default true; false → the route 404s for every id
 protected resolveInvitePostRedemption(): {
   loginUrl: string;
   alreadyAcceptedRedirectUrl: string;
-  messages?: AoothMessages; // since 0.2 — pass the same value as AuthWorkflowOpts.messages
+  messages?: AoothMessages; // pass the same value as AuthWorkflowOpts.messages
 };
 ```
 
@@ -159,7 +159,7 @@ class SessionsController {
 }
 ```
 
-Optional, opt-in by registration. Mounts `GET /auth/sessions` (`read`), `GET /auth/sessions/of/:userId` (`readAny`), `DELETE /auth/sessions/:sessionId` (`revoke`), `DELETE /auth/sessions?others=true` (`revoke`) — all under the `auth.sessions` ARBAC resource, none `@Public()`. A bare `DELETE /auth/sessions` is 400. Both reads take `?kind=` — one kind, a comma list (`?kind=session,cli-session`, since 0.2.7) or `*`; default: ordinary sessions. Requires a stateful credential store. See [Sessions](/moost/sessions).
+Optional, opt-in by registration. Mounts `GET /auth/sessions` (`read`), `GET /auth/sessions/of/:userId` (`readAny`), `DELETE /auth/sessions/:sessionId` (`revoke`), `DELETE /auth/sessions?others=true` (`revoke`) — all under the `auth.sessions` ARBAC resource, none `@Public()`. A bare `DELETE /auth/sessions` is 400. Both reads take `?kind=` — one kind, a comma list (`?kind=session,cli-session`) or `*`; default: ordinary sessions. Requires a stateful credential store. See [Sessions](/moost/sessions).
 
 ### `SessionEnricherProvider`
 
@@ -239,7 +239,7 @@ interface AuthBindings {
 }
 ```
 
-`defineWook` returning per-event memoized bindings. The `options` getter throws `HttpError(500)` if no `authGuardInterceptor` is on the chain — configuration error, not runtime fallback. `buildLoginResponse` populates token fields only when `exposeTokensInBody` is on (default `!enableCookie`; before 0.2 it followed `enableBearer`). `writeCookies` / `buildFinishedCookies` add a `Max-Age` for cookies configured `persistent`. The session facade (`listSessions` / `revokeSession` / `revokeOtherSessions`) resolves the guard-stashed `AuthCredential`; calling it off-request throws `HttpError(500)`. See [AuthGuard & useAuth](/moost/auth-guard) and [Sessions](/moost/sessions).
+`defineWook` returning per-event memoized bindings. The `options` getter throws `HttpError(500)` if no `authGuardInterceptor` is on the chain — configuration error, not runtime fallback. `buildLoginResponse` populates token fields only when `exposeTokensInBody` is on (default `!enableCookie`). `writeCookies` / `buildFinishedCookies` add a `Max-Age` for cookies configured `persistent`. The session facade (`listSessions` / `revokeSession` / `revokeOtherSessions`) resolves the guard-stashed `AuthCredential`; calling it off-request throws `HttpError(500)`. See [AuthGuard & useAuth](/moost/auth-guard) and [Sessions](/moost/sessions).
 
 ### `getAuthMate`
 
@@ -261,7 +261,7 @@ interface RateLimitInterceptorOptions {
   limiter?: RateLimiter; // default: memory-store limiter created once per factory call
   rules?: RateLimitRuleInput[]; // app-wide defaults for routes without @RateLimit metadata
   key?: RateLimitKeyStrategy; // default 'ip' — route policies only; aooth.send + one-time-code counters key on getIp()
-  /** @deprecated since 0.2.7, removed in 0.3 — set trustProxy on the HTTP app. Still honoured: true = one hop, app's proxyHeaders (one-time warning) */
+  /** @deprecated removed in 0.3 — set trustProxy on the HTTP app. Still honoured: true = one hop, app's proxyHeaders (one-time warning) */
   trustProxy?: boolean;
   headers?: boolean; // default true — draft RateLimit-* headers
   message?: string; // app-wide default 429 template
@@ -297,13 +297,13 @@ The named-subject seam: GUARD-priority code (a custom IAM, tenant resolver, API-
 ```ts
 function getRateLimitMate(): Mate<TRateLimitMeta>;
 interface TRateLimitMeta {
-  // since 0.2 — one entry per stacked @RateLimit, in source order; rules normalized at decoration time
+  // one entry per stacked @RateLimit, in source order; rules normalized at decoration time
   rateLimitPolicies?: Array<{ rules: RateLimitRule[]; options?: RateLimitDecoratorOptions }>;
   rateLimitDisabled?: boolean; // @RateLimit(false)
 }
 ```
 
-Shared moost `Mate` typed with `TRateLimitMeta`. **Since 0.2** `rateLimitPolicies` replaces `rateLimitRules` / `rateLimitOptions` — only code that reads the metadata directly is affected. Declaration-merged into `TMoostMetadata`. See [Decorators](/moost/decorators).
+Shared moost `Mate` typed with `TRateLimitMeta`. Declaration-merged into `TMoostMetadata`. See [Decorators](/moost/decorators).
 
 ### `createAuthEmailOutlet`
 
@@ -325,7 +325,7 @@ const INVITE_OUTLET = "invite";
 function createInviteOutlet(): WfOutlet;
 ```
 
-Since 0.2. The outlet `AuthWorkflow` pauses on for `inviteDelivery: 'deliver' | 'return-link'` — it turns the resume token into the link via `inviteLinkUrl` and delivers it or returns it to the issuer. `WfTriggerProvider` registers it by default; include it yourself only if you **replace** `this.outlets`. See [Invites — delivery modes](/moost/invites#delivery-modes).
+The outlet `AuthWorkflow` pauses on for `inviteDelivery: 'deliver' | 'return-link'` — it turns the resume token into the link via `inviteLinkUrl` and delivers it or returns it to the issuer. `WfTriggerProvider` registers it by default; include it yourself only if you **replace** `this.outlets`. See [Invites — delivery modes](/moost/invites#delivery-modes).
 
 ### `peekInvite`
 
@@ -343,7 +343,7 @@ interface InvitePeek {
 }
 ```
 
-Since 0.2.7. Reads an invite link's token without consuming it and returns a safe projection, or `null` for an unknown / expired / non-invite token (also the token of a run past its password, since 0.2.24), for a link already used to set the password, and for an invite that was replaced, accepted or revoked. No bundled route — mount one and rate-limit it. See [Invites — showing what a link is for](/moost/invites#peek-invite).
+Reads an invite link's token without consuming it and returns a safe projection, or `null` for an unknown / expired / non-invite token (also the token of a run past its password), for a link already used to set the password, and for an invite that was replaced, accepted or revoked. No bundled route — mount one and rate-limit it. See [Invites — showing what a link is for](/moost/invites#peek-invite).
 
 ### `createMagicLinkOutlet` / `MAGIC_LINK_OUTLET` / `MAGIC_LINK_STRATEGY`
 
@@ -353,7 +353,7 @@ const MAGIC_LINK_STRATEGY = "magic-link";
 function createMagicLinkOutlet(emailOutlet: () => WfOutlet | undefined): WfOutlet;
 ```
 
-Since 0.2.6. The outlet `AuthWorkflow` pauses on to send a recovery or sign-in [magic link](/moost/workflows#magic-links): it hands the link to the `email` outlet when the step decided to send, and answers `{ sent: true, outlet: "email" }` in every case (sent, not sent, or a logged delivery failure). It throws when no `email` outlet is registered. `WfTriggerProvider` registers it by default; include it yourself only if you **replace** `this.outlets`. `MAGIC_LINK_STRATEGY` is the state-strategy name the link pauses are persisted under.
+The outlet `AuthWorkflow` pauses on to send a recovery or sign-in [magic link](/moost/workflows#magic-links): it hands the link to the `email` outlet when the step decided to send, and answers `{ sent: true, outlet: "email" }` in every case (sent, not sent, or a logged delivery failure). It throws when no `email` outlet is registered. `WfTriggerProvider` registers it by default; include it yourself only if you **replace** `this.outlets`. `MAGIC_LINK_STRATEGY` is the state-strategy name the link pauses are persisted under.
 
 ### Workflow helpers
 
@@ -366,13 +366,13 @@ function haversineKm(a: { lat: number; lon: number }, b: { lat: number; lon: num
 function buildInviteAlreadyAcceptedEnvelope(opts: {
   loginUrl: string;
   alreadyAcceptedRedirectUrl: string;
-  messages?: AoothMessages; // since 0.2
+  messages?: AoothMessages;
 }): FinishWfOpts; // shared "already accepted" finish envelope
 function buildInviteLinkUsedEnvelope(opts: {
   loginUrl: string;
   alreadyAcceptedRedirectUrl: string;
   messages?: AoothMessages;
-}): FinishWfOpts; // since 0.2.24 — "link already used" (INVITE_LINK_USED, level warn), same buttons
+}): FinishWfOpts; // "link already used" (INVITE_LINK_USED, level warn), same buttons
 ```
 
 Exported so subclasses (and `AuthController.invitePostRedemption`) reuse the same role parsing, mass-assignment guard, and idempotent-redirect envelopes.
@@ -394,14 +394,14 @@ function resolveAoothMessage(
 ): string;
 ```
 
-Since 0.2. The code-keyed catalogue of every user-facing `AuthWorkflow` text (English templates with `{name}` placeholders) and the lookup helpers. `renderAoothMessage` fills placeholders (unknown ones are kept); `resolveAoothMessage` applies `messages` (map or resolver; `undefined` from a resolver falls through), then — inside a request, since 0.2.5 — the moost translator in the request's locale, then the English template. Pass overrides as `AuthWorkflowOpts.messages`. Registered with moost's `registerMessages` on import (since 0.2.5). Code list and usage: [Messages & Localization](/moost/messages).
+The code-keyed catalogue of every user-facing `AuthWorkflow` text (English templates with `{name}` placeholders) and the lookup helpers. `renderAoothMessage` fills placeholders (unknown ones are kept); `resolveAoothMessage` applies `messages` (map or resolver; `undefined` from a resolver falls through), then — inside a request — the moost translator in the request's locale, then the English template. Pass overrides as `AuthWorkflowOpts.messages`. Registered with moost's `registerMessages` on import. Code list and usage: [Messages & Localization](/moost/messages).
 
 ```ts
 const AOOTH_HTTP_MESSAGES: { readonly AOOTH_AUTH_REQUIRED: "Unauthorized" /* … every code */ };
 type AoothHttpMessageCode = keyof typeof AOOTH_HTTP_MESSAGES;
 ```
 
-Since 0.2.5. English templates of the coded `HttpError`s auth-moost raises outside the workflow (guard, controllers, `useAuth()`, workflow trigger, rate limiter); each body carries `code` and `params`. Registered with `registerMessages` on import; `MoostHttp` translates the bodies by code. See [Error bodies](/moost/messages#error-bodies).
+English templates of the coded `HttpError`s auth-moost raises outside the workflow (guard, controllers, `useAuth()`, workflow trigger, rate limiter); each body carries `code` and `params`. Registered with `registerMessages` on import; `MoostHttp` translates the bodies by code. See [Error bodies](/moost/messages#error-bodies).
 
 ### `userAuthErrorToHttp` / `userAuthErrorInterceptor`
 
@@ -474,7 +474,7 @@ interface RateLimitDecoratorOptions {
 }
 ```
 
-Metadata-only rule declaration; variadic rules with an optional trailing options object (detected by the absence of a `limit` key). Each decorator is one **policy** (own key strategy + bucket); stacking several on one target declares independent policies that must all pass (since 0.2 — before, the last one replaced the others). Method-level policies replace class-level ones. Rules parse eagerly — bad grammar throws at boot. Enforced by `rateLimitInterceptors` / `@RateLimited`. See [Rate Limiting](/moost/rate-limit#ratelimit-rules-options).
+Metadata-only rule declaration; variadic rules with an optional trailing options object (detected by the absence of a `limit` key). Each decorator is one **policy** (own key strategy + bucket); stacking several on one target declares independent policies that must all pass. Method-level policies replace class-level ones. Rules parse eagerly — bad grammar throws at boot. Enforced by `rateLimitInterceptors` / `@RateLimited`. See [Rate Limiting](/moost/rate-limit#ratelimit-rules-options).
 
 ### `@RateLimited`
 
@@ -490,7 +490,7 @@ Attaches the `rateLimitInterceptors(opts)` **pair** via two `@Intercept`s — th
 function WfTrigger(opts?: WfTriggerOpts): MethodDecorator;
 ```
 
-Method decorator wrapping `defineAfterInterceptor` at `INTERCEPTOR` priority. When the handler returns `undefined`, the interceptor instantiates `WfTriggerProvider` and replies with `provider.handle(opts)`. `opts.allow` lists the workflow ids the route may start **and resume** (omitted = unrestricted, `[]` = deny all; since 0.2); `opts.resumeOnly` / `opts.startOnly` / `opts.block` refine it (see `WfTriggerOpts`). Return a non-`undefined` value from the handler to short-circuit. `opts.token` overrides the provider's default wire (`WfOutletTokenConfig` from `@moostjs/event-wf`). The trigger hooks (`around`, `beforeResume`, `beforePersist`, `renderEnvelope`, `restoreOnError`, `maxRestores`) set here apply to this route only. Re-decorating an inherited handler (under `@Inherit()`) replaces the base route's options as a whole; the trigger still runs once per request ([override semantics](/moost/controllers#trigger-override-semantics)). See [Workflows](/moost/workflows) and [trigger hooks](/moost/workflows#trigger-hooks).
+Method decorator wrapping `defineAfterInterceptor` at `INTERCEPTOR` priority. When the handler returns `undefined`, the interceptor instantiates `WfTriggerProvider` and replies with `provider.handle(opts)`. `opts.allow` lists the workflow ids the route may start **and resume** (omitted = unrestricted, `[]` = deny all); `opts.resumeOnly` / `opts.startOnly` / `opts.block` refine it (see `WfTriggerOpts`). Return a non-`undefined` value from the handler to short-circuit. `opts.token` overrides the provider's default wire (`WfOutletTokenConfig` from `@moostjs/event-wf`). The trigger hooks (`around`, `beforeResume`, `beforePersist`, `renderEnvelope`, `restoreOnError`, `maxRestores`) set here apply to this route only. Re-decorating an inherited handler (under `@Inherit()`) replaces the base route's options as a whole; the trigger still runs once per request ([override semantics](/moost/controllers#trigger-override-semantics)). See [Workflows](/moost/workflows) and [trigger hooks](/moost/workflows#trigger-hooks).
 
 ## REST endpoints
 
@@ -501,10 +501,10 @@ Method decorator wrapping `defineAfterInterceptor` at `INTERCEPTOR` priority. Wh
 | `POST` | `/auth/logout`                 | `AuthLogoutBody`                           | `AuthOkResponse`      | `@Public()`. Defence-in-depth 401 on null context. Revokes this session's whole token family (`revokeSession`), token-level revokes as fallback.                                                                                                                          |
 | `POST` | `/auth/refresh`                | `AuthRefreshBody`                          | `AuthLoginResponse`   | `@Public()`. Falls back to refresh cookie. 401 on `AuthError`. Tokens in the body only under `exposeTokensInBody`. Rate limited: `aooth.refresh` `150/5m` per IP, `aooth.refresh-token` `10/1m` per presented token ([bundled limits](/moost/rate-limit#bundled-limits)). |
 | `GET`  | `/auth/status`                 | —                                          | `AuthContext`         | `@Public()`. 401 when no context.                                                                                                                                                                                                                                         |
-| `POST` | `/auth/trigger`                | `{ wfs?, input?: { action?, formData? } }` | `WfFinished` envelope | `@Public() @WfTrigger({ allow: DEFAULT_AUTH_WORKFLOWS })`. Single entry-point for the public schemas (login / invite / recovery / signup). Rate limited (since 0.2.19): `aooth.trigger` `150/5m` per IP ([bundled limits](/moost/rate-limit#bundled-limits)).             |
+| `POST` | `/auth/trigger`                | `{ wfs?, input?: { action?, formData? } }` | `WfFinished` envelope | `@Public() @WfTrigger({ allow: DEFAULT_AUTH_WORKFLOWS })`. Single entry-point for the public schemas (login / invite / recovery / signup). Rate limited: `aooth.trigger` `150/5m` per IP ([bundled limits](/moost/rate-limit#bundled-limits)).                            |
 | `GET`  | `/auth/invite/post-redemption` | `?uid=<userId>`                            | `WfFinished` envelope | `@Public() @RateLimit("30/5m", { id: "aooth.invite-post-redemption" })`. Idempotent "already accepted" envelope for re-clicked invite links. Unknown id and pending invite → the same `404`. Needs `UserService`.                                                         |
-| `POST` | `/auth/change-password`        | `{ wfs?, input?: { action?, formData? } }` | `WfFinished` envelope | **Gated** — `@ArbacResource("auth.change-password") @ArbacAction("self") @WfTrigger({ allow: [CHANGE_PASSWORD_WORKFLOW] })`. 401/403 before handler. Rate limited by the shared `aooth.trigger` (since 0.2.19).                                                           |
-| `POST` | `/auth/add-mfa`                | `{ wfs?, input?: { action?, formData? } }` | `WfFinished` envelope | **Gated** — `@ArbacResource("auth.add-mfa") @ArbacAction("self") @WfTrigger({ allow: [ADD_MFA_WORKFLOW] })`. Authenticated "Manage MFA" flow (add / change / remove, step-up first). Rate limited by the shared `aooth.trigger` (since 0.2.19).                           |
+| `POST` | `/auth/change-password`        | `{ wfs?, input?: { action?, formData? } }` | `WfFinished` envelope | **Gated** — `@ArbacResource("auth.change-password") @ArbacAction("self") @WfTrigger({ allow: [CHANGE_PASSWORD_WORKFLOW] })`. 401/403 before handler. Rate limited by the shared `aooth.trigger`.                                                                          |
+| `POST` | `/auth/add-mfa`                | `{ wfs?, input?: { action?, formData? } }` | `WfFinished` envelope | **Gated** — `@ArbacResource("auth.add-mfa") @ArbacAction("self") @WfTrigger({ allow: [ADD_MFA_WORKFLOW] })`. Authenticated "Manage MFA" flow (add / change / remove, step-up first). Rate limited by the shared `aooth.trigger`.                                          |
 
 See [REST Controllers](/moost/controllers).
 
@@ -559,7 +559,7 @@ interface AuthLoginResponse {
 }
 ```
 
-Token fields are present only when the guard's `exposeTokensInBody` is on — by default only when cookies are off. **Since 0.2**; before, they followed `enableBearer`. See [REST Controllers](/moost/controllers).
+Token fields are present only when the guard's `exposeTokensInBody` is on — by default only when cookies are off. See [REST Controllers](/moost/controllers).
 
 ### `AuthOkResponse`
 
@@ -590,7 +590,7 @@ interface AuthWorkflowOpts {
     pincodeFailureWindowMs?: number; // 1h
   };
   recoveryStateTtlMs?: number; // 1h
-  magicLinkTtlMs?: number; // 15 min — recovery / sign-in magic links (since 0.2.6)
+  magicLinkTtlMs?: number; // 15 min — recovery / sign-in magic links
   loginUrl?: string; // '/login'
   totpIssuer?: string; // 'aooth'
   deviceTrust?: { cookieName?: string; ttlMs?: number; bindsTo?: "cookie" | "cookie+ip" };
@@ -599,7 +599,6 @@ interface AuthWorkflowOpts {
     ttlMs?: number; // 180 days
     maxDevices?: number; // 5 — `seenDevices` ledger cap, LRU-evicted beyond it
   };
-  // ── since 0.2 ──
   inviteDelivery?: "outlet-email" | "deliver" | "return-link"; // default 'outlet-email'
   inviteLinkUrl?: (token: string, info: { userId?: string }) => string; // required by 'deliver' / 'return-link'
   inviteUsername?: "email" | "choose"; // default 'email'
@@ -614,7 +613,7 @@ interface AuthWorkflowOpts {
 
 **Infrastructure-only.** Every field is optional; the constructor runs `mergeAuthWorkflowOpts(opts)` to produce a fully-populated `ResolvedAuthWorkflowOpts` read as `this.opts.<group>.<field>` without optional chaining. Policy NEVER lives here — if a knob varies by request/tenant/user it belongs on a `resolveXxx(ctx)` getter. Replace any bundled form per-slot via `opts.forms.<field>`. See [Workflows](/moost/workflows) and [Config Reference](/moost/config).
 
-`inviteDelivery` / `inviteLinkUrl` / `inviteUsername` — see [Invites](/moost/invites). `messages` — see [Messages](/moost/messages). `lockoutDisclosure` decides whether a failed sign-in on an unknown handle can read "Account locked" (`'uniform'`, a shadow counter in `lockoutShadowStore` — share it across instances), never does (`'generic'`), or only real locks do (`'reveal'`, the pre-0.2 behaviour); see [lockout disclosure](/moost/workflows#lockout-disclosure). `lockoutShadowStore` also counts the attempts of every [one-time code](/moost/workflows#one-time-codes) (`mfa.pincodeMaxAttempts`) — with several instances it must be shared.
+`inviteDelivery` / `inviteLinkUrl` / `inviteUsername` — see [Invites](/moost/invites). `messages` — see [Messages](/moost/messages). `lockoutDisclosure` decides whether a failed sign-in on an unknown handle can read "Account locked" (`'uniform'`, a shadow counter in `lockoutShadowStore` — share it across instances), never does (`'generic'`), or only real locks do (`'reveal'`); see [lockout disclosure](/moost/workflows#lockout-disclosure). `lockoutShadowStore` also counts the attempts of every [one-time code](/moost/workflows#one-time-codes) (`mfa.pincodeMaxAttempts`) — with several instances it must be shared.
 
 `deviceRecognition` configures the always-on recognition cookie + `seenDevices` ledger — a notification suppressor only, never an MFA bypass (that is `deviceTrust`, which stays opt-in and strict). Recognition is cookie-only by design (never IP-bound) and requires `deviceTrust.secret` on the `UserService` — without it the `device-recognition` step silently no-ops. See [Device recognition](/moost/workflows#device-recognition).
 
@@ -667,7 +666,7 @@ type AuthDeliveryPayload = (
       context?: Record<string, unknown>; // free-form template data (distances, cities)
     }
 ) & {
-  locale?: string; // since 0.2.5 — the sending request's locale
+  locale?: string; // the sending request's locale
 };
 ```
 
@@ -720,7 +719,7 @@ interface AuthOptions {
     httpOnly?: boolean;
     path?: string;
     domain?: string;
-    persistent?: boolean; // since 0.2 — Max-Age follows the access token's expiry
+    persistent?: boolean; // Max-Age follows the access token's expiry
   };
   refreshCookie?: {
     name?: string;
@@ -729,11 +728,11 @@ interface AuthOptions {
     sameSite?: "lax" | "strict" | "none";
     httpOnly?: boolean;
     domain?: string;
-    persistent?: boolean; // since 0.2 — Max-Age follows the refresh token's expiry; not inherited
+    persistent?: boolean; // Max-Age follows the refresh token's expiry; not inherited
   };
   enableCookie?: boolean;
   enableBearer?: boolean; // accept Authorization: Bearer on requests
-  exposeTokensInBody?: boolean; // since 0.2 — default !enableCookie
+  exposeTokensInBody?: boolean; // default !enableCookie
 }
 ```
 
@@ -783,7 +782,7 @@ class OAuthRuntime {
 }
 ```
 
-DI holder bundling the two app-provided federated-login singletons the `sso-callback` / `prove-control` steps resolve (via `useControllerContext().instantiate(OAuthRuntime)`), so `AuthWorkflow`'s ctor stays unchanged.
+DI holder bundling the two app-provided federated-login singletons the `sso-callback` / `prove-control` steps resolve (via `useControllerContext().instantiate(OAuthRuntime)`), so `AuthWorkflow`'s ctor does not take them.
 
 ### DI token + HTTP helpers
 

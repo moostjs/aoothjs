@@ -15,7 +15,7 @@ A `defineBeforeInterceptor` at `TInterceptorPriority.GUARD`. Algorithm:
 1. Resolve `resource`, `action`, `isPublic` from metadata, the way `useArbac()` does.
 2. Short-circuit (no-op) when `!action || !resource || isPublic`. Public bypass and "no metadata at all" pass through. Works across event kinds — HTTP, WF, CLI, WS.
 3. Evaluate the pair for the current user, as `useArbac().evaluate()` does (on an HTTP request the user read is then reused: see [One user read per HTTP request](#one-user-read-per-http-request)). On `allowed: false` → `throw HttpError(403, 'Insufficient privileges for action "${action}" on resource "${resource}"')`. On `allowed: true` → `setScopes(scopes)` for downstream `getScopes()` reads.
-4. Any **non-`HttpError`** raised during evaluation (e.g. the user provider couldn't find the user) is rethrown as `HttpError(401, "Not authorized")`. The original error is logged (warn), never sent to the caller (since 0.2 — before, its message was echoed).
+4. Any **non-`HttpError`** raised during evaluation (e.g. the user provider couldn't find the user) is rethrown as `HttpError(401, "Not authorized")`. The original error is logged (warn), never sent to the caller.
 
 The interceptor is decorated with `Object.assign(..., { __authTransports: {} as TAuthTransportDeclaration })` so `@moostjs/swagger` sees it as an auth-guard with no transport requirement: ARBAC enforces **authorization, not authentication**. Pair it with `authGuardInterceptor` upstream.
 
@@ -75,7 +75,7 @@ A workflow's steps are individually ARBAC-evaluated. One bare step → `resource
 | User found, but no role grants this `resource`/`action`                     | `403 Insufficient privileges for action "${action}" on resource "${resource}"` (`ARBAC_INSUFFICIENT_PRIVILEGES`, `params: { resource, action }`) |
 | `@Public()` route, no token                                                 | Handler runs with null context (no 401, no 403)                                                                                                  |
 
-The `code` on each body (since 0.2.5) is what clients branch on and what a translator translates — see [Messages & Localization — error bodies](./messages#error-bodies).
+The `code` on each body is what clients branch on and what a translator translates — see [Messages & Localization — error bodies](./messages#error-bodies).
 
 ## `useArbac()` — the composable
 
@@ -145,7 +145,7 @@ Throws if `resource` or `action` cannot be resolved through their resolution cha
 
 ### `evaluateOrThrow(...)`
 
-Identical to `evaluate(...)` but throws `HttpError(403, "Forbidden: ${r}/${a}")` on deny (`code: "ARBAC_FORBIDDEN"`, `params: { resource, action }` since 0.2.5). Use it in handlers that perform a secondary ARBAC check against a different resource:
+Identical to `evaluate(...)` but throws `HttpError(403, "Forbidden: ${r}/${a}")` on deny (`code: "ARBAC_FORBIDDEN"`, `params: { resource, action }`). Use it in handlers that perform a secondary ARBAC check against a different resource:
 
 ```ts
 @Post("publish")
@@ -207,7 +207,7 @@ Handler — useArbac().getScopes<TScope>() reads back scopes
 
 ### One user read per HTTP request
 
-Since 0.2.49 the user the interceptor reads through your `ArbacUserProvider` is reused by a [DB controller's](./db-controllers) later checks in the same HTTP request, for example the `/meta` overlay, `$with` relations, `$actions`, `checkRefs` and a write's read-back.
+The user the interceptor reads through your `ArbacUserProvider` is reused by a [DB controller's](./db-controllers) later checks in the same HTTP request, for example the `/meta` overlay, `$with` relations, `$actions`, `checkRefs` and a write's read-back.
 
 - `useArbac().evaluate()` and `principal()` still read the user on every call. With a provider that reads its store on every call (`AtscriptArbacUserProvider` [reads once per request](./atscript#per-event-memoization)), a role change made during a request reaches them, but not the DB controller's checks, except for a resource/action pair the handler itself evaluates again with `evaluate()` after the change. The next request sees it.
 - Workflow, CLI and other non-HTTP events read the user on every check: a workflow spans steps whose user may change.

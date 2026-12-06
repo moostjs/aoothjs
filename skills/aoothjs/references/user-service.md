@@ -29,7 +29,7 @@
 | `password.scryptP`       | `1`          |                                                                                                                                                                                |
 | `password.keyLength`     | `64`         | Hash output bytes.                                                                                                                                                             |
 | `password.policies`      | `[]`         | Array of `PasswordPolicyDef` or `PasswordPolicyInstance` — normalized on init.                                                                                                 |
-| `lockout.threshold`      | `10` / `0`   | `lockout` omitted → `10` (with `duration` 15 min; since 0.2.19). A passed `lockout` object → each missing field is `0`; `{ threshold: 0 }` disables lockout.                   |
+| `lockout.threshold`      | `10` / `0`   | `lockout` omitted → `10` (with `duration` 15 min). A passed `lockout` object → each missing field is `0`; `{ threshold: 0 }` disables lockout.                                 |
 | `lockout.duration`       | 15 min / `0` | `0` produces permanent locks when the threshold trips (so `{ threshold: 5 }` locks permanently).                                                                               |
 | `clock`                  | `Date.now`   | Injectable for tests.                                                                                                                                                          |
 | `deviceTrust.secret`     | _(unset)_    | Required for trusted-device AND seen-device APIs — those throw if absent; `hasDeviceTrustSecret()` is the non-throwing probe.                                                  |
@@ -58,7 +58,7 @@ await svc.activateAccount(u.id); // ← required outside the invite flow (by id)
 
 Strict read by the surrogate `id` (via `store.findById`). Throws `NOT_FOUND` if missing.
 
-### `getUserSnapshot(id, scope)` / `onUserWrite(listener)` (since 0.1.78)
+### `getUserSnapshot(id, scope)` / `onUserWrite(listener)`
 
 - `getUserSnapshot(id, current())` = `getUser` memoized per scope object (use the event context) until ANY write goes through this service; rejections not kept. Use it for repeated reads in one request / WF step chain; writes made around the service are NOT seen inside the scope.
 - `onUserWrite((id) => …)` fires after every settled write through the service (or its store) with the user id → evict cross-request caches (`arbacUserCache.invalidate(id)`). Returns unsubscribe.
@@ -75,15 +75,15 @@ Deep-merge `patch` via `store.update(id, { set })`, then re-read. Top-level fiel
 
 Hard-delete by `id`. Throws `NOT_FOUND` when no row matched (`store.delete` returned `false`). To cancel a pending invite use `revokeInvitation` instead.
 
-### `refreshInvitation(id, patch) → Promise<boolean>` (since 0.2.19)
+### `refreshInvitation(id, patch) → Promise<boolean>`
 
-Re-invite / resend write in ONE CAS (`store.withCas`): applies `patch` (`{ set }`-style deep merge — new `account.inviteNonce`, and for a re-invite roles / extras / `invitedBy`) only while `account.pendingInvitation` is still set → `true`. A row whose link already set a password (`!password.isInitial`) starts over in the SAME write (since 0.2.24): random initial password (hashed up front), `mfa` emptied, `trustedDevices` emptied, `account.verifiedEmail` → `null` (reads as unset). NOT reset: username, consent records, consumer columns (`backupCodes` …), `extra-step` writes. Accepted (before or during the call) → `false`, NOTHING written. Unknown id → `NOT_FOUND`; retries saturated under concurrent writes → `CAS_EXHAUSTED` (like every `withCas` write). The invite workflow's `create-user` uses it for both `'reuse'` and `'resend'` (lost race → 409, no email; a row revoked between its lookup and the refresh = vanished → resend 410 `INVITE_CANCELLED`, re-invite creates anew; `CAS_EXHAUSTED` → 409 `AOOTH_USER_CAS_EXHAUSTED`). See [invites.md](./invites.md) #15.
+Re-invite / resend write in ONE CAS (`store.withCas`): applies `patch` (`{ set }`-style deep merge — new `account.inviteNonce`, and for a re-invite roles / extras / `invitedBy`) only while `account.pendingInvitation` is still set → `true`. A row whose link already set a password (`!password.isInitial`) starts over in the SAME write: random initial password (hashed up front), `mfa` emptied, `trustedDevices` emptied, `account.verifiedEmail` → `null` (reads as unset). NOT reset: username, consent records, consumer columns (`backupCodes` …), `extra-step` writes. Accepted (before or during the call) → `false`, NOTHING written. Unknown id → `NOT_FOUND`; retries saturated under concurrent writes → `CAS_EXHAUSTED` (like every `withCas` write). The invite workflow's `create-user` uses it for both `'reuse'` and `'resend'` (lost race → 409, no email; a row revoked between its lookup and the refresh = vanished → resend 410 `INVITE_CANCELLED`, re-invite creates anew; `CAS_EXHAUSTED` → 409 `AOOTH_USER_CAS_EXHAUSTED`). See [invites.md](./invites.md) #15.
 
-### `claimInvitation(id, nonce, next, newPassword) → Promise<boolean>` (since 0.2.24)
+### `claimInvitation(id, nonce, next, newPassword) → Promise<boolean>`
 
 The invite's password write. Checks `newPassword` like `setPassword` (throws `POLICY_VIOLATION` / `PASSWORD_IN_HISTORY` BEFORE any write), then ONE CAS sets the password AND moves `account.inviteNonce` to `next` (drops trusted devices) — only while pending AND `password.isInitial` AND marker === `nonce` (no marker → any) → `true`; else `false`, nothing written. Never split it into claim + `setPassword`: a re-issue or a store error in between leaves a dead / wrongly-used link. `NOT_FOUND` for an unknown id ([invites.md](./invites.md) #17).
 
-### `updateInvitee(id, nonce, mutate) → Promise<boolean>` (since 0.2.24)
+### `updateInvitee(id, nonce, mutate) → Promise<boolean>`
 
 ONE CAS of `mutate(freshRow)` while the invite is pending AND carries `nonce` → `true`; else `false`, nothing written. Use it for every write an invite accept makes on the invitee's row (the bundled flow: the enrolled factor + `verifiedEmail` + default method, the chosen username) — a check-then-write lets a re-issued row receive a superseded link's write.
 
@@ -95,11 +95,11 @@ Cancel a pending invite: one CAS write rotates `account.inviteNonce` while `acco
 
 ### `login(handle, password, lockoutOverride?, opts?) → Promise<LoginResult<T>>`
 
-`handle` = `username` OR any configured secondary handle field (resolved via `store.findByHandle`). `LoginResult<T> = { user: UserCredentials & T; mfaRequired: boolean; firstLogin: boolean }`. `mfaRequired` is `true` iff at least one MFA method on the user is `confirmed`. `firstLogin` (since 0.2.49) = `account.lastLogin` was unset when `login` read the row, BEFORE stamping it — `user.account.lastLogin` already carries the new stamp, so a first sign-in is only knowable from this. `opts.recordLogin: false` (since 0.2.49) = NO write on a correct password (no `lastLogin` stamp, no failed-count reset; a lapsed lock is still lifted first, step 3) — the caller calls `recordLogin(id)` once its sign-in completes, so an abandoned attempt records no login (`AuthWorkflow`'s `credentials` / `prove-control` do this; `record-login` stamps). See [the login sequence](#the-login-sequence).
+`handle` = `username` OR any configured secondary handle field (resolved via `store.findByHandle`). `LoginResult<T> = { user: UserCredentials & T; mfaRequired: boolean; firstLogin: boolean }`. `mfaRequired` is `true` iff at least one MFA method on the user is `confirmed`. `firstLogin` = `account.lastLogin` was unset when `login` read the row, BEFORE stamping it — `user.account.lastLogin` already carries the new stamp, so a first sign-in is only knowable from this. `opts.recordLogin: false` = NO write on a correct password (no `lastLogin` stamp, no failed-count reset; a lapsed lock is still lifted first, step 3) — the caller calls `recordLogin(id)` once its sign-in completes, so an abandoned attempt records no login (`AuthWorkflow`'s `credentials` / `prove-control` do this; `record-login` stamps). See [the login sequence](#the-login-sequence).
 
 ### `recordLogin(id) → Promise<number>`
 
-The SINGLE writer of `lastLogin`: stamps `account.lastLogin = clock()` + resets `account.failedLoginAttempts = 0` (`{ keepFailedCount: true }` keeps it — since 0.2.24), by `id`; returns the timestamp. `login()` calls it internally on a valid verify (not with `{ recordLogin: false }`). **A passwordless login that bypasses `login()` (federated / magic-link / invite-signup auto-login) MUST call it — else `lastLogin` stays `0`** and anything keyed on it breaks (e.g. a derived `isFirstLogin = !lastLogin` re-fires first-login UX every sign-in). In `@aooth/auth-moost` this is already handled: every workflow login routes through the `record-login` funnel step (see [workflows](./workflows.md) invariant 25) — call `recordLogin` directly only for a bespoke login OUTSIDE that workflow.
+The SINGLE writer of `lastLogin`: stamps `account.lastLogin = clock()` + resets `account.failedLoginAttempts = 0` (`{ keepFailedCount: true }` keeps it), by `id`; returns the timestamp. `login()` calls it internally on a valid verify (not with `{ recordLogin: false }`). **A passwordless login that bypasses `login()` (federated / magic-link / invite-signup auto-login) MUST call it — else `lastLogin` stays `0`** and anything keyed on it breaks (e.g. a derived `isFirstLogin = !lastLogin` re-fires first-login UX every sign-in). In `@aooth/auth-moost` this is already handled: every workflow login routes through the `record-login` funnel step (see [workflows](./workflows.md) invariant 25) — call `recordLogin` directly only for a bespoke login OUTSIDE that workflow.
 
 ### `verifyPassword(id, password) → Promise<boolean>`
 
@@ -111,11 +111,11 @@ No side effects, bypasses lockout. Useful for re-auth confirmations (e.g. "confi
 2. `current` mismatch → `INVALID_CREDENTIALS`.
 3. `checkPolicies(new, passwordData)` — failure throws `POLICY_VIOLATION` with `details.policies = [{description, passed}, ...]`.
 4. Parallel `Promise.all` verifies `new` against `current.hash` + every `password.history[]` entry — any match throws `PASSWORD_IN_HISTORY`.
-5. Persist new hash + rotate history (length capped at `historyLength`; `0` keeps history empty) AND empty `trustedDevices` in the same write (since 0.2.19 — every remembered device asks for MFA again; `seenDevices` untouched).
+5. Persist new hash + rotate history (length capped at `historyLength`; `0` keeps history empty) AND empty `trustedDevices` in the same write (every remembered device asks for MFA again; `seenDevices` untouched).
 
 ### `setPassword(id, new) → Promise<void>`
 
-Admin-style. Same policy + history checks, no current-password verification; also empties `trustedDevices` (since 0.2.19). Neither `setPassword` nor `changePassword` touches sessions → an admin reset / hand-built change MUST follow with `auth.revokeAllForUser(id)` or old-password sessions stay valid (bundled change-password, recovery + forced change at login already revoke).
+Admin-style. Same policy + history checks, no current-password verification; also empties `trustedDevices`. Neither `setPassword` nor `changePassword` touches sessions → an admin reset / hand-built change MUST follow with `auth.revokeAllForUser(id)` or old-password sessions stay valid (bundled change-password, recovery + forced change at login already revoke).
 
 ## Account lifecycle
 
@@ -127,9 +127,9 @@ Admin-style. Same policy + history checks, no current-password verification; als
 | `unlockAccount(id)`                  | Clears `locked` / `lockReason` / `lockEnds` and resets `failedLoginAttempts`.                                            |
 | `getLockStatus(account)`             | **Sync.** Returns `{ locked, expired, reason, lockEnds }`. `expired` is `true` iff `lockEnds > 0 && lockEnds < clock()`. |
 
-`assertCanSignIn(id, fresh?)` — `fresh` (since 0.2.49) = the account's row you just read fresh (its `id` must be `id`, else it reads): same `INACTIVE` / `LOCKED` checks and CAS lift, without its own read. It stays the ONE override seam: the workflow's `check-can-sign-in` / `mint-authz-code` pass `check-password-unchanged`'s row through it.
+`assertCanSignIn(id, fresh?)` — `fresh` = the account's row you just read fresh (its `id` must be `id`, else it reads): same `INACTIVE` / `LOCKED` checks and CAS lift, without its own read. It stays the ONE override seam: the workflow's `check-can-sign-in` / `mint-authz-code` pass `check-password-unchanged`'s row through it.
 
-`login`, `verifyMfa` and `assertCanSignIn` lift a lock when `expired` is true (any timed lock — tripped or `lockAccount` with a duration) and the failed count STARTS OVER (since 0.2.24; was: kept → every wrong password after a lock re-locked). One `withCas` write against a fresh read: a racing request never zeroes a counted failure nor lifts a lock that re-tripped (it gets `LOCKED`). Permanent locks never lapse, count kept.
+`login`, `verifyMfa` and `assertCanSignIn` lift a lock when `expired` is true (any timed lock — tripped or `lockAccount` with a duration) and the failed count STARTS OVER. One `withCas` write against a fresh read: a racing request never zeroes a counted failure nor lifts a lock that re-tripped (it gets `LOCKED`). Permanent locks never lapse, count kept.
 
 ## Password policy methods
 
@@ -231,7 +231,7 @@ Where security notices go. PROVEN-first chain: `account.verifiedEmail` → first
 
 4. Verify the password using the parameters baked into the stored hash + the configured pepper.
 5. On success (with `{ recordLogin: false }`: skip the write, just return):
-   - Persist `{ set: { account: { lastLogin: clock(), failedLoginAttempts: 0 } } }` — WITHOUT the count reset when a confirmed MFA method exists (since 0.2.24): the count is reset when the sign-in completes (`verifyMfa` success; `AuthWorkflow` `record-login`; your own second factor → call `recordLogin(id)`).
+   - Persist `{ set: { account: { lastLogin: clock(), failedLoginAttempts: 0 } } }` — WITHOUT the count reset when a confirmed MFA method exists: the count is reset when the sign-in completes (`verifyMfa` success; `AuthWorkflow` `record-login`; your own second factor → call `recordLogin(id)`).
    - Return `{ user, mfaRequired: mfa.methods.some(m => m.confirmed), firstLogin: !lastLogin /* as read, before the stamp */ }`.
 6. On failure:
    - Always increment `account.failedLoginAttempts`.

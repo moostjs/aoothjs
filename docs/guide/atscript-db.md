@@ -13,7 +13,7 @@ The patterns below are taken from [`packages/e2e-demo/`](https://github.com/moos
 | `AoothAuthCredential`       | `@aooth/auth/atscript-db/model.as`      | Credential row — `token` (PK), `userId`, `issuedAt`, `expiresAt`, `kind`, rotation and session columns. No `metadata` column: extend it to add one (needed for PATs, per-mint TTLs and authorization-server tokens — see below).                                                                                      |
 
 ::: info Subpath form
-Every shipped model is exported under two equivalent subpaths: with the `.as` suffix (`'@aooth/user/atscript-db/model.as'`) and without it (`'@aooth/user/atscript-db/model'`). Use the bare form in `.as` files — the atscript language server resolves it, and so does a toolchain without `unplugin-atscript` (resolution through the `exports` map only). The `@aooth/user` bare subpaths exist since 0.2.7.
+Every shipped model is exported under two equivalent subpaths: with the `.as` suffix (`'@aooth/user/atscript-db/model.as'`) and without it (`'@aooth/user/atscript-db/model'`). Use the bare form in `.as` files — the atscript language server resolves it, and so does a toolchain without `unplugin-atscript` (resolution through the `exports` map only).
 :::
 
 ## What's in `AoothUserCredentials`
@@ -141,7 +141,7 @@ import { AoothAuthCredential } from '@aooth/auth/atscript-db/model.as'
 import { CredentialStoreAtscriptDb } from '@aooth/auth/atscript-db'
 ```
 
-Plain sign-in sessions work with the base model as-is. Extend it with an `@aooth.auth.metadata` `@db.json` column when you want credential metadata (IP, user agent, device label) persisted — and you **must** when you issue credentials whose restrictions live in metadata (PATs, per-mint TTL / rotation overrides, authorization-server tokens): without the column the store refuses them with `AuthError('INVALID_CONFIG')` (since 0.2). The store finds the column on its own — see [Stores — metadata column](/auth/stores#metadata-column-options-and-the-fail-closed-rule). The full schema is in [`auth-credential.as`](https://github.com/moostjs/aoothjs/blob/main/packages/auth/src/atscript-db/auth-credential.as).
+Plain sign-in sessions work with the base model as-is. Extend it with an `@aooth.auth.metadata` `@db.json` column when you want credential metadata (IP, user agent, device label) persisted — and you **must** when you issue credentials whose restrictions live in metadata (PATs, per-mint TTL / rotation overrides, authorization-server tokens): without the column the store refuses them with `AuthError('INVALID_CONFIG')`. The store finds the column on its own — see [Stores — metadata column](/auth/stores#metadata-column-options-and-the-fail-closed-rule). The full schema is in [`auth-credential.as`](https://github.com/moostjs/aoothjs/blob/main/packages/auth/src/atscript-db/auth-credential.as).
 
 ## Sync the schema
 
@@ -267,8 +267,8 @@ class AppArbacUserProvider extends AtscriptArbacUserProvider<DemoUser> {
 `useAuth().getUserId()` returns the surrogate **`id`** — what `AuthWorkflow` passes to `auth.issue(subject)` (the token `sub` claim), not the username. Because that id is the model's `@meta.id`, the provider's identifier chain already matches the subject with no annotation. `db.getTable(DemoUser)` is structurally compatible with `ArbacUserTable<DemoUser>` but typed wider — the cast is required at compile time only.
 :::
 
-::: warning Migrating from a `@arbac.userId username` shim
-Earlier releases keyed the token subject on `username` and required an `annotate AoothUserCredentials { @arbac.userId username }` block to point ARBAC lookups at it. The id-subject re-key removed that: **delete the annotate block** — leaving it points the provider at `username` while the subject is now the `id`, so every lookup 401s with "user not found".
+::: warning Don't point `@arbac.userId` at `username`
+The token subject is the `id`, so ARBAC lookups need no annotation. An `annotate AoothUserCredentials { @arbac.userId username }` block points the provider at `username` while the subject is the `id`, and every lookup answers 401 with "user not found".
 :::
 
 ## Generated artefacts

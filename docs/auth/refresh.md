@@ -163,7 +163,7 @@ When the orchestrator detects a refresh-token reuse (a presentation after the gr
 2. The compromised credentials are revoked per `reuseResponse`:
    - **`'session'` (default)** — `auth.revokeSession(userId, sessionId)` kills only the reused token family (the compromised session). The legitimate user and the attacker share that family, so both are ended; the user's _other_ devices keep working.
    - **`'user'`** — `auth.revokeAllForUser(userId)` revokes every session for the user.
-   - When the session can't be targeted (no `sessionId` — including one a store reads back as `null`, e.g. a SQL row written before session ids existed, since 0.2.7 — or a store that can't enumerate sessions, e.g. stateless), `'session'` falls back to the user-wide cascade so theft is never left un-revoked.
+   - When the session can't be targeted (no `sessionId` — including one a store reads back as `null` — or a store that can't enumerate sessions, e.g. stateless), `'session'` falls back to the user-wide cascade so theft is never left un-revoked.
 3. `AuthError('REFRESH_REUSE_DETECTED')` is thrown with `details: { userId, sessionId?, rotatedAt? }`.
 
 **The reasoning**: a reused refresh token is taken to mean either (a) a token leak — the attacker and the legitimate user are both calling `refresh()` — or (b) a client bug. The default response ends the compromised session (the OAuth-best-practice token-family revocation) while leaving the user's other devices alone; escalate to `'user'` when any reuse should be treated as a full-account compromise.
@@ -260,7 +260,7 @@ Four related seams, all used by the authorization server's [`refresh_token` gran
 - `auth.refresh(token, { guard })` accepts a pre-rotation **guard**: it sees the stored refresh credential before anything rotates, and throwing aborts the refresh with the family untouched — the seam for caller-level binding checks.
 
 ::: warning These stamps live in credential metadata
-On `CredentialStoreAtscriptDb` the stamps above need the model's `@aooth.auth.metadata` column. Since 0.2 a store without one refuses such a mint with `AuthError('INVALID_CONFIG')` instead of silently dropping the restriction — see [Stores — metadata column](./stores#metadata-column-options-and-the-fail-closed-rule). Memory and Redis stores keep the whole state and need nothing.
+On `CredentialStoreAtscriptDb` the stamps above need the model's `@aooth.auth.metadata` column. A store without one refuses such a mint with `AuthError('INVALID_CONFIG')` instead of silently dropping the restriction — see [Stores — metadata column](./stores#metadata-column-options-and-the-fail-closed-rule). Memory and Redis stores keep the whole state and need nothing.
 :::
 
 ## `maxConcurrent` and refresh tokens

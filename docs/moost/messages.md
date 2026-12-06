@@ -15,7 +15,7 @@ The bundled workflow forms are translated by their **text**: labels, description
 
 ## Localizing with the moost translator
 
-Register a translator once at startup, before the server listens (moost ≥ 0.7.3):
+Register a translator once at startup, before the server listens:
 
 ```ts
 import { setTranslator } from "moost";
@@ -37,7 +37,7 @@ A function translator (i18next, FormatJS, …) works the same way — see the mo
 - The workflow translates its texts in the request's locale ([resolution order](#how-a-workflow-text-is-resolved)).
 - `MoostHttp` translates every error body by its `code`, filling `params` — the English `message` is the fallback. Untranslated codes stay English.
 
-The catalogues are registered with moost's `registerMessages` on import — `@aooth/auth-moost` also registers `RATE_LIMIT_MESSAGES`, `PASSWORD_POLICY_MESSAGES`, and `USER_AUTH_ERROR_MESSAGES`. Every registered template is available to moost's translation helpers and is served, translated, in the `$i18n` of the workflow form schemas and of atscript-db's `/meta` (`@atscript/moost-db` ≥ 0.1.170). Registered templates are public: register only texts a user may see.
+The catalogues are registered with moost's `registerMessages` on import — `@aooth/auth-moost` also registers `RATE_LIMIT_MESSAGES`, `PASSWORD_POLICY_MESSAGES`, and `USER_AUTH_ERROR_MESSAGES`. Every registered template is available to moost's translation helpers and is served, translated, in the `$i18n` of the workflow form schemas and of atscript-db's `/meta`. Registered templates are public: register only texts a user may see.
 
 ### One id space, shared with other libraries
 
@@ -150,7 +150,7 @@ transportHint?: ui.paragraph
 
 The server collects the string literals of these expressions and serves their translations in the form schema's `$i18n`; the browser's `t` reads them. Nothing to register. The texts are the `t("…")` literals of the bundled forms' source (`@aooth/auth-moost/atscript/models`) — the source list for your translation files. Without a translation the English text is shown, unchanged.
 
-**Your own forms.** A form you pass through `setupAuthWorkflows({ forms })` (usually `extends` a bundled one) is translated the same way: in its expressions write `t("Whole sentence {name}", { name })`, never `"Whole " + name`. Every text expression is collected — `fn.label`, `fn.title`, `fn.options`, `fn.attr`, `fn.value` (a `ui.paragraph`'s text), `@ui.form.validate`, …. `fn.value` and `fn.attr` results are shown as returned, so wrap their texts in `t`; a static `@ui.form.attr` text is not translated — add a `@ui.form.fn.attr` with `t`, as the bundled forms do. Compile such forms with `@atscript/ui-fns` ≥ 0.1.166 in your atscript config ([Upgrading](/guide/upgrading#to-0-2-5)).
+**Your own forms.** A form you pass through `setupAuthWorkflows({ forms })` (usually `extends` a bundled one) is translated the same way: in its expressions write `t("Whole sentence {name}", { name })`, never `"Whole " + name`. Every text expression is collected — `fn.label`, `fn.title`, `fn.options`, `fn.attr`, `fn.value` (a `ui.paragraph`'s text), `@ui.form.validate`, …. `fn.value` and `fn.attr` results are shown as returned, so wrap their texts in `t`; a static `@ui.form.attr` text is not translated — add a `@ui.form.fn.attr` with `t`, as the bundled forms do. Compile such forms with `@atscript/ui-fns` in your atscript config.
 
 Values never change with the language: option values, the workflow state and context, the `key` of an MFA option. Branch on those, never on a label.
 
@@ -188,7 +188,7 @@ Every 4xx `HttpError` aooth raises carries a `code` and, where the text names a 
 | `AOOTH_MESSAGES`           | `AOOTH_USER_ALREADY_EXISTS`         | 409    |                                                                        |
 |                            | `INVITE_CANCELLED`                  | 410    |                                                                        |
 |                            | `INVITE_REPLACED`                   | 410    |                                                                        |
-|                            | `INVITE_LINK_USED`                  | 410    | — (since 0.2.24 — the link already set the password)                   |
+|                            | `INVITE_LINK_USED`                  | 410    | — (the link already set the password)                                  |
 |                            | `INVITE_ALREADY_ACCEPTED`           | 410    |                                                                        |
 |                            | `PASSWORD_CHANGED_SIGN_IN_AGAIN`    | 410    |                                                                        |
 |                            | `UNKNOWN_SSO_PROVIDER`              | 400    |                                                                        |

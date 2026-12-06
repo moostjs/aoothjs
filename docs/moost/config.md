@@ -36,8 +36,8 @@ app.applyGlobalInterceptors(
 | `enableBearer`             | `true`                             | Whether requests may authenticate with `Authorization: Bearer`. When both transports are on, **bearer wins**. Does **not** decide whether tokens appear in response bodies — that is `exposeTokensInBody`.                                                          |
 | `exposeTokensInBody`       | `!enableCookie`                    | Put `accessToken` / `refreshToken` into JSON bodies (login finish `data`, `POST /auth/refresh`). With the default cookie transport this is `false`: tokens travel only in httpOnly cookies, so an XSS that calls `/auth/refresh` cannot read a fresh refresh token. |
 
-::: warning Since 0.2: no tokens in response bodies under the cookie default
-Before 0.2 the login-finish `data` and the `POST /auth/refresh` body carried `accessToken` / `refreshToken` whenever `enableBearer` was `true` (the default). They are now governed by `exposeTokensInBody`, which defaults to `!enableCookie` — so a default cookie deployment returns only `userId`, `accessExpiresAt` and `refreshExpiresAt`. A token client (CLI, mobile app) that sends its refresh token in the `POST /auth/refresh` **body** always gets the rotated pair back in the body — it already holds token material, so this exposes nothing new. If such a client also needs tokens from the login finish, set `exposeTokensInBody: true`, or mount a second guard for those routes with `enableCookie: false` (which flips the default back to `true`).
+::: warning No tokens in response bodies under the cookie default
+Whether the login-finish `data` and the `POST /auth/refresh` body carry `accessToken` / `refreshToken` is governed by `exposeTokensInBody`, not `enableBearer`. It defaults to `!enableCookie` — so a default cookie deployment returns only `userId`, `accessExpiresAt` and `refreshExpiresAt`. A token client (CLI, mobile app) that sends its refresh token in the `POST /auth/refresh` **body** always gets the rotated pair back in the body — it already holds token material, so this exposes nothing new. If such a client also needs tokens from the login finish, set `exposeTokensInBody: true`, or mount a second guard for those routes with `enableCookie: false` (which flips the default back to `true`).
 :::
 
 ### Persistent cookies ("stay signed in")
@@ -63,7 +63,7 @@ Subclassed `AuthController`s resolve via the prototype chain. If the route can't
 :::
 
 ::: warning Narrow refresh cookie path is deliberate
-Browsers don't send the refresh cookie to any path outside its scoped path by default. That's why `/auth/logout` revokes the whole session family by `sessionId` (it can't read the refresh cookie) and only accepts a body `refreshToken` as a fallback. Widening the path (e.g. to `/`) removes the CSRF-resistance benefit, and the refresh cookie is now exposed on every request.
+Browsers don't send the refresh cookie to any path outside its scoped path by default. That's why `/auth/logout` revokes the whole session family by `sessionId` (it can't read the refresh cookie) and only accepts a body `refreshToken` as a fallback. Widening the path (e.g. to `/`) removes the CSRF-resistance benefit and exposes the refresh cookie on every request.
 :::
 
 ::: warning CSRF is your responsibility
@@ -100,7 +100,7 @@ Infrastructure-only configuration passed to the `AuthWorkflow` constructor. Ever
 | `inviteLinkUrl`                | —                               | `(token, { userId }) => string` — builds the link for `'deliver'` / `'return-link'` (required there).                                                                                             |
 | `inviteUsername`               | `'email'`                       | `'choose'` — the invitee picks the login username at accept. See [Invites](./invites#the-invitee-picks-a-username).                                                                               |
 | `messages`                     | English `AOOTH_MESSAGES`        | Partial map or `(code, params) => text` resolver for every user-facing text; wins over the moost translator. See [Messages](./messages).                                                          |
-| `lockoutDisclosure`            | `'uniform'` (since 0.2)         | What a failed sign-in reveals about locks: `'uniform'` / `'generic'` / `'reveal'`. See [lockout disclosure](./workflows#lockout-disclosure).                                                      |
+| `lockoutDisclosure`            | `'uniform'`                     | What a failed sign-in reveals about locks: `'uniform'` / `'generic'` / `'reveal'`. See [lockout disclosure](./workflows#lockout-disclosure).                                                      |
 | `lockoutShadowStore`           | process-wide memory store       | `RateLimitStore` for `'uniform'`'s shadow counters, the magic-link send cooldown and the one-time code attempt counters — pass a shared store (Redis) with several instances.                     |
 | `forms.<slot>`                 | bundled `.as` defaults          | Replace any bundled form schema with your own atscript type. See [Atscript Models](./atscript).                                                                                                   |
 

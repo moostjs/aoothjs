@@ -99,7 +99,7 @@ Backed by `Map<id, UserCredentials & T>` (keyed by the surrogate `id`). Features
 - `create` mints an `id` if absent and throws `UserAuthError("ALREADY_EXISTS")` on a duplicate `username` **or** any configured handle field value (it takes the same `handleFields` as the atscript-db store; omit for username-only).
 - Reads (`findById`/`findByHandle`/`findByIdentifier`) return a **`structuredClone`** of the stored record — mutating it does not affect storage.
 - `create` also stores a `structuredClone` — callers can keep using the object they passed in without leaking subsequent mutations into the store.
-- `update.set` deep-merges via the in-package `deepMerge` (top-level fields shallow-merged, plain-object sub-fields recursively merged, arrays / primitives replaced, `null` REMOVES the key — since 0.2.24).
+- `update.set` deep-merges via the in-package `deepMerge` (top-level fields shallow-merged, plain-object sub-fields recursively merged, arrays / primitives replaced, `null` REMOVES the key).
 - `update.inc` walks the dot-path with `incrementAtPath` (treats absent path components as `0`, creates intermediate objects on demand).
 - `update` returns `false` when no entry exists; `delete` returns the `Map.delete` boolean.
 
@@ -116,7 +116,7 @@ Start from the contract above. Rules:
 5. **`update` / `delete` return `false`** when no row matched (by `id`). The service surfaces that as `NOT_FOUND`.
 6. **Arrays in `set` are full replacements.** The service has already built `next` from `prev` — your job is to persist whatever you receive.
 7. **`withCas`** loops up to `opts.maxAttempts` (default 2): re-read via `findById` → `mutator(current)` (may return `null` to bail) → `update` under `expectedVersion = current.version`; throw `CAS_EXHAUSTED` on saturation, `NOT_FOUND` on a missing row. See `UserStoreMemory.withCas`.
-8. **Unset optional fields = ABSENT, never `null`.** SQL reads an unset column back as `null` → drop `null` from `account.pendingInvitation` / `invitedBy` / `inviteNonce` / `verifiedEmail`, `trustedDevices`, `seenDevices` before returning (the bundled `UsersStoreAtscriptDb` does, since 0.2.7). A leaked `null` nonce breaks invite acceptance. A `null` IN A `set` PATCH = unset (since 0.2.24 — the invite start-over sends `account.verifiedEmail: null`): accept it, read the field back absent.
+8. **Unset optional fields = ABSENT, never `null`.** SQL reads an unset column back as `null` → drop `null` from `account.pendingInvitation` / `invitedBy` / `inviteNonce` / `verifiedEmail`, `trustedDevices`, `seenDevices` before returning (the bundled `UsersStoreAtscriptDb` does). A leaked `null` nonce breaks invite acceptance. A `null` IN A `set` PATCH = unset (the invite start-over sends `account.verifiedEmail: null`): accept it, read the field back absent.
 
 ```ts
 import { UserStore, UserAuthError, type UserCredentials, type UserStoreUpdate } from "@aooth/user";
@@ -226,7 +226,7 @@ Keep `T` aligned across the three places it appears (`UsersStoreAtscriptDb<T>`, 
 
 ## `AoothUserCredentials` — the shipped `.as` model
 
-The package ships `@aooth/user/atscript-db/model` (bare, since 0.2.7 — use it in `.as` imports) and `…/model.as` as literal-file exports pointing at `src/atscript-db/user-credentials.as`:
+The package ships `@aooth/user/atscript-db/model` (bare — use it in `.as` imports) and `…/model.as` as literal-file exports pointing at `src/atscript-db/user-credentials.as`:
 
 ```atscript
 export interface AoothUserCredentials {
@@ -248,8 +248,8 @@ export interface AoothUserCredentials {
         active: boolean; locked: boolean; lockReason: string
         lockEnds: number.timestamp; failedLoginAttempts: number; lastLogin: number.timestamp
         pendingInvitation?: boolean
-        invitedBy?: string     // since 0.2 — invite issuer
-        inviteNonce?: string   // since 0.2 — current invite-link marker; schema sync adds both columns
+        invitedBy?: string     // invite issuer
+        inviteNonce?: string   // current invite-link marker
         verifiedEmail?: string
     }
 

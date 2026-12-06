@@ -153,7 +153,7 @@ The token is an opaque HMAC-signed string bound to the user (and optionally thei
 
 `revokeTrustedDevice` removes a specific token. `listTrustedDevices` returns the raw records (token, ip, issuedAt, expiresAt, name) for a "manage your devices" page.
 
-Every password change — `changePassword` and `setPassword`, so recovery, change-password, a forced change at sign-in and an admin reset alike — removes all of the user's trusted devices in the same write (since 0.2.19). Each device then asks for the second factor on its next sign-in. To drop them without a password change, write the empty list yourself: `users.update(id, { trustedDevices: [] })`.
+Every password change — `changePassword` and `setPassword`, so recovery, change-password, a forced change at sign-in and an admin reset alike — removes all of the user's trusted devices in the same write. Each device then asks for the second factor on its next sign-in. A forced password change at sign-in (an initial or expired password) comes before that sign-in's second factor, so the device signing in is asked for it in that same sign-in, even if it was remembered; remembering it again there works, because the new record is written after the password change. To drop them without a password change, write the empty list yourself: `users.update(id, { trustedDevices: [] })`.
 
 ## Masking for UI
 

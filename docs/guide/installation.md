@@ -46,7 +46,7 @@ pnpm add @aooth/idp
 
 The list below names the `peerDependencies` each package declares (versions resolve from your `package.json`). Anything labelled `optional` is only required when you use the matching subpath.
 
-Every `@atscript/*`, `@moostjs/*`, `@wooksjs/*` and `moost` peer is pinned to the ecosystem version that aooth release was built and tested against — the ranges below are the ones aooth 0.2.46 publishes: moost 0.7, wooks 0.8, atscript 0.2 (aooth 0.2.0 and earlier peer on moost 0.6 / wooks 0.7). Keep the whole stack on one release line rather than mixing versions across families. Moving between lines: [Upgrading](./upgrading).
+Every `@atscript/*`, `@moostjs/*`, `@wooksjs/*` and `moost` peer is pinned to the ecosystem version the aooth release is built and tested against: moost 0.7, wooks 0.8, atscript 0.2. Keep the whole stack on one release line rather than mixing versions across families.
 
 ### `@aooth/user`
 
@@ -90,23 +90,23 @@ Single dependency — `@aooth/arbac-core`. Re-exports everything from it; no add
 | `@atscript/core ^0.2.38`       | always — install it where the server runs                                      |
 | `@atscript/db ^0.1.217`        | always                                                                         |
 | `@atscript/moost-db ^0.1.217`  | always                                                                         |
-| `@atscript/typescript ^0.2.38` | always — the compiled forms import its runtime (since 0.2.42; was optional)    |
+| `@atscript/typescript ^0.2.38` | always — the compiled forms import its runtime                                 |
 | `@uniqu/core ^0.4.2`           | always — passed through from `@aooth/arbac-moost`                              |
 
 `@aooth/auth`, `@aooth/user`, `@aooth/idp` and `@aooth/arbac-moost` are regular dependencies, installed with it.
 
 ### `@aooth/arbac-moost`
 
-| Peer                           | Required when                                                              |
-| ------------------------------ | -------------------------------------------------------------------------- |
-| `moost ^0.7.16`                | always                                                                     |
-| `@moostjs/event-http ^0.7.16`  | always                                                                     |
-| `@wooksjs/event-core ^0.8.11`  | always                                                                     |
-| `@atscript/core ^0.2.38`       | always — install it where the server runs                                  |
-| `@atscript/db ^0.1.217`        | always                                                                     |
-| `@atscript/moost-db ^0.1.217`  | always                                                                     |
-| `@atscript/typescript ^0.2.38` | always — its types are part of the public API (since 0.2.42; was optional) |
-| `@uniqu/core ^0.4.1`           | always — its types are part of the public API (`NavTarget`)                |
+| Peer                           | Required when                                               |
+| ------------------------------ | ----------------------------------------------------------- |
+| `moost ^0.7.16`                | always                                                      |
+| `@moostjs/event-http ^0.7.16`  | always                                                      |
+| `@wooksjs/event-core ^0.8.11`  | always                                                      |
+| `@atscript/core ^0.2.38`       | always — install it where the server runs                   |
+| `@atscript/db ^0.1.217`        | always                                                      |
+| `@atscript/moost-db ^0.1.217`  | always                                                      |
+| `@atscript/typescript ^0.2.38` | always — its types are part of the public API               |
+| `@uniqu/core ^0.4.2`           | always — its types are part of the public API (`NavTarget`) |
 
 `@aooth/arbac`, `@aooth/arbac-core` and `@aooth/user` are regular dependencies, installed with it.
 

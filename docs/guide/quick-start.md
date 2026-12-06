@@ -222,7 +222,7 @@ class MeController {
 ```
 
 ::: warning `@Public()` is dual-purpose
-`@Public()` from `@aooth/auth-moost` writes BOTH `authPublic=true` AND `arbacPublic=true`. There is no separate `@ArbacPublic` — bypassing one without the other was a deliberately-removed footgun.
+`@Public()` from `@aooth/auth-moost` writes BOTH `authPublic=true` AND `arbacPublic=true`. There is no separate `@ArbacPublic`, so a route can't bypass one guard without the other.
 :::
 
 ### 7a. The workflow

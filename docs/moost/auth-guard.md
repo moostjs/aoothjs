@@ -126,7 +126,7 @@ Writes (or clears) the `aooth_session` + `aooth_refresh` `Set-Cookie` headers. *
 
 ### `buildLoginResponse(userId, issue): AuthLoginResponse`
 
-Constructs the JSON body used by the workflow `issue` step and `/auth/refresh`. Token fields (`accessToken`, `refreshToken`) are **populated only when `exposeTokensInBody` is on** — default `!enableCookie`, so with the default cookie transport the body carries `userId` and the two `expiresAt` timestamps and nothing else. Since 0.2 this no longer follows `enableBearer`, which only controls whether requests may authenticate with `Authorization: Bearer`. See [Config](./config#authoptions).
+Constructs the JSON body used by the workflow `issue` step and `/auth/refresh`. Token fields (`accessToken`, `refreshToken`) are **populated only when `exposeTokensInBody` is on** — default `!enableCookie`, so with the default cookie transport the body carries `userId` and the two `expiresAt` timestamps and nothing else. It does not follow `enableBearer`, which only controls whether requests may authenticate with `Authorization: Bearer`. See [Config](./config#authoptions).
 
 ### `buildFinishedCookies(issue): WfFinishedResponse["cookies"]`
 

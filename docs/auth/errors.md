@@ -250,15 +250,15 @@ The orchestrator or a store was constructed with bad options. It throws at const
 
 **Triggers**
 
-| Trigger                                                                            | Where                                                                                                                                  |
-| ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `accessTtl <= 0`                                                                   | `new AuthCredential({ accessTtl: 0 })`                                                                                                 |
-| `accessTtl < 0`                                                                    | `new AuthCredential({ accessTtl: -1 })`                                                                                                |
-| Missing HS secret                                                                  | `new CredentialStoreJwt({ algorithm: 'HS256' })` (no `secret`)                                                                         |
-| Missing key pair                                                                   | `new CredentialStoreJwt({ algorithm: 'RS256', privateKey })` (no `publicKey`)                                                          |
-| Dead row on `persist` (Redis adapter — throws plain `Error`, not `AuthError`)      | `store.persist({ ..., expiresAt: now - 1 })`                                                                                           |
-| `tokens.hashAtRest` / `tokens.generate` on a store without `persistAs` (since 0.2) | `new AuthCredential({ store: jwtStore, tokens: { hashAtRest: true } })`                                                                |
-| Credential with restricting metadata, no metadata column (since 0.2)               | `issue(...)` / `refresh(...)` on `CredentialStoreAtscriptDb` — see [Stores](./stores#metadata-column-options-and-the-fail-closed-rule) |
+| Trigger                                                                       | Where                                                                                                                                  |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `accessTtl <= 0`                                                              | `new AuthCredential({ accessTtl: 0 })`                                                                                                 |
+| `accessTtl < 0`                                                               | `new AuthCredential({ accessTtl: -1 })`                                                                                                |
+| Missing HS secret                                                             | `new CredentialStoreJwt({ algorithm: 'HS256' })` (no `secret`)                                                                         |
+| Missing key pair                                                              | `new CredentialStoreJwt({ algorithm: 'RS256', privateKey })` (no `publicKey`)                                                          |
+| Dead row on `persist` (Redis adapter — throws plain `Error`, not `AuthError`) | `store.persist({ ..., expiresAt: now - 1 })`                                                                                           |
+| `tokens.hashAtRest` / `tokens.generate` on a store without `persistAs`        | `new AuthCredential({ store: jwtStore, tokens: { hashAtRest: true } })`                                                                |
+| Credential with restricting metadata, no metadata column                      | `issue(...)` / `refresh(...)` on `CredentialStoreAtscriptDb` — see [Stores](./stores#metadata-column-options-and-the-fail-closed-rule) |
 
 **`details`**
 

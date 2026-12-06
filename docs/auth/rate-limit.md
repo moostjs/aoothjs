@@ -44,11 +44,11 @@ Each rule may carry its own 429 message after `|`; `check()` also accepts a `def
 | <code v-pre>{{limit}}</code> / <code v-pre>{{max}}</code> | The rule's limit, e.g. `6`                           |
 | <code v-pre>{{window}}</code>                             | Humanized window: `"5 minutes"`, `"1 hour"`          |
 | <code v-pre>{{delta}}</code>                              | Humanized time until retry: `"4 minutes 32 seconds"` |
-| `{limit}`                                                 | The rule's limit, e.g. `6` (since 0.2.5)             |
-| `{window}`                                                | The window in seconds, e.g. `300` (since 0.2.5)      |
-| `{retryAfter}`                                            | Seconds until retry, e.g. `272` (since 0.2.5)        |
+| `{limit}`                                                 | The rule's limit, e.g. `6`                           |
+| `{window}`                                                | The window in seconds, e.g. `300`                    |
+| `{retryAfter}`                                            | Seconds until retry, e.g. `272`                      |
 
-The built-in default is `RATE_LIMIT_MESSAGES.RATE_LIMITED` — `"Too many requests. Retry after {retryAfter} s."` (since 0.2.5; before, <code v-pre>"Too many requests. Please try again in {{delta}}."</code>). The `{name}` placeholders are the decision's `params`, the form a translator uses; <code v-pre>{{…}}</code> humanization is English, shows at most the two largest units and rounds sub-second values up to `"1 second"`. For other languages, don't template the text: translate the decision's `code` + `params` (below) — with a moost translator, the 429 is translated by its `RATE_LIMITED` code, which replaces a rule's own English message.
+The built-in default is `RATE_LIMIT_MESSAGES.RATE_LIMITED` — `"Too many requests. Retry after {retryAfter} s."`. The `{name}` placeholders are the decision's `params`, the form a translator uses; <code v-pre>{{…}}</code> humanization is English, shows at most the two largest units and rounds sub-second values up to `"1 second"`. For other languages, don't template the text: translate the decision's `code` + `params` (below) — with a moost translator, the 429 is translated by its `RATE_LIMITED` code, which replaces a rule's own English message.
 
 ## `check()` and the decision
 
@@ -87,7 +87,7 @@ const status = await limiter.peek("export", `u:${userId}`, ["20/1h"]);
 // status.allowed   — whether a check() made now would pass
 ```
 
-`peek()` needs a store that implements the optional `get()`; both bundled stores do (since 0.2). A custom store without `get()` makes `peek()` throw.
+`peek()` needs a store that implements the optional `get()`; both bundled stores do. A custom store without `get()` makes `peek()` throw.
 
 ## How counting works (and why TTL doesn't matter for correctness)
 
@@ -107,9 +107,9 @@ The storage contract is minimal — implement it to back the limiter with anythi
 interface RateLimitStore {
   /** Atomically increment `key`, setting `ttlMs` expiry when the key is created; returns the new count. */
   hit(key: string, ttlMs: number): Promise<number>;
-  /** Optional (since 0.2): read the count without incrementing — 0 when missing or expired. Required by `peek()`. */
+  /** Optional: read the count without incrementing — 0 when missing or expired. Required by `peek()`. */
   get?(key: string): Promise<number>;
-  /** Optional (since 0.2): reset `key`'s expiry to `ttlMs` from now (sliding); no-op when missing. */
+  /** Optional: reset `key`'s expiry to `ttlMs` from now (sliding); no-op when missing. */
   expire?(key: string, ttlMs: number): Promise<void>;
   /** Optional: drop a counter (tests, an admin unblock; the 'uniform' lockout restarts a shadow count with it). */
   reset?(key: string): Promise<void>;
@@ -118,7 +118,7 @@ interface RateLimitStore {
 
 ### `RateLimitStoreMemory`
 
-The zero-config default (`new RateLimiter()` creates one). In-process `Map` with lazy eviction on access, an automatic amortized sweep of dead window counters as the map grows (since 0.1.78 — no timer needed), a `cleanup()` sweep on demand (same pattern as `DenylistStoreMemory`), and `clear()` for test-harness resets. **Single process only** — each instance/pod counts independently. `new RateLimitStoreMemory({ maxEntries })` (since 0.2) caps the live counters: at the cap a new key first sweeps expired ones, then drops the oldest — use it where anonymous input chooses the keys. `evictLast: (key) => boolean` marks keys to drop only when nothing else is left (e.g. active lock markers a flood must not push out). The cap check is O(1) while nothing can have expired. `pickGoverning(items, rejected)` (exported) is the rule the limiter uses to pick the governing decision across rules or stacked policies.
+The zero-config default (`new RateLimiter()` creates one). In-process `Map` with lazy eviction on access, an automatic amortized sweep of dead window counters as the map grows (no timer needed), a `cleanup()` sweep on demand (same pattern as `DenylistStoreMemory`), and `clear()` for test-harness resets. **Single process only** — each instance/pod counts independently. `new RateLimitStoreMemory({ maxEntries })` caps the live counters: at the cap a new key first sweeps expired ones, then drops the oldest — use it where anonymous input chooses the keys. `evictLast: (key) => boolean` marks keys to drop only when nothing else is left (e.g. active lock markers a flood must not push out). The cap check is O(1) while nothing can have expired. `pickGoverning(items, rejected)` (exported) is the rule the limiter uses to pick the governing decision across rules or stacked policies.
 
 ### `RateLimitStoreRedis`
 

@@ -75,36 +75,34 @@ Notable edges:
 
 ## Peer dependencies
 
-Every ecosystem peer below publishes pinned to the exact version that aooth release was built and tested against — one release line across `@atscript/*`, `@moostjs/*`, `@wooksjs/*` and `moost`. The concrete ranges are those aooth 0.2.46 publishes (moost 0.7 / wooks 0.8 / atscript 0.2 line — aooth 0.2.0 and earlier peer on moost 0.6 / wooks 0.7).
+Every ecosystem peer below publishes pinned to the exact version the aooth release is built and tested against — one release line across `@atscript/*`, `@moostjs/*`, `@wooksjs/*` and `moost` (moost 0.7 / wooks 0.8 / atscript 0.2).
 
 | Package              | peerDep                | Range      | Optional?                                                          |
 | -------------------- | ---------------------- | ---------- | ------------------------------------------------------------------ |
-| `@aooth/user`        | `@atscript/db`         | `^0.1.213` | yes (only for `./atscript-db` subpath)                             |
-| `@aooth/auth`        | `@atscript/db`         | `^0.1.213` | yes (only for `./atscript-db` subpath)                             |
+| `@aooth/user`        | `@atscript/db`         | `^0.1.217` | yes (only for `./atscript-db` subpath)                             |
+| `@aooth/auth`        | `@atscript/db`         | `^0.1.217` | yes (only for `./atscript-db` subpath)                             |
 | `@aooth/auth`        | `jose` (regular dep)   | `^6.2.3`   | n/a — bundled as a regular dependency, not a peer (auto-installed) |
 | `@aooth/idp`         | — (regular deps)       | —          | n/a — `@aooth/auth`, `@aooth/user`, `jose` are regular deps        |
-| `@aooth/auth-moost`  | `moost`                | `^0.7.14`  | no                                                                 |
-| `@aooth/auth-moost`  | `@moostjs/event-http`  | `^0.7.14`  | no                                                                 |
-| `@aooth/auth-moost`  | `@moostjs/event-wf`    | `^0.7.14`  | no                                                                 |
-| `@aooth/auth-moost`  | `@wooksjs/event-core`  | `^0.8.9`   | no                                                                 |
-| `@aooth/auth-moost`  | `@wooksjs/event-http`  | `^0.8.9`   | no                                                                 |
-| `@aooth/auth-moost`  | `@wooksjs/http-body`   | `^0.8.9`   | no                                                                 |
-| `@aooth/auth-moost`  | `@atscript/moost-wf`   | `^0.1.210` | no (`formInputInterceptor`, `AsWfStore`)                           |
-| `@aooth/auth-moost`  | `@atscript/core`       | `^0.2.35`  | no (install it where the server runs)                              |
-| `@aooth/auth-moost`  | `@atscript/db`         | `^0.1.213` | no                                                                 |
-| `@aooth/auth-moost`  | `@atscript/moost-db`   | `^0.1.213` | no                                                                 |
-| `@aooth/auth-moost`  | `@atscript/typescript` | `^0.2.35`  | no (main entry imports `@atscript/typescript/utils`; 0.2.42)       |
-| `@aooth/auth-moost`  | `@uniqu/core`          | `^0.4.0`   | no (passed through from `@aooth/arbac-moost`)                      |
-| `@aooth/arbac-moost` | `moost`                | `^0.7.14`  | no                                                                 |
-| `@aooth/arbac-moost` | `@moostjs/event-http`  | `^0.7.14`  | no                                                                 |
-| `@aooth/arbac-moost` | `@wooksjs/event-core`  | `^0.8.9`   | no                                                                 |
-| `@aooth/arbac-moost` | `@atscript/core`       | `^0.2.35`  | no (install it where the server runs)                              |
-| `@aooth/arbac-moost` | `@atscript/db`         | `^0.1.213` | no                                                                 |
-| `@aooth/arbac-moost` | `@atscript/moost-db`   | `^0.1.213` | no                                                                 |
-| `@aooth/arbac-moost` | `@atscript/typescript` | `^0.2.35`  | no (its types are in the public API; 0.2.42)                       |
-| `@aooth/arbac-moost` | `@uniqu/core`          | `^0.4.0`   | no (its types are in the public API — `NavTarget`)                 |
-
-Upgrading across these lines: [upgrading.md](./upgrading.md).
+| `@aooth/auth-moost`  | `moost`                | `^0.7.16`  | no                                                                 |
+| `@aooth/auth-moost`  | `@moostjs/event-http`  | `^0.7.16`  | no                                                                 |
+| `@aooth/auth-moost`  | `@moostjs/event-wf`    | `^0.7.16`  | no                                                                 |
+| `@aooth/auth-moost`  | `@wooksjs/event-core`  | `^0.8.11`  | no                                                                 |
+| `@aooth/auth-moost`  | `@wooksjs/event-http`  | `^0.8.11`  | no                                                                 |
+| `@aooth/auth-moost`  | `@wooksjs/http-body`   | `^0.8.11`  | no                                                                 |
+| `@aooth/auth-moost`  | `@atscript/moost-wf`   | `^0.1.214` | no (`formInputInterceptor`, `AsWfStore`)                           |
+| `@aooth/auth-moost`  | `@atscript/core`       | `^0.2.38`  | no (install it where the server runs)                              |
+| `@aooth/auth-moost`  | `@atscript/db`         | `^0.1.217` | no                                                                 |
+| `@aooth/auth-moost`  | `@atscript/moost-db`   | `^0.1.217` | no                                                                 |
+| `@aooth/auth-moost`  | `@atscript/typescript` | `^0.2.38`  | no (main entry imports `@atscript/typescript/utils`)               |
+| `@aooth/auth-moost`  | `@uniqu/core`          | `^0.4.2`   | no (passed through from `@aooth/arbac-moost`)                      |
+| `@aooth/arbac-moost` | `moost`                | `^0.7.16`  | no                                                                 |
+| `@aooth/arbac-moost` | `@moostjs/event-http`  | `^0.7.16`  | no                                                                 |
+| `@aooth/arbac-moost` | `@wooksjs/event-core`  | `^0.8.11`  | no                                                                 |
+| `@aooth/arbac-moost` | `@atscript/core`       | `^0.2.38`  | no (install it where the server runs)                              |
+| `@aooth/arbac-moost` | `@atscript/db`         | `^0.1.217` | no                                                                 |
+| `@aooth/arbac-moost` | `@atscript/moost-db`   | `^0.1.217` | no                                                                 |
+| `@aooth/arbac-moost` | `@atscript/typescript` | `^0.2.38`  | no (its types are in the public API)                               |
+| `@aooth/arbac-moost` | `@uniqu/core`          | `^0.4.2`   | no (its types are in the public API — `NavTarget`)                 |
 
 ## Build-step requirements
 
@@ -121,20 +119,20 @@ hand-edit; regenerate via `npx asc` or let the unplugin do it at bundle time.
 
 ## Subpath exports
 
-| Package              | Subpath                         | What it ships                                                                                                     |
-| -------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `@aooth/user`        | `.`                             | `UserService`, stores, password, MFA helpers, `UserAuthError`                                                     |
-| `@aooth/user`        | `./atscript-db`                 | `UsersStoreAtscriptDb`, `AuthUserTable`, `UserCredentialsRow`                                                     |
-| `@aooth/user`        | `./atscript-db/model` (+ `.as`) | Raw `.as` file — the shipped `AoothUserCredentials` interface (bare subpath since 0.2.7; use it in `.as` imports) |
-| `@aooth/auth`        | `.`                             | `AuthCredential`, in-memory + JWT + encapsulated stores, denylists, errors                                        |
-| `@aooth/auth`        | `./redis`                       | `CredentialStoreRedis`, `DenylistStoreRedis` + `RedisLike` interface                                              |
-| `@aooth/auth`        | `./atscript-db`                 | `CredentialStoreAtscriptDb`, `AuthCredentialTable`, `AuthCredentialRow`                                           |
-| `@aooth/auth`        | `./atscript-db/model` (+ `.as`) | Raw `.as` file — the shipped `AoothAuthCredential` interface                                                      |
-| `@aooth/arbac-core`  | `.`                             | `Arbac`, types, `arbacPatternToRegex`                                                                             |
-| `@aooth/arbac`       | `.`                             | `* from arbac-core` + builder + privileges + scope mergers + codegen                                              |
-| `@aooth/arbac`       | `./bin`                         | `aoothjs-arbac-codegen` CLI (registered via `package.json` `"bin"`)                                               |
-| `@aooth/auth-moost`  | `.`                             | Controllers, guards, decorators, composables, workflows, trigger provider                                         |
-| `@aooth/arbac-moost` | `.`                             | Interceptor, decorators, `useArbac`, `MoostArbac`, base `ArbacUserProvider`, DB controllers                       |
-| `@aooth/arbac-moost` | `./atscript`                    | `AtscriptArbacUserProvider`, `ArbacUserTable`, re-export `AoothArbacUserCredentials`                              |
-| `@aooth/arbac-moost` | `./atscript/models`             | The `AoothArbacUserCredentials` `.as` interface (raw file export — also via `./atscript/models.as`)               |
-| `@aooth/arbac-moost` | `./plugin`                      | `arbacPlugin()` for `atscript.config.ts` — registers `@arbac.role/.attribute/.userId`                             |
+| Package              | Subpath                         | What it ships                                                                                         |
+| -------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `@aooth/user`        | `.`                             | `UserService`, stores, password, MFA helpers, `UserAuthError`                                         |
+| `@aooth/user`        | `./atscript-db`                 | `UsersStoreAtscriptDb`, `AuthUserTable`, `UserCredentialsRow`                                         |
+| `@aooth/user`        | `./atscript-db/model` (+ `.as`) | Raw `.as` file — the shipped `AoothUserCredentials` interface (use the bare subpath in `.as` imports) |
+| `@aooth/auth`        | `.`                             | `AuthCredential`, in-memory + JWT + encapsulated stores, denylists, errors                            |
+| `@aooth/auth`        | `./redis`                       | `CredentialStoreRedis`, `DenylistStoreRedis` + `RedisLike` interface                                  |
+| `@aooth/auth`        | `./atscript-db`                 | `CredentialStoreAtscriptDb`, `AuthCredentialTable`, `AuthCredentialRow`                               |
+| `@aooth/auth`        | `./atscript-db/model` (+ `.as`) | Raw `.as` file — the shipped `AoothAuthCredential` interface                                          |
+| `@aooth/arbac-core`  | `.`                             | `Arbac`, types, `arbacPatternToRegex`                                                                 |
+| `@aooth/arbac`       | `.`                             | `* from arbac-core` + builder + privileges + scope mergers + codegen                                  |
+| `@aooth/arbac`       | `./bin`                         | `aoothjs-arbac-codegen` CLI (registered via `package.json` `"bin"`)                                   |
+| `@aooth/auth-moost`  | `.`                             | Controllers, guards, decorators, composables, workflows, trigger provider                             |
+| `@aooth/arbac-moost` | `.`                             | Interceptor, decorators, `useArbac`, `MoostArbac`, base `ArbacUserProvider`, DB controllers           |
+| `@aooth/arbac-moost` | `./atscript`                    | `AtscriptArbacUserProvider`, `ArbacUserTable`, re-export `AoothArbacUserCredentials`                  |
+| `@aooth/arbac-moost` | `./atscript/models`             | The `AoothArbacUserCredentials` `.as` interface (raw file export — also via `./atscript/models.as`)   |
+| `@aooth/arbac-moost` | `./plugin`                      | `arbacPlugin()` for `atscript.config.ts` — registers `@arbac.role/.attribute/.userId`                 |

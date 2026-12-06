@@ -47,13 +47,13 @@ Attenuation is the restrictive mirror of the additive [scope-merging helpers](./
 
 Projections intersect by path through [`intersectProjections`](/api/arbac#restrictprojection): `{ a: 1 }` ∩ `{ "a.b": 1 }` → `{ "a.b": 1 }`. For DB controllers `useArbac().evaluate` passes the table schema, so an included parent with a child hidden on the other side (`{ a: 1 }` ∩ `{ "a.c": 0 }`) keeps exactly the other children. The result is never wider than either side. When the two projections share no field, the request matches no rows. It never falls back to the unrestricted `{}`.
 
-Joined rows (`$with`) follow the same rule. A relation only ONE side declares a `with.<rel>` sub-scope for is conjoined with the other side's policy for it — the caller's own grant on the related table — when the request resolves it (0.1.72+). A credential that declares `with.owner: {}` through a claimed attr therefore still sees only the owners the user's own `users` grant shows; without a grant there, the relation is unknown.
+Joined rows (`$with`) follow the same rule. A relation only ONE side declares a `with.<rel>` sub-scope for is conjoined with the other side's policy for it — the caller's own grant on the related table — when the request resolves it. A credential that declares `with.owner: {}` through a claimed attr therefore still sees only the owners the user's own `users` grant shows; without a grant there, the relation is unknown.
 
 Custom (declaration-merged) scope fields are conjoined only through a rule you register. An unregistered one fails the request with a generic 500 rather than being dropped. A field with a `rowFilter` is folded into each side's row filter before the conjunction. See [Custom scope fields](./scopes#custom-scope-fields).
 
 ## View as — previewing a role the user does not hold
 
-By default a claimed role the user lacks is dropped, so an admin cannot preview what a `reader` sees. Setting `allowUnheldRoles: true` on the claims evaluates the claimed `roles` as given (since 0.1.72). The credential pass is still conjoined with the user's full authority exactly as above, so the preview can never widen beyond the user: an admin sees exactly the reader's surface, and a user narrower than the previewed role stays clipped to their own rows, fields, controls and actions. Unknown role ids are dropped silently before evaluation, so untrusted claims cannot trigger role warnings.
+By default a claimed role the user lacks is dropped, so an admin cannot preview what a `reader` sees. Setting `allowUnheldRoles: true` on the claims evaluates the claimed `roles` as given. The credential pass is still conjoined with the user's full authority exactly as above, so the preview can never widen beyond the user: an admin sees exactly the reader's surface, and a user narrower than the previewed role stays clipped to their own rows, fields, controls and actions. Unknown role ids are dropped silently before evaluation, so untrusted claims cannot trigger role warnings.
 
 `extractAttenuation` never sets the flag — your `getAttenuation()` decides when a credential may use it:
 

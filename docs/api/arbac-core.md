@@ -22,7 +22,7 @@ class Arbac<TUserAttrs extends object, TScope extends object> {
 }
 ```
 
-Per-resource pre-compiled ARBAC evaluator. Deny rules win absolutely; allow scopes are unioned into `scopes: TScope[]`. The empty-object `{}` element is the "universe sentinel" — interpret as "no restriction". `evaluate` auto-registers the resource. When `user.attenuate` is supplied (the credential-claims bridge), the policy is evaluated **twice** — once with the user's full authority, once with the attenuated roles/attrs — and the OUTCOMES are intersected: `allowed` only if both passes allow, with the attenuated pass's scopes returned as `credScopes` for restrictive conjunction downstream. `attenuate.roles` is intersected with the user's roles; with `allowUnheldRoles: true` (since 0.1.72) it is evaluated as given ("view as" — the outcome is still intersected with the full-authority pass, so it never widens; unregistered role ids are dropped silently). Omitting `attenuate` is a single evaluation, byte-for-byte the non-attenuated behavior. See [Core Engine](/arbac/core), [Mental Model](/arbac/concepts), and [Scopes](/arbac/scopes) for the conjunction helpers.
+Per-resource pre-compiled ARBAC evaluator. Deny rules win absolutely; allow scopes are unioned into `scopes: TScope[]`. The empty-object `{}` element is the "universe sentinel" — interpret as "no restriction". `evaluate` auto-registers the resource. When `user.attenuate` is supplied (the credential-claims bridge), the policy is evaluated **twice** — once with the user's full authority, once with the attenuated roles/attrs — and the OUTCOMES are intersected: `allowed` only if both passes allow, with the attenuated pass's scopes returned as `credScopes` for restrictive conjunction downstream. `attenuate.roles` is intersected with the user's roles; with `allowUnheldRoles: true` it is evaluated as given ("view as" — the outcome is still intersected with the full-authority pass, so it never widens; unregistered role ids are dropped silently). Omitting `attenuate` is a single evaluation, byte-for-byte the non-attenuated behavior. See [Core Engine](/arbac/core), [Mental Model](/arbac/concepts), and [Scopes](/arbac/scopes) for the conjunction helpers.
 
 ## Functions
 
@@ -74,7 +74,7 @@ type TArbacRule<TUserAttrs, TScope> =
   | { resource: string; action: string; effect: "deny"; scope?: never }; // deny — cannot carry scope
 ```
 
-Discriminated union by presence of `effect`. Allow rules implicitly default to allow; their `scope` fn returns a `TScope` the caller treats as a data filter — or `null` / `undefined` (since 0.2), which the scope layer drops so the rule admits nothing. `deny` rules cannot carry a scope. See [Core Engine](/arbac/core).
+Discriminated union by presence of `effect`. Allow rules implicitly default to allow; their `scope` fn returns a `TScope` the caller treats as a data filter — or `null` / `undefined`, which the scope layer drops so the rule admits nothing. `deny` rules cannot carry a scope. See [Core Engine](/arbac/core).
 
 ::: warning Advanced — internal cache shapes
 The two types below (`TArbacCompiledRule` and `TArbacRoleForResource`) are only useful when introspecting `Arbac` internals or building a custom evaluator. App code does not construct these.

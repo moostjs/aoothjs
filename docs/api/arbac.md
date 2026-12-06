@@ -44,7 +44,7 @@ function allowTableRead<TUserAttrs extends object, TScope extends object>(
 ): TPrivilegeFunction<TUserAttrs, TScope>;
 ```
 
-Emits 7 rules covering `AsDbController` read actions: `query`, `pages`, `getOne`, `getOneComposite`, `geo`, `meta`, `metaForm` (`geo` since 0.1.72). See [Privilege Factories](/arbac/privileges).
+Emits 7 rules covering `AsDbController` read actions: `query`, `pages`, `getOne`, `getOneComposite`, `geo`, `meta`, `metaForm`. See [Privilege Factories](/arbac/privileges).
 
 ### `allowTableWrite`
 
@@ -79,7 +79,7 @@ function allowTableOps<TUserAttrs extends object, TScope extends object>(
 ): TPrivilegeFunction<TUserAttrs, TScope>;
 ```
 
-Emits one rule per handler action of the listed ops (see [`TABLE_OP_ACTIONS`](#table-action-constants)), deduplicated. Throws on an unknown op. Since 0.1.72. See [Privilege Factories](/arbac/privileges#allowtableops).
+Emits one rule per handler action of the listed ops (see [`TABLE_OP_ACTIONS`](#table-action-constants)), deduplicated. Throws on an unknown op. See [Privilege Factories](/arbac/privileges#allowtableops).
 
 ### `defineTableAccess`
 
@@ -93,7 +93,7 @@ function defineTableAccess<
 ): TPrivilegeFunction<TUserAttrs, TScope>;
 ```
 
-One table policy → read / write / action rules with a shared scope; a part scope merges over it (`filter` and the effective `check` conjoined via `conjoinRowPolicies`, other keys from the part). Scope callbacks are not inference sites — pin the generics or call it inside `defineRole<A, S>().use(...)`. Since 0.1.72. See [Privilege Factories](/arbac/privileges#definetableaccess-one-policy-per-table).
+One table policy → read / write / action rules with a shared scope; a part scope merges over it (`filter` and the effective `check` conjoined via `conjoinRowPolicies`, other keys from the part). Scope callbacks are not inference sites — pin the generics or call it inside `defineRole<A, S>().use(...)`. See [Privilege Factories](/arbac/privileges#definetableaccess-one-policy-per-table).
 
 ### Table action constants
 
@@ -112,7 +112,7 @@ const TABLE_META_ACTIONS: readonly ["meta", "metaForm"];
 const TABLE_OP_ACTIONS: Readonly<Record<TTableOp, readonly string[]>>;
 ```
 
-The `AsDbController` handler-action vocabulary the `allowTable*` factories emit — for custom privileges and `deny(...)` loops. Since 0.1.72.
+The `AsDbController` handler-action vocabulary the `allowTable*` factories emit — for custom privileges and `deny(...)` loops.
 
 ## Functions — Scope merging
 
@@ -219,7 +219,7 @@ AND-merge of two controls policies (each a `unionControlsPolicy` output) — the
 
 ## Functions — DB scope algebra
 
-The union / conjunction rules of a DB scope (`ArbacDbScope` in `@aooth/arbac-moost`), each facet defined once. Since 0.1.72. See [Scope Merging](/arbac/scopes).
+The union / conjunction rules of a DB scope (`ArbacDbScope` in `@aooth/arbac-moost`), each facet defined once. See [Scope Merging](/arbac/scopes).
 
 ### `effectiveScope`
 
@@ -239,7 +239,7 @@ function conjoinScopes<S extends TDbScope>(
 ): S;
 ```
 
-Restrict-only conjunction of two scope lists into one composite scope (credential attenuation): each side unioned, then conjoined facet by facet — `$and` filters / checks, path-wise projection ∩ (no common field → the first side's projection plus a match-nothing filter), deny-wins controls, intersected `allowedFields` / `nestedWrites`, `set` with the first side winning, `checkRefs` either side enforces, recursive `with`. A custom (non-built-in) key is combined by its `opts.fields` rule at every level; a custom key present with no rule throws `ScopeFieldConfigError` — it is never dropped (since 0.1.72). See [Custom scope fields](/arbac/scopes#custom-scope-fields).
+Restrict-only conjunction of two scope lists into one composite scope (credential attenuation): each side unioned, then conjoined facet by facet — `$and` filters / checks, path-wise projection ∩ (no common field → the first side's projection plus a match-nothing filter), deny-wins controls, intersected `allowedFields` / `nestedWrites`, `set` with the first side winning, `checkRefs` either side enforces, recursive `with`. A custom (non-built-in) key is combined by its `opts.fields` rule at every level; a custom key present with no rule throws `ScopeFieldConfigError` — it is never dropped. See [Custom scope fields](/arbac/scopes#custom-scope-fields).
 
 ### `applyScopeFieldFilters`
 
@@ -251,7 +251,7 @@ function applyScopeFieldFilters<S extends TDbScope>(
 ): readonly S[];
 ```
 
-Folds each custom field's `rowFilter` into its scope's `filter` (`filter ∧ rowFilter(value, scope)`), recursively into `with` sub-scopes. Apply it to each evaluated scope list before any union or conjunction. An explicit `check` is left as written. Scopes are never mutated: a changed one is a copy, memoized process-wide per scope object, so `rowFilter` must be pure in `(value, scope)`. The fold is idempotent. The input list is returned when nothing changes. `onUnknownField` reports a non-built-in key that has no rule. `MoostArbac.evaluate` applies it to every evaluation. Since 0.1.72. See [Fields that restrict rows](/arbac/scopes#fields-that-restrict-rows-rowfilter).
+Folds each custom field's `rowFilter` into its scope's `filter` (`filter ∧ rowFilter(value, scope)`), recursively into `with` sub-scopes. Apply it to each evaluated scope list before any union or conjunction. An explicit `check` is left as written. Scopes are never mutated: a changed one is a copy, memoized process-wide per scope object, so `rowFilter` must be pure in `(value, scope)`. The fold is idempotent. The input list is returned when nothing changes. `onUnknownField` reports a non-built-in key that has no rule. `MoostArbac.evaluate` applies it to every evaluation. See [Fields that restrict rows](/arbac/scopes#fields-that-restrict-rows-rowfilter).
 
 ### `ScopeFieldConfigError`
 
@@ -261,7 +261,7 @@ class ScopeFieldConfigError extends Error {
 }
 ```
 
-Thrown by `conjoinScopes` for a custom field without a rule. It is a server configuration error; `@aooth/arbac-moost` maps it to a generic 500. Since 0.1.72.
+Thrown by `conjoinScopes` for a custom field without a rule. It is a server configuration error; `@aooth/arbac-moost` maps it to a generic 500.
 
 ### `DB_SCOPE_KEYS`
 
@@ -269,7 +269,7 @@ Thrown by `conjoinScopes` for a custom field without a rule. It is a server conf
 const DB_SCOPE_KEYS: readonly string[]; // filter, check, projection, controls, allowedFields, set, nestedWrites, checkRefs, with
 ```
 
-The built-in scope keys the algebra combines itself; any other key is a custom field. Since 0.1.72.
+The built-in scope keys the algebra combines itself; any other key is a custom field.
 
 ### `INHERITED_CONJUNCTION` / `needsInheritedConjunction`
 
@@ -393,7 +393,7 @@ interface TTableAccessDef<TUserAttrs, TScope> {
 // ScopeFn = (attrs: TUserAttrs, userId: string) => TScope | null | undefined
 ```
 
-Input of `defineTableAccess`. A nullish shared or part scope denies that part's rules (since 0.2 — before, it threw a `TypeError`). `TTableAccessScope` is the minimum scope shape — the keys it conjoins. See [Privilege Factories](/arbac/privileges#definetableaccess-one-policy-per-table).
+Input of `defineTableAccess`. A nullish shared or part scope denies that part's rules. `TTableAccessScope` is the minimum scope shape — the keys it conjoins. See [Privilege Factories](/arbac/privileges#definetableaccess-one-policy-per-table).
 
 ### `TDbScope` / `TEffectiveDbScope<S>` / `TRowPolicy`
 
@@ -411,7 +411,7 @@ interface TDbScope {
 }
 ```
 
-The structural DB scope shape the [scope algebra](#functions-db-scope-algebra) reads (`ArbacDbScope` satisfies it); `TEffectiveDbScope` is what `effectiveScope` returns; `TRowPolicy` is `{ filter?, check? }`. Since 0.1.72.
+The structural DB scope shape the [scope algebra](#functions-db-scope-algebra) reads (`ArbacDbScope` satisfies it); `TEffectiveDbScope` is what `effectiveScope` returns; `TRowPolicy` is `{ filter?, check? }`.
 
 ### `TScopeFieldRule<S>` / `TScopeFieldRules<S>`
 
@@ -423,7 +423,7 @@ interface TScopeFieldRule<S extends object = TDbScope> {
 type TScopeFieldRules<S extends object = TDbScope> = Readonly<Record<string, TScopeFieldRule<S>>>;
 ```
 
-The conjunction rule of one custom scope field, passed as `conjoinScopes`' `fields` option (in Moost: [`MoostArbac.registerScopeFields`](/api/arbac-moost#moostarbac-tuserattrs-tscope)). `conjoin` is called only when some scope on either side carries the field; each side is a scope list the app unions with its own rule. `rowFilter` makes the field a row restriction — see `applyScopeFieldFilters`. Since 0.1.72.
+The conjunction rule of one custom scope field, passed as `conjoinScopes`' `fields` option (in Moost: [`MoostArbac.registerScopeFields`](/api/arbac-moost#moostarbac-tuserattrs-tscope)). `conjoin` is called only when some scope on either side carries the field; each side is a scope list the app unions with its own rule. `rowFilter` makes the field a row restriction — see `applyScopeFieldFilters`.
 
 ### `ControlGate`
 

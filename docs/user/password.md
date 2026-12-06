@@ -117,13 +117,13 @@ const users = new UserService(store, {
 });
 ```
 
-Memory-hard settings work out of the box: scrypt needs about `128 × N × r` bytes, and the hasher sizes Node's `maxmem` to the parameters (capped at 1 GiB), so OWASP-level costs such as `scryptN: 2 ** 17` hash and verify. Before 0.1.78, any `N × r` at or above `2^18` (e.g. `scryptN: 32768` with the default `r: 8`) threw `ERR_CRYPTO_INVALID_SCRYPT_PARAMS`.
+Memory-hard settings work out of the box: scrypt needs about `128 × N × r` bytes, and the hasher sizes Node's `maxmem` to the parameters (capped at 1 GiB), so OWASP-level costs such as `scryptN: 2 ** 17` hash and verify.
 
 Because the hash string carries N/r/p/l, **existing hashes still verify**. They get re-written at the new cost the next time the user changes their password. If you need a forced re-hash, run a job that calls `setPassword` for every user (e.g. on a forced password reset).
 
 ## Surfacing policy errors after `changePassword` fails
 
-When `changePassword` (or `setPassword`) fails the policy check, it throws `UserAuthError` with `type: 'POLICY_VIOLATION'`. The `details.errors: string[]` field carries one human-readable message per failing rule, taken from each policy's `errorMessage` (or `description` as fallback).
+When `changePassword` (or `setPassword`) fails the policy check, it throws `UserAuthError` with `type: 'POLICY_VIOLATION'`. Its `message` joins the failing rules' messages with `"; "`, and `details.policies` lists every policy result (`{ description, passed, errorMessage, code?, params? }`), so you can pick the failing ones — see [Password policies](./policy).
 
 ```ts
 import { UserAuthError } from "@aooth/user";
@@ -132,8 +132,14 @@ try {
   await users.changePassword(username, current, next);
 } catch (err) {
   if (err instanceof UserAuthError && err.type === "POLICY_VIOLATION") {
-    // err.details?.errors → ["Must be at least 12 characters", "Must contain a number"]
-    return res.status(422).json({ errors: err.details?.errors ?? [] });
+    const policies = (err.details?.policies ?? []) as {
+      description: string;
+      passed: boolean;
+      errorMessage?: string;
+    }[];
+    // → ["Must be at least 12 characters", "Must contain a number"]
+    const errors = policies.filter((p) => !p.passed).map((p) => p.errorMessage ?? p.description);
+    return res.status(422).json({ errors });
   }
   throw err;
 }

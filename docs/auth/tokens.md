@@ -195,7 +195,7 @@ interface CredentialStoreEncapsulatedOptions {
 
 ### Token output
 
-Tokens are URL-safe `base64url` strings. Decryption is authenticated — any tampering returns `null` from `validate`, never throws.
+Tokens are URL-safe `base64url` strings. Decryption is authenticated — any tampering returns `null` from `validate`, never throws. Only the canonical spelling validates: a token with added `=` padding, whitespace or `+` / `/` characters returns `null`, so one credential has exactly one string.
 
 ### Key derivation
 

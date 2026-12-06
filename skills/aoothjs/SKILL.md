@@ -47,7 +47,7 @@ pnpm add @aooth/login-client
 # Moost integration
 pnpm add @aooth/auth-moost @aooth/arbac-moost moost
 pnpm add @moostjs/event-http @moostjs/event-wf @atscript/moost-wf
-pnpm add @wooksjs/event-core @wooksjs/event-http @wooksjs/http-body   # peers: moost 0.7 / wooks 0.8 line (aooth 0.2.1+)
+pnpm add @wooksjs/event-core @wooksjs/event-http @wooksjs/http-body   # peers: moost 0.7 / wooks 0.8 line
 
 # Atscript build (for .as models)
 pnpm add -D unplugin-atscript @atscript/typescript @atscript/core
@@ -171,7 +171,7 @@ arbac.registerRole(defineRole().id("reader").use(allowTableRead("articles")).bui
 
 ## Invariants
 
-Engine-internals — see [references/invariants.md](references/invariants.md) for the full table (row 21 points at the per-release upgrade notes in [references/upgrading.md](references/upgrading.md)) covering deny-wins, scope-union sentinels, refresh-rotation degradation, moost subclass/DI quirks, and the dual-purpose `@Public()`. Load when debugging silent-deny / refresh / scope-merge issues.
+Engine-internals — see [references/invariants.md](references/invariants.md) for the full table covering deny-wins, scope-union sentinels, refresh-rotation degradation, moost subclass/DI quirks, and the dual-purpose `@Public()`. Load when debugging silent-deny / refresh / scope-merge issues.
 
 ## Key imports
 
@@ -306,7 +306,7 @@ import type {
 import { RateLimiter, RateLimitStoreMemory } from "@aooth/auth";
 import { CredentialStoreRedis, DenylistStoreRedis, RateLimitStoreRedis } from "@aooth/auth/redis";
 import {
-  CredentialStoreAtscriptDb, // `{ table }` is enough — metadata column auto-resolved (0.2)
+  CredentialStoreAtscriptDb, // `{ table }` is enough — metadata column auto-resolved
   getAoothCredentialMetadataSpec,
   AUTHORITY_METADATA_KEYS,
 } from "@aooth/auth/atscript-db";
@@ -374,7 +374,7 @@ import {
   INVITE_OUTLET,
   DEFAULT_AUTH_WORKFLOWS,
   AOOTH_MESSAGES, // code → English template; override via AuthWorkflowOpts.messages, translate via moost setTranslator
-  AOOTH_HTTP_MESSAGES, // codes of auth-moost's 4xx outside the workflow (since 0.2.5)
+  AOOTH_HTTP_MESSAGES, // codes of auth-moost's 4xx outside the workflow
   renderAoothMessage,
   resolveAoothMessage,
   RateLimit,
@@ -476,7 +476,6 @@ import type { AuthorizeOptions, AuthorizeResult, AuthorizeErrorCode } from "@aoo
 | DB controllers            | [db-controllers.md](references/db-controllers.md)             | `AsArbacDbController` hooks, ARBAC value-help controllers (`AsArbacJsonValueHelpController`), `ArbacDbScope` (incl. `check` / `nestedWrites` / `checkRefs`), `useArbacDbScope()` in custom routes / `@DbAction` handlers (`writeOptions()` / `removeOptions()` for handler writes), the empty-scope rule, building blocks for custom ARBAC controllers (`prepareArbacRequest` / `arbacRowFilter` / `registerArbacDbTarget`), column scopes / hidden fields (incl. `with` sub-scopes hiding related fields in `$with` sub-queries + `/meta`), control-gate semantics, `DENY_FILTER`, identifier auto-preservation, row actions (`actionRowScope` candidate bounds via `conjoinScopeFilters`, `@DbActionsFrom` view-delegated actions, query targets read ∧ action / `delegated-actions/:name`), relational `$some`/`$none` predicates (scopes + client, `transformRelationFilter`), writable views (`@db.view.writable` read model under `AsArbacDbController`: write grants name table fields, `@db.compute` / `@db.compute.host` fields follow their sources, `@DbDecorations` migration)                                                                                                                                                          |
 | Atscript provider         | [moost-atscript.md](references/moost-atscript.md)             | `arbacPlugin()`, `@arbac.*` annotations, user-id resolution, `AtscriptArbacUserProvider`, bundled `.as` models                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Engine invariants         | [invariants.md](references/invariants.md)                     | table of cross-package rules — deny-wins, refresh-degradation, `@Public()` dual-purpose, `@Injectable()` inheritance                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| Upgrading                 | [upgrading.md](references/upgrading.md)                       | bumping `@aooth/*` or the moost / wooks / atscript line; "worked before the upgrade"; per-release breaking + default changes (0.2.0 – 0.2.46) and what to do                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 ## See also
 

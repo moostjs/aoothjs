@@ -12,7 +12,7 @@ new UserService<T>(store: UserStore<T>, config?: UserServiceConfig)
 
 Orchestrator for credential CRUD, login, lockout, password policy, MFA, and trusted devices. Generic `T` adds custom user columns to every result. See [UserService](/user/service).
 
-Async methods (selected): `createUser`, `getUser(id)`, `getUserSnapshot(id, scope)` (since 0.1.78 — `getUser` memoized per scope until a write; see [UserService](/user/service#getusersnapshot-onuserwrite)), `findByHandle(handle)`, `findByIdentifier(value)`, `login(handle, password, lockoutOverride?, opts?)` (every early exit — unknown / inactive / locked — still spends one password hash, so timing does not reveal the account; since 0.2.49 `opts.recordLogin: false` writes nothing on a correct password (a lapsed lock is still lifted first), for a caller that calls `recordLogin(id)` once its sign-in completes), `assertCanSignIn(id, fresh?)` (since 0.2.6 — `login`'s account checks without a password, for a magic-link sign-in: throws `NOT_FOUND` / `INACTIVE` / `LOCKED`, lifts an expired lock and restarts the failed count, returns the row; since 0.2.49 `fresh` — the account's row you just read fresh — skips its own read), `recordLogin(id, { keepFailedCount? }?) → Promise<number>` (stamp `lastLogin` + reset `failedLoginAttempts` — kept with `keepFailedCount`, which `login` uses while a second factor is due; the single login-stamp writer — called by `login`, and by passwordless sign-ins that bypass it), `verifyPassword(id, …)`, `changePassword(id, …)`, `setPassword(id, …)` (both drop every trusted device since 0.2.19), `deleteUser(id)`, `update(id, patch)`, `activateAccount(id)`, `acceptInvitation(id, nonce) → Promise<boolean>` (since 0.2 — compare-and-set acceptance of a pending invite), `claimInvitation(id, nonce, next, newPassword) → Promise<boolean>` (since 0.2.24 — the invite's password write: checks the password, then sets it and moves the marker to `next` in one compare-and-set write, only while the invite is pending, its password still initial and its marker `nonce`), `updateInvitee(id, nonce, mutate) → Promise<boolean>` (since 0.2.24 — compare-and-set write of `mutate(freshRow)` while the invite is pending and carries `nonce`), `refreshInvitation(id, patch) → Promise<boolean>` (since 0.2.19 — compare-and-set re-invite / resend write: applies `patch` only while the invite is still pending, and since 0.2.24 starts a used link over in the same write; `false` when it was accepted, nothing written), `revokeInvitation(id) → Promise<boolean>` (delete a still-pending invited account; `false` when already accepted — see [Invites](/moost/invites#revoking-an-invite)), `deactivateAccount(id)`, `lockAccount(id, …)`, `unlockAccount(id)`, `checkPolicies`, `addMfaMethod(id, …)`, `confirmMfaMethod(id, …)`, `removeMfaMethod(id, …)`, `setDefaultMfaMethod(id, …)`, `setMfaAutoSend(id, …)`, `verifyMfa(id, code, config?, lockoutOverride?)`, `verifyTotpSetupCode(id, …)`, `addTrustedDevice(id, …)`, `verifyTrustedDevice(userId, …)`, `revokeTrustedDevice(id, …)`, `listTrustedDevices(id)`. Sync: `onUserWrite(listener) → unsubscribe` (since 0.1.78 — settled writes with the user id).
+Async methods (selected): `createUser`, `getUser(id)`, `getUserSnapshot(id, scope)` (`getUser` memoized per scope until a write; see [UserService](/user/service#getusersnapshot-onuserwrite)), `findByHandle(handle)`, `findByIdentifier(value)`, `login(handle, password, lockoutOverride?, opts?)` (every early exit — unknown / inactive / locked — still spends one password hash, so timing does not reveal the account; `opts.recordLogin: false` writes nothing on a correct password (a lapsed lock is still lifted first), for a caller that calls `recordLogin(id)` once its sign-in completes), `assertCanSignIn(id, fresh?)` (`login`'s account checks without a password, for a magic-link sign-in: throws `NOT_FOUND` / `INACTIVE` / `LOCKED`, lifts an expired lock and restarts the failed count, returns the row; `fresh` — the account's row you just read fresh — skips its own read), `recordLogin(id, { keepFailedCount? }?) → Promise<number>` (stamp `lastLogin` + reset `failedLoginAttempts` — kept with `keepFailedCount`, which `login` uses while a second factor is due; the single login-stamp writer — called by `login`, and by passwordless sign-ins that bypass it), `verifyPassword(id, …)`, `changePassword(id, …)`, `setPassword(id, …)` (both drop every trusted device), `deleteUser(id)`, `update(id, patch)`, `activateAccount(id)`, `acceptInvitation(id, nonce) → Promise<boolean>` (compare-and-set acceptance of a pending invite), `claimInvitation(id, nonce, next, newPassword) → Promise<boolean>` (the invite's password write: checks the password, then sets it and moves the marker to `next` in one compare-and-set write, only while the invite is pending, its password still initial and its marker `nonce`), `updateInvitee(id, nonce, mutate) → Promise<boolean>` (compare-and-set write of `mutate(freshRow)` while the invite is pending and carries `nonce`), `refreshInvitation(id, patch) → Promise<boolean>` (compare-and-set re-invite / resend write: applies `patch` only while the invite is still pending, and starts a used link over in the same write; `false` when it was accepted, nothing written), `revokeInvitation(id) → Promise<boolean>` (delete a still-pending invited account; `false` when already accepted — see [Invites](/moost/invites#revoking-an-invite)), `deactivateAccount(id)`, `lockAccount(id, …)`, `unlockAccount(id)`, `checkPolicies`, `addMfaMethod(id, …)`, `confirmMfaMethod(id, …)`, `removeMfaMethod(id, …)`, `setDefaultMfaMethod(id, …)`, `setMfaAutoSend(id, …)`, `verifyMfa(id, code, config?, lockoutOverride?)`, `verifyTotpSetupCode(id, …)`, `addTrustedDevice(id, …)`, `verifyTrustedDevice(userId, …)`, `revokeTrustedDevice(id, …)`, `listTrustedDevices(id)`. Sync: `onUserWrite(listener) → unsubscribe` (settled writes with the user id).
 
 > **Identity keying:** every method takes the stable surrogate **`id`** (the token subject), **except** `login`, which resolves a **handle** via `findByHandle` — the base `username`, then any consumer-declared secondary handle fields (e.g. `email`/`phone`) in configured order. `findByHandle` (login) and `findByIdentifier` (permissive admin/recovery) are the two handle-based reads. See [UserService](/user/service) and [Credentials Model](/user/credentials).
 
@@ -86,7 +86,7 @@ policy.evaluate(password: string, ctx?: PasswordPolicyContext): boolean | Promis
 policy.transferable: boolean   // true iff it has a serialized form
 ```
 
-Wraps one `PasswordPolicyDef`. `rule` is a function called directly on the server. A policy with `serialized` is transferable and is sent to the client for pre-validation. String rules (`@prostojs/ftring`) were removed in 0.1.4 for security. See [Password Policies](/user/policy).
+Wraps one `PasswordPolicyDef`. `rule` is a function called directly on the server. A policy with `serialized` is transferable and is sent to the client for pre-validation. See [Password Policies](/user/policy).
 
 ## Functions
 
@@ -98,8 +98,8 @@ function definePasswordPolicy<A extends readonly unknown[]>(opts: {
   args?: A;
   description?: string;
   errorMessage?: string;
-  code?: string; // since 0.2.5 — message code for translation
-  params?: PasswordPolicyParams; // since 0.2.5 — the code's placeholder values
+  code?: string; // message code for translation
+  params?: PasswordPolicyParams; // the code's placeholder values
 }): PasswordPolicyDef;
 function normalizePolicies(defs?: (PasswordPolicyDef | PasswordPolicyInstance)[]): PasswordPolicy[];
 ```
@@ -117,7 +117,7 @@ function ppHasSpecialChar(n?: number): PasswordPolicyDef;
 function ppMaxRepeatedChars(maxRepeated?: number): PasswordPolicyDef;
 ```
 
-All are built with `definePasswordPolicy`, so they are transferable. Since 0.2.5 each carries a `PP_*` `code` and `params`.
+All are built with `definePasswordPolicy`, so they are transferable. Each carries a `PP_*` `code` and `params`.
 
 ```ts
 const PASSWORD_POLICY_MESSAGES: { readonly PP_MIN_LENGTH: "Password must be at least {min} characters long" /* … */ };
@@ -125,7 +125,7 @@ type PasswordPolicyMessageCode = keyof typeof PASSWORD_POLICY_MESSAGES;
 type PasswordPolicyParams = Readonly<Record<string, string | number>>;
 ```
 
-Since 0.2.5. The English templates of the built-in policies' failures (`PP_*`) and rule texts (`PP_*_DESCRIPTION`); `@aooth/auth-moost` registers them with moost's `registerMessages`. See [Password Policies](/user/policy) and [Messages & Localization](/moost/messages#password-policies).
+The English templates of the built-in policies' failures (`PP_*`) and rule texts (`PP_*_DESCRIPTION`); `@aooth/auth-moost` registers them with moost's `registerMessages`. See [Password Policies](/user/policy) and [Messages & Localization](/moost/messages#password-policies).
 
 ### TOTP / MFA primitives
 
@@ -191,9 +191,9 @@ interface AccountData {
   lastLogin: number;
   /** Set by the invite workflow; cleared once the invite is accepted. */
   pendingInvitation?: boolean;
-  /** Since 0.2 — id of the user who issued the pending invite (written by the invite flow). */
+  /** Id of the user who issued the pending invite (written by the invite flow). */
   invitedBy?: string;
-  /** Since 0.2 — marker of the current invite link; a re-invite rotates it, so older links answer 410. */
+  /** Marker of the current invite link; a re-invite rotates it, so older links answer 410. */
   inviteNonce?: string;
   /** Correspondence address whose inbox the user proved — written by setVerifiedEmail; never a login handle */
   verifiedEmail?: string;
@@ -220,7 +220,7 @@ The full record model lives at `src/types.ts`. See [Credentials Model](/user/cre
 ```ts
 interface UserServiceConfig {
   password?: PasswordConfig;
-  /** Omitted: { threshold: 10, duration: 15 min } (since 0.2.19). Passed: each missing field is 0. */
+  /** Omitted: { threshold: 10, duration: 15 min }. Passed: each missing field is 0. */
   lockout?: LockoutConfig;
   /** Injectable clock for testability. Defaults to Date.now */
   clock?: () => number;
@@ -293,7 +293,7 @@ interface UserStoreUpdate {
 }
 type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends string | number | boolean | bigint
-    ? T[K] // `decimal` / `long` stay whole (since 0.2.46)
+    ? T[K] // `decimal` / `long` stay whole
     : T[K] extends object
       ? DeepPartial<T[K]>
       : T[K];
@@ -308,7 +308,7 @@ type DeepPartial<T> = {
 interface LoginResult<T extends object = object> {
   user: UserCredentials & T;
   mfaRequired: boolean;
-  /** `account.lastLogin` was unset when `login` read the row, before any stamp (since 0.2.49) */
+  /** `account.lastLogin` was unset when `login` read the row, before any stamp */
   firstLogin: boolean;
 }
 interface LockStatus {
@@ -397,7 +397,7 @@ const USER_AUTH_ERROR_CODES: Readonly<Record<UserAuthErrorType, UserAuthErrorCod
 const USER_AUTH_ERROR_MESSAGES: Readonly<Record<UserAuthErrorCode, string>>; // { NOT_FOUND: "Not found", AOOTH_USER_LOCKED: "Account is locked", … }
 ```
 
-The default English message of each error, keyed by its message code (since 0.2.5; keyed by code, with `USER_AUTH_ERROR_CODES` and `err.code`, since 0.2.6). The code is the id a translator keys on and the `code` of `userAuthErrorToHttp()`'s body; types with a generic name get an `AOOTH_USER_` code so they cannot collide with other libraries' codes. `@aooth/auth-moost` registers the catalogue with moost's `registerMessages`. See [Errors](/user/errors) and [Messages & Localization](/moost/messages).
+The default English message of each error, keyed by its message code (`USER_AUTH_ERROR_CODES` maps each error type to its code; an error carries it as `err.code`). The code is the id a translator keys on and the `code` of `userAuthErrorToHttp()`'s body; types with a generic name get an `AOOTH_USER_` code so they cannot collide with other libraries' codes. `@aooth/auth-moost` registers the catalogue with moost's `registerMessages`. See [Errors](/user/errors) and [Messages & Localization](/moost/messages).
 
 ## Federated identity store
 
@@ -491,4 +491,4 @@ new FederatedIdentityStoreAtscriptDb(opts: { table: FederatedIdentityTable; cloc
 
 ## Subpath: `@aooth/user/atscript-db/model` (or `model.as`)
 
-Raw `.as` file export, under the bare subpath (since 0.2.7) and the `.as` one. Defines `AoothUserCredentials` — the surrogate `id` (`@meta.id` + `@db.default.uuid`), the unique `username` index (the one base login handle), the `@db.column.version` counter, plus `@db.patch.strategy 'merge'` sub-objects for `password` / `account` / `mfa` / `trustedDevices` / `seenDevices`. The base carries **no** `email`/`phone` — a secondary login/recovery handle is **consumer-declared**: add your own field, index it `@db.index.unique`, and tag it `@aooth.user.email` / `@aooth.user.phone`. (`account.verifiedEmail` is not a handle — it's the auth-owned correspondence capture; see [Where security notices go](/moost/workflows#security-notices).) Consumers extend the model to add `@db.table` and any custom columns; `id`/`username` are inherited. See [Credentials Model](/user/credentials) and [Phone, Recovery Channels & Handles](/moost/recovery-and-handles).
+Raw `.as` file export, under the bare subpath and the `.as` one. Defines `AoothUserCredentials` — the surrogate `id` (`@meta.id` + `@db.default.uuid`), the unique `username` index (the one base login handle), the `@db.column.version` counter, plus `@db.patch.strategy 'merge'` sub-objects for `password` / `account` / `mfa` / `trustedDevices` / `seenDevices`. The base carries **no** `email`/`phone` — a secondary login/recovery handle is **consumer-declared**: add your own field, index it `@db.index.unique`, and tag it `@aooth.user.email` / `@aooth.user.phone`. (`account.verifiedEmail` is not a handle — it's the auth-owned correspondence capture; see [Where security notices go](/moost/workflows#security-notices).) Consumers extend the model to add `@db.table` and any custom columns; `id`/`username` are inherited. See [Credentials Model](/user/credentials) and [Phone, Recovery Channels & Handles](/moost/recovery-and-handles).

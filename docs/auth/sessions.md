@@ -25,7 +25,7 @@ const sessions = await auth.listSessions("alice");
 
 `issue()` mints a random opaque `sessionId` once and stamps it on both the access and refresh credentials. `refresh()` copies it forward onto every rotated pair, so logging in once and refreshing N times stays **one** session — not N. The `sessionId` never leaks token material; it is safe to put in a URL or a UI.
 
-Legacy credentials issued before `sessionId` existed fall back to the token's SHA‑256 fingerprint, so they still list as singleton sessions. The same fallback drives [`AuthContext.sessionId`](./credentials#the-credentialid-fingerprint), so "this device" matching is consistent for old and new tokens alike.
+A credential stored without a `sessionId` falls back to the token's SHA‑256 fingerprint, so it still lists as a singleton session. The same fallback drives [`AuthContext.sessionId`](./credentials#the-credentialid-fingerprint), so "this device" matching is consistent for every token.
 
 ## Listing sessions
 
@@ -75,7 +75,7 @@ revokeOtherSessions(userId: string, keepSessionId: string): Promise<number>; // 
 
 `revokeSession` kills every token in one family — its access and refresh stop validating immediately; other sessions keep working. `revokeOtherSessions` is the "log out everywhere else" primitive: it revokes every family except `keepSessionId` and returns the number of sessions revoked. Both are no-ops on stores that can't enumerate; check `auth.canEnumerateSessions` (`false` for the stateless JWT / encapsulated stores) and fall back to `revokeAllForUser` when you must not leave a session alive. `revokeAllForUser` (kill everything, including the caller) stays for the nuclear case.
 
-**A refresh in flight can't outlive a revocation** (since 0.2.1, stateful stores). `revokeSession`, `revokeOtherSessions` and `revokeAllForUser` — and so logout and a password change — repeat list-then-delete until a listing comes back with nothing to revoke (normally two passes), and every refresh re-reads the refresh row it was minted from after persisting the new pair; if that row is gone, the refresh revokes what it just minted and fails with `INVALID_TOKEN`. Together they hold even against a chain of refreshes each minting off the previous one. The cost is one extra store read per refresh and one extra listing per revocation. A revocation that still finds rows after 8 passes (refreshes minting on every pass) throws instead of spinning — retry it. This relies on the store's `listForUser` seeing every completed write and `retrieve` seeing deletes at once: point the store at a primary, not a lagging replica.
+**A refresh in flight can't outlive a revocation** (stateful stores). `revokeSession`, `revokeOtherSessions` and `revokeAllForUser` — and so logout and a password change — repeat list-then-delete until a listing comes back with nothing to revoke (normally two passes), and every refresh re-reads the refresh row it was minted from after persisting the new pair; if that row is gone, the refresh revokes what it just minted and fails with `INVALID_TOKEN`. Together they hold even against a chain of refreshes each minting off the previous one. The cost is one extra store read per refresh and one extra listing per revocation. A revocation that still finds rows after 8 passes (refreshes minting on every pass) throws instead of spinning — retry it. This relies on the store's `listForUser` seeing every completed write and `retrieve` seeing deletes at once: point the store at a primary, not a lagging replica.
 
 On stateless stores only `revokeAllForUser` revokes (it bumps the per-user epoch, and a refresh stamps its mint time when it starts, so a racing mint predates the epoch); `revokeSession` / `revokeOtherSessions` do nothing there, and logout falls back to denylisting the tokens it is shown.
 
@@ -93,7 +93,7 @@ new AuthCredential({ store, trackLastSeen: "refresh" });
 | `'refresh'`       | Stamp `lastSeenAt` on the credentials minted during `refresh()` — piggybacks the rotation write, no extra round-trip. Recommended.                     |
 | `'validate'`      | `store.touch(token, now)` on **every** successful `validate()` — accurate, but one write per authenticated request. Document the cost before enabling. |
 
-`'validate'` needs a store that implements the optional [`touch`](./stores#method-semantics) capability; it is a no-op on stores that don't. Since 0.1.78 `validate` hands `touch` the state it just read, so the write costs no second read: the atscript-db store patches only `lastSeenAt` (when its table exposes `updateOne`, as an `AtscriptDbTable` does) and the Redis store skips its `GET`. A `validateCache` hit passes no state (the cached one may predate a revocation made elsewhere), so the store reads the row first and a revoked token is never written back. A refresh is not an authenticated request: since 0.2.49 `@aooth/auth-moost`'s `POST /auth/refresh` no longer validates the access token it just minted, so under `'validate'` that token's `lastSeenAt` is first stamped by the first request that uses it.
+`'validate'` needs a store that implements the optional [`touch`](./stores#method-semantics) capability; it is a no-op on stores that don't. `validate` hands `touch` the state it just read, so the write costs no second read: the atscript-db store patches only `lastSeenAt` (when its table exposes `updateOne`, as an `AtscriptDbTable` does) and the Redis store skips its `GET`. A `validateCache` hit passes no state (the cached one may predate a revocation made elsewhere), so the store reads the row first and a revoked token is never written back. A refresh is not an authenticated request: `@aooth/auth-moost`'s `POST /auth/refresh` does not validate the access token it just minted, so under `'validate'` that token's `lastSeenAt` is first stamped by the first request that uses it.
 
 ## DOs and DON'Ts
 
@@ -105,7 +105,7 @@ new AuthCredential({ store, trackLastSeen: "refresh" });
 
 ## See also
 
-- [Credentials & Sessions](./credentials) — the `AuthContext` shape (now carrying `sessionId`) and the `AuthCredential` lifecycle.
+- [Credentials & Sessions](./credentials) — the `AuthContext` shape (including `sessionId`) and the `AuthCredential` lifecycle.
 - [Stores](./stores) — the optional `touch` / `listSessions` store capabilities and `CredentialState`'s `sessionId` / `lastSeenAt` fields.
 - [Refresh & Rotation](./refresh) — how `sessionId` is carried across rotation and how `'refresh'` tracking stamps `lastSeenAt`.
 - [auth-moost · Sessions](../moost/sessions) — `useAuth().getSessionId()`, the session facade, and the mountable `SessionsController`.

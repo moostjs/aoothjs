@@ -43,7 +43,7 @@ Defaults match `PasswordConfig` defaults: `N=16384, r=8, p=1, keyLength=64, salt
 
 ## Hash-string format
 
-Memory-hard costs work: the hasher sizes scrypt `maxmem` to `N × r` (cap 1 GiB), so `scryptN: 2 ** 17` (OWASP) hashes and verifies. Before 0.1.78 any `N × r ≥ 2^18` (e.g. `scryptN: 32768` with `r: 8`) threw `ERR_CRYPTO_INVALID_SCRYPT_PARAMS` — bump to ≥ 0.1.78 before raising cost.
+Memory-hard costs work: the hasher sizes scrypt `maxmem` to `N × r` (cap 1 GiB), so `scryptN: 2 ** 17` (OWASP) hashes and verifies.
 
 Hashes are self-describing: the scrypt parameters (N, r, p, keyLength) are baked into the stored value, so `verify` always re-runs scrypt with the parameters from the hash — not the current `hasher` config. You can raise cost without invalidating older hashes; `verify` returns `false` (never throws) for any malformed input.
 
@@ -95,14 +95,14 @@ p.transferable; // true — it has a serialized form
 
 `PasswordPolicyDef`:
 
-| Field           | Type                               | Default  | Meaning                                                                                                  |
-| --------------- | ---------------------------------- | -------- | -------------------------------------------------------------------------------------------------------- |
-| `rule`          | `PasswordPolicyEvalFn`             | required | Called directly on the server (no sandbox, no eval). Function only.                                      |
-| `serialized?`   | `string`                           | —        | Client copy `(v) => …`, built by `definePasswordPolicy`. Absent = backend-only.                          |
-| `description?`  | `string`                           | —        | —                                                                                                        |
-| `errorMessage?` | `string`                           | —        | —                                                                                                        |
-| `code?`         | `string`                           | —        | Message code (since 0.2.5): `errorMessage` translated by `code`, `description` by `${code}_DESCRIPTION`. |
-| `params?`       | `Record<string, string \| number>` | —        | The code's placeholder values (since 0.2.5).                                                             |
+| Field           | Type                               | Default  | Meaning                                                                                    |
+| --------------- | ---------------------------------- | -------- | ------------------------------------------------------------------------------------------ |
+| `rule`          | `PasswordPolicyEvalFn`             | required | Called directly on the server (no sandbox, no eval). Function only.                        |
+| `serialized?`   | `string`                           | —        | Client copy `(v) => …`, built by `definePasswordPolicy`. Absent = backend-only.            |
+| `description?`  | `string`                           | —        | —                                                                                          |
+| `errorMessage?` | `string`                           | —        | —                                                                                          |
+| `code?`         | `string`                           | —        | Message code: `errorMessage` translated by `code`, `description` by `${code}_DESCRIPTION`. |
+| `params?`       | `Record<string, string \| number>` | —        | The code's placeholder values.                                                             |
 
 `PasswordPolicyEvalFn` is `(password: string, context?: PasswordPolicyContext) => boolean | Promise<boolean>`. `PasswordPolicyContext`:
 
@@ -115,7 +115,7 @@ Exact shapes: [docs api](https://aooth.moost.org/api/user#policy-types).
 
 `policy.transferable` is `serialized !== undefined`. `normalizePolicies(policies)` is the helper `UserService` uses internally. It wraps every plain `PasswordPolicyDef` in a `PasswordPolicy` instance and leaves existing instances alone.
 
-> **String rules are gone (since 0.1.4).** Before 0.1.4, `rule` also accepted an `@prostojs/ftring` string expression (`"v.length >= 8"`). That sandbox does not block prototype-chain escapes (`constructor.constructor("return process")()`), so a rule string coming from config or an admin UI was an RCE vector. String rules were removed and there is no opt-in to bring them back. If you see `{ rule: "..." }` in old code, rewrite it with `definePasswordPolicy({ rule, args })` or a `ppHas*` factory. TypeScript rejects a string `rule`, and evaluating one throws a `TypeError`.
+> **`rule` is a function only — no string expressions.** Build rules with `definePasswordPolicy({ rule, args })` or a `ppHas*` factory. TypeScript rejects a string `rule`, and evaluating one throws a `TypeError`.
 
 ## `definePasswordPolicy`
 
@@ -125,8 +125,8 @@ function definePasswordPolicy<A extends readonly unknown[]>(opts: {
   args?: A;
   description?: string;
   errorMessage?: string;
-  code?: string; // since 0.2.5
-  params?: PasswordPolicyParams; // since 0.2.5
+  code?: string;
+  params?: PasswordPolicyParams;
 }): PasswordPolicyDef;
 ```
 
@@ -140,7 +140,7 @@ It builds both tiers from one function:
 
 ## Built-in policy factories
 
-All are built with `definePasswordPolicy`, so they are transferable to the client. Since 0.2.5 each carries a `PP_*` code + params, English templates in `PASSWORD_POLICY_MESSAGES` — codes and translation: [messages.md](messages.md) #9.
+All are built with `definePasswordPolicy`, so they are transferable to the client. Each carries a `PP_*` code + params, English templates in `PASSWORD_POLICY_MESSAGES` — codes and translation: [messages.md](messages.md) #9.
 
 | Factory                               | Rule `(v, arg) => …`                                                      | Description (default args)                       |
 | ------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------ |
@@ -218,11 +218,11 @@ The `AuthWorkflow`'s `prepare-password-rules` step puts this list on `ctx.passwo
 
 `UserService.checkPolicies(password, passwordData?) → Promise<PolicyCheckResult>` returns:
 
-| Field      | Type                                                      | Default | Meaning                                                                                     |
-| ---------- | --------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------- |
-| `passed`   | `boolean`                                                 | —       | AND across all policies.                                                                    |
-| `policies` | `{ description, passed, errorMessage, code?, params? }[]` | —       | One entry per configured policy, in order (`errorMessage` / `code` / `params` since 0.2.5). |
-| `errors`   | `string[]`                                                | —       | `errorMessage` of each failed policy.                                                       |
+| Field      | Type                                                      | Default | Meaning                                    |
+| ---------- | --------------------------------------------------------- | ------- | ------------------------------------------ |
+| `passed`   | `boolean`                                                 | —       | AND across all policies.                   |
+| `policies` | `{ description, passed, errorMessage, code?, params? }[]` | —       | One entry per configured policy, in order. |
+| `errors`   | `string[]`                                                | —       | `errorMessage` of each failed policy.      |
 
 Exact shape: [docs api](https://aooth.moost.org/api/user#policy-types).
 

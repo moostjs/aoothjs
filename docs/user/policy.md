@@ -4,8 +4,8 @@ A **password policy** is a single rule that says "this password is acceptable" o
 
 Every policy is a plain function that runs directly on the server. Build policies with `definePasswordPolicy`: from a single function it produces both the server check and a serialized copy you can send to the client for live form validation. That way the user sees the same errors before they submit.
 
-::: warning String rules were removed in 0.1.4
-Before 0.1.4, `rule` could be a string expression compiled by `@prostojs/ftring`, e.g. `{ rule: "v.length >= 8" }`. That sandbox did not block prototype-chain escapes (`constructor.constructor("return process")()`), so any rule string that came from configuration or an admin UI could execute arbitrary code on the server. String rules were removed for this reason. `rule` now accepts a function only: TypeScript rejects a string, and evaluating one at runtime throws a `TypeError`. To migrate, rewrite each string rule as a `definePasswordPolicy({ rule, args })` call, or use one of the `ppHas*` factories.
+::: warning `rule` is a function, never a string
+`rule` accepts a function only: TypeScript rejects a string, and evaluating one at runtime throws a `TypeError`. Write each rule as a `definePasswordPolicy({ rule, args })` call, or use one of the `ppHas*` factories.
 :::
 
 Sources: [`packages/user/src/password/policy.ts`](https://github.com/moostjs/aoothjs/blob/main/packages/user/src/password/policy.ts), [`policies.ts`](https://github.com/moostjs/aoothjs/blob/main/packages/user/src/password/policies.ts).
@@ -18,7 +18,7 @@ interface PasswordPolicyDef {
   serialized?: string; // client copy, built by definePasswordPolicy; absent = backend-only
   description?: string; // shown in PolicyCheckResult / POLICY_VIOLATION details
   errorMessage?: string; // user-friendly failure message
-  code?: string; // since 0.2.5 — message code for translation (built-ins: PP_*)
+  code?: string; // message code for translation (built-ins: PP_*)
   params?: Readonly<Record<string, string | number>>; // the code's placeholder values
 }
 
@@ -57,8 +57,8 @@ function definePasswordPolicy<A extends readonly unknown[]>(opts: {
   args?: A;
   description?: string;
   errorMessage?: string;
-  code?: string; // since 0.2.5
-  params?: Readonly<Record<string, string | number>>; // since 0.2.5
+  code?: string;
+  params?: Readonly<Record<string, string | number>>;
 }): PasswordPolicyDef;
 ```
 
@@ -115,7 +115,7 @@ All factories are built with `definePasswordPolicy`, so they are transferable. N
 | `ppHasSpecialChar(n=1)`             | `n=1`           | regex count `>= n` for non-alphanumerics                                        |
 | `ppMaxRepeatedChars(maxRepeated=2)` | `maxRepeated=2` | rejects any run longer than `maxRepeated` (e.g. `"aaab"` fails `maxRepeated=2`) |
 
-With `@aooth/auth-moost`, the bundled password forms (`SetPasswordForm`, `ChangePasswordForm`) take their minimum length from `ppHasMinLength(n)` — 8 when you configure none (since 0.2.19). See [Atscript models](/moost/atscript#the-forms-model-from-aooth-auth-moost).
+With `@aooth/auth-moost`, the bundled password forms (`SetPasswordForm`, `ChangePasswordForm`) take their minimum length from `ppHasMinLength(n)` — 8 when you configure none. See [Atscript models](/moost/atscript#the-forms-model-from-aooth-auth-moost).
 
 ```ts
 import {
@@ -142,7 +142,7 @@ const users = new UserService(store, {
 });
 ```
 
-Each factory carries a `PP_*` code and params (since 0.2.5); their English templates are exported as `PASSWORD_POLICY_MESSAGES`. Codes and params: [Messages & Localization](/moost/messages#password-policies).
+Each factory carries a `PP_*` code and params; their English templates are exported as `PASSWORD_POLICY_MESSAGES`. Codes and params: [Messages & Localization](/moost/messages#password-policies).
 
 Source: [`packages/user/src/password/policies.ts`](https://github.com/moostjs/aoothjs/blob/main/packages/user/src/password/policies.ts).
 
@@ -151,7 +151,7 @@ Source: [`packages/user/src/password/policies.ts`](https://github.com/moostjs/ao
 `changePassword` / `setPassword`:
 
 1. Call `checkPolicies(newPassword, passwordData)` — runs every policy, collects results.
-2. If any policy returns `false`, throw `UserAuthError("POLICY_VIOLATION", message, { policies: [{ description, passed, errorMessage, code?, params? }, ...] })` (`errorMessage`, `code`, `params` since 0.2.5). The `message` is the failing policies' `errorMessage`s joined with `"; "`.
+2. If any policy returns `false`, throw `UserAuthError("POLICY_VIOLATION", message, { policies: [{ description, passed, errorMessage, code?, params? }, ...] })`. The `message` is the failing policies' `errorMessage`s joined with `"; "`.
 3. Then check history (`PASSWORD_IN_HISTORY`).
 
 ```ts
@@ -183,8 +183,8 @@ interface TransferablePolicy {
   rule: string; // the serialized function literal: "(v) => (...)(v, ...args)"
   description?: string;
   errorMessage?: string;
-  code?: string; // since 0.2.5
-  params?: Readonly<Record<string, string | number>>; // since 0.2.5
+  code?: string;
+  params?: Readonly<Record<string, string | number>>;
 }
 
 users.getTransferablePolicies(); // → TransferablePolicy[]

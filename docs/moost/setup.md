@@ -201,7 +201,7 @@ The `AuthWorkflow` itself does **not** expose new HTTP routes — its public `@W
 | `MoostArbac`             | default singleton                                           | rarely overridden — `setReplaceRegistry([MoostArbac, MyArbac])` if you need typed `evaluate<TScope>` defaults |
 
 ::: warning No DI tokens for senders, audit sinks, or trust stores
-Phase 4 of the auth-moost reshape removed `EmailSenderToken`, `SmsSenderToken`, `AuditEmitterToken`, `TrustedDeviceStoreToken`, etc. Overrides happen via `protected` workflow methods — see [Workflows](./workflows). The only string DI token surviving is `"EmailSender"`, consumed solely by `createAuthEmailOutlet`.
+Senders, audit sinks and trusted-device stores are not resolved through DI tokens: overrides happen via `protected` workflow methods — see [Workflows](./workflows). The one exception is the `"EmailSender"` string token, consumed solely by `createAuthEmailOutlet`.
 :::
 
 ## Public surface re-exports

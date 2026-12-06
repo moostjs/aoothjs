@@ -28,8 +28,8 @@ interface AuthCredentialOptions<TPayload extends object> {
   maxConcurrent?: number;
   onLimit?: "reject" | "evict-oldest";
   trackLastSeen?: "refresh" | "validate" | false;
-  validateCache?: { ttlMs: number; max?: number }; // since 0.1.78, opt-in
-  tokens?: { hashAtRest?: boolean | "migrate"; generate?: () => string }; // since 0.2, opt-in
+  validateCache?: { ttlMs: number; max?: number }; // opt-in
+  tokens?: { hashAtRest?: boolean | "migrate"; generate?: () => string }; // opt-in
   clock?: Clock;
 }
 ```
@@ -204,7 +204,7 @@ const auth = new AuthCredential({
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `hashAtRest: false`             | Default. Rows are keyed by the token itself.                                                                                                                                                                                                                                                                                                                     |
 | `hashAtRest: true`              | Rows are keyed by the token's SHA-256. The successor pair kept on a rotated refresh row (the [grace window](./refresh#the-grace-window-and-concurrency)) is encrypted with a key derived from that refresh token, and `parentCredentialId` holds the hash. Tokens become 256-bit random base64url strings.                                                       |
-| `hashAtRest: 'migrate'`         | As `true`, but a token of the legacy shape (the `randomUUID` the bundled stores minted) whose hash is not found is also looked up as-is, so sessions issued before the switch keep working; a legacy refresh token is re-issued hashed on its next rotation. A 64-hex value (the shape of a stored hash) is never looked up as-is.                               |
+| `hashAtRest: 'migrate'`         | As `true`, but a token in the shape the bundled stores mint without `hashAtRest` (a `randomUUID`) whose hash is not found is also looked up as-is, so sessions issued before the switch keep working; such a refresh token is re-issued hashed on its next rotation. A 64-hex value (the shape of a stored hash) is never looked up as-is.                       |
 | `generate: () => string`        | Your own token generator (default: 32 random bytes, base64url), e.g. to add a recognisable prefix that secret scanners can match. It must supply **at least 128 bits of randomness** — a plain SHA-256 of a guessable token is guessable too.                                                                                                                    |
 | `isLegacyToken: (t) => boolean` | `'migrate'` only: which presented tokens may be looked up as-is. Default: the `randomUUID` shape. Pass a predicate when your pre-migration tokens came from a custom `generate`; it must match the **exact** token shape (an anchored pattern such as `/^pat_[A-Za-z0-9_-]{43}$/`), never a prefix test. Tokens containing whitespace are never looked up as-is. |
 

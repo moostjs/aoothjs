@@ -95,8 +95,8 @@ All helpers return `TPrivilegeFunction<TUserAttrs, TScope>` — i.e. they slot d
 | `allowTableAction(resource, name \| string[], opts?)` | One rule per action name                | Granting a single action, or an arbitrary subset.   |
 | `defineTableAccess(resource, def)`                    | Read / write / action rules, one policy | Different scopes per side of the same table.        |
 
-::: warning `allowTableRead` grants `/geo` since 0.1.72
-`geo` joined the read set in 0.1.72, so every role built on `allowTableRead` / `allowTableWrite` / `allowTableOps(…, ["read"])` now reaches the table's `/geo` endpoint under the same scope. A role that must not run geo searches needs `.deny(resource, "geo")`.
+::: warning `allowTableRead` grants `/geo`
+`geo` is in the read set, so every role built on `allowTableRead` / `allowTableWrite` / `allowTableOps(…, ["read"])` reaches the table's `/geo` endpoint under the same scope. A role that must not run geo searches needs `.deny(resource, "geo")`.
 :::
 
 ### Signatures
@@ -228,9 +228,7 @@ How a part's scope merges over the shared one:
 | `filter`, `check`                                                                             | **Conjoined** (`$and`) — a part can only narrow the shared rows, never replace them. The WITH CHECK is `(shared.check ?? shared.filter) ∧ (part.check ?? part.filter)`, so a part's `check` (even `check: {}`) never widens the shared filter's check. |
 | Everything else (`projection`, `allowedFields`, `set`, `controls`, `with`, `nestedWrites`, …) | The part's value when it sets the key, else the shared one. Arrays are not merged.                                                                                                                                                                     |
 
-Before 0.1.72, a shared `{ filter }` with a part `{ check }` produced the part's `check` alone — written rows only had to match it, not the shared filter.
-
-A shared or part scope that returns `null` / `undefined` denies that part's rules for the user — the composition admits nothing. **Since 0.2**; before, a nullish shared or part scope threw a `TypeError` at request time (a 500).
+A shared or part scope that returns `null` / `undefined` denies that part's rules for the user — the composition admits nothing.
 
 An action listed by an earlier part (`read` → `write` → `actions`) is not repeated by a later one — e.g. `write: ["update", "meta"]` next to `read: true` keeps `meta` under the read scope.
 

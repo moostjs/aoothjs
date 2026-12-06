@@ -92,7 +92,7 @@ The ms-mirror fallback to `iat * 1000` lets externally minted tokens (no `state.
 
 ## `CredentialStoreEncapsulated`
 
-AES-256-GCM. Token = `base64url(iv(12) || ciphertext || authTag(16))` of `JSON.stringify({ ...state, jti })`. Opaque to clients — there is no JWT structure to inspect.
+AES-256-GCM. Token = `base64url(iv(12) || ciphertext || authTag(16))` of `JSON.stringify({ ...state, jti })`. Opaque to clients — there is no JWT structure to inspect. Only the canonical base64url spelling validates (added `=` padding, whitespace or `+/` → `null`): one credential, one string.
 
 `CredentialStoreEncapsulatedOptions`:
 

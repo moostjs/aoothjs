@@ -46,9 +46,9 @@ interface AuthCredentialOptions<TPayload extends object = object> {
   maxConcurrent?: number;
   onLimit?: "reject" | "evict-oldest"; // default 'reject'
   trackLastSeen?: "refresh" | "validate" | false; // default false — see Sessions
-  validateCache?: { ttlMs: number; max?: number }; // since 0.1.78 — opt-in, see Credentials
+  validateCache?: { ttlMs: number; max?: number }; // opt-in, see Credentials
   /**
-   * Since 0.2 — opt-in. Both fields need a store with `persistAs`
+   * Opt-in. Both fields need a store with `persistAs`
    * (memory / Redis / atscript-db); stateless stores throw INVALID_CONFIG.
    */
   tokens?: {
@@ -68,7 +68,7 @@ interface AuthCredentialOptions<TPayload extends object = object> {
 new CredentialStoreMemory<TPayload>();
 ```
 
-Reference stateful store. Holds `Map<token, state>` + `Map<userId, Set<token>>` for O(1) `revokeAllForUser`. Implements `persistAs` (since 0.2). See [Stores](/auth/).
+Reference stateful store. Holds `Map<token, state>` + `Map<userId, Set<token>>` for O(1) `revokeAllForUser`. Implements `persistAs`. See [Stores](/auth/).
 
 ### `CredentialStoreJwt<TPayload>`
 
@@ -105,7 +105,7 @@ AES-256-GCM token. Format: `base64url(iv ‖ ciphertext ‖ authTag)` of `JSON.s
 new DenylistStoreMemory();
 ```
 
-In-memory `Map<jti, expiresAt>` denylist with lazy expiry on `has`, an amortized sweep of expired entries as it grows (since 0.1.78) and an explicit `cleanup()` sweep. Required by stateless stores if `revoke` / `consume` / `update` are used. See [Stores](/auth/).
+In-memory `Map<jti, expiresAt>` denylist with lazy expiry on `has`, an amortized sweep of expired entries as it grows and an explicit `cleanup()` sweep. Required by stateless stores if `revoke` / `consume` / `update` are used. See [Stores](/auth/).
 
 ### `RateLimiter`
 
@@ -124,7 +124,7 @@ check(
   opts?: { defaultMessage?: string },
 ): Promise<RateLimitDecision>
 
-// since 0.2 — same decision, nothing spent; needs a store with get()
+// same decision, nothing spent; needs a store with get()
 peek(
   scope: string,
   subject: string,
@@ -141,7 +141,7 @@ Fixed-window limiter with window-aligned keys — one atomic store increment per
 new RateLimitStoreMemory(opts?: { clock?: Clock })
 ```
 
-In-memory `RateLimitStore` — `get()` (since 0.2) for `peek`, lazy eviction on access, an amortized sweep of dead window counters as it grows (since 0.1.78), `cleanup(): Promise<number>` sweep, `clear()` for test resets. Single process only. See [Rate Limiting (Core)](/auth/rate-limit#ratelimitstorememory).
+In-memory `RateLimitStore` — `get()` for `peek`, lazy eviction on access, an amortized sweep of dead window counters as it grows, `cleanup(): Promise<number>` sweep, `clear()` for test resets. Single process only. See [Rate Limiting (Core)](/auth/rate-limit#ratelimitstorememory).
 
 ## Functions
 
@@ -173,7 +173,7 @@ function renderRateLimitMessage(
   rule: RateLimitRule,
   retryAfterMs: number,
 ): string;
-const RATE_LIMIT_MESSAGES: Readonly<Record<RateLimitErrorCode, string>>; // { RATE_LIMITED: 'Too many requests. Retry after {retryAfter} s.' } (since 0.2.5)
+const RATE_LIMIT_MESSAGES: Readonly<Record<RateLimitErrorCode, string>>; // { RATE_LIMITED: 'Too many requests. Retry after {retryAfter} s.' }
 const DEFAULT_RATE_LIMIT_MESSAGE: string; // RATE_LIMIT_MESSAGES.RATE_LIMITED
 ```
 
@@ -192,9 +192,9 @@ function createAuthedFetch<TFetch extends FetchFn = DefaultFetch>(
 
 interface CreateAuthedFetchOptions<TFetch extends FetchFn = DefaultFetch> {
   refreshPath?: string; // default '/auth/refresh'
-  logoutOn?: "auth-failure" | "any-failure"; // since 0.2, default 'auth-failure'
+  logoutOn?: "auth-failure" | "any-failure"; // default 'auth-failure'
   onLogout?: (reason: AuthedFetchRefreshFailure) => void; // refresh failure that ends the session
-  onRefreshError?: (reason: AuthedFetchRefreshFailure) => void; // since 0.2 — transient failure, session kept
+  onRefreshError?: (reason: AuthedFetchRefreshFailure) => void; // transient failure, session kept
   fetch?: TFetch; // default: the global fetch, resolved on every call
   refreshOn?: number[]; // default [401]
 }
@@ -241,7 +241,7 @@ type AuthContext<TPayload extends object = object> = {
   userId: string;
   method: "session" | "token";
   credentialId: string; // sha256(accessToken) — safe to log
-  sessionId?: string; // token-family id; falls back to credentialId for legacy tokens
+  sessionId?: string; // token-family id; credentialId when the stored state carries none
   expiresAt: number;
 } & TPayload; // the credential's typed root fields surface FLAT — no `claims` container
 ```
@@ -363,14 +363,14 @@ Rotation policy. Both `'sliding'` (rolling expiry) and `'always'` (fixed session
 ```ts
 interface CredentialStore<TPayload extends object = object> {
   persist(state: CredentialState & TPayload, ttl?: number): Promise<string>;
-  persistAs?(id: string, state: CredentialState & TPayload, ttl?: number): Promise<void>; // since 0.2 — required by tokens.hashAtRest / tokens.generate
+  persistAs?(id: string, state: CredentialState & TPayload, ttl?: number): Promise<void>; // required by tokens.hashAtRest / tokens.generate
   retrieve(token: string): Promise<(CredentialState & TPayload) | null>;
   consume(token: string): Promise<(CredentialState & TPayload) | null>; // single-use
   update(token: string, state: CredentialState & TPayload): Promise<string>; // may return new token
   revoke(token: string): Promise<void>;
   revokeAllForUser(userId: string): Promise<number>;
   listForUser?(userId: string): Promise<Array<CredentialState & TPayload & { token: string }>>;
-  touch?(token: string, at: number, state?: CredentialState & TPayload): Promise<void>; // backs trackLastSeen: 'validate'; `state` (since 0.1.78) = what retrieve just returned
+  touch?(token: string, at: number, state?: CredentialState & TPayload): Promise<void>; // backs trackLastSeen: 'validate'; `state` = what retrieve just returned
   listSessions?(userId: string): Promise<Array<CredentialState & TPayload & { token: string }>>; // optional native grouping
 }
 ```
@@ -478,7 +478,7 @@ The outcome of one `RateLimiter.check()` — everything a transport needs for he
 ```ts
 interface RateLimitStore {
   hit(key: string, ttlMs: number): Promise<number>; // atomic increment-and-get
-  get?(key: string): Promise<number>; // since 0.2 — read without incrementing (0 when missing); required by RateLimiter.peek
+  get?(key: string): Promise<number>; // read without incrementing (0 when missing); required by RateLimiter.peek
   reset?(key: string): Promise<void>; // optional: drop a counter
 }
 ```
@@ -513,7 +513,7 @@ interface AuthEmailEvent {
   expiresAt: number;
   username?: string;
   metadata?: Record<string, unknown>;
-  locale?: string; // since 0.2.5 — the sending request's locale
+  locale?: string; // the sending request's locale
 }
 ```
 
@@ -546,7 +546,7 @@ interface AuthSmsEvent {
   code: string;
   ttlMs: number;
   userId?: string;
-  locale?: string; // since 0.2.5 — the sending request's locale
+  locale?: string; // the sending request's locale
 }
 ```
 
@@ -633,7 +633,7 @@ new CredentialStoreRedis<TPayload>(opts: {
 })
 ```
 
-Stateful Redis-backed store. Keys: `aooth:cred:t:<token>` (JSON state with `PX` TTL), `aooth:cred:u:<userId>` (token SET). `persist` fails loud on dead credentials. Implements `persistAs` (since 0.2), so it supports `tokens.hashAtRest`. See [Stores](/auth/).
+Stateful Redis-backed store. Keys: `aooth:cred:t:<token>` (JSON state with `PX` TTL), `aooth:cred:u:<userId>` (token SET). `persist` fails loud on dead credentials. Implements `persistAs`, so it supports `tokens.hashAtRest`. See [Stores](/auth/).
 
 ### `DenylistStoreRedis`
 
@@ -649,7 +649,7 @@ Backing key `aooth:dl:<jti>` with `PX` TTL. `cleanup()` is a no-op — Redis sel
 new RateLimitStoreRedis(opts: { redis: RedisLike; prefix?: string }) // default prefix 'aooth:rl'
 ```
 
-Redis-backed `RateLimitStore` — `hit` is one `INCR` plus a `PEXPIRE` on a window's first increment; `get` (since 0.2) is one `GET`. Correctness never depends on the TTL (the limiter's keys embed the window start). See [Rate Limiting (Core)](/auth/rate-limit#ratelimitstoreredis).
+Redis-backed `RateLimitStore` — `hit` is one `INCR` plus a `PEXPIRE` on a window's first increment; `get` is one `GET`. Correctness never depends on the TTL (the limiter's keys embed the window start). See [Rate Limiting (Core)](/auth/rate-limit#ratelimitstoreredis).
 
 ### `RedisLike`
 
@@ -662,7 +662,7 @@ interface RedisLike {
     mode: "PX",
     ttlMs: number,
     condition: "XX",
-  ): Promise<string | null>; // required since 0.2.1
+  ): Promise<string | null>; // required
   get(key: string): Promise<string | null>;
   del(...keys: string[]): Promise<number>;
   exists(key: string): Promise<number>;
@@ -676,7 +676,7 @@ interface RedisLike {
 }
 ```
 
-Structural Redis interface — only the 9 methods the adapters use. The conditional `SET … PX ms XX` overload is required since 0.2.1 (resolve `null` when the key is missing); credential rewrites use it so they never re-create a revoked key. All TTLs are milliseconds (hence `pexpire`, not `expire` — a raw seconds-based client would silently set 1000× TTLs). `ioredis` matches by shape; `node-redis` (`redis@4+`) needs a small camelCase wrapper. See [Stores](/auth/stores#redislike-—-structural-typing).
+Structural Redis interface — only the 9 methods the adapters use. The conditional `SET … PX ms XX` overload is required (resolve `null` when the key is missing); credential rewrites use it so they never re-create a revoked key. All TTLs are milliseconds (hence `pexpire`, not `expire` — a raw seconds-based client would silently set 1000× TTLs). `ioredis` matches by shape; `node-redis` (`redis@4+`) needs a small camelCase wrapper. See [Stores](/auth/stores#redislike-—-structural-typing).
 
 ## Subpath: `@aooth/auth/atscript-db`
 
@@ -685,7 +685,7 @@ import {
   CredentialStoreAtscriptDb,
   AuthCredentialRow,
   AuthCredentialTable,
-  getAoothCredentialMetadataSpec, // since 0.2 (moved here from @aooth/arbac-moost/atscript)
+  getAoothCredentialMetadataSpec,
   AoothCredentialMetadataSpec,
   AUTHORITY_METADATA_KEYS,
   // Durable authorization-server stores (multi-pod) — see below.
@@ -709,9 +709,9 @@ new CredentialStoreAtscriptDb<TPayload>(opts: {
 })
 ```
 
-There is no `clock` option — time-sensitive bookkeeping (TTL checks, opportunistic GC) reads `Date.now()` directly. Implements `persistAs` (since 0.2), so it supports `tokens.hashAtRest`.
+There is no `clock` option — time-sensitive bookkeeping (TTL checks, opportunistic GC) reads `Date.now()` directly. Implements `persistAs`, so it supports `tokens.hashAtRest`.
 
-The metadata column is the consumer-declared `@aooth.auth.metadata` + `@db.json` field on your `extends AoothAuthCredential` model, shaped `AoothCredentialMetadataBase & { ...your keys }`. **Since 0.2** the store resolves it from `table.type` automatically — `{ table }` is enough; pass `metadataField: 'name'` to skip the lookup or `false` to opt out explicitly. Without a column the store **fails closed**: persisting a credential whose metadata carries any of `AUTHORITY_METADATA_KEYS` throws `AuthError('INVALID_CONFIG')`; other metadata is dropped with one warning (silent under `metadataField: false`). A `metadataField` naming one of the row's own columns throws `AuthError('INVALID_CONFIG')` in the constructor (since 0.2.49). See [Stores — metadata column](/auth/stores#metadata-column-options-and-the-fail-closed-rule).
+The metadata column is the consumer-declared `@aooth.auth.metadata` + `@db.json` field on your `extends AoothAuthCredential` model, shaped `AoothCredentialMetadataBase & { ...your keys }`. The store resolves it from `table.type` automatically — `{ table }` is enough; pass `metadataField: 'name'` to skip the lookup or `false` to opt out explicitly. Without a column the store **fails closed**: persisting a credential whose metadata carries any of `AUTHORITY_METADATA_KEYS` throws `AuthError('INVALID_CONFIG')`; other metadata is dropped with one warning (silent under `metadataField: false`). A `metadataField` naming one of the row's own columns throws `AuthError('INVALID_CONFIG')` in the constructor. See [Stores — metadata column](/auth/stores#metadata-column-options-and-the-fail-closed-rule).
 
 Single-table stateful store. `revokeAllForUser` uses `deleteMany({ userId })` — one round trip. `retrieve` GCs expired rows opportunistically. See [Stores](/auth/).
 
@@ -728,7 +728,7 @@ new AuthCodeStoreAtscriptDb(opts: {
 })
 ```
 
-Durable (multi-pod) implementations of the two authorization-server stores from [`@aooth/auth/authz`](#authz-subpath) — drop-in under the same `PENDING_AUTHORIZATION_STORE_TOKEN` / `AUTH_CODE_STORE_TOKEN`. Back them with the raw `.as` models (`@aooth/auth/atscript-db/pending-authorization` + `…/auth-code`). The grant's `tokenPolicy` persists as a JSON string (its `payload` is an open record a closed `@db.json` would reject). `AuthCodeStoreAtscriptDb.consume` is an atomic check-and-delete — it reads the row, then `deleteOne(code)`, and only the caller whose delete reports `deletedCount === 1` wins the row (single-use under a concurrent double-redeem / back-button replay), so no version column is needed. Both models carry nullable `resource` (RFC 8707) — and pending also `clientName` (consent display) — so **run your schema sync after upgrading**: connector clients always send `resource`, and an un-synced column fails at the `/authorize` insert. See [Authorization Server](/moost/authorization-server).
+Durable (multi-pod) implementations of the two authorization-server stores from [`@aooth/auth/authz`](#authz-subpath) — drop-in under the same `PENDING_AUTHORIZATION_STORE_TOKEN` / `AUTH_CODE_STORE_TOKEN`. Back them with the raw `.as` models (`@aooth/auth/atscript-db/pending-authorization` + `…/auth-code`). The grant's `tokenPolicy` persists as a JSON string (its `payload` is an open record a closed `@db.json` would reject). `AuthCodeStoreAtscriptDb.consume` is an atomic check-and-delete — it reads the row, then `deleteOne(code)`, and only the caller whose delete reports `deletedCount === 1` wins the row (single-use under a concurrent double-redeem / back-button replay), so no version column is needed. Both models carry nullable `resource` (RFC 8707; connector clients always send it) — and pending also `clientName` (consent display). See [Authorization Server](/moost/authorization-server).
 
 ### `DynamicClientStoreAtscriptDb`
 
@@ -754,7 +754,7 @@ type AuthCredentialRow<TPayload extends object = object> = {
   rotatedAt?: number;
   sessionId?: string;
   lastSeenAt?: number;
-} & TPayload; // consumer's typed columns persist flat (replaces the dropped `claims` blob)
+} & TPayload; // consumer's typed columns persist flat
 ```
 
 Plain TS mirror of `AoothAuthCredential.as` (envelope columns) intersected with the consumer's typed payload columns. There is **no `metadata` envelope column** — credential metadata is consumer-declared (a fully-typed `@db.json` field on the extending model, marked `@aooth.auth.metadata`) and mapped through the column the store resolves. `kind` is a free-form `string` (the `.as` model intentionally does not narrow it) so the row can carry magic-link discriminators like `'magic.recovery'` alongside the orchestrator's `'access'` / `'refresh'`. See [Stores](/auth/).
@@ -776,7 +776,7 @@ const AUTHORITY_METADATA_KEYS: readonly [
 ];
 ```
 
-Since 0.2. `getAoothCredentialMetadataSpec` finds the `@aooth.auth.metadata` + `@db.json` field of a credential model (cached per model; an annotated field without `@db.json` → `undefined` + a warning; two annotated fields throw). `CredentialStoreAtscriptDb` calls it for you — use it directly only for diagnostics. Structural, so it needs no `@aooth/arbac-moost` import. **Since 0.2 this is its only home** — the former `@aooth/arbac-moost/atscript` export was removed. `AUTHORITY_METADATA_KEYS` lists the metadata keys a store without a metadata column refuses to drop.
+`getAoothCredentialMetadataSpec` finds the `@aooth.auth.metadata` + `@db.json` field of a credential model (cached per model; an annotated field without `@db.json` → `undefined` + a warning; two annotated fields throw). `CredentialStoreAtscriptDb` calls it for you — use it directly only for diagnostics. Structural, so it needs no `@aooth/arbac-moost` import. `AUTHORITY_METADATA_KEYS` lists the metadata keys a store without a metadata column refuses to drop.
 
 ### `AuthCredentialTable<TPayload>`
 

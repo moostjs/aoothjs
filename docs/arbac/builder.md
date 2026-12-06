@@ -146,7 +146,7 @@ defineRole<{ tenantId?: string }, { tenantId: string }>()
   .build();
 ```
 
-A rule whose scope returns nothing counts as not matching: if no other rule allows, the evaluation is **denied** (`allowed: false` → 403) on every path — the authorize interceptor, attenuated credentials, DB controllers and `/meta` (since 0.2; 0.1 let such a rule through as "allowed" with an empty scope list). Another rule that does return a scope still applies. The scope type is `(attrs, userId) => TScope | null | undefined` (since 0.2 — the same applies to `allowTable*` and every [`defineTableAccess`](./privileges#definetableaccess-one-policy-per-table) part). See the [empty-scope rule](/moost/db-controllers#empty-scope-rule).
+A rule whose scope returns nothing counts as not matching: if no other rule allows, the evaluation is **denied** (`allowed: false` → 403) on every path — the authorize interceptor, attenuated credentials, DB controllers and `/meta`. Another rule that does return a scope still applies. The scope type is `(attrs, userId) => TScope | null | undefined` (the same applies to `allowTable*` and every [`defineTableAccess`](./privileges#definetableaccess-one-policy-per-table) part). See the [empty-scope rule](/moost/db-controllers#empty-scope-rule).
 
 ## `.deny()` has no scope argument
 

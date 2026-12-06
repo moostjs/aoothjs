@@ -102,4 +102,3 @@ See [Using atscript-db Models](./atscript-db).
 - [Installation](./installation) — which packages to install for which use case.
 - [Ecosystem & Packages](./ecosystem) — package map, dependency graph, codegen requirements.
 - [Using atscript-db Models](./atscript-db) — extend the bundled `.as` models for your app.
-- [Upgrading](./upgrading) — breaking and behaviour changes per release.

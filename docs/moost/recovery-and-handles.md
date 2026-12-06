@@ -66,7 +66,7 @@ class MyAuth extends AuthWorkflow {
 }
 ```
 
-`ctx.email` is the typed identifier regardless of transport (the field is historically named `email`). The OTP delivery itself goes through your [`deliver(payload)`](./workflows#outbound-delivery-deliver-payload) override (`payload.kind === "recovery-pincode"`, `payload.channel === "sms" | "email"`).
+`ctx.email` is the typed identifier regardless of transport (despite the field's name). The OTP delivery itself goes through your [`deliver(payload)`](./workflows#outbound-delivery-deliver-payload) override (`payload.kind === "recovery-pincode"`, `payload.channel === "sms" | "email"`).
 
 - **DO** override the identifier form _and_ `resolveRecoveryChannel` together — the form must let a phone through validation before the channel resolver can route it.
 - **DON'T** route SMS to an address the user didn't type — in M1 the destination is always `ctx.email`. To deliver to a _registered_ channel instead, use M2 (below).
@@ -98,7 +98,7 @@ protected selectRecoveryRegisteredMethod(user: UserCredentials): MfaMethod | nul
 ```
 
 ::: tip Anti-enumeration is preserved
-When the resolved account has **no deliverable confirmed method**, the run looks exactly like a real one — the same code form and pause, with nothing sent and no code accepted — like an unknown identifier ([No enumeration](/auth/password-reset#no-enumeration)), so an attacker can't distinguish "no such account" from "account with no recoverable channel". TOTP-only and method-less accounts therefore look identical to unknown ones. The code form shows **no destination** under M2, for any account: even masked, it would disclose part of the account's own channel to whoever typed the identifier. Such a send calls `deliverSkipped()` instead of `deliver()` (since 0.2.34, without a `channel` under M2), so a queueing app can spend the same work.
+When the resolved account has **no deliverable confirmed method**, the run looks exactly like a real one — the same code form and pause, with nothing sent and no code accepted — like an unknown identifier ([No enumeration](/auth/password-reset#no-enumeration)), so an attacker can't distinguish "no such account" from "account with no recoverable channel". TOTP-only and method-less accounts therefore look identical to unknown ones. The code form shows **no destination** under M2, for any account: even masked, it would disclose part of the account's own channel to whoever typed the identifier. Such a send calls `deliverSkipped()` instead of `deliver()` (without a `channel` under M2), so a queueing app can spend the same work.
 :::
 
 ::: warning The request→send race is handled, not thrown
@@ -125,7 +125,7 @@ class MyAuth extends AuthWorkflow {
 }
 ```
 
-Returning `undefined` (the default) leaves the channel un-promoted. The `promote-to-handle` `@Step` runs once per flow, right after `enroll-confirm` — in an invite accept only once the acceptance is final, after `activate-user` (since 0.2.24: until then a re-issue may start the account over, and a channel an earlier link holder confirmed must not become a handle) — and only for a freshly-confirmed `email`/`sms` channel (TOTP and skipped enrolments carry no address, so they're never promoted).
+Returning `undefined` (the default) leaves the channel un-promoted. The `promote-to-handle` `@Step` runs once per flow, right after `enroll-confirm` — in an invite accept only once the acceptance is final, after `activate-user` (until then a re-issue may start the account over, and a channel an earlier link holder confirmed must not become a handle) — and only for a freshly-confirmed `email`/`sms` channel (TOTP and skipped enrolments carry no address, so they're never promoted).
 
 ::: tip Collisions are best-effort
 The handle column is unique-indexed, so promoting a value **another account already owns** is swallowed — that user keeps the factor as MFA-only and the existing owner keeps the handle. Promotion never fails a flow.
