@@ -388,6 +388,17 @@ describe("re-sending a pending invite as it is (the 'resend' verdict)", () => {
   // without restating the invite (a re-invite replaces roles and extras),
   // and reading the stored link back is impossible with hashed handles.
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The once-per-process cross-issuer `'reuse'` warning, counted on every call. */
+  const spyCrossIssuerWarning = () =>
+    vi.spyOn(
+      AuthWorkflow.prototype as unknown as { warnCrossIssuerReuse(): void },
+      "warnCrossIssuerReuse",
+    );
+
   it("issues a fresh link and keeps the roles, extras and issuer; the older link answers 410 INVITE_REPLACED", async () => {
     const { app, ids, first, second } = await bootGrantable();
     await issueInvite(app, "r@x.test", { roles: ["editor"] }, first);
@@ -477,7 +488,7 @@ describe("re-sending a pending invite as it is (the 'resend' verdict)", () => {
     expect(Grantable.prepared).toBe(0);
   });
 
-  it("an app `duplicateInviteCheck` that ignores `resend` turns it into a plain re-invite", async () => {
+  it("an app `duplicateInviteCheck` that ignores `resend` turns it into a plain re-invite, without the cross-issuer warning", async () => {
     @Inherit()
     @Injectable()
     @Controller()
@@ -487,26 +498,29 @@ describe("re-sending a pending invite as it is (the 'resend' verdict)", () => {
         return input.existingUser ? ("reject" as const) : ("allow" as const);
       }
     }
+    const warn = spyCrossIssuerWarning();
     Grantable.roles = ["admin", "editor", "viewer"];
     Grantable.prepared = 0;
-    const app = await prepareFlowApp({
-      workflowClass: IgnoresResend,
-      workflowOpts: { autoLoginOnInvite: false },
-    });
-    const first = await app.seedUser("first-admin", "Password123!");
-    const second = await app.seedUser("second-admin", "Password123!");
-    const as = async (id: string) => ({
-      authorization: `Bearer ${(await app.auth.issue(id)).accessToken}`,
-    });
-    await issueInvite(app, "p@x.test", { roles: ["editor"] }, await as(first));
-    const sent = await resendInvite(app, "p@x.test", await as(second));
+    const { app, ids, first, second } = await bootIssuers(IgnoresResend);
+    await issueInvite(app, "p@x.test", { roles: ["editor"] }, first);
+    const sent = await resendInvite(app, "p@x.test", second);
     expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
     const row = await inviteRow(app, "p@x.test");
     // A re-invite with no roles: roles kept, `prepareUser` re-run, issuer taken over.
     expect(row?.roles).toEqual(["editor"]);
     expect(Grantable.prepared).toBe(2);
     expect(row?.tenantId).toBe("t-2");
-    expect(row?.account.invitedBy).toBe(second);
+    expect(row?.account.invitedBy).toBe(ids.second);
+    // The app's own hook decided the takeover.
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("warns about a cross-issuer reuse the built-in `duplicateInviteCheck` decided", async () => {
+    const warn = spyCrossIssuerWarning();
+    const { app, first, second } = await bootGrantable();
+    await issueInvite(app, "w@x.test", { roles: ["editor"] }, first);
+    await issueInvite(app, "w@x.test", { roles: ["editor"] }, second);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });
 

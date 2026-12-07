@@ -771,7 +771,10 @@ export class AuthWorkflow {
     };
   }
 
-  /** Warn once per process when a `'reuse'` re-invite crosses issuers. */
+  /**
+   * Warn once per process when the built-in `duplicateInviteCheck` lets a
+   * `'reuse'` re-invite cross issuers (an app that overrides it decides that).
+   */
   private warnCrossIssuerReuse(): void {
     if (warnedOnce.crossIssuerReuse) return;
     warnedOnce.crossIssuerReuse = true;
@@ -3704,7 +3707,8 @@ export class AuthWorkflow {
       } else if (
         pending?.invitedBy !== undefined &&
         invitedBy !== undefined &&
-        pending.invitedBy !== invitedBy
+        pending.invitedBy !== invitedBy &&
+        this.duplicateInviteCheck === AuthWorkflow.prototype.duplicateInviteCheck
       ) {
         this.warnCrossIssuerReuse();
       }
