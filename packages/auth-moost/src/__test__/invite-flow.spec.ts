@@ -20,6 +20,7 @@ import {
   type FlowResponse,
   FlowWorkflow,
   INVITEE_PASSWORD,
+  InviteContextWorkflow,
   issueInvite,
   prepareFlowApp,
   type PreparedFlowApp,
@@ -314,14 +315,9 @@ class Grantable extends FlowWorkflow {
   }
 }
 
-/** A `Grantable` app with two issuers (all roles grantable) and their auth headers. */
-async function bootGrantable() {
-  Grantable.roles = ["admin", "editor", "viewer"];
-  Grantable.prepared = 0;
-  const app = await prepareFlowApp({
-    workflowClass: Grantable,
-    workflowOpts: { autoLoginOnInvite: false },
-  });
+/** An invite app (`workflowClass`) with two issuers and their auth headers. */
+async function bootIssuers(workflowClass: typeof FlowWorkflow) {
+  const app = await prepareFlowApp({ workflowClass, workflowOpts: { autoLoginOnInvite: false } });
   const ids = {
     first: await app.seedUser("first-admin", "Password123!"),
     second: await app.seedUser("second-admin", "Password123!"),
@@ -332,9 +328,17 @@ async function bootGrantable() {
   return { app, ids, first: await as(ids.first), second: await as(ids.second) };
 }
 
+/** A `Grantable` app with two issuers (all roles grantable) and their auth headers. */
+function bootGrantable() {
+  Grantable.roles = ["admin", "editor", "viewer"];
+  Grantable.prepared = 0;
+  return bootIssuers(Grantable);
+}
+
 /**
- * The admin UI's resend: start the invite flow, then fire the `resend` action
- * with the email — the body the form client posts for a data-carrying action
+ * The admin UI's resend: start the invite flow (`start`: the start input's
+ * `formData`, the invite's app context), then fire the `resend` action with
+ * the email — the body the form client posts for a data-carrying action
  * (`{ action, formData }`).
  */
 async function resendInvite(
@@ -342,9 +346,10 @@ async function resendInvite(
   email: string,
   headers: Record<string, string>,
   extra: object = {},
+  start?: Record<string, unknown>,
 ) {
-  const start = await app.start("auth/invite/start", headers);
-  return app.submit(start.body.wfs, { action: "resend", formData: { email, ...extra } }, headers);
+  const started = await app.start("auth/invite/start", headers, start && { formData: start });
+  return app.submit(started.body.wfs, { action: "resend", formData: { email, ...extra } }, headers);
 }
 
 /**
@@ -502,6 +507,126 @@ describe("re-sending a pending invite as it is (the 'resend' verdict)", () => {
     expect(Grantable.prepared).toBe(2);
     expect(row?.tenantId).toBe("t-2");
     expect(row?.account.invitedBy).toBe(second);
+  });
+});
+
+/**
+ * The documented multi-tenant rule: refuse taking over a pending invite of
+ * another household unless the issuer is an admin.
+ */
+@Inherit()
+@Injectable()
+@Controller()
+class HouseholdScoped extends InviteContextWorkflow {
+  static admins = new Set<string>();
+  protected override duplicateInviteCheck(input: {
+    invitedBy?: string;
+    app?: Record<string, unknown>;
+    pending?: { app?: Record<string, unknown> };
+  }) {
+    const isAdmin = input.invitedBy !== undefined && HouseholdScoped.admins.has(input.invitedBy);
+    if (input.pending && input.pending.app?.householdId !== input.app?.householdId && !isAdmin) {
+      return "reject" as const;
+    }
+    return super.duplicateInviteCheck(input);
+  }
+}
+
+/** An app-context invite app (`workflowClass`) with two issuers, nothing recorded yet. */
+function bootHousehold(workflowClass: typeof FlowWorkflow = InviteContextWorkflow) {
+  InviteContextWorkflow.checks = [];
+  HouseholdScoped.admins = new Set();
+  return bootIssuers(workflowClass);
+}
+
+/** The pending invite's issuer and parsed app context as stored on the row. */
+async function storedInvite(app: PreparedFlowApp, email: string) {
+  const account = (await app.users.findByHandle(email))!.account;
+  return {
+    pendingInvitation: account.pendingInvitation,
+    ...("invitedBy" in account && { invitedBy: account.invitedBy }),
+    ...("inviteContext" in account && { app: JSON.parse(account.inviteContext!) as unknown }),
+  };
+}
+
+describe("the pending invite's app context (`pending.app`)", () => {
+  // WHY: `duplicateInviteCheck` promised `pending` to carry what a
+  // multi-tenant app needs to refuse taking over another tenant's pending
+  // invite, but only the issuer was stored — the invite's own app context was
+  // lost after the issue run, so the hook could not compare tenants.
+  it("duplicateInviteCheck receives the pending invite's app context", async () => {
+    const { app, ids, first } = await bootHousehold();
+    await issueInvite(app, "p@x.test", {}, first, { householdId: "h-1" });
+    const res = await issueInvite(app, "p@x.test", {}, first, { householdId: "h-2" });
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    expect(InviteContextWorkflow.checks[1]).toEqual({
+      app: { householdId: "h-2" },
+      invitedBy: ids.first,
+      pending: { invitedBy: ids.first, app: { householdId: "h-1" } },
+    });
+  });
+
+  it("the documented tenant rule refuses another household's pending invite unless the issuer is an admin", async () => {
+    const { app, ids, first, second } = await bootHousehold(HouseholdScoped);
+    await issueInvite(app, "t@x.test", {}, first, { householdId: "h-1" });
+    const refused = await issueInvite(app, "t@x.test", {}, second, { householdId: "h-2" });
+    expect(refused.body.inputRequired?.context?.errors?.email).toBeTruthy();
+    expect(app.emails).toHaveLength(1);
+    expect(await storedInvite(app, "t@x.test")).toMatchObject({ app: { householdId: "h-1" } });
+
+    // Same household: no takeover of another tenant's invite.
+    const same = await issueInvite(app, "t@x.test", {}, second, { householdId: "h-1" });
+    expect(same.status, JSON.stringify(same.body)).toBeLessThan(300);
+
+    HouseholdScoped.admins.add(ids.first);
+    const moved = await issueInvite(app, "t@x.test", {}, first, { householdId: "h-2" });
+    expect(moved.status, JSON.stringify(moved.body)).toBeLessThan(300);
+    expect(await storedInvite(app, "t@x.test")).toEqual({
+      pendingInvitation: true,
+      invitedBy: ids.first,
+      app: { householdId: "h-2" },
+    });
+  });
+
+  it("'reuse' replaces the app context whole, like the issuer; 'resend' keeps both", async () => {
+    const { app, ids, first, second } = await bootHousehold();
+    await issueInvite(app, "r@x.test", {}, first, { householdId: "h-1", teamId: "t-1" });
+    await issueInvite(app, "r@x.test", {}, second, { householdId: "h-1" });
+    // No `teamId` left over from the earlier invite.
+    const reused = { pendingInvitation: true, invitedBy: ids.second, app: { householdId: "h-1" } };
+    expect(await storedInvite(app, "r@x.test")).toEqual(reused);
+
+    const sent = await resendInvite(app, "r@x.test", first, {}, { householdId: "h-9" });
+    expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
+    expect(app.emails).toHaveLength(3);
+    expect(InviteContextWorkflow.checks[2]).toMatchObject({
+      app: { householdId: "h-9" },
+      pending: { invitedBy: ids.second, app: { householdId: "h-1" } },
+    });
+    expect(await storedInvite(app, "r@x.test")).toEqual(reused);
+  });
+
+  it("a re-invite without app context (or issuer) drops the old one", async () => {
+    const { app, first } = await bootHousehold();
+    await issueInvite(app, "d@x.test", {}, first, { householdId: "h-1" });
+    const res = await issueInvite(app, "d@x.test");
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    expect(await storedInvite(app, "d@x.test")).toEqual({ pendingInvitation: true });
+    await issueInvite(app, "d@x.test");
+    expect(InviteContextWorkflow.checks[2]?.pending).toEqual({});
+  });
+
+  // WHY: the context is JSON text on the row, so a hand-edited value may not
+  // parse — that must not turn every re-invite of the address into a 500.
+  it("a stored context that does not parse counts as none", async () => {
+    const { app, ids, first } = await bootHousehold();
+    await issueInvite(app, "u@x.test", {}, first, { householdId: "h-1" });
+    const { id } = (await app.users.findByHandle("u@x.test"))!;
+    await app.users.update(id, { account: { inviteContext: "{not json" } } as never);
+    const res = await issueInvite(app, "u@x.test", {}, first, { householdId: "h-1" });
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    expect(InviteContextWorkflow.checks[1]?.pending).toEqual({ invitedBy: ids.first });
+    expect(await storedInvite(app, "u@x.test")).toMatchObject({ app: { householdId: "h-1" } });
   });
 });
 

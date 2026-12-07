@@ -56,6 +56,7 @@ import {
   type WfTriggerHooks,
 } from "../wf-trigger/provider";
 import { AuthWorkflow } from "../workflow/auth-workflow";
+import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
 import type { AuthWorkflowOpts } from "../workflow/auth-workflow.opts";
 import {
   type HarnessResponse,
@@ -172,6 +173,33 @@ class FlowTriggerProvider extends WfTriggerProvider {
 export class FlowWorkflow extends AuthWorkflow {
   constructor(users: UserService, auth: AuthCredential, consentStore: ConsentStore) {
     super(activeOpts, users, auth, consentStore);
+  }
+}
+
+/**
+ * Invites whose start input is their app context (none → no context).
+ * Records what every `duplicateInviteCheck` receives; the verdict is the
+ * default one.
+ */
+@Inherit()
+@Injectable()
+@Controller()
+export class InviteContextWorkflow extends FlowWorkflow {
+  static checks: Array<{ app?: unknown; pending?: unknown; invitedBy?: string }> = [];
+  protected override resolveInviteContext(_ctx: AuthWfCtx, start?: Record<string, unknown>) {
+    return start;
+  }
+  protected override duplicateInviteCheck(input: {
+    app?: unknown;
+    pending?: unknown;
+    invitedBy?: string;
+  }) {
+    InviteContextWorkflow.checks.push({
+      app: input.app,
+      pending: input.pending,
+      invitedBy: input.invitedBy,
+    });
+    return super.duplicateInviteCheck(input as never);
   }
 }
 
@@ -385,16 +413,20 @@ export const setPasswordInput = {
 /** Password the invite helpers set when an invitee accepts. */
 export const INVITEE_PASSWORD = "Str0ng!Passw0rd";
 
-/** Run the admin phase of `auth/invite/start` for `email`; returns the response. */
+/**
+ * Run the admin phase of `auth/invite/start` for `email` (`start`: the start
+ * input's `formData`, the invite's app context); returns the response.
+ */
 export async function issueInvite(
   app: PreparedFlowApp,
   email: string,
   extra: object = {},
   headers?: Record<string, string>,
+  start?: Record<string, unknown>,
 ): Promise<FlowResponse> {
-  const start = await app.start("auth/invite/start", headers);
-  expect(start.status, JSON.stringify(start.body)).toBe(201);
-  return app.submit(start.body.wfs, { formData: { email, roles: [], ...extra } }, headers);
+  const started = await app.start("auth/invite/start", headers, start && { formData: start });
+  expect(started.status, JSON.stringify(started.body)).toBe(201);
+  return app.submit(started.body.wfs, { formData: { email, roles: [], ...extra } }, headers);
 }
 
 /** From the set-password pause: set {@link INVITEE_PASSWORD} and skip optional MFA enrolment. */

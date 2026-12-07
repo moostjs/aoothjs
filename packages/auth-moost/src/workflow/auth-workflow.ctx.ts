@@ -481,7 +481,8 @@ export interface AuthWfAdminState {
   emailDispatched?: boolean;
   /**
    * App context for this invite, from `resolveInviteContext(ctx, startFormData)`
-   * at `init-invite-admin` (e.g. a tenant / household id). Server-only.
+   * at `init-invite-admin` (e.g. a tenant / household id). Server-only; stored
+   * on the pending account as `account.inviteContext` (JSON text).
    */
   app?: Record<string, unknown>;
   /** Admin-form fields beyond `email` / `roles` (a consumer's extended invite form). Server-only. */

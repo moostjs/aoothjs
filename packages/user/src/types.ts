@@ -69,12 +69,23 @@ export interface AccountData {
    * Absent / `false` once the invite has been accepted.
    */
   pendingInvitation?: boolean;
-  /** Id of the user who issued the pending invite (written by the invite flow). */
+  /**
+   * Id of the user who issued the pending invite (written by the invite flow).
+   * Cleared when the invite is accepted.
+   */
   invitedBy?: string;
+  /**
+   * App context of the pending invite — what the invite flow's
+   * `resolveInviteContext` returned for it (e.g. a tenant id) — as JSON text:
+   * a `set` patch deep-merges objects, and a re-invite must replace the
+   * context whole. The invite flow hands it to `duplicateInviteCheck` parsed,
+   * as `pending.app`. Cleared when the invite is accepted.
+   */
+  inviteContext?: string;
   /**
    * Random marker of the current invite link. A re-invite rotates it, so a
    * link issued before the re-invite answers 410 ("replaced") instead of
-   * activating the account. Absent on rows created before 0.2.
+   * activating the account. A pending row without one accepts any link.
    */
   inviteNonce?: string;
   /**

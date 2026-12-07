@@ -35,13 +35,13 @@ POST /auth/trigger  { "wfs": "<wfs>", "input": { "formData": { "email": "ann@exa
 
 The admin phase runs only for a caller whose role grants the `auth.invite` resource (action `start`). It pauses on `InviteForm` (email + roles; roles are validated against `getAvailableRoles()`), creates the pending user, then delivers the link.
 
-| Seam                                       | Receives                                                              | Use it to                                                                                                                            |
-| ------------------------------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `resolveInviteContext(ctx, startFormData)` | the start request's `input.formData`, plus the session                | resolve app context once (e.g. `{ tenantId }`). Kept server-side as `ctx.admin.app`. Throw an `HttpError` to refuse the invite.      |
-| `forms.invite`                             | —                                                                     | a form that `extends InviteForm` with extra fields (e.g. a display name). The extra fields are kept server-side as `ctx.admin.form`. |
-| `inferAdminRoles(input)`                   | `{ email, invitedBy?, app?, form? }`                                  | derive roles server-side; unioned with the admin-picked roles.                                                                       |
-| `duplicateInviteCheck(input)`              | `{ email, existingUser, invitedBy?, app?, form?, pending?, resend? }` | decide `'allow' \| 'reject' \| 'reuse' \| 'resend'` — see [Re-invites](#re-invites).                                                 |
-| `prepareUser(input)`                       | `{ email, roles, invitedBy?, app?, form? }`                           | return the extra columns of the new user row.                                                                                        |
+| Seam                                       | Receives                                                              | Use it to                                                                                                                                                                                                          |
+| ------------------------------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `resolveInviteContext(ctx, startFormData)` | the start request's `input.formData`, plus the session                | resolve app context once (e.g. `{ tenantId }`). Kept server-side as `ctx.admin.app` and stored on the pending account as JSON text, so return JSON-serialisable values. Throw an `HttpError` to refuse the invite. |
+| `forms.invite`                             | —                                                                     | a form that `extends InviteForm` with extra fields (e.g. a display name). The extra fields are kept server-side as `ctx.admin.form`.                                                                               |
+| `inferAdminRoles(input)`                   | `{ email, invitedBy?, app?, form? }`                                  | derive roles server-side; unioned with the admin-picked roles.                                                                                                                                                     |
+| `duplicateInviteCheck(input)`              | `{ email, existingUser, invitedBy?, app?, form?, pending?, resend? }` | decide `'allow' \| 'reject' \| 'reuse' \| 'resend'` — see [Re-invites](#re-invites).                                                                                                                               |
+| `prepareUser(input)`                       | `{ email, roles, invitedBy?, app?, form? }`                           | return the extra columns of the new user row.                                                                                                                                                                      |
 
 An extended admin form, wired with `forms: { invite: AppInviteForm }`:
 
@@ -97,7 +97,7 @@ Inviting an email that is still pending is a **re-invite**: the default `duplica
 
 - **Roles** — the re-invite's roles (picked, plus any `inferAdminRoles` adds) replace the old ones. A re-invite with no roles keeps the old ones, unless its `prepareUser` result has a `roles` key (an extra like any other, below).
 - **Extras** — the re-invite's `prepareUser` result is written over the account: the keys it returns take their new values, keys it no longer returns keep their old values.
-- **Issuer** — `account.invitedBy` becomes the re-inviting user.
+- **Issuer and app context** — `account.invitedBy` becomes the re-inviting user and `account.inviteContext` this invite's app context. A re-invite without one (no session user, or `resolveInviteContext` returned nothing) removes the old one.
 - **A used link starts over** — when the invitee already set a password through an earlier link but did not finish (say, they stopped at MFA enrolment), the account goes back to "never used" in the same write: a fresh random initial password, no MFA methods (and no default method), no trusted devices, and no `account.verifiedEmail` (the earlier holder may have proven an inbox of their own). A channel confirmed through an earlier link never became a login handle — that promotion waits for the acceptance. The earlier run answers `410 INVITE_REPLACED`. **Not reset**: the username (a pick under `inviteUsername: 'choose'` stays), consent records already stored, your own columns (say `backupCodes`) and whatever your `extra-step` wrote — reset those yourself if the earlier link may have set them.
 
 The update is one compare-and-set write that applies only while the invite is still pending (`UserService.refreshInvitation`): a re-invite that meets an account accepted in the meantime — even one accepted while the re-invite runs — answers `409` (`AOOTH_USER_ALREADY_EXISTS`), sends nothing and leaves the account exactly as accepted.
@@ -113,7 +113,7 @@ POST /auth/trigger  { "wfid": "auth/invite/start" }
 POST /auth/trigger  { "wfs": "<wfs>", "input": { "action": "resend", "formData": { "email": "ann@example.com" } } }
 ```
 
-The default `duplicateInviteCheck` answers this submit with `'resend'`: the account keeps its roles, extras and `invitedBy`, and a fresh link goes out through the configured `inviteDelivery`; roles submitted with it are ignored. Like a re-invite, a resend starts a used link over: an admin who resends an invite whose password was already set restarts the acceptance — the invitee sets a password (and enrols MFA) again through the new link. An invite accepted meanwhile answers `409` (`AOOTH_USER_ALREADY_EXISTS`); one revoked meanwhile — or never issued — answers `410` (`INVITE_CANCELLED`) and creates and sends nothing. Your start request carries the same app context (`input.formData`) as for an invite.
+The default `duplicateInviteCheck` answers this submit with `'resend'`: the account keeps its roles, extras, `invitedBy` and app context, and a fresh link goes out through the configured `inviteDelivery`; roles submitted with it are ignored. Like a re-invite, a resend starts a used link over: an admin who resends an invite whose password was already set restarts the acceptance — the invitee sets a password (and enrols MFA) again through the new link. An invite accepted meanwhile answers `409` (`AOOTH_USER_ALREADY_EXISTS`); one revoked meanwhile — or never issued — answers `410` (`INVITE_CANCELLED`) and creates and sends nothing. Your start request carries the same app context (`input.formData`) as for an invite; `duplicateInviteCheck` gets it as `app`.
 
 What to know before you offer it:
 
@@ -127,9 +127,9 @@ What to know before you offer it:
 Each issued link carries a fresh marker, stored on the account as `account.inviteNonce`; a `'reuse'` or a `'resend'` rotates it. Every earlier link then answers **`410` with `code: "INVITE_REPLACED"`** ("This invite was replaced by a newer one") — also when it was opened before the re-invite and is still paused, and also after the newer link was accepted. It never sets a password, a username, an MFA factor or a consent record, and never activates the account: every bundled accept-phase write re-checks that the link is still the current one, and the final acceptance is a single compare-and-set (`UserService.acceptInvitation`), so two links of one account can never both complete.
 :::
 
-The `@aooth/user` model stores the issuer and the marker in two optional account fields: `account.invitedBy` (who issued the pending invite) and `account.inviteNonce` (the current link's marker) — two nullable columns, so **sync your schema** to create them.
+The `@aooth/user` model stores the pending invite in three optional account fields: `account.invitedBy` (who issued it), `account.inviteContext` (its app context — what `resolveInviteContext` returned — as JSON text) and `account.inviteNonce` (the current link's marker) — nullable columns, so **sync your schema** to create them.
 
-In a multi-tenant app, refuse taking over (or resending) a pending invite that another issuer (or tenant) owns. `pending.invitedBy` is the issuer of the invite already on the row; `resend` is `true` for a submit with the `resend` action:
+In a multi-tenant app, refuse taking over (or resending) a pending invite that another issuer (or tenant) owns. `pending` describes the invite already on the row: `pending.invitedBy` is its issuer, `pending.app` its app context; each is absent when that invite had none. `resend` is `true` for a submit with the `resend` action. Refuse another issuer's or tenant's invite:
 
 ```ts
 protected override duplicateInviteCheck(input: {
@@ -137,10 +137,13 @@ protected override duplicateInviteCheck(input: {
   existingUser: UserCredentials | null;
   invitedBy?: string;
   app?: Record<string, unknown>;
-  pending?: { invitedBy?: string };
+  pending?: { invitedBy?: string; app?: Record<string, unknown> };
   resend?: boolean;
 }) {
-  const own = input.pending !== undefined && input.pending.invitedBy === input.invitedBy;
+  const own =
+    input.pending !== undefined &&
+    input.pending.invitedBy === input.invitedBy &&
+    input.pending.app?.tenantId === input.app?.tenantId;
   if (input.resend) return own ? "resend" : "reject";
   if (!input.existingUser) return "allow";
   if (!input.pending) return "reject"; // already accepted
@@ -148,7 +151,7 @@ protected override duplicateInviteCheck(input: {
 }
 ```
 
-Without such an override, a `'reuse'` that crosses issuers logs a one-time warning.
+A refused re-invite re-pauses the admin form with `INVITE_ALREADY_PENDING` on `email`; nothing is written or sent. Without such an override, a `'reuse'` that crosses issuers logs a one-time warning.
 
 ## Revoking an invite {#revoking-an-invite}
 
@@ -172,7 +175,7 @@ export class InviteAdminController {
   @ArbacResource("auth.invite")
   @ArbacAction("revoke")
   async revoke(@Body() body: { userId: string }): Promise<{ ok: true }> {
-    // Multi-tenant: check the row's `account.invitedBy` / tenant before revoking.
+    // Multi-tenant: check the row's `account.invitedBy` / `account.inviteContext` before revoking.
     if (!(await this.users.revokeInvitation(body.userId))) {
       throw new HttpError(409, {
         message: "Invite already accepted",
@@ -272,7 +275,7 @@ The hook runs on every resume the route admits — sign-in forms and the issuer'
 
 ## Accept phase
 
-The invitee opens the link (an anonymous resume of the same run): already-accepted / cancelled / replaced checks → optional username pick → set password → MFA enrolment when required → consents → the account is activated → finish (auto-login when `autoLoginOnInvite`, default `true`; otherwise a redirect to `loginUrl`). `account.verifiedEmail` is recorded only when the handle looks like an email address and the link was not returned to the issuer.
+The invitee opens the link (an anonymous resume of the same run): already-accepted / cancelled / replaced checks → optional username pick → set password → MFA enrolment when required → consents → the account is activated → finish (auto-login when `autoLoginOnInvite`, default `true`; otherwise a redirect to `loginUrl`). `account.verifiedEmail` is recorded only when the handle looks like an email address and the link was not returned to the issuer. The acceptance write (`UserService.acceptInvitation`) also clears the pending invite's `account.invitedBy` and `account.inviteContext`.
 
 | Situation                                                                        | Response                                                                                                                 |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -317,7 +320,8 @@ The `HttpError` bodies carry the message `code` next to the text, so an SPA can 
 
 - **DO** return every required column from `prepareUser` — and handle `email === undefined` there (the same hook serves self-signup and federated sign-up).
 - **DO** validate tenant / scope input in `resolveInviteContext`; it comes from the client's start request.
-- **DO** sync your schema so the user table has the `account.invitedBy` and `account.inviteNonce` columns.
+- **DO** sync your schema so the user table has the `account.invitedBy`, `account.inviteContext` and `account.inviteNonce` columns.
+- **DO** write what the account needs after acceptance (a tenant id) to your own columns through `prepareUser` — the acceptance clears `account.invitedBy` and `account.inviteContext`.
 - **DO** send the `wfs` of the latest response on every submit, and keep it per tab in `sessionStorage` (`<AsWfForm @token>`), not in the URL — past the password the emailed token no longer continues the run, and the current one must not land in the history.
 - **DON'T** replace `WfTriggerProvider.outlets` without keeping `createInviteOutlet()` if you use `'deliver'` or `'return-link'`.
 - **DON'T** build a separate "resend invite" flow, or re-send a stored link — submit the admin form with the [`resend` action](#resending-an-invite); re-invite the same email to change its roles.

@@ -50,6 +50,7 @@ function isConflict(err: unknown): boolean {
 const OPTIONAL_ACCOUNT_FIELDS = [
   "pendingInvitation",
   "invitedBy",
+  "inviteContext",
   "inviteNonce",
   "verifiedEmail",
 ] as const;
@@ -59,8 +60,8 @@ const OPTIONAL_ROOT_FIELDS = ["trustedDevices", "seenDevices"] as const;
 /**
  * The DB returns an unset optional column as `null` on SQL engines (Mongo
  * omits the key); drop `null` from the optional aooth-owned paths so a row
- * matches the memory store + the `field?` contract — a NULL `inviteNonce` on a
- * pre-0.2 invite must read as absent, not as a different nonce.
+ * matches the memory store + the `field?` contract — a NULL `inviteNonce` must
+ * read as absent, not as a different nonce.
  */
 function fromRow<R extends UserCredentials>(row: R): R {
   if (row.account) dropNullFields(row.account, OPTIONAL_ACCOUNT_FIELDS);

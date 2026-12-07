@@ -11,6 +11,7 @@ import {
   completeAccept,
   FlowWorkflow,
   INVITEE_PASSWORD,
+  InviteContextWorkflow,
   issueInvite,
   prepareFlowApp,
   type PreparedFlowApp,
@@ -39,11 +40,28 @@ class PreMarkerWorkflow extends FlowWorkflow {
   }
 }
 
-/** Issue an invite to `email`; the issue phase must succeed. */
-async function invite(app: PreparedFlowApp, email: string) {
-  const res = await issueInvite(app, email);
+/** Issue an invite to `email` (with `context` as its app context); the issue phase must succeed. */
+async function invite(app: PreparedFlowApp, email: string, context?: Record<string, unknown>) {
+  const res = await issueInvite(app, email, {}, undefined, context);
   expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
 }
+
+/** A fresh in-memory SQLite user table, and an invite app (`workflowClass`) on it. */
+async function bootSql(workflowClass: typeof FlowWorkflow): Promise<PreparedFlowApp> {
+  driver = new BetterSqlite3Driver(":memory:");
+  table = new AtscriptDbTable(AoothUserCredentials, new SqliteAdapter(driver));
+  await table.ensureTable();
+  await table.syncIndexes();
+  return prepareFlowApp({
+    workflowClass,
+    workflowOpts: { autoLoginOnInvite: false },
+    userStore: new UsersStoreAtscriptDb({ table: table as unknown as AuthUserTable }),
+  });
+}
+
+afterEach(() => {
+  driver.close();
+});
 
 /** The stored row as SQLite holds it (bypassing the store's read mapping). */
 async function rawAccount(email: string): Promise<Record<string, unknown>> {
@@ -55,20 +73,8 @@ describe("A1: pre-0.2 invites on a SQL user store", () => {
   let app: PreparedFlowApp;
 
   beforeEach(async () => {
-    driver = new BetterSqlite3Driver(":memory:");
-    table = new AtscriptDbTable(AoothUserCredentials, new SqliteAdapter(driver));
-    await table.ensureTable();
-    await table.syncIndexes();
     issueLegacy = false;
-    app = await prepareFlowApp({
-      workflowClass: PreMarkerWorkflow,
-      workflowOpts: { autoLoginOnInvite: false },
-      userStore: new UsersStoreAtscriptDb({ table: table as unknown as AuthUserTable }),
-    });
-  });
-
-  afterEach(() => {
-    driver.close();
+    app = await bootSql(PreMarkerWorkflow);
   });
 
   it("a pending invite with a NULL inviteNonce resumes and accepts", async () => {
@@ -128,5 +134,38 @@ describe("A1: pre-0.2 invites on a SQL user store", () => {
     expect(fresh.body.inputRequired?.payload?.id).toBe("SetPasswordForm");
     await completeAccept(app, fresh.body.wfs);
     expect((await app.users.findByHandle("used@x.test"))?.account.active).toBe(true);
+  });
+});
+
+// WHY: on a SQL store the pending invite's app context lives in its own
+// column (`account.inviteContext`, JSON text); a nested context must come back
+// to `duplicateInviteCheck` intact, and an unset one (a re-invite without
+// context, an acceptance) must read back absent rather than as `null`.
+describe("the pending invite's app context on a SQL user store", () => {
+  let app: PreparedFlowApp;
+
+  beforeEach(async () => {
+    InviteContextWorkflow.checks = [];
+    app = await bootSql(InviteContextWorkflow);
+  });
+
+  it("round-trips through the column, unset by a re-invite without one and by acceptance", async () => {
+    const context = { householdId: "h-1", scope: { team: "t-1", ids: [1, 2] } };
+    await invite(app, "c@x.test", context);
+    expect(JSON.parse((await rawAccount("c@x.test")).inviteContext as string)).toEqual(context);
+
+    await invite(app, "c@x.test");
+    expect(InviteContextWorkflow.checks[1]?.pending).toEqual({ app: context });
+    expect((await rawAccount("c@x.test")).inviteContext).toBeNull();
+    expect((await app.users.findByHandle("c@x.test"))?.account).not.toHaveProperty("inviteContext");
+
+    await invite(app, "c@x.test", context);
+    expect(InviteContextWorkflow.checks[2]?.pending).toEqual({});
+    const opened = await app.submit(app.emails[2].token);
+    await completeAccept(app, opened.body.wfs);
+    const account = (await app.users.findByHandle("c@x.test"))!.account;
+    expect(account.pendingInvitation).toBe(false);
+    expect(account).not.toHaveProperty("inviteContext");
+    expect((await rawAccount("c@x.test")).inviteContext).toBeNull();
   });
 });

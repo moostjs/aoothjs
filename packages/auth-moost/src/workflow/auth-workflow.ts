@@ -484,6 +484,29 @@ export function stripReservedUserKeys(profile: Record<string, unknown>): Record<
   return out;
 }
 
+/**
+ * The pending invite on `account`, as `duplicateInviteCheck` receives it: its
+ * issuer and its app context (stored as JSON text), each when the row has one.
+ * A context that does not parse to an object (a hand-edited row) counts as none.
+ */
+function pendingInviteOf(account: UserCredentials["account"]): {
+  invitedBy?: string;
+  app?: Record<string, unknown>;
+} {
+  let app: unknown;
+  try {
+    app = account.inviteContext == null ? undefined : JSON.parse(account.inviteContext);
+  } catch {
+    // Unreadable: no app context.
+  }
+  return {
+    ...(account.invitedBy != null && { invitedBy: account.invitedBy }),
+    ...(typeof app === "object" &&
+      app !== null &&
+      !Array.isArray(app) && { app: app as Record<string, unknown> }),
+  };
+}
+
 // Ordered match→label tables for `humanizeUserAgent` — first hit wins, so
 // order matters: Edge ships a `Chrome/` token (check `Edg` first) and Chrome
 // ships `Safari/` (check Chrome before Safari); Android UAs carry a `Linux`
@@ -1038,7 +1061,10 @@ export class AuthWorkflow {
    * (`init-invite-admin`) from the trigger's START input (`{ wfid, input: {
    * formData } }` — the `startFormData` argument) and the session. Return
    * e.g. `{ tenantId }`; the value is kept server-side as `ctx.admin.app` and
-   * handed to `prepareUser`, `inferAdminRoles` and `duplicateInviteCheck`.
+   * handed to `prepareUser`, `inferAdminRoles` and `duplicateInviteCheck`. It
+   * is also stored on the pending account as JSON text
+   * (`account.inviteContext`, so return JSON-serialisable values), where a
+   * later re-invite's `duplicateInviteCheck` reads it as `pending.app`.
    * Throw an `HttpError` to refuse the invite (e.g. the issuer may not invite
    * into that tenant). Default: `undefined` (no app context).
    */
@@ -1058,13 +1084,15 @@ export class AuthWorkflow {
    * nothing → `'allow'`.
    *
    * Multi-tenant apps that allow re-inviting the same email into a different
-   * tenant override to `'allow'`. Apps that want the strict legacy behavior
-   * ("Invite already pending" error on a duplicate invite of a pending user)
-   * return `'reject'` for pending rows. Compare `invitedBy` / `app` with
-   * `pending` and `existingUser` to refuse taking over another issuer's (or
+   * tenant override to `'allow'`. Apps that want an "Invite already pending"
+   * error on a duplicate invite of a pending user return `'reject'` for
+   * pending rows. Compare `invitedBy` / `app` with
+   * `pending.invitedBy` / `pending.app` (the issuer and app context of the
+   * pending invite on the row) to refuse taking over another issuer's (or
    * tenant's) pending invite. On `'reuse'` the row takes this invite's roles
-   * (when it picks any) and `prepareUser` extras. On `'resend'` the row keeps
-   * its roles, extras and issuer; only a fresh link is issued (an invite
+   * (when it picks any), `prepareUser` extras, issuer and app context (one
+   * this invite lacks is removed). On `'resend'` the row keeps its roles,
+   * extras, issuer and app context; only a fresh link is issued (an invite
    * accepted or revoked meanwhile answers 409 / 410). Either way every link
    * issued before is superseded (answers 410 "replaced"), and the issuer must
    * be allowed to grant every role the pending invite keeps.
@@ -1078,8 +1106,13 @@ export class AuthWorkflow {
     app?: Record<string, unknown>;
     /** This invite's extra admin-form fields. */
     form?: Record<string, unknown>;
-    /** The pending invite already on `existingUser`, when there is one. */
-    pending?: { invitedBy?: string };
+    /**
+     * The pending invite already on `existingUser`, when there is one: its
+     * issuer and its app context (what {@link resolveInviteContext} returned
+     * for it), each when it had one (a stored context that no longer parses
+     * counts as none).
+     */
+    pending?: { invitedBy?: string; app?: Record<string, unknown> };
     /** The admin form was submitted with the `resend` action. */
     resend?: boolean;
   }): Promise<"allow" | "reject" | "reuse" | "resend"> | "allow" | "reject" | "reuse" | "resend" {
@@ -3629,17 +3662,15 @@ export class AuthWorkflow {
     if (Object.keys(extra).length > 0) (ctx.admin ??= {}).form = extra;
     const existing = await this.users.findByHandle(email);
     const invitedBy = useAuth().getAuthContext()?.userId;
-    const pendingIssuer = existing?.account?.pendingInvitation
-      ? (existing.account.invitedBy ?? undefined)
+    const pending = existing?.account?.pendingInvitation
+      ? pendingInviteOf(existing.account)
       : undefined;
     if (invitedBy) (ctx.admin ??= {}).invitedBy = invitedBy;
     const action = await this.duplicateInviteCheck({
       email,
       existingUser: existing,
       ...this.inviteHookInput(ctx),
-      ...(existing?.account?.pendingInvitation && {
-        pending: pendingIssuer === undefined ? {} : { invitedBy: pendingIssuer },
-      }),
+      ...(pending && { pending }),
       ...(resend && { resend }),
     });
     if (action === "reject") {
@@ -3671,9 +3702,9 @@ export class AuthWorkflow {
       if (action === "resend") {
         admin.resend = true;
       } else if (
-        pendingIssuer !== undefined &&
+        pending?.invitedBy !== undefined &&
         invitedBy !== undefined &&
-        pendingIssuer !== invitedBy
+        pending.invitedBy !== invitedBy
       ) {
         this.warnCrossIssuerReuse();
       }
@@ -3756,21 +3787,21 @@ export class AuthWorkflow {
    *
    * Re-invite (`ctx.admin.reuseExisting`, stamped by `admin-form` on a
    * `'reuse'` verdict): REFRESH the existing row instead of creating — apply
-   * the freshly-picked roles + `prepareUser` extras and rotate the link marker
-   * (and `invitedBy`). A row whose earlier link already set a password starts
-   * the acceptance over (a fresh initial password, no MFA methods — see
-   * `UserService.refreshInvitation`). `send-email` downstream then mints
-   * a fresh durable handle, i.e. a new full-TTL magic link. A row that
-   * vanished since `admin-form` falls through to the normal create path. The
-   * refresh is a deep-merge update: arrays (`roles`) replace wholesale, but
-   * extras keys the current `prepareUser` no longer returns linger from the
-   * original invite.
+   * the freshly-picked roles + `prepareUser` extras and rotate the link
+   * marker, `invitedBy` and `inviteContext` (this invite's app context as JSON
+   * text; one this invite lacks is unset). A row whose earlier link already
+   * set a password starts the acceptance over (a fresh initial password, no
+   * MFA methods — see `UserService.refreshInvitation`). `send-email`
+   * downstream then mints a fresh durable handle, i.e. a new full-TTL magic
+   * link. A row that vanished since `admin-form` falls through to the normal
+   * create path. The refresh is a deep-merge update: arrays (`roles`) replace
+   * wholesale, but extras keys the current `prepareUser` no longer returns
+   * linger from the original invite.
    *
    * Resend (`ctx.admin.resend`, the `'resend'` verdict): rotate only the
-   * link marker — roles, extras and `invitedBy` stay (a used link starts over
-   * as on a re-invite). One revoked meanwhile
-   * (the row is gone) answers 410 `INVITE_CANCELLED` instead of creating an
-   * account.
+   * link marker — roles, extras, `invitedBy` and `inviteContext` stay (a used
+   * link starts over as on a re-invite). One revoked meanwhile (the row is
+   * gone) answers 410 `INVITE_CANCELLED` instead of creating an account.
    *
    * Both refreshes go through `UserService.refreshInvitation` — one
    * compare-and-set write applied only while the row is still pending — so an
@@ -3794,10 +3825,14 @@ export class AuthWorkflow {
     // A fresh marker per issued link: a later re-invite rotates the row's
     // marker, which supersedes this run's link (checked at accept).
     admin.inviteNonce = randomBytes(16).toString("base64url");
-    // What a link (re)issue rotates on the row — never `pendingInvitation`.
-    const rotated = {
+    // What a link (re)issue writes on the row — never `pendingInvitation`; a
+    // resend keeps the issuer and app context (`null` unsets a missing one).
+    const account = {
       inviteNonce: admin.inviteNonce,
-      ...(admin.invitedBy && !admin.resend && { invitedBy: admin.invitedBy }),
+      ...(!admin.resend && {
+        invitedBy: admin.invitedBy ?? null,
+        inviteContext: admin.app ? JSON.stringify(admin.app) : null,
+      }),
     };
     if (admin.reuseExisting) {
       const existing = await this.users.findByHandle(ctx.email);
@@ -3805,7 +3840,7 @@ export class AuthWorkflow {
       // the lookup and the refresh's own read).
       let refreshed: boolean | undefined;
       if (existing) {
-        const patch = admin.resend ? { account: rotated } : { ...fields, account: rotated };
+        const patch = admin.resend ? { account } : { ...fields, account };
         try {
           refreshed = await this.withStoreErrorTranslation(() =>
             this.users.refreshInvitation(existing.id, patch as DeepPartial<UserCredentials>),
@@ -3831,7 +3866,7 @@ export class AuthWorkflow {
       throw err;
     }
     await this.users.update(created.id, {
-      account: { pendingInvitation: true, ...rotated },
+      account: { pendingInvitation: true, ...account },
     } as Partial<UserCredentials>);
     // The subject is the stable id (NOT the email handle) — downstream steps
     // resolve the user via id-keyed UserService calls.
@@ -4076,7 +4111,9 @@ export class AuthWorkflow {
   }
 
   /**
-   * Clear the user's `pendingInvitation` marker after successful password set.
+   * Clear the user's `pendingInvitation` marker after successful password set,
+   * together with the pending invite's `invitedBy` / `inviteContext`
+   * (`UserService.acceptInvitation`).
    */
   @Step("unset-pending-invitation")
   @Public()

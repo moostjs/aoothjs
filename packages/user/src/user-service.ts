@@ -434,17 +434,24 @@ export class UserService<T extends object = object> {
 
   /**
    * Accept a pending invitation in ONE compare-and-set write: clears
-   * `account.pendingInvitation` only while the row is still pending and its
-   * `account.inviteNonce` equals `nonce` (a row without a nonce — written
-   * before 0.2 — accepts any). Returns `false` (nothing written) when the
-   * invite was already accepted or replaced by a newer one, so two links of
-   * the same account can never both complete.
+   * `account.pendingInvitation` and the pending invite's metadata
+   * (`account.invitedBy`, `account.inviteContext`) only while the row is still
+   * pending and its `account.inviteNonce` equals `nonce` (a row without a
+   * nonce accepts any). The marker stays, so an older link still answers
+   * "replaced". Returns `false` (nothing written) when the invite was already
+   * accepted or replaced by a newer one, so two links of the same account can
+   * never both complete.
    */
   async acceptInvitation(id: string, nonce: string | undefined): Promise<boolean> {
     let accepted = false;
     await this.store.withCas(id, (user) => {
       accepted = isCurrentInvite(user, nonce);
-      return accepted ? { set: { account: { pendingInvitation: false } } } : null;
+      if (!accepted) return null;
+      // `null` in a patch unsets the field (store contract).
+      const unset = null as unknown as string;
+      return {
+        set: { account: { pendingInvitation: false, invitedBy: unset, inviteContext: unset } },
+      };
     });
     return accepted;
   }
@@ -456,12 +463,12 @@ export class UserService<T extends object = object> {
    * password AND moves `account.inviteNonce` to `next` in ONE compare-and-set
    * write — only while the row is still pending, its password is still the
    * initial one (no link of this invite set a password yet) and its marker
-   * equals `nonce` (a row without a marker — written before 0.2 — matches
-   * any). Every state holding the old marker — the emailed link included —
-   * then stops matching the account. Returns `false` (nothing written) when the
-   * invite was accepted, replaced, or its password was already set, so of two
-   * runs of one link only one sets the password. Drops trusted devices like
-   * `setPassword`. Throws `UserAuthError("NOT_FOUND")` when no row matches.
+   * equals `nonce` (a row without a marker matches any). Every state holding
+   * the old marker — the emailed link included — then stops matching the
+   * account. Returns `false` (nothing written) when the invite was accepted,
+   * replaced, or its password was already set, so of two runs of one link only
+   * one sets the password. Drops trusted devices like `setPassword`. Throws
+   * `UserAuthError("NOT_FOUND")` when no row matches.
    */
   async claimInvitation(
     id: string,
@@ -511,13 +518,13 @@ export class UserService<T extends object = object> {
   /**
    * Refresh a pending invitation — a re-invite or a resend — in ONE
    * compare-and-set write: applies `patch` (the new link marker
-   * `account.inviteNonce` and, for a re-invite, its roles, extras and issuer)
-   * only while the row is still pending. A row whose invite link was already
-   * used to set a password starts the acceptance over in the same write: a
-   * fresh random initial password, no MFA methods, no trusted devices and no
-   * `account.verifiedEmail` (an earlier link holder may have proven an inbox of
-   * their own). Columns of your own, the username and consent records are not
-   * reset.
+   * `account.inviteNonce` and, for a re-invite, its roles, extras, issuer and
+   * app context) only while the row is still pending. A row whose invite link
+   * was already used to set a password starts the acceptance over in the same
+   * write: a fresh random initial password, no MFA methods, no trusted devices
+   * and no `account.verifiedEmail` (an earlier link holder may have proven an
+   * inbox of their own). Columns of your own, the username and consent records
+   * are not reset.
    *
    * Returns `false` (nothing written) when the invite was accepted — also when
    * the acceptance lands while the refresh runs — so no part of a refresh
@@ -1261,8 +1268,8 @@ const LIFTED_LOCK = Object.freeze({
 
 /**
  * Whether `user` is a pending invite whose link marker is `nonce` (a row
- * without a marker — written before 0.2 — matches any; `!= null`: a SQL store
- * may read the unset marker back as `null`).
+ * without a marker matches any; `!= null`: a SQL store may read the unset
+ * marker back as `null`).
  */
 function isCurrentInvite(user: UserCredentials, nonce: string | undefined): boolean {
   const account = user.account;

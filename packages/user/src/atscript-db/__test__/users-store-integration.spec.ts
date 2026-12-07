@@ -46,7 +46,7 @@ describe("UsersStoreAtscriptDb — integration against real SQLite", () => {
       await store.findByIdentifier(id),
     ]) {
       expect(user?.account.pendingInvitation).toBe(true);
-      for (const field of ["invitedBy", "inviteNonce", "verifiedEmail"]) {
+      for (const field of ["invitedBy", "inviteContext", "inviteNonce", "verifiedEmail"]) {
         expect(user?.account).not.toHaveProperty(field);
       }
       expect(user).not.toHaveProperty("trustedDevices");
@@ -58,6 +58,30 @@ describe("UsersStoreAtscriptDb — integration against real SQLite", () => {
     const id = await legacyInvite("legacy@x.test");
     expect(await users.acceptInvitation(id, undefined)).toBe(true);
     expect((await store.findById(id))?.account.pendingInvitation).toBe(false);
+  });
+
+  // WHY: the invite flow hands `account.inviteContext` back to
+  // `duplicateInviteCheck` as `pending.app` — the SQL column must carry the
+  // JSON text verbatim, unset it on `null` (a re-invite without app context)
+  // and drop it with `invitedBy` when the invite is accepted.
+  it("round-trips account.inviteContext; null and acceptance unset it", async () => {
+    const id = await legacyInvite("ctx@x.test");
+    const context = JSON.stringify({ householdId: "h-1", scope: { team: "t-1" } });
+    await store.update(id, {
+      set: { account: { inviteNonce: "n-1", invitedBy: "issuer-1", inviteContext: context } },
+    });
+    expect((await store.findById(id))?.account.inviteContext).toBe(context);
+
+    await store.update(id, { set: { account: { inviteContext: null as unknown as string } } });
+    expect((await store.findById(id))?.account).not.toHaveProperty("inviteContext");
+
+    await store.update(id, { set: { account: { inviteContext: context } } });
+    expect(await users.acceptInvitation(id, "n-1")).toBe(true);
+    const accepted = (await store.findById(id))!;
+    expect(accepted.account.pendingInvitation).toBe(false);
+    expect(accepted.account.inviteNonce).toBe("n-1");
+    expect(accepted.account).not.toHaveProperty("inviteContext");
+    expect(accepted.account).not.toHaveProperty("invitedBy");
   });
 
   it("a re-invite (a real marker) still refuses an older or unmarked link", async () => {

@@ -1104,7 +1104,8 @@ describe("UserService", () => {
       expect(after?.account.pendingInvitation).toBe(false);
       expect(after?.account.inviteNonce).toBe("n-1");
       expect((after as unknown as { roles: string[] }).roles).toEqual(["editor"]);
-      expect(after?.account.invitedBy).toBe("issuer-1");
+      // The acceptance cleared the issuer; the refresh's never landed.
+      expect(after?.account).not.toHaveProperty("invitedBy");
     });
 
     it("never touches a regular (never invited) account", async () => {
@@ -1151,6 +1152,31 @@ describe("UserService", () => {
       const before = (await store.findById(id))!.password;
       expect(await svc.refreshInvitation(id, reInvite)).toBe(true);
       expect((await store.findById(id))!.password).toEqual(before);
+    });
+  });
+
+  describe("acceptInvitation", () => {
+    // WHY: `invitedBy` / `inviteContext` describe the PENDING invite (who
+    // issued it, into which tenant) — they must not outlive it on a live
+    // account. The link marker stays: an older link must still answer
+    // "replaced" after the acceptance.
+    it("clears the pending invite's issuer and app context, keeps the link marker", async () => {
+      const user = await svc.createUser("invitee@example.com");
+      await svc.update(user.id, {
+        account: {
+          pendingInvitation: true,
+          inviteNonce: "n-1",
+          invitedBy: "issuer-1",
+          inviteContext: '{"householdId":"h-1"}',
+        },
+      } as never);
+      expect(await svc.acceptInvitation(user.id, "n-1")).toBe(true);
+      const row = (await store.findById(user.id))!;
+      expect(row.account.pendingInvitation).toBe(false);
+      expect(row.account.inviteNonce).toBe("n-1");
+      // Unset, read back ABSENT (store contract) — not a stored `null`.
+      expect(row.account).not.toHaveProperty("invitedBy");
+      expect(row.account).not.toHaveProperty("inviteContext");
     });
   });
 

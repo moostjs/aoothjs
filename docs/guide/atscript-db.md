@@ -36,7 +36,7 @@ export interface AoothUserCredentials {
     @db.patch.strategy 'merge'
     account: { active, locked, lockReason, lockEnds,
                failedLoginAttempts, lastLogin, pendingInvitation?,
-               invitedBy?, inviteNonce?, verifiedEmail? }
+               invitedBy?, inviteContext?, inviteNonce?, verifiedEmail? }
 
     @db.patch.strategy 'merge'
     mfa: { methods, defaultMethod, autoSend }
