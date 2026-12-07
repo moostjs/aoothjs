@@ -908,7 +908,7 @@ describe("rateLimitInterceptors", () => {
         String(c[0]).includes("rateLimitInterceptors({ trustProxy })"),
       );
       expect(notices).toHaveLength(1);
-      expect(String(notices[0][0])).toMatch(/still honoured.*removed in 0\.3.*HTTP app/s);
+      expect(String(notices[0][0])).toMatch(/still honoured.*will be removed.*HTTP app/s);
 
       const app = await prepareTestApp([RlController]);
       const hit = (xff: string) =>

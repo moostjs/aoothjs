@@ -261,7 +261,7 @@ interface RateLimitInterceptorOptions {
   limiter?: RateLimiter; // default: memory-store limiter created once per factory call
   rules?: RateLimitRuleInput[]; // app-wide defaults for routes without @RateLimit metadata
   key?: RateLimitKeyStrategy; // default 'ip' — route policies only; aooth.send + one-time-code counters key on getIp()
-  /** @deprecated removed in 0.3 — set trustProxy on the HTTP app. Still honoured: true = one hop, app's proxyHeaders (one-time warning) */
+  /** @deprecated will be removed — set trustProxy on the HTTP app. Still honoured: true = one hop, app's proxyHeaders (one-time warning) */
   trustProxy?: boolean;
   headers?: boolean; // default true — draft RateLimit-* headers
   message?: string; // app-wide default 429 template

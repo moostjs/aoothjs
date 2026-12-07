@@ -80,7 +80,7 @@ Returns **two** interceptor definitions — register with a spread, globally or 
 | `rules`      | —       | App-wide default rules applied to **every** HTTP route without its own `@RateLimit` metadata. Routes opt out with `@RateLimit(false)`.                                                                                                                                             |
 | `id`         | —       | Bucket id of the default `rules`: every route they cover shares one budget per key instead of one per route — `id: 'app'` gives each visitor one budget across the app. A `@RateLimit({ id })` with the same id and the same rules shares it; `policies` re-tunes it by this id.   |
 | `key`        | `'ip'`  | Default key strategy for routes whose decorator doesn't set one (the bundled route limits included). Route policies only — `aooth.send` and the one-time-code counters key on `getIp()` ([client IP](#client-ip-behind-a-proxy)).                                                  |
-| `trustProxy` | `false` | **Deprecated** (one-time warning; removed in 0.3). `true` still trusts exactly one proxy hop, read from the app's `proxyHeaders` family. Configure [`trustProxy` on the HTTP app](#client-ip-behind-a-proxy) instead.                                                              |
+| `trustProxy` | `false` | **Deprecated** (one-time warning; will be removed). `true` still trusts exactly one proxy hop, read from the app's `proxyHeaders` family. Configure [`trustProxy` on the HTTP app](#client-ip-behind-a-proxy) instead.                                                             |
 | `headers`    | `true`  | Emit draft `RateLimit-*` headers on every response of a limited route.                                                                                                                                                                                                             |
 | `message`    | —       | App-wide default 429 message template, for every policy without a message of its own — also the workflow send limits `aooth.send` / `aooth.send-user` ([bundled limits](#bundled-limits)).                                                                                         |
 | `policies`   | —       | Re-tune declared policies by `id` without redeclaring their routes: new rules replace the declared ones (key strategy, id and `message` option stay; a new rule may carry its own message); `false` switches one off. An unknown id throws. See [Bundled limits](#bundled-limits). |
@@ -107,7 +107,7 @@ The interceptor's `key` option governs **route policies only** — every `@RateL
 When clients can sit inside the trusted address range (callers on the same network), cap the walk too: `trustProxy: { addresses: ["10.0.0.0/8"], hops: 1 }` trusts a hop only when it is within the first `hops` hops **and** its address matches, so the walk stops after `hops` hops instead of following forwarding entries such a client wrote itself.
 
 ::: warning The limiter's own `trustProxy` is deprecated
-`rateLimitInterceptors({ trustProxy: true })` is still honoured, with a one-time warning: it trusts exactly one hop — whatever its address — and reads the header family the app's `proxyHeaders` names. While it is set it also decides the client IP of the one-time-code budgets and session metadata. It is removed in 0.3: move the setting to the HTTP app as above, and prefer an address list over a hop count when the app is also reachable directly.
+`rateLimitInterceptors({ trustProxy: true })` is still honoured, with a one-time warning: it trusts exactly one hop — whatever its address — and reads the header family the app's `proxyHeaders` names. While it is set it also decides the client IP of the one-time-code budgets and session metadata. It will be removed: move the setting to the HTTP app as above, and prefer an address list over a hop count when the app is also reachable directly.
 :::
 
 ### Why a pair: flood rejection before credential work
@@ -352,7 +352,7 @@ Inject a `clock` into the `RateLimiter` (and the store) to step through windows 
 
 - **DO** spread the pair: `...rateLimitInterceptors(opts)` — **not** register a single element of the returned array.
 - **DO** pass a shared `limiter` backed by `RateLimitStoreRedis` in any multi-instance deployment — the fallback memory limiter is per-process **and** per-factory-call.
-- **DO** configure `trustProxy` / `proxyHeaders` on the HTTP app — **not** on `rateLimitInterceptors` (deprecated, removed in 0.3).
+- **DO** configure `trustProxy` / `proxyHeaders` on the HTTP app — **not** on `rateLimitInterceptors` (deprecated, will be removed).
 - **DON'T** rely on a custom interceptor `key` alone behind a proxy — it covers route policies only; `aooth.send` and the one-time-code counters key on `getIp()`, so set `trustProxy` and keep the key in agreement with `getIp()`.
 - **DO** stack decorators for "per IP **and** per account" limits — each is its own policy — and give each an explicit `id`.
 - **DO** use `@RateLimit(false)` to exempt health checks / internal routes when app-wide default `rules` are configured.
@@ -362,7 +362,7 @@ Inject a `clock` into the `RateLimiter` (and the store) to step through windows 
 - **DO** supply app-defined subjects (`tenant`, `apiKey`, external-IAM principals) from a GUARD-priority interceptor via `setRateLimitSubject` — **not** from a custom key function, which runs pre-guard and can't see guard state.
 - **DON'T** expect `key: 'user'` to 429 anonymous floods _per user_ — anonymous callers share the IP fallback budget, and on guarded routes the auth guard 401s them before the post-guard phase runs (a missing token yields `401`, not `429`).
 - **DON'T** use this instead of account lockout — `UserService` lockout counts failed credential attempts per account; this counts requests per caller. Complementary layers.
-- **DON'T** build daily / monthly allowances ("50 exports per calendar month in the user's timezone") on `@RateLimit` — its windows are fixed, epoch-aligned durations, not calendar periods. Keep such quotas as a ledger in your database.
+- **DON'T** build daily / monthly allowances ("50 exports per calendar month in the user's timezone") on `@RateLimit` — its windows are fixed, epoch-aligned durations, not calendar periods, and a request counts as soon as the interceptor checks it, before the handler runs, so one the handler then refuses (`400`, `403`) still uses up the allowance. Keep such quotas as a ledger in your database, written once the request is accepted.
 
 ## See also
 

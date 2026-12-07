@@ -70,7 +70,7 @@ export interface RateLimitInterceptorOptions {
   key?: RateLimitKeyStrategy;
   /**
    * @deprecated Set `trustProxy` (and `proxyHeaders`) on the HTTP app instead;
-   * removed in 0.3. Still honoured, with a one-time warning: `true` trusts
+   * it will be removed. Still honoured, with a one-time warning: `true` trusts
    * exactly one proxy hop, read from the header family the app's
    * `proxyHeaders` names. Without it, the client IP is the one the HTTP app
    * resolves (`useRequest().getIp()`).
@@ -367,7 +367,7 @@ function warnTrustProxyDeprecated(): void {
   warnedTrustProxy = true;
   console.warn(
     "[aooth] rateLimitInterceptors({ trustProxy }) is deprecated — still honoured (one hop, " +
-      "using the app's proxyHeaders); removed in 0.3. Set `trustProxy` on the HTTP app instead.",
+      "using the app's proxyHeaders) and will be removed. Set `trustProxy` on the HTTP app instead.",
   );
 }
 
