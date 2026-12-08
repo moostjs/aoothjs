@@ -5,28 +5,28 @@ packages:
   - docs
 
 catalog:
-  "@atscript/core": ^0.2.43
-  "@atscript/db": ^0.1.221
-  "@atscript/db-client": ^0.1.221
-  "@atscript/db-sql-tools": ^0.1.221
-  "@atscript/db-sqlite": ^0.1.221
-  "@atscript/moost-db": ^0.1.221
-  "@atscript/moost-ui-presets": ^0.1.218
-  "@atscript/moost-validator": ^0.2.43
-  "@atscript/moost-wf": ^0.1.218
-  "@atscript/typescript": ^0.2.43
-  "@atscript/ui": ^0.1.218
-  "@atscript/ui-fns": ^0.1.218
-  "@atscript/ui-styles": ^0.1.218
-  "@atscript/ui-table": ^0.1.218
-  "@atscript/vue-aooth": ^0.1.218
-  "@atscript/vue-form": ^0.1.218
-  "@atscript/vue-table": ^0.1.218
-  "@atscript/vue-wf": ^0.1.218
+  "@atscript/core": ^0.2.44
+  "@atscript/db": ^0.1.222
+  "@atscript/db-client": ^0.1.222
+  "@atscript/db-sql-tools": ^0.1.222
+  "@atscript/db-sqlite": ^0.1.222
+  "@atscript/moost-db": ^0.1.222
+  "@atscript/moost-ui-presets": ^0.1.219
+  "@atscript/moost-validator": ^0.2.44
+  "@atscript/moost-wf": ^0.1.219
+  "@atscript/typescript": ^0.2.44
+  "@atscript/ui": ^0.1.219
+  "@atscript/ui-fns": ^0.1.219
+  "@atscript/ui-styles": ^0.1.219
+  "@atscript/ui-table": ^0.1.219
+  "@atscript/vue-aooth": ^0.1.219
+  "@atscript/vue-form": ^0.1.219
+  "@atscript/vue-table": ^0.1.219
+  "@atscript/vue-wf": ^0.1.219
   "@iconify/utils": ^3.1.0
-  "@moostjs/event-http": ^0.7.21
-  "@moostjs/event-wf": ^0.7.21
-  "@moostjs/vite": ^0.7.21
+  "@moostjs/event-http": ^0.7.22
+  "@moostjs/event-wf": ^0.7.22
+  "@moostjs/vite": ^0.7.22
   "@swc/core": ^1.15.18
   "@tanstack/vue-virtual": ^3.13.23
   "@tsdown/css": ^0.21.4
@@ -43,12 +43,12 @@ catalog:
   "@wooksjs/event-wf": ^0.8.14
   "@wooksjs/http-body": ^0.8.14
   happy-dom: ^21.0.4
-  moost: ^0.7.21
+  moost: ^0.7.22
   reka-ui: ^2.9.2
   sirv: ^3.0.2
   typescript: ^5
   unocss: ^66.6.0
-  "unplugin-atscript": ^0.2.43
+  "unplugin-atscript": ^0.2.44
   "unplugin-swc": ^1.5.9
   vite: npm:@voidzero-dev/vite-plus-core@1.4.0
   vite-plus: 1.4.0
