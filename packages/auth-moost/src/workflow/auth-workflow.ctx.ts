@@ -506,9 +506,8 @@ export interface AuthWfAdminState {
 }
 
 /**
- * Pre-fill payload surfaced to forms via `@wf.context.pass 'defaults'`.
- * Used by recovery's `request` step to seed the email input from a
- * `?username=` query param carried from login's `forgotPassword` alt-action.
+ * Pre-fill values, projected as `ctx.public.defaults` (recovery: `email` from
+ * the trigger URL's `?username=` — see `EmailIdentifierForm`).
  */
 export interface AuthWfDefaults {
   email?: string;

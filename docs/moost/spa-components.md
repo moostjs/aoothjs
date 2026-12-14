@@ -78,6 +78,36 @@ The bundled forms' **cross-flow navigation** actions — login's `signup` ("Don'
 
 `@atscript/moost-wf` serializes all three over the workflow round-trip, so a server-driven `<AsWfForm>` renders them identically. The `text`/`align` attrs apply only to the standalone `ui.action` button (the `AsAction` component) — not to the inline-on-input action variant (e.g. login's `forgotPassword`, which sits in the password field's footer). The annotation **semantics** are owned by the [atscript-ui docs](https://ui.atscript.dev); the bundled forms only declare them. To restyle or relabel, replace the form via `opts.forms.<slot>` and keep/adjust the annotations (action **ids** stay the routing contract — see [Workflows](./workflows)).
 
+## Recover page — carry `?username=` {#recover-page}
+
+Login's `forgotPassword` action redirects to your recover page with what the user typed as their username: `/recover?username=<typed>` (the page is `resolveAlternateCredentials().recoveryUrl`, `/recover` by default). Pass the value on the **trigger path**, and the recovery email field starts with it:
+
+```vue
+<script setup lang="ts">
+import { computed } from "vue";
+import { useRoute } from "vue-router";
+import { AsWfForm } from "@atscript/vue-wf";
+
+// `types` and `components` as in the setup above
+const route = useRoute();
+const q = computed(() => (typeof route.query.username === "string" ? route.query.username : ""));
+</script>
+
+<template>
+  <AsWfForm
+    :path="'/auth/trigger?username=' + encodeURIComponent(q)"
+    name="auth/recovery/flow"
+    :types="types"
+    :components="components"
+  />
+</template>
+```
+
+- The field stays **editable**; nothing is looked up or sent until the user submits, so the first form does not tell whether the account exists.
+- Pass it on the path, **never through `:input`**: the start input does not reach the email form.
+- The field takes the value only when it is an email address: a non-email username (or an empty `username=`) leaves it empty.
+- A replacement identifier form (`opts.forms.recoveryEmailIdentifier`) keeps the prefill with the same annotation on its field: `@ui.form.fn.value '(_, _d, ctx) => ctx.public?.defaults?.email'`. How a step's form starts from its context: [atscript-ui docs](https://ui.atscript.dev/workflows/context).
+
 ## Magic-link resume — `initialToken`
 
 `auth/recovery/flow` and `auth/invite/start` finish their first leg by emailing a URL carrying a `wfs=<token>` (and, for invites, a `uid=<userId>`). Route that into your workflow page and pass it as `:initial-token` so `<AsWfForm>` resumes the paused state instead of starting fresh:

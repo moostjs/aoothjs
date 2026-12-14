@@ -490,3 +490,50 @@ describe("each recovery step lives recoveryStateTtlMs from when it is shown; ret
     expect(app.savedExpiries.at(-1)).toBe(t0 + 10 * MIN + TTL);
   });
 });
+
+/** Start recovery on the trigger path with `query` (as a recover page does). */
+function startWith(app: PreparedFlowApp, query = "") {
+  return app.post(`/auth/trigger${query}`, { wfid: "auth/recovery/flow" });
+}
+
+describe("recovery `?username=` prefill: seeds the email field, tells nothing about the account", () => {
+  // WHY: the first pause echoes the trigger URL's `?username=` as
+  // `public.defaults.email` for the email field — no account lookup, nothing sent.
+  it("a known and an unknown username get the same first pause, the echo aside; nothing looked up or sent", async () => {
+    const app = await boot();
+    const lookups = (
+      ["findByHandle", "findByIdentifier", "getUser", "getUserSnapshot"] as const
+    ).map((m) => vi.spyOn(app.users, m));
+    const firstPause = async (typed: string) => {
+      const res = await startWith(app, `?username=${encodeURIComponent(typed)}`);
+      expect(res.body.inputRequired?.payload?.id).toBe("EmailIdentifierForm");
+      expect(res.body.inputRequired?.context?.public?.defaults).toEqual({ email: typed });
+      const json = JSON.stringify(res.body).replaceAll(JSON.stringify(typed), '"<typed>"');
+      return shape({ status: res.status, body: JSON.parse(json) as Record<string, unknown> });
+    };
+    expect(await firstPause(UNKNOWN)).toEqual(await firstPause(KNOWN));
+    for (const spy of lookups) expect(spy).not.toHaveBeenCalled();
+    expect(delivered).toEqual([]);
+    expect(minted).toEqual([]);
+  });
+
+  it("the bare path and an empty `username=` carry no defaults", async () => {
+    const app = await boot();
+    for (const query of ["", "?username="]) {
+      const res = await startWith(app, query);
+      expect(res.body.inputRequired?.payload?.id).toBe("EmailIdentifierForm");
+      expect(res.body.inputRequired?.context?.public).not.toHaveProperty("defaults");
+    }
+  });
+
+  it("a submit on a path that still carries the query sends as usual", async () => {
+    const app = await boot();
+    const started = await startWith(app, "?username=alice");
+    const sent = await app.post("/auth/trigger?username=alice", {
+      wfs: started.body.wfs,
+      input: { formData: { email: KNOWN } },
+    });
+    expect(sent.body.inputRequired?.payload?.id).toBe("PincodeForm");
+    expect(delivered.map((d) => d.recipient)).toEqual([KNOWN]);
+  });
+});

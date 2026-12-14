@@ -3131,8 +3131,8 @@ export class AuthWorkflow {
       return undefined;
     }
 
-    // First entry: read `?username=` from the resume URL (carried from
-    // login's `forgotPassword` alt-action) to pre-fill the form.
+    // First entry: echo `?username=` as the email field's starting value —
+    // no account lookup, nothing sent.
     const rawFormData = useWfState().input<{ formData?: unknown }>()?.formData;
     if (rawFormData === undefined) {
       const prefilled = readUsernameQueryParam();

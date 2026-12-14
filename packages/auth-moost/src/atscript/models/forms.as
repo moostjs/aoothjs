@@ -164,11 +164,11 @@ export interface MfaCodeForm {
 /**
  * Email identifier form — used for password recovery initiation.
  *
- * `@wf.context.pass 'public'` whitelists the `defaults` ctx key so the
- * recovery `request` step can pre-fill the email field from the
- * `?username=` query param (carried in by the login workflow's
- * `forgotPassword` alt-action). Without this annotation the field is
- * stripped by `extractPassContext` before reaching the client.
+ * Pre-fill: login's `forgotPassword` redirects to the recover page with
+ * `?username=<typed>`, which the page passes on the trigger path. The first
+ * pause echoes it as `ctx.public.defaults.email`, and the email field's
+ * `@ui.form.fn.value` starts with it when it is an email address (the field
+ * stays editable).
  *
  * The description holds for every recovery delivery mode (a one-time code by
  * default, a magic link, or the user's choice of the two).
@@ -181,6 +181,7 @@ export interface EmailIdentifierForm {
     @ui.form.type 'text'
     @meta.label 'Email'
     @ui.form.autocomplete 'email'
+    @ui.form.fn.value '(_, _d, ctx) => ctx.public?.defaults?.email'
     @meta.required
     email: string.email
 
@@ -201,9 +202,6 @@ export interface EmailIdentifierForm {
  * email; consumers who want a distinct username — or richer profile capture —
  * override this form via `setupAuthWorkflows({ forms: { signup: MyForm } })`
  * and read the extra fields in a `signup-form` / `signup-extra-step` override.
- *
- * `@wf.context.pass 'public'` mirrors `EmailIdentifierForm` so a future
- * prefill (`ctx.defaults.email`) works the same way.
  */
 @meta.label 'Create your account'
 @meta.description 'Enter your email to get started — we will send you a verification code.'

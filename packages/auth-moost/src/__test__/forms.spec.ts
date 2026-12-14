@@ -1,6 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 
-import { createFormDef, getDeclaredFormActions } from "@atscript/ui";
+import {
+  createFormData,
+  createFormDef,
+  createFormValueResolver,
+  getDeclaredFormActions,
+  getResolver,
+  setResolver,
+} from "@atscript/ui";
+import { DynamicFieldResolver } from "@atscript/ui-fns";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -17,6 +25,12 @@ import {
 function getProp(form: any, name: string): any {
   const props = form.type?.props as Map<string, any> | undefined;
   return props?.get(name);
+}
+
+/** The value the recovery email field starts with under the step's `ctx.public`. */
+function startingEmail(pub: object): unknown {
+  const data = createFormData(EmailIdentifierForm, createFormValueResolver({}, { public: pub }));
+  return data.value.email;
 }
 
 describe("default form .as models", () => {
@@ -51,6 +65,25 @@ describe("default form .as models", () => {
     const tags = email.type?.tags as string[] | undefined;
     expect(tags).toContain("email");
     expect(email.metadata.get("meta.required")).toBeTruthy();
+  });
+
+  it("EmailIdentifierForm: the email field starts with `ctx.public.defaults.email` and stays editable", () => {
+    // WHY: the recovery `request` step echoes `?username=` as `public.defaults.email`.
+    const previous = getResolver();
+    setResolver(new DynamicFieldResolver());
+    try {
+      expect(startingEmail({ defaults: { email: "alice@example.test" } })).toBe(
+        "alice@example.test",
+      );
+      expect(startingEmail({})).toBe("");
+      // not a valid field value → dropped: a non-email username leaves the field empty
+      expect(startingEmail({ defaults: { email: "alice" } })).toBe("");
+    } finally {
+      setResolver(previous);
+    }
+    const email = getProp(EmailIdentifierForm, "email");
+    expect(email.metadata.get("meta.readonly")).toBeUndefined();
+    expect(email.metadata.get("ui.form.fn.readonly")).toBeUndefined();
   });
 
   it("SetPasswordForm requires both newPassword and confirmPassword, with no fixed minimum length", () => {
