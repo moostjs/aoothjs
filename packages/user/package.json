@@ -1,6 +1,6 @@
 {
   "name": "@aooth/user",
-  "version": "0.2.64",
+  "version": "0.2.65",
   "description": "User credential primitives for aoothjs",
   "keywords": [
     "aoothjs",
