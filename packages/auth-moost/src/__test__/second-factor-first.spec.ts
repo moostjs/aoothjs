@@ -345,6 +345,41 @@ describe("a user who enrols a factor while a password-only sign-in is paused", (
   });
 });
 
+// WHY: a factor reset (by an admin, or on another device) can land between two
+// steps or two writes of a run. The user is told to start over, not shown a 500.
+describe("the factor a run is about to make the default is removed meanwhile", () => {
+  it("answers 410 at the confirmation of a new factor", async () => {
+    const app = await boot();
+    const id = await app.seedUser(EMAIL, PASSWORD);
+    transports = ["email"];
+    const res = await app.login(EMAIL, PASSWORD);
+    const atCode = await app.submit(res.body.wfs, { formData: { address: EMAIL } });
+    expect(formOf(atCode)).toBe("EnrollConfirmForm");
+    const makeDefault = app.users.setDefaultMfaMethod.bind(app.users);
+    vi.spyOn(app.users, "setDefaultMfaMethod").mockImplementationOnce(async (user, name) => {
+      await app.users.removeMfaMethod(user, name);
+      return makeDefault(user, name);
+    });
+    const refused = await app.submit(atCode.body.wfs, emailCode());
+    expect(refused).toMatchObject({ status: 410, body: { code: "SIGN_IN_AGAIN" } });
+    expect((await app.users.getUser(id)).mfa.methods).toEqual([]);
+  });
+
+  it("answers 410 at the choice of a factor", async () => {
+    const app = await boot();
+    const id = await seedTotpUser(app);
+    await app.users.addMfaMethod(id, { name: "email", value: EMAIL, confirmed: true });
+    await app.users.setDefaultMfaMethod(id, "");
+    const res = await app.login(EMAIL, PASSWORD);
+    expect(formOf(res)).toBe("Select2faForm");
+    await app.users.removeMfaMethod(id, "totp");
+    const refused = await app.submit(res.body.wfs, {
+      formData: { methodName: "totp", saveAsDefault: true },
+    });
+    expect(refused).toMatchObject({ status: 410, body: { code: "SIGN_IN_AGAIN" } });
+  });
+});
+
 describe("a factor of a transport the policy no longer offers", () => {
   it("still guards the sign-in", async () => {
     const app = await boot();

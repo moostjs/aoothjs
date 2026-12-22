@@ -192,7 +192,7 @@ Every 4xx `HttpError` aooth raises carries a `code` and, where the text names a 
 |                            | `INVITE_LINK_USED`                  | 410    | — (the link already set the password)                                   |
 |                            | `INVITE_ALREADY_ACCEPTED`           | 410    |                                                                         |
 |                            | `PASSWORD_CHANGED_SIGN_IN_AGAIN`    | 410    |                                                                         |
-|                            | `SIGN_IN_AGAIN`                     | 410    | — (the second factor was not asked for; start over)                     |
+|                            | `SIGN_IN_AGAIN`                     | 410    | — (factor not asked for, or removed meanwhile; start over)              |
 |                            | `UNKNOWN_SSO_PROVIDER`              | 400    |                                                                         |
 |                            | `TOTP_NOT_CONFIGURED`               | 400    |                                                                         |
 | `ARBAC_MESSAGES`           | `ARBAC_INSUFFICIENT_PRIVILEGES`     | 403    | `resource`, `action`                                                    |

@@ -5441,7 +5441,7 @@ export class AuthWorkflow {
     if (ctx.addMfa) ctx.addMfa.stepUpConfirmed = true;
     mfa.saveAsDefault = Boolean(input.saveAsDefault);
     if (mfa.saveAsDefault && ctx.subject) {
-      await this.users.setDefaultMfaMethod(ctx.subject, picked.methodName);
+      await this.makeDefaultFactor(ctx.subject, picked.methodName);
     }
     return undefined;
   }
@@ -6014,7 +6014,7 @@ export class AuthWorkflow {
       // user is adding/replacing a secondary factor, not setting their first). On
       // the login forced-enrolment path `keepExistingDefault` is unset and the
       // user has no default yet, so the first method still becomes default.
-      if (!m.keepExistingDefault) await this.users.setDefaultMfaMethod(username, methodName);
+      if (!m.keepExistingDefault) await this.makeDefaultFactor(username, methodName);
       // The proven factor IS the account's confirmed channel, as one confirmed
       // by `verify/*`: a later `ask/*` must not collect another in its place.
       if (methodName === "email") {
@@ -6028,6 +6028,18 @@ export class AuthWorkflow {
     m.done = true;
     (ctx.otp ??= {}).verified = true;
     this.clearPin(ctx);
+  }
+
+  /** Make a factor the user's default; one removed elsewhere meanwhile answers 410 `SIGN_IN_AGAIN`. */
+  private async makeDefaultFactor(userId: string, name: string): Promise<void> {
+    try {
+      await this.users.setDefaultMfaMethod(userId, name);
+    } catch (err) {
+      if (err instanceof UserAuthError && err.type === "MFA_NOT_CONFIGURED") {
+        throw this.httpError(410, "SIGN_IN_AGAIN");
+      }
+      throw err;
+    }
   }
 
   /**
