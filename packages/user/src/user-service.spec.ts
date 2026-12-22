@@ -254,16 +254,14 @@ describe("UserService", () => {
       expect((await svc.login("bob", "pass123")).firstLogin).toBe(false);
     });
 
-    it("recordLogin: false verifies without writing; the caller stamps when the sign-in completes", async () => {
+    it("recordLogin: false verifies without stamping; the caller stamps when the sign-in completes", async () => {
       // WHY: a sign-in that continues past the password (MFA, a forced password
       // change …) must not record a login it may never complete — the workflow
       // verifies this way and stamps in its `record-login` funnel.
       const user = await createActiveUser(svc, "alice", "pass123");
       await failLogins(svc, "alice", 2);
-      const update = vi.spyOn(store, "update");
       const verified = await svc.login("alice", "pass123", undefined, { recordLogin: false });
       expect(verified).toMatchObject({ firstLogin: true, mfaRequired: false });
-      expect(update).not.toHaveBeenCalled();
       expect((await svc.getUser(user.id)).account).toMatchObject({
         lastLogin: 0,
         failedLoginAttempts: 2,

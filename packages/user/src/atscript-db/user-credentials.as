@@ -28,6 +28,8 @@ export interface AoothUserCredentials {
         failedLoginAttempts: number
         lastLogin: number.timestamp
         pendingInvitation?: boolean
+        // Created by a self-signup that has not set its password yet (cleared on activation)
+        pendingSignup?: boolean
         // Id of the user who issued the pending invite (set by the invite flow, cleared on acceptance)
         invitedBy?: string
         // App context of the pending invite (`resolveInviteContext`) as JSON text; cleared on acceptance

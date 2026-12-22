@@ -21,6 +21,7 @@ import type {
   TrustedDeviceRecord,
   UserCredentials,
   UserServiceConfig,
+  UserStoreUpdate,
 } from "./types";
 import { UserStore } from "./store/user-store";
 import { maskMfaValue } from "./utils";
@@ -259,6 +260,27 @@ export class UserService<T extends object = object> {
   }
 
   /**
+   * The handle of `user` that `typed` names, as it is stored: a top-level text
+   * column (`username`, an `@aooth.user.*` handle) equal to `typed` when both
+   * are trimmed and lower-cased; `undefined` when there is none.
+   *
+   * Use it whenever a value someone typed (or a provider sent) becomes a place
+   * to deliver to, or decides whose account a match is. A lookup alone does
+   * not: a database may compare text loosely (MySQL's default collation finds
+   * `ana@example.com` for `ana@éxample.com`), so the row `findByHandle` returns
+   * can belong to someone other than the owner of the typed address.
+   */
+  storedHandle(user: UserCredentials & T, typed: string): string | undefined {
+    const wanted = typed.trim().toLowerCase();
+    if (!wanted) return undefined;
+    for (const [column, value] of Object.entries(user)) {
+      if (column === "id" || typeof value !== "string") continue;
+      if (value.trim().toLowerCase() === wanted) return value;
+    }
+    return undefined;
+  }
+
+  /**
    * Permissive lookup — `id`, then `username`, then `email` (ordered, first
    * match). For internal / admin / recovery callers that may hold either an id
    * or a handle. NOT for the login path (use {@link login}/{@link findByHandle}).
@@ -272,9 +294,12 @@ export class UserService<T extends object = object> {
    * password, and on success stamps the login ({@link recordLogin}: sets
    * `lastLogin`, resets the failed count unless a second factor is due).
    *
-   * `opts.recordLogin: false` verifies without stamping — no
-   * write on a correct password (a lapsed lock is still lifted first), so
-   * `lastLogin` and the failed count are left as they are — for
+   * The attempt is counted before the password is checked and given back when
+   * it is right, so of any number of parallel guesses at most
+   * `lockout.threshold` are ever checked — the rest get `LOCKED`.
+   *
+   * `opts.recordLogin: false` verifies without stamping, so `lastLogin` and
+   * the failed count are left as they were (a lapsed lock is still lifted) — for
    * a caller that completes the sign-in later (MFA, a forced password change …)
    * and calls `recordLogin(id)` only then, so an abandoned attempt records
    * no login. `firstLogin` is reported either way.
@@ -285,21 +310,22 @@ export class UserService<T extends object = object> {
     lockoutOverride?: Partial<LockoutConfig>,
     opts?: { recordLogin?: boolean },
   ): Promise<LoginResult<T>> {
-    const user = await this.store.findByHandle(handle);
+    const found = await this.store.findByHandle(handle);
     // Every early exit still spends one password hash: response time must not
-    // tell an unknown / inactive / locked account from a wrong password.
+    // tell an unknown / inactive / locked account from a wrong password. An
+    // unknown handle takes its attempt on an id no account has, for the same
+    // read.
+    let attempt: Attempt<T>;
     try {
-      if (!user) throw new UserAuthError("NOT_FOUND");
-      if (!user.account.active) throw new UserAuthError("INACTIVE");
-      await this.ensureNotLockedOrThrow(user.id, user.account);
+      attempt = await this.takeAttempt(found?.id ?? NO_ACCOUNT_ID, lockoutOverride);
     } catch (err) {
       await this.burnPasswordHash(password);
       throw err;
     }
+    const { user } = attempt;
 
-    const valid = await this.hasher.verify(password, user.password.hash);
-
-    if (valid) {
+    if (await this.hasher.verify(password, user.password.hash)) {
+      await this.releaseAttempt(user.id, attempt);
       const mfaRequired = this.hasConfirmedMfaMethods(user.mfa);
       // Read before the stamp below overwrites it.
       const firstLogin = !user.account.lastLogin;
@@ -315,12 +341,7 @@ export class UserService<T extends object = object> {
       return { user, mfaRequired, firstLogin };
     }
 
-    return this.incrementAndMaybeLock(
-      user.id,
-      user.account,
-      "INVALID_CREDENTIALS",
-      lockoutOverride,
-    );
+    return this.failAttempt(user.id, attempt, "INVALID_CREDENTIALS");
   }
 
   /**
@@ -590,20 +611,41 @@ export class UserService<T extends object = object> {
   /**
    * Flip the account active. `opts.verifiedEmail` lets callers that just
    * proved an inbox (invite magic link, signup OTP) record the correspondence
-   * address in the same store write — see {@link setVerifiedEmail}.
+   * address in the same store write — see {@link setVerifiedEmail}. Ends an
+   * unfinished signup (`account.pendingSignup`).
    */
   async activateAccount(id: string, opts?: { verifiedEmail?: string }): Promise<void> {
-    const account: Record<string, unknown> = { active: true };
-    if (opts?.verifiedEmail !== undefined) account.verifiedEmail = opts.verifiedEmail;
-    const found = await this.store.update(id, {
-      set: { account },
+    await this.setActive(id, {
+      active: true,
+      ...(opts?.verifiedEmail !== undefined && { verifiedEmail: opts.verifiedEmail }),
     });
-    if (!found) throw new UserAuthError("NOT_FOUND");
   }
 
+  /**
+   * Flip the account inactive: it cannot sign in, and its refresh tokens are
+   * refused, so its sessions end with their current access token. To end them
+   * at once, also call `AuthCredential.revokeAllForUser(id)`. Ends an
+   * unfinished signup (`account.pendingSignup`), so signing up again does not
+   * bring the account back.
+   */
   async deactivateAccount(id: string): Promise<void> {
+    await this.setActive(id, { active: false });
+  }
+
+  private async setActive(
+    id: string,
+    account: Partial<Pick<UserCredentials["account"], "active" | "verifiedEmail">>,
+  ): Promise<void> {
+    const { pendingSignup } = (await this.getUser(id)).account;
     const found = await this.store.update(id, {
-      set: { account: { active: false } },
+      set: {
+        account: {
+          ...account,
+          // Written only when set, so a model without the column never receives
+          // it. `null` in a patch unsets the field (store contract).
+          ...(pendingSignup && { pendingSignup: null as unknown as boolean }),
+        },
+      },
     });
     if (!found) throw new UserAuthError("NOT_FOUND");
   }
@@ -713,22 +755,22 @@ export class UserService<T extends object = object> {
   }
 
   async removeMfaMethod(id: string, name: string): Promise<void> {
-    const user = await this.getUser(id);
-    const methods = user.mfa.methods.filter((m) => m.name !== name);
-    const update: DeepPartial<UserCredentials> = { mfa: { methods } };
-    if (user.mfa.defaultMethod === name) {
-      update.mfa!.defaultMethod = "";
-    }
-    await this.store.update(id, { set: update });
+    await this.store.withCas(id, (user) => ({
+      set: {
+        mfa: {
+          methods: user.mfa.methods.filter((m) => m.name !== name),
+          ...(user.mfa.defaultMethod === name && { defaultMethod: "" }),
+        },
+      },
+    }));
   }
 
   async setDefaultMfaMethod(id: string, name: string): Promise<void> {
-    const user = await this.getUser(id);
-    if (name && !user.mfa.methods.some((m) => m.name === name)) {
-      throw new UserAuthError("MFA_NOT_CONFIGURED");
-    }
-    await this.store.update(id, {
-      set: { mfa: { defaultMethod: name, autoSend: false } },
+    await this.store.withCas(id, (user) => {
+      if (name && !user.mfa.methods.some((m) => m.name === name)) {
+        throw new UserAuthError("MFA_NOT_CONFIGURED");
+      }
+      return { set: { mfa: { defaultMethod: name, autoSend: false } } };
     });
   }
 
@@ -753,7 +795,9 @@ export class UserService<T extends object = object> {
    * Verify a TOTP code against the user's confirmed `totp` MFA method.
    * Failures bump the same `failedLoginAttempts` counter as `login` so an
    * attacker who knows the password but not the TOTP gets `lockout.threshold`
-   * total tries across BOTH factors, not `2 * threshold`.
+   * total tries across BOTH factors, not `2 * threshold`. Like `login`, the
+   * attempt is counted before the code is checked, so parallel guesses do not
+   * get past the threshold either.
    */
   async verifyMfa(
     id: string,
@@ -761,9 +805,14 @@ export class UserService<T extends object = object> {
     config?: TotpConfig,
     lockoutOverride?: Partial<LockoutConfig>,
   ): Promise<void> {
-    const user = await this.assertCanSignIn(id);
-    const totp = user.mfa.methods.find((m) => m.name === "totp" && m.confirmed);
-    if (!totp) throw new UserAuthError("MFA_NOT_CONFIGURED");
+    const account = await this.assertCanSignIn(id);
+    if (!account.mfa.methods.some((m) => m.name === "totp" && m.confirmed)) {
+      throw new UserAuthError("MFA_NOT_CONFIGURED");
+    }
+    const attempt = await this.takeAttempt(id, lockoutOverride);
+    // From the row the attempt was counted on (a factor removed meanwhile fails it).
+    const totp = attempt.user.mfa.methods.find((m) => m.name === "totp" && m.confirmed);
+    if (!totp) return this.failAttempt(id, attempt, "MFA_INVALID");
 
     const matchedCounter = verifyTotpCode(totp.value, code, config);
     // Replay guard: a code whose HOTP counter is `<= lastUsedWindow` was already
@@ -780,7 +829,7 @@ export class UserService<T extends object = object> {
       // and falls through to the wrong-code path. Without this re-check the
       // outer `isReplay` is bypassed by a race between `getUser` and `withCas`.
       let replayDuringCas = false;
-      await this.store.withCas(id, (current) => {
+      const accept = (current: UserCredentials): UserStoreUpdate | null => {
         const currentTotp = current.mfa.methods.find((m) => m.name === "totp" && m.confirmed);
         if (
           currentTotp?.lastUsedWindow !== undefined &&
@@ -792,18 +841,18 @@ export class UserService<T extends object = object> {
         const methods = current.mfa.methods.map((m) =>
           m.name === "totp" && m.confirmed ? { ...m, lastUsedWindow: matchedCounter } : m,
         );
-        const set: DeepPartial<UserCredentials> = {
-          mfa: { methods },
-        };
-        if (current.account.failedLoginAttempts > 0) {
-          set.account = { failedLoginAttempts: 0 };
-        }
+        // Both factors are proven: the shared count starts over, and with it a
+        // lock that only this and parallel attempts tripped.
+        const set: DeepPartial<UserCredentials> = { mfa: { methods } };
+        if (isAttemptLock(current.account)) set.account = { ...LIFTED_LOCK };
+        else if (current.account.failedLoginAttempts > 0) set.account = { failedLoginAttempts: 0 };
         return { set };
-      });
+      };
+      await this.store.withCas(id, accept, { maxAttempts: attempt.casAttempts });
       if (!replayDuringCas) return;
     }
 
-    await this.incrementAndMaybeLock(id, user.account, "MFA_INVALID", lockoutOverride);
+    return this.failAttempt(id, attempt, "MFA_INVALID");
   }
 
   /**
@@ -846,14 +895,15 @@ export class UserService<T extends object = object> {
   }
 
   /**
-   * Append a trust record to the user's `trustedDevices` list. Read-modify-
-   * write — the array shape is preserved end-to-end so DB adapters with a
-   * merge strategy replace the whole array.
+   * Append a trust record to the user's `trustedDevices` list, dropping the
+   * expired ones. Read-modify-write — the array shape is preserved end-to-end
+   * so DB adapters with a merge strategy replace the whole array.
    */
   async addTrustedDevice(id: string, record: TrustedDeviceRecord): Promise<void> {
     await this.store.withCas(id, (user) => {
-      const next = [...(user.trustedDevices ?? []), record];
-      return { set: { trustedDevices: next } };
+      const now = this.config.clock();
+      const live = (user.trustedDevices ?? []).filter((r) => r.expiresAt > now);
+      return { set: { trustedDevices: [...live, record] } };
     });
   }
 
@@ -881,14 +931,15 @@ export class UserService<T extends object = object> {
    * absent — mirrors the legacy `DeviceTrustStore.revoke` semantics.
    */
   async revokeTrustedDevice(id: string, token: string): Promise<void> {
-    const user = await this.store.findById(id);
-    if (!user) return;
-    const list = user.trustedDevices ?? [];
-    const next = list.filter((r) => r.token !== token);
-    if (next.length === list.length) return;
-    await this.store.update(id, {
-      set: { trustedDevices: next },
-    });
+    try {
+      await this.store.withCas(id, (user) => {
+        const list = user.trustedDevices ?? [];
+        const next = list.filter((r) => r.token !== token);
+        return next.length === list.length ? null : { set: { trustedDevices: next } };
+      });
+    } catch (err) {
+      if (!(err instanceof UserAuthError && err.type === "NOT_FOUND")) throw err;
+    }
   }
 
   async listTrustedDevices(id: string): Promise<TrustedDeviceRecord[]> {
@@ -1217,42 +1268,130 @@ export class UserService<T extends object = object> {
   }
 
   /**
-   * Bump `failedLoginAttempts`, locking the account when threshold is hit,
-   * and always throw `errorCode` (with `details.lockEnds` when the lockout
-   * just tripped). Used by both `login` and `verifyMfa` so the two factors
-   * share one counter.
+   * Count one sign-in attempt BEFORE the credential is checked, in ONE
+   * compare-and-set write: throws `INACTIVE` / `LOCKED` for an account that may
+   * not sign in, else adds the attempt to `failedLoginAttempts` (starting over
+   * when a timed lock has lapsed) and locks the account when that reaches the
+   * threshold. A right credential gives the attempt back
+   * ({@link releaseAttempt}, or `verifyMfa`'s own write); a wrong one leaves it
+   * ({@link failAttempt}). So parallel guesses can never have more than
+   * `threshold` credentials checked. Shared by `login` and `verifyMfa`: the two
+   * factors have one counter.
    *
    * `lockoutOverride` lets a caller (e.g. a workflow policy resolver) force a
    * different posture for THIS lock — notably `{ duration: 0 }` to make the
    * lock permanent (admin-/recovery-lift only) instead of timed. Unset fields
-   * fall back to `this.config.lockout`.
+   * fall back to `this.config.lockout`. With lockout off (`threshold: 0`)
+   * nothing bounds the guesses, so nothing is counted ahead: only a failure is.
    */
-  private async incrementAndMaybeLock(
+  private async takeAttempt(
     id: string,
-    account: UserCredentials["account"],
-    errorCode: "INVALID_CREDENTIALS" | "MFA_INVALID",
     lockoutOverride?: Partial<LockoutConfig>,
-  ): Promise<never> {
-    const newAttempts = account.failedLoginAttempts + 1;
+  ): Promise<Attempt<T>> {
     const { threshold, duration } = { ...this.config.lockout, ...lockoutOverride };
-    const shouldLock = threshold > 0 && newAttempts >= threshold;
-
-    if (shouldLock) {
-      const lockEnds = duration ? this.config.clock() + duration : 0;
-      await this.store.update(id, {
-        inc: { "account.failedLoginAttempts": 1 },
-        set: {
-          account: { locked: true, lockReason: "Too many login attempts", lockEnds },
-        },
-      });
-      throw new UserAuthError(errorCode, undefined, { lockEnds });
-    }
-
-    await this.store.update(id, {
-      inc: { "account.failedLoginAttempts": 1 },
-    });
-    throw new UserAuthError(errorCode);
+    // Each lost round is another request's write, and at most `threshold`
+    // attempts can be open before the account is locked.
+    const casAttempts = 10 + 2 * Math.min(threshold, 100);
+    let attempt: Attempt<T> | undefined;
+    await this.store.withCas(
+      id,
+      (user) => {
+        const { account } = user;
+        if (!account.active) throw new UserAuthError("INACTIVE");
+        const status = this.getLockStatus(account);
+        if (status.locked && !status.expired) throw lockedError(account);
+        if (status.expired) Object.assign(account, LIFTED_LOCK);
+        attempt = { user, counted: threshold > 0, threshold, casAttempts };
+        const lifted = status.expired && { ...LIFTED_LOCK };
+        if (!attempt.counted) return lifted ? { set: { account: lifted } } : null;
+        const failedLoginAttempts = account.failedLoginAttempts + 1;
+        if (failedLoginAttempts < threshold) {
+          return { set: { account: { ...lifted, failedLoginAttempts } } };
+        }
+        const lockEnds = duration ? this.config.clock() + duration : 0;
+        attempt.lockEnds = lockEnds;
+        return {
+          set: {
+            account: {
+              failedLoginAttempts,
+              locked: true,
+              lockReason: ATTEMPT_LOCK_REASON,
+              lockEnds,
+            },
+          },
+        };
+      },
+      { maxAttempts: casAttempts },
+    );
+    return attempt!;
   }
+
+  /**
+   * Give back an attempt whose credential was right: the failed count is as if
+   * it had not been made, and a lock this attempt set, or that only counted it,
+   * goes with it.
+   */
+  private async releaseAttempt(id: string, attempt: Attempt<T>): Promise<void> {
+    if (!attempt.counted) return;
+    await this.store.withCas(
+      id,
+      ({ account }) => {
+        // Already started over (an admin unlock, a parallel completed sign-in).
+        if (account.failedLoginAttempts <= 0) return null;
+        const failedLoginAttempts = account.failedLoginAttempts - 1;
+        // The count alone may reach the threshold without a lock (lockout was
+        // off, or the threshold was higher).
+        const lift =
+          isAttemptLock(account) &&
+          (failedLoginAttempts < attempt.threshold || account.lockEnds === attempt.lockEnds);
+        return { set: { account: { ...(lift && LIFTED_LOCK), failedLoginAttempts } } };
+      },
+      { maxAttempts: attempt.casAttempts },
+    );
+  }
+
+  /**
+   * End an attempt whose credential was wrong: always throws `errorCode`, with
+   * `details.lockEnds` when this attempt tripped the lockout.
+   */
+  private async failAttempt(
+    id: string,
+    attempt: Attempt<T>,
+    errorCode: "INVALID_CREDENTIALS" | "MFA_INVALID",
+  ): Promise<never> {
+    if (!attempt.counted) {
+      await this.store.update(id, { inc: { "account.failedLoginAttempts": 1 } });
+    }
+    throw new UserAuthError(
+      errorCode,
+      undefined,
+      attempt.lockEnds === undefined ? undefined : { lockEnds: attempt.lockEnds },
+    );
+  }
+}
+
+/** One sign-in attempt taken with `UserService.takeAttempt`. */
+interface Attempt<T extends object> {
+  /** The row as read when the attempt was taken — its account without the attempt. */
+  user: UserCredentials & T;
+  /** Whether the attempt was added to the failed count (`false` with lockout off). */
+  counted: boolean;
+  threshold: number;
+  /** End of the lock this attempt tripped (`0` = permanent). */
+  lockEnds?: number;
+  /** Compare-and-set rounds the attempt's later writes may take. */
+  casAttempts: number;
+}
+
+/** An id no account has (`randomUUID` never mints it). */
+const NO_ACCOUNT_ID = "00000000-0000-4000-8000-000000000000";
+
+/** `lockReason` of a lock tripped by failed attempts. */
+const ATTEMPT_LOCK_REASON = "Too many login attempts";
+
+/** Whether the account is locked by failed attempts (not by an admin). */
+function isAttemptLock(account: UserCredentials["account"]): boolean {
+  return account.locked && account.lockReason === ATTEMPT_LOCK_REASON;
 }
 
 /**

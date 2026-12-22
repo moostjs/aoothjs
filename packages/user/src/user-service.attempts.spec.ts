@@ -1,0 +1,284 @@
+import { beforeEach, describe, expect, it } from "vite-plus/test";
+
+import { UserAuthError } from "./errors";
+import { generateTotpCode, generateTotpSecret } from "./mfa/totp";
+import { UserStoreMemory } from "./store/memory";
+import { UserService } from "./user-service";
+
+const FAST_SCRYPT = { scryptN: 1024, scryptR: 1, scryptP: 1, keyLength: 32 };
+const PASSWORD = "Password123!";
+const THRESHOLD = 10;
+
+/** Counts the settled outcomes: `OK`, or the error's type. */
+async function tally(attempts: Array<Promise<unknown>>): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const result of await Promise.allSettled(attempts)) {
+    const key =
+      result.status === "fulfilled"
+        ? "OK"
+        : result.reason instanceof UserAuthError
+          ? result.reason.type
+          : String(result.reason);
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return counts;
+}
+
+const wrongPasswords = (n: number) => Array.from({ length: n }, (_, i) => `wrong-${i}`);
+
+describe("parallel sign-in attempts and the lockout", () => {
+  let now: number;
+  let svc: UserService;
+  let id: string;
+  let checked: number;
+
+  function boot(lockout: { threshold?: number; duration?: number } | undefined) {
+    const service = new UserService(new UserStoreMemory(), {
+      password: FAST_SCRYPT,
+      clock: () => now,
+      ...(lockout && { lockout }),
+    });
+    const hasher = service.getPasswordHasher();
+    const verify = hasher.verify.bind(hasher);
+    const own = new Set<string>();
+    hasher.verify = async (password, hash) => {
+      if (own.has(hash)) checked++;
+      return verify(password, hash);
+    };
+    return { service, own };
+  }
+
+  beforeEach(async () => {
+    now = 1_000_000_000;
+    checked = 0;
+    const { service, own } = boot({ threshold: THRESHOLD, duration: 60_000 });
+    svc = service;
+    const user = await svc.createUser("alice", PASSWORD);
+    own.add(user.password.hash);
+    await svc.activateAccount(user.id);
+    id = user.id;
+  });
+
+  // WHY: the count was read before the (slow) password check and written after
+  // it, so a burst checked every guess and never tripped the lock.
+  it("at most `threshold` of any burst of passwords are checked, and the account locks", async () => {
+    const outcomes = await tally(
+      [...wrongPasswords(199), PASSWORD].map((password) => svc.login("alice", password)),
+    );
+    expect(outcomes).toEqual({ INVALID_CREDENTIALS: THRESHOLD, LOCKED: 200 - THRESHOLD });
+    expect(checked).toBe(THRESHOLD);
+    expect((await svc.getUser(id)).account).toMatchObject({
+      locked: true,
+      failedLoginAttempts: THRESHOLD,
+      lockEnds: now + 60_000,
+    });
+  });
+
+  it("the right password among the last allowed attempts leaves no lock and is not counted", async () => {
+    const outcomes = await tally(
+      [...wrongPasswords(THRESHOLD - 1), PASSWORD].map((password) =>
+        svc.login("alice", password, undefined, { recordLogin: false }),
+      ),
+    );
+    expect(outcomes).toEqual({ INVALID_CREDENTIALS: THRESHOLD - 1, OK: 1 });
+    expect((await svc.getUser(id)).account).toMatchObject({
+      locked: false,
+      lockReason: "",
+      lockEnds: 0,
+      failedLoginAttempts: THRESHOLD - 1,
+    });
+  });
+
+  it("the right password on the last allowed attempt, also under a permanent lockout", async () => {
+    for (const password of wrongPasswords(THRESHOLD - 1)) {
+      await expect(svc.login("alice", password)).rejects.toMatchObject({
+        type: "INVALID_CREDENTIALS",
+      });
+    }
+    await svc.login("alice", PASSWORD, { duration: 0 });
+    expect((await svc.getUser(id)).account).toMatchObject({
+      locked: false,
+      failedLoginAttempts: 0,
+    });
+  });
+
+  // WHY: the count can be at the threshold without a lock (lockout was off, or
+  // the threshold was higher): the right password's own attempt locks then.
+  for (const duration of [60_000, 0]) {
+    it(`the right password never leaves the lock its own attempt set (${duration ? "timed" : "permanent"})`, async () => {
+      for (const password of wrongPasswords(THRESHOLD + 2)) {
+        await svc.login("alice", password, { threshold: 0 }).catch(() => {});
+      }
+      await svc.login("alice", PASSWORD, { duration }, { recordLogin: false });
+      expect((await svc.getUser(id)).account).toMatchObject({
+        locked: false,
+        lockEnds: 0,
+        failedLoginAttempts: THRESHOLD + 2,
+      });
+      // A wrong one still locks at once.
+      await svc.login("alice", "wrong", { duration }).catch(() => {});
+      expect((await svc.getUser(id)).account.locked).toBe(true);
+    });
+  }
+
+  it("many right passwords at once all pass while they fit under the threshold", async () => {
+    const outcomes = await tally(
+      Array.from({ length: THRESHOLD - 1 }, () =>
+        svc.login("alice", PASSWORD, undefined, { recordLogin: false }),
+      ),
+    );
+    expect(outcomes).toEqual({ OK: THRESHOLD - 1 });
+    expect((await svc.getUser(id)).account).toMatchObject({
+      locked: false,
+      failedLoginAttempts: 0,
+    });
+  });
+
+  it("giving an attempt back never lifts a lock an admin set meanwhile", async () => {
+    const hasher = svc.getPasswordHasher();
+    const verify = hasher.verify.bind(hasher);
+    hasher.verify = async (password, hash) => {
+      await svc.lockAccount(id, "admin");
+      return verify(password, hash);
+    };
+    await svc.login("alice", PASSWORD, undefined, { recordLogin: false });
+    expect((await svc.getUser(id)).account).toMatchObject({ locked: true, lockReason: "admin" });
+  });
+
+  it("at most `threshold` of any burst of TOTP codes are checked, sharing the password's count", async () => {
+    const secret = generateTotpSecret();
+    await svc.addMfaMethod(id, { name: "totp", value: secret, confirmed: true });
+    const clock = () => now;
+    const right = generateTotpCode(secret, { clock });
+    const wrong = Array.from({ length: 200 }, (_, i) => String(i).padStart(6, "0")).filter(
+      (code) => code !== right,
+    );
+    // Two failed passwords already count.
+    for (const password of wrongPasswords(2)) {
+      await expect(svc.login("alice", password)).rejects.toBeInstanceOf(UserAuthError);
+    }
+    const outcomes = await tally(
+      [...wrong, right].map((code) => svc.verifyMfa(id, code, { clock, window: 0 })),
+    );
+    expect(outcomes.OK).toBeUndefined();
+    expect(outcomes.MFA_INVALID).toBe(THRESHOLD - 2);
+    expect((await svc.getUser(id)).account.locked).toBe(true);
+  });
+
+  it("the right TOTP code on the last allowed attempt leaves no lock and starts the count over", async () => {
+    const secret = generateTotpSecret();
+    await svc.addMfaMethod(id, { name: "totp", value: secret, confirmed: true });
+    const clock = () => now;
+    for (const password of wrongPasswords(THRESHOLD - 1)) {
+      await expect(svc.login("alice", password)).rejects.toBeInstanceOf(UserAuthError);
+    }
+    await svc.verifyMfa(id, generateTotpCode(secret, { clock }), { clock });
+    expect((await svc.getUser(id)).account).toMatchObject({
+      locked: false,
+      lockReason: "",
+      failedLoginAttempts: 0,
+    });
+  });
+
+  it("with lockout off a right password writes nothing ahead and every guess is checked", async () => {
+    const { service } = boot({ threshold: 0 });
+    const user = await service.createUser("bob", PASSWORD);
+    await service.activateAccount(user.id);
+    const outcomes = await tally(
+      [...wrongPasswords(30), PASSWORD].map((password) =>
+        service.login("bob", password, undefined, { recordLogin: false }),
+      ),
+    );
+    expect(outcomes).toEqual({ INVALID_CREDENTIALS: 30, OK: 1 });
+    expect((await service.getUser(user.id)).account).toMatchObject({
+      locked: false,
+      failedLoginAttempts: 30,
+    });
+  });
+});
+
+describe("concurrent writes to the arrays of a user row", () => {
+  let svc: UserService;
+  let id: string;
+
+  beforeEach(async () => {
+    svc = new UserService(new UserStoreMemory(), {
+      password: FAST_SCRYPT,
+      deviceTrust: { secret: "s".repeat(32) },
+    });
+    id = (await svc.createUser("alice", PASSWORD)).id;
+    await svc.addMfaMethod(id, { name: "sms", value: "+15551234567", confirmed: true });
+  });
+
+  const names = async () => (await svc.getUser(id)).mfa.methods.map((m) => m.name);
+  const email = { name: "email", value: "alice@x.test", confirmed: true };
+
+  it("removeMfaMethod keeps a method enrolled meanwhile", async () => {
+    await Promise.all([svc.removeMfaMethod(id, "sms"), svc.addMfaMethod(id, email)]);
+    expect(await names()).toEqual(["email"]);
+  });
+
+  it("removeMfaMethod clears the default it removes, read with the same row", async () => {
+    await svc.setDefaultMfaMethod(id, "sms");
+    await svc.removeMfaMethod(id, "sms");
+    expect((await svc.getUser(id)).mfa).toMatchObject({ methods: [], defaultMethod: "" });
+  });
+
+  it("setDefaultMfaMethod never points at a method removed meanwhile", async () => {
+    await svc.addMfaMethod(id, email);
+    const [, picked] = await Promise.allSettled([
+      svc.removeMfaMethod(id, "sms"),
+      svc.setDefaultMfaMethod(id, "sms"),
+    ]);
+    expect(picked).toMatchObject({ status: "rejected", reason: { type: "MFA_NOT_CONFIGURED" } });
+    expect((await svc.getUser(id)).mfa.defaultMethod).toBe("");
+  });
+
+  it("revokeTrustedDevice keeps a device remembered meanwhile; an unknown user is a no-op", async () => {
+    const old = svc.issueTrustedDevice(id, { ttlMs: 60_000 });
+    const fresh = svc.issueTrustedDevice(id, { ttlMs: 60_000 });
+    await svc.addTrustedDevice(id, old);
+    await Promise.all([svc.addTrustedDevice(id, fresh), svc.revokeTrustedDevice(id, old.token)]);
+    expect((await svc.listTrustedDevices(id)).map((d) => d.token)).toEqual([fresh.token]);
+    await expect(svc.revokeTrustedDevice("nobody", fresh.token)).resolves.toBeUndefined();
+  });
+
+  it("addTrustedDevice drops the expired records", async () => {
+    for (let i = 0; i < 5; i++) {
+      await svc.addTrustedDevice(id, svc.issueTrustedDevice(id, { ttlMs: -1 }));
+    }
+    const live = svc.issueTrustedDevice(id, { ttlMs: 60_000 });
+    await svc.addTrustedDevice(id, live);
+    expect((await svc.listTrustedDevices(id)).map((d) => d.token)).toEqual([live.token]);
+  });
+});
+
+describe("storedHandle", () => {
+  it("returns the stored handle the typed value names, ignoring case and outer space only", async () => {
+    const svc = new UserService<{ email?: string }>(new UserStoreMemory());
+    const user = await svc.createUser("Ana", undefined, { email: "Ana@Example.com" });
+    expect(svc.storedHandle(user, " ana@example.COM ")).toBe("Ana@Example.com");
+    expect(svc.storedHandle(user, "ANA")).toBe("Ana");
+    // WHY: a loose database collation finds the row for these too — they are
+    // other people's addresses.
+    for (const other of ["ana@éxample.com", "ana@examplé.com", "aná", "", user.id]) {
+      expect(svc.storedHandle(user, other), other).toBeUndefined();
+    }
+  });
+});
+
+describe("account.pendingSignup", () => {
+  it.each(["activateAccount", "deactivateAccount"] as const)("%s clears it", async (method) => {
+    const svc = new UserService(new UserStoreMemory());
+    const { id } = await svc.createUser("new@x.test");
+    await svc.update(id, { account: { pendingSignup: true } } as never);
+    await svc[method](id);
+    expect((await svc.getUser(id)).account).not.toHaveProperty("pendingSignup");
+  });
+
+  it("activateAccount and deactivateAccount answer NOT_FOUND for an unknown user", async () => {
+    const svc = new UserService(new UserStoreMemory());
+    await expect(svc.activateAccount("nobody")).rejects.toMatchObject({ type: "NOT_FOUND" });
+    await expect(svc.deactivateAccount("nobody")).rejects.toMatchObject({ type: "NOT_FOUND" });
+  });
+});

@@ -70,6 +70,13 @@ export interface AccountData {
    */
   pendingInvitation?: boolean;
   /**
+   * True on an account a self-signup created whose password was never set: the
+   * signup was abandoned, and signing up again with the same proven email picks
+   * it up. Cleared by `activateAccount` / `deactivateAccount`; absent on every
+   * account made another way.
+   */
+  pendingSignup?: boolean;
+  /**
    * Id of the user who issued the pending invite (written by the invite flow).
    * Cleared when the invite is accepted.
    */

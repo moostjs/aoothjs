@@ -49,6 +49,7 @@ function isConflict(err: unknown): boolean {
 /** Optional aooth-owned `account.*` fields (see {@link fromRow}). */
 const OPTIONAL_ACCOUNT_FIELDS = [
   "pendingInvitation",
+  "pendingSignup",
   "invitedBy",
   "inviteContext",
   "inviteNonce",
