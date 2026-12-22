@@ -99,7 +99,7 @@ The controller serves only the **authenticated account-management** routes — a
 | `DELETE /auth/oauth/:provider/:subject` | self-scoped | Disconnect a linked identity. Refuses to remove the last sign-in method; then revokes the user's sessions.      |
 | `POST /auth/oauth/:provider/callback`   | public      | **`form_post` bounce** (Apple). 303-redirects the cross-site POST to the GET SPA callback — see below.          |
 
-`identities` / `link` / `unlink` are `@Public()` self-scoped primitives (like `logout`/`status`) — they derive identity from the session, never from a parameter. Subclass + add `@ArbacAction(...)` to gate further (e.g. an admin cross-user view).
+`identities` / `link` / `unlink` are `@Public()` self-scoped primitives (like `logout`/`status`) — they derive identity from the session, never from a parameter. `link` and `unlink` change how the user signs in, so they take an interactive session only: any other credential (a personal access token, an OAuth client's token) gets `403 AOOTH_SESSION_REQUIRED`. Subclass + add `@ArbacAction(...)` to gate further (e.g. an admin cross-user view).
 
 ### Connected accounts (`GET /auth/oauth/identities`)
 

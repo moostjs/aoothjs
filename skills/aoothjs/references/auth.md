@@ -26,7 +26,7 @@ const { accessToken, refreshToken } = await auth.issue("alice", {
 });
 
 const ctx = await auth.validate(accessToken);
-// ctx = { userId: 'alice', method: 'token', credentialId: '<sha256>', expiresAt, roles }
+// ctx = { userId: 'alice', method: 'token', kind: 'session', credentialId: '<sha256>', expiresAt, roles }
 
 const rotated = await auth.refresh(refreshToken!);
 await auth.revoke(rotated.accessToken); // requires denylist

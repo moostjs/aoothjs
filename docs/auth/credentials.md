@@ -139,6 +139,7 @@ validate(accessToken: string): Promise<AuthContext<TPayload> | null>;
 type AuthContext<TPayload extends object = object> = {
   userId: string;
   method: 'session' | 'token';
+  kind: string;             // "session", or the kind it was issued with ("pat", …)
   credentialId: string;     // sha256(accessToken)
   sessionId?: string;       // stable across rotation; "this device" — see Sessions
   expiresAt: number;
@@ -337,18 +338,21 @@ The exact shape returned by `validate` and `listForUser`:
 type AuthContext<TPayload extends object = object> = {
   userId: string;
   method: "session" | "token";
+  kind: string;
   credentialId: string;
+  sessionId?: string;
   expiresAt: number;
 } & TPayload; // typed payload fields surface flat
 ```
 
-| Field          | Meaning                                                  |
-| -------------- | -------------------------------------------------------- |
-| `userId`       | Subject the credential was issued to.                    |
-| `method`       | Whatever was configured at construction.                 |
-| `credentialId` | `sha256(accessToken)`. Stable, loggable, non-replayable. |
-| `expiresAt`    | Absolute ms timestamp.                                   |
-| `claims`       | The `TPayload` object passed at `issue()` time, if any.  |
+| Field          | Meaning                                                                                                                                                                                                                                                                        |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `userId`       | Subject the credential was issued to.                                                                                                                                                                                                                                          |
+| `method`       | Whatever was configured at construction.                                                                                                                                                                                                                                       |
+| `kind`         | `"session"` for a credential issued without a `kind` (a person's own sign-in), else the `kind` passed to `issue()`; `"oauth-client"` for a token the authorization server minted under a policy that names none. Check it before an action only the signed-in person may take. |
+| `credentialId` | `sha256(accessToken)`. Stable, loggable, non-replayable.                                                                                                                                                                                                                       |
+| `expiresAt`    | Absolute ms timestamp.                                                                                                                                                                                                                                                         |
+| `claims`       | The `TPayload` object passed at `issue()` time, if any.                                                                                                                                                                                                                        |
 
 Note: `metadata` (IP, UA, fingerprint, label) is **not** on `AuthContext`. It lives in `CredentialState` server-side. The orchestrator deliberately doesn't echo it to the validation surface — keep it on the server.
 

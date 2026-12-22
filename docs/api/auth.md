@@ -240,13 +240,14 @@ Structural types so the subpath needs no DOM lib. The real DOM / Node `fetch` an
 type AuthContext<TPayload extends object = object> = {
   userId: string;
   method: "session" | "token";
+  kind: string; // what the credential is: "session" (an interactive sign-in), or its IssueOptions.kind ("pat", …)
   credentialId: string; // sha256(accessToken) — safe to log
   sessionId?: string; // token-family id; credentialId when the stored state carries none
   expiresAt: number;
 } & TPayload; // the credential's typed root fields surface FLAT — no `claims` container
 ```
 
-The "who is calling" object returned by `validate`. `credentialId` is a fingerprint, not the token — cannot be replayed. `sessionId` identifies the token family ("this device") — see [Sessions](/auth/sessions). The credential's per-token **payload** `TPayload` (the typed root fields a consumer adds to their model — e.g. `@arbac.attenuate.*` fields read by `@aooth/arbac-moost`) is intersected in and read by name (`ctx.tenantId`, not `ctx.claims.tenantId`). See [Credentials & Sessions](/auth/credentials).
+The "who is calling" object returned by `validate`. `credentialId` is a fingerprint, not the token — cannot be replayed. `kind` is `"session"` for a credential issued without a kind (a person's own sign-in), the issued `kind` otherwise (`"oauth-client"` for an OAuth client's token whose policy names none) — check it before an action that only the signed-in person may take. `sessionId` identifies the token family ("this device") — see [Sessions](/auth/sessions). The credential's per-token **payload** `TPayload` (the typed root fields a consumer adds to their model — e.g. `@arbac.attenuate.*` fields read by `@aooth/arbac-moost`) is intersected in and read by name (`ctx.tenantId`, not `ctx.claims.tenantId`). See [Credentials & Sessions](/auth/credentials).
 
 ### `CredentialMetadata`
 
@@ -936,7 +937,7 @@ In-memory implementations of the server-side stores (for tests / single-process)
 
 - `scopeGrants(scope: string | undefined, claim: string): boolean` — `true` when the space-joined `scope` grants `claim` (`"email"` / `"profile"` / …).
 - `isLoopbackRedirectUri(uri: string): boolean` — the host check `LoopbackClientPolicy` uses.
-- `tokenPolicyToIssueOptions(policy: TokenPolicy, clientId: string | undefined): IssueOptions` — flattens a grant's policy into `AuthCredential.issue()` options, applying the refresh-dimension rules (client binding stamp, loopback ignores `refresh`, the 30-day default). The mapping every token endpoint should use — `@aooth/auth-moost`'s does.
+- `tokenPolicyToIssueOptions(policy: TokenPolicy, clientId: string | undefined): IssueOptions` — flattens a grant's policy into `AuthCredential.issue()` options, stamping the kind (`"oauth-client"` unless the policy names one) and the client binding on every mint, and applying the refresh-dimension rules (loopback ignores `refresh`, the 30-day default). The mapping every token endpoint should use — `@aooth/auth-moost`'s does.
 - `mintClientSecret(): string` / `hashClientSecret(secret): string` / `verifyClientSecret(secret, hash): boolean` — the confidential-client secret lifecycle: CSPRNG mint, SHA-256 hex digest (no KDF — the secret is high-entropy server-minted material), constant-time verify. Used by `DynamicClientRegistration` / `DynamicClientPolicy`; exported for custom stores and probes.
 
 ### Types

@@ -1245,8 +1245,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<AppHandle> {
       @Inject(CLIENT_REDIRECT_POLICY_TOKEN) policy: ClientRedirectPolicy,
       @Inject(PENDING_AUTHORIZATION_STORE_TOKEN) pending: PendingAuthorizationStore,
       @Inject(AUTH_CODE_STORE_TOKEN) codes: AuthCodeStore,
+      users: UserService,
     ) {
-      super(auth, policy, pending, codes);
+      super(auth, policy, pending, codes, users);
     }
     protected override getIdTokenSigner(): IdTokenSigner {
       return idTokenSigner;

@@ -167,42 +167,44 @@ Every 4xx `HttpError` aooth raises carries a `code` and, where the text names a 
 }
 ```
 
-| Catalogue                  | Code                                | Status | Params                                                                 |
-| -------------------------- | ----------------------------------- | ------ | ---------------------------------------------------------------------- |
-| `AOOTH_HTTP_MESSAGES`      | `AOOTH_AUTH_REQUIRED`               | 401    | — (guarded route, no credential)                                       |
-|                            | `AOOTH_CREDENTIAL_INVALID`          | 401    | — (guarded route, invalid credential)                                  |
-|                            | `AOOTH_NOT_AUTHENTICATED`           | 401    | — (`useAuth().getUserId()`, `AuthController`)                          |
-|                            | `NO_CURRENT_SESSION`                | 401    |                                                                        |
-|                            | `MISSING_REFRESH_TOKEN`             | 401    |                                                                        |
-|                            | `INVALID_REFRESH_TOKEN`             | 401    |                                                                        |
-|                            | `LOGOUT_OTHERS_REQUIRED`            | 400    |                                                                        |
-|                            | `INVITE_NOT_FOUND`                  | 404    |                                                                        |
-|                            | `AOOTH_MISSING_UID`                 | 400    |                                                                        |
-|                            | `LINKED_IDENTITY_NOT_FOUND`         | 404    |                                                                        |
-|                            | `LAST_SIGN_IN_METHOD`               | 409    |                                                                        |
-|                            | `AOOTH_UNKNOWN_PROVIDER`            | 404    | `provider`                                                             |
-|                            | `AOOTH_WORKFLOW_NOT_ALLOWED`        | 403    | `workflow` (a refused start)                                           |
-|                            | `AOOTH_WORKFLOW_RESUME_NOT_ALLOWED` | 403    | — (a refused resume never names the stored flow)                       |
-|                            | `AOOTH_CODE_LIMIT_REACHED`          | 429    | — (a destination's [code budget](./workflows#one-time-codes) is spent) |
-| `RATE_LIMIT_MESSAGES`      | `RATE_LIMITED`                      | 429    | `policy`, `limit`, `window`, `retryAfter` (seconds)                    |
-| `AOOTH_MESSAGES`           | `AOOTH_USER_ALREADY_EXISTS`         | 409    |                                                                        |
-|                            | `INVITE_CANCELLED`                  | 410    |                                                                        |
-|                            | `INVITE_REPLACED`                   | 410    |                                                                        |
-|                            | `INVITE_LINK_USED`                  | 410    | — (the link already set the password)                                  |
-|                            | `INVITE_ALREADY_ACCEPTED`           | 410    |                                                                        |
-|                            | `PASSWORD_CHANGED_SIGN_IN_AGAIN`    | 410    |                                                                        |
-|                            | `UNKNOWN_SSO_PROVIDER`              | 400    |                                                                        |
-|                            | `TOTP_NOT_CONFIGURED`               | 400    |                                                                        |
-| `ARBAC_MESSAGES`           | `ARBAC_INSUFFICIENT_PRIVILEGES`     | 403    | `resource`, `action`                                                   |
-|                            | `ARBAC_FORBIDDEN`                   | 403    | `resource`, `action` (`evaluateOrThrow()`)                             |
-|                            | `ARBAC_NOT_AUTHORIZED`              | 401    |                                                                        |
-|                            | `ARBAC_CONTROL_NOT_ALLOWED`         | 403    | `control`                                                              |
-|                            | `ARBAC_CONTROL_VALUE_NOT_ALLOWED`   | 403    | `control`, `value`                                                     |
-|                            | `ARBAC_NESTED_WRITE_NOT_ALLOWED`    | 403    | `relation`                                                             |
-|                            | `ARBAC_ROW_OUT_OF_SCOPE`            | 403    |                                                                        |
-|                            | `ARBAC_REFERENCE_OUT_OF_SCOPE`      | 403    | `fields`                                                               |
-|                            | `ARBAC_INVALID_QUERY_STRING`        | 400    | `error` (the parser's text)                                            |
-| `USER_AUTH_ERROR_MESSAGES` | `AOOTH_USER_POLICY_VIOLATION`, …    | 4xx    | see [Errors — HTTP mapping](/user/errors#http-mapping)                 |
+| Catalogue                  | Code                                | Status | Params                                                                  |
+| -------------------------- | ----------------------------------- | ------ | ----------------------------------------------------------------------- |
+| `AOOTH_HTTP_MESSAGES`      | `AOOTH_AUTH_REQUIRED`               | 401    | — (guarded route, no credential)                                        |
+|                            | `AOOTH_CREDENTIAL_INVALID`          | 401    | — (guarded route, invalid credential)                                   |
+|                            | `AOOTH_NOT_AUTHENTICATED`           | 401    | — (`useAuth().getUserId()`, `AuthController`)                           |
+|                            | `AOOTH_SESSION_REQUIRED`            | 403    | — (change password, manage MFA, link / unlink with a non-session token) |
+|                            | `NO_CURRENT_SESSION`                | 401    |                                                                         |
+|                            | `MISSING_REFRESH_TOKEN`             | 401    |                                                                         |
+|                            | `INVALID_REFRESH_TOKEN`             | 401    |                                                                         |
+|                            | `LOGOUT_OTHERS_REQUIRED`            | 400    |                                                                         |
+|                            | `INVITE_NOT_FOUND`                  | 404    |                                                                         |
+|                            | `AOOTH_MISSING_UID`                 | 400    |                                                                         |
+|                            | `LINKED_IDENTITY_NOT_FOUND`         | 404    |                                                                         |
+|                            | `LAST_SIGN_IN_METHOD`               | 409    |                                                                         |
+|                            | `AOOTH_UNKNOWN_PROVIDER`            | 404    | `provider`                                                              |
+|                            | `AOOTH_WORKFLOW_NOT_ALLOWED`        | 403    | `workflow` (a refused start)                                            |
+|                            | `AOOTH_WORKFLOW_RESUME_NOT_ALLOWED` | 403    | — (a refused resume never names the stored flow)                        |
+|                            | `AOOTH_CODE_LIMIT_REACHED`          | 429    | — (a destination's [code budget](./workflows#one-time-codes) is spent)  |
+| `RATE_LIMIT_MESSAGES`      | `RATE_LIMITED`                      | 429    | `policy`, `limit`, `window`, `retryAfter` (seconds)                     |
+| `AOOTH_MESSAGES`           | `AOOTH_USER_ALREADY_EXISTS`         | 409    |                                                                         |
+|                            | `INVITE_CANCELLED`                  | 410    |                                                                         |
+|                            | `INVITE_REPLACED`                   | 410    |                                                                         |
+|                            | `INVITE_LINK_USED`                  | 410    | — (the link already set the password)                                   |
+|                            | `INVITE_ALREADY_ACCEPTED`           | 410    |                                                                         |
+|                            | `PASSWORD_CHANGED_SIGN_IN_AGAIN`    | 410    |                                                                         |
+|                            | `SIGN_IN_AGAIN`                     | 410    | — (the second factor was not asked for; start over)                     |
+|                            | `UNKNOWN_SSO_PROVIDER`              | 400    |                                                                         |
+|                            | `TOTP_NOT_CONFIGURED`               | 400    |                                                                         |
+| `ARBAC_MESSAGES`           | `ARBAC_INSUFFICIENT_PRIVILEGES`     | 403    | `resource`, `action`                                                    |
+|                            | `ARBAC_FORBIDDEN`                   | 403    | `resource`, `action` (`evaluateOrThrow()`)                              |
+|                            | `ARBAC_NOT_AUTHORIZED`              | 401    |                                                                         |
+|                            | `ARBAC_CONTROL_NOT_ALLOWED`         | 403    | `control`                                                               |
+|                            | `ARBAC_CONTROL_VALUE_NOT_ALLOWED`   | 403    | `control`, `value`                                                      |
+|                            | `ARBAC_NESTED_WRITE_NOT_ALLOWED`    | 403    | `relation`                                                              |
+|                            | `ARBAC_ROW_OUT_OF_SCOPE`            | 403    |                                                                         |
+|                            | `ARBAC_REFERENCE_OUT_OF_SCOPE`      | 403    | `fields`                                                                |
+|                            | `ARBAC_INVALID_QUERY_STRING`        | 400    | `error` (the parser's text)                                             |
+| `USER_AUTH_ERROR_MESSAGES` | `AOOTH_USER_POLICY_VIOLATION`, …    | 4xx    | see [Errors — HTTP mapping](/user/errors#http-mapping)                  |
 
 Under a translator, a rate-limit rule's own English `message` is replaced by the `RATE_LIMITED` translation — the 429 is translated by its code. Use `{limit}`, `{window}` and `{retryAfter}` (seconds) in your translations.
 
@@ -256,7 +258,7 @@ class MyAuthWorkflow extends AuthWorkflow {
 
 | Group                | Codes                                                                                                                                                                                                                                                                                                                                                                                        |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sign-in              | `INVALID_CREDENTIALS`, `AOOTH_ACCOUNT_LOCKED`, `INVALID_PASSWORD`, `INCORRECT_PASSWORD`, `SESSION_LIMIT_REACHED`, `PASSWORD_CHANGED_SIGN_IN_AGAIN`                                                                                                                                                                                                                                           |
+| Sign-in              | `INVALID_CREDENTIALS`, `AOOTH_ACCOUNT_LOCKED`, `INVALID_PASSWORD`, `INCORRECT_PASSWORD`, `SESSION_LIMIT_REACHED`, `PASSWORD_CHANGED_SIGN_IN_AGAIN`, `SIGN_IN_AGAIN`                                                                                                                                                                                                                          |
 | Codes (MFA / OTP)    | `AOOTH_INVALID_CODE`, `AOOTH_CODE_EXPIRED`, `AOOTH_TOO_MANY_CODE_ATTEMPTS`, `AOOTH_RESEND_WAIT` `{seconds}`, `AOOTH_RESEND_WAIT_ANOTHER` `{seconds}`, `AOOTH_RESEND_WAIT_CHANNEL` `{seconds, channel}`, `TOTP_RESEND_NOT_APPLICABLE`, `TOTP_NOT_CONFIGURED`                                                                                                                                  |
 | Contact addresses    | `AOOTH_ADDRESS_REQUIRED`, `AOOTH_INVALID_EMAIL_ADDRESS`, `AOOTH_INVALID_PHONE_NUMBER`, `OTP_DISCLOSURE_EMAIL`, `OTP_DISCLOSURE_PHONE`                                                                                                                                                                                                                                                        |
 | MFA management       | `UNKNOWN_MFA_METHOD`, `AOOTH_UNKNOWN_METHOD`, `AOOTH_METHOD_UNAVAILABLE`, `AOOTH_METHOD_NOT_CHANGEABLE`, `KEEP_ONE_MFA_METHOD`, `LAST_MFA_METHOD_NOT_REMOVABLE`, `AOOTH_CHOOSE_OPTION`, `ALL_MFA_METHODS_SET_UP`, `NO_MFA_CHANGES`, `MFA_METHOD_TOTP`, `MFA_METHOD_EMAIL`, `MFA_METHOD_SMS`, `MFA_METHOD_ADDED` `{method}`, `MFA_METHOD_UPDATED` `{method}`, `MFA_METHOD_REMOVED` `{method}` |

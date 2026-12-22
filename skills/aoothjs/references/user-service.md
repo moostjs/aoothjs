@@ -65,6 +65,8 @@ Strict read by the surrogate `id` (via `store.findById`). Throws `NOT_FOUND` if 
 
 ### `findByHandle(handle)` / `findByIdentifier(value) → Promise<(UserCredentials & T) | null>`
 
+`storedHandle(user, typed) → string | undefined` = the account's own top-level text value equal to `typed` (trimmed, lower-cased), `undefined` for a look-alike a loose DB collation let through → use it before DELIVERING to a typed address or treating a match as that person's account.
+
 Passthroughs to the store. `findByHandle` = the deterministic LOGIN resolver (`username` then the configured secondary handle fields in order — never `$or`). `findByIdentifier` = permissive admin/recovery (`id` → `username` → the configured secondary handles). Both return `null` (don't throw) when missing. NEVER use `findByIdentifier` for login. The secondary handle fields (e.g. email then phone) are consumer-declared on the user model — see [recovery-and-handles.md](./recovery-and-handles.md).
 
 ### `update(id, patch) → Promise<UserCredentials & T>`
@@ -177,7 +179,7 @@ Mints `<raw 32-byte hex>.<hmac-sha256(userId|raw|ip-or-empty)>`. Does NOT persis
 
 ### `addTrustedDevice(id, record) → Promise<void>`
 
-Appends to `trustedDevices`. Read-modify-write — the whole array is replaced in the patch.
+Appends to `trustedDevices` and drops the expired records. Read-modify-write — the whole array is replaced in the patch.
 
 ### `verifyTrustedDevice(userId, token, ip?) → Promise<boolean>`
 
@@ -229,13 +231,15 @@ Where security notices go. PROVEN-first chain: `account.verifiedEmail` → first
 
    Steps 1–3 still verify the password against a throwaway hash before throwing (same cost), so timing does not reveal account existence / state. Callers of `login()` must map `NOT_FOUND` / `INACTIVE` (and, unless deliberately revealing, `LOCKED`) to one client answer — `AuthWorkflow` does this via `lockoutDisclosure` ([workflows.md](workflows.md) #26).
 
+   The attempt is counted in the same CAS write (and the lock set when it reaches the threshold), BEFORE the password is checked → of any number of parallel guesses at most `threshold` are checked. Lockout off → only failures are counted.
+
 4. Verify the password using the parameters baked into the stored hash + the configured pepper.
-5. On success (with `{ recordLogin: false }`: skip the write, just return):
-   - Persist `{ set: { account: { lastLogin: clock(), failedLoginAttempts: 0 } } }` — WITHOUT the count reset when a confirmed MFA method exists: the count is reset when the sign-in completes (`verifyMfa` success; `AuthWorkflow` `record-login`; your own second factor → call `recordLogin(id)`).
+5. On success (with `{ recordLogin: false }`: only give the attempt back, `lastLogin` + count as before):
+   - Give the attempt back, then persist `{ set: { account: { lastLogin: clock(), failedLoginAttempts: 0 } } }` — WITHOUT the count reset when a confirmed MFA method exists: the count is reset when the sign-in completes (`verifyMfa` success; `AuthWorkflow` `record-login`; your own second factor → call `recordLogin(id)`).
    - Return `{ user, mfaRequired: mfa.methods.some(m => m.confirmed), firstLogin: !lastLogin /* as read, before the stamp */ }`.
 6. On failure:
-   - Always increment `account.failedLoginAttempts`.
-   - If the configured threshold is hit, also set `locked`/`lockReason`/`lockEnds` and throw `INVALID_CREDENTIALS` with `details = { lockEnds }`.
+   - The attempt stays counted in `account.failedLoginAttempts`.
+   - If it reached the threshold (`locked`/`lockReason`/`lockEnds` are set), throw `INVALID_CREDENTIALS` with `details = { lockEnds }`.
    - Otherwise throw `INVALID_CREDENTIALS` with no details.
 
 `verifyMfa` shares step 3 + 6 — both factors burn the same counter, so the user gets `threshold` total tries across password and TOTP, not `2 × threshold`.

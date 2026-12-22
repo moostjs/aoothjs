@@ -81,7 +81,7 @@ await users.verifyTotpSetupCode(id, submittedCode, { window: 1 });
 await users.verifyMfa(id, submittedCode);
 ```
 
-`UserService.verifyMfa` reads the stored `totp` method, calls `verifyTotpCode` under the hood, and **shares the lockout counter with `login`** — combined `login + verifyMfa` failures count toward the same `failedLoginAttempts`, not two separate counters.
+`UserService.verifyMfa` reads the stored `totp` method, calls `verifyTotpCode` under the hood, and **shares the lockout counter with `login`** — combined `login + verifyMfa` failures count toward the same `failedLoginAttempts`, not two separate counters. As in `login`, the attempt is counted before the code is checked, so parallel guesses stay within the threshold.
 
 ## One-time MFA codes (email / SMS)
 
@@ -151,9 +151,9 @@ The token is an opaque HMAC-signed string bound to the user (and optionally thei
 `issueTrustedDevice` throws a plain `Error` if `config.deviceTrust.secret` is unset. Set it in production before exposing trust-this-device UI.
 :::
 
-`revokeTrustedDevice` removes a specific token. `listTrustedDevices` returns the raw records (token, ip, issuedAt, expiresAt, name) for a "manage your devices" page.
+`addTrustedDevice` drops the user's expired records in the same write. `revokeTrustedDevice` removes a specific token. `listTrustedDevices` returns the raw records (token, ip, issuedAt, expiresAt, name) for a "manage your devices" page.
 
-Every password change — `changePassword` and `setPassword`, so recovery, change-password, a forced change at sign-in and an admin reset alike — removes all of the user's trusted devices in the same write. Each device then asks for the second factor on its next sign-in. A forced password change at sign-in (an initial or expired password) comes before that sign-in's second factor, so the device signing in is asked for it in that same sign-in, even if it was remembered; remembering it again there works, because the new record is written after the password change. To drop them without a password change, write the empty list yourself: `users.update(id, { trustedDevices: [] })`.
+Every password change — `changePassword` and `setPassword`, so recovery, change-password, a forced change at sign-in and an admin reset alike — removes all of the user's trusted devices in the same write. Each device then asks for the second factor on its next sign-in. A forced password change at sign-in (an initial or expired password) comes after that sign-in's second factor, which is asked for even on a remembered device; the device can be remembered again at the next sign-in. To drop them without a password change, write the empty list yourself: `users.update(id, { trustedDevices: [] })`.
 
 ## Masking for UI
 

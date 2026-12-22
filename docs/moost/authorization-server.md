@@ -144,7 +144,7 @@ const policy = new CompositeClientPolicy({
 
 // 4. Subclass the controller to wire the signer + claims resolver. @Inherit() carries
 //    the routes; a re-declared ctor uses only its own parameter metadata, so repeat
-//    the SAME three tokens and forward to super().
+//    the SAME three tokens (and UserService) and forward to super().
 @Inherit()
 @Controller("auth")
 class OidcAuthorizeController extends AuthorizeController {
@@ -153,8 +153,9 @@ class OidcAuthorizeController extends AuthorizeController {
     @Inject(CLIENT_REDIRECT_POLICY_TOKEN) p: ClientRedirectPolicy,
     @Inject(PENDING_AUTHORIZATION_STORE_TOKEN) pending: PendingAuthorizationStore,
     @Inject(AUTH_CODE_STORE_TOKEN) codes: AuthCodeStore,
+    users: UserService, // both grants refuse an inactive or missing account
   ) {
-    super(auth, p, pending, codes);
+    super(auth, p, pending, codes, users);
   }
   protected override getIdTokenSigner() {
     return signer;
@@ -311,10 +312,15 @@ The challenge builder is framework-light (a header-value string) and sanitizes e
 
 Set `refresh: { ttl?, graceMs? }` on the grant's `TokenPolicy` (default grant lifetime 30 days — `DEFAULT_AUTHZ_REFRESH_TTL_MS`) and the token endpoint pairs the access token with a **rotating refresh token**; `POST /auth/token` with `{ grant_type: "refresh_token", refresh_token, client_id, client_secret? }` redeems it. Like everything else in the policy, the refresh dimension is fixed at `/authorize` time and recorded on the pending authorization + code — never inferred at `/token`. The semantics:
 
-- **Client-bound.** The family is stamped with the grant's `client_id` (`metadata.authzClientId`) and redeems only for that client, authenticated the same way as the code branch (a confidential client presents its secret). A browser-session refresh token — or another client's — is a plain `invalid_grant`, checked **before** anything rotates. Clientless Tier-1 loopback grants have nothing to bind to, so they **ignore** `refresh`.
+- **Client-bound.** The family is stamped with the grant's `client_id` (`metadata.authzClientId`) and redeems only for that client, authenticated the same way as the code branch (a confidential client presents its secret). A browser-session refresh token — or another client's — is a plain `invalid_grant`, checked **before** anything rotates. The same holds the other way round: `/auth/refresh` refuses a client's refresh token. Clientless Tier-1 loopback grants have nothing to bind to, so they **ignore** `refresh`.
+- **Account-bound.** A token whose user is inactive or gone from `UserService` is an `invalid_grant`, so deactivating a user ends their connectors with the current access token. A **locked** account still refreshes. The `authorization_code` grant checks the account the same way. The check needs the controller's `users` (injected by default; a subclass with its own constructor passes it on).
 - **One-time use with rotation** (OAuth 2.1 §4.3.1): every redemption returns a fresh access + refresh pair; the family's lifetime is a **fixed ceiling** (the policy's `refresh.ttl` from the original grant — rotation never extends it). A grace window (default 30 s; the policy's `graceMs` overrides, `0` = strict) tolerates a benign re-presentation of the just-rotated token by **idempotently re-delivering the same pair** — so a connector whose rotation response died with a redeploying task retries and recovers instead of bricking until re-consent. Size `graceMs` to your redeploy window (30–60 s). **Replay beyond the window — or of a superseded token — revokes the whole family** — the standard theft response, riding `AuthCredential`'s existing family revocation (see [the grace window](../auth/refresh#the-grace-window-and-concurrency)).
 - **Authority never widens.** `kind`, `payload`, and the policy's access-token `ttl` ride the credential family (the per-mint ttl is stamped as `metadata.accessTtl`), so a refreshed access token carries exactly the authority fixed at authorize time — with refresh available, set a **short** access `ttl` and let the refresh ttl carry the long-lived grant.
-- **Response shape:** `{ token_type, access_token, expires_in, refresh_token, userId }` in the JSON body — connectors are header-transport clients; no cookies. Failures are RFC 6749 §5.2: `invalid_request` (no token), `invalid_client` (401 — missing/unauthenticated client), `invalid_grant` (unknown/rotated/foreign token).
+- **Response shape:** `{ token_type, access_token, expires_in, refresh_token, userId }` in the JSON body — connectors are header-transport clients; no cookies. Failures are RFC 6749 §5.2: `invalid_request` (no token, or a value that is not text), `invalid_client` (401 — missing/unauthenticated client), `invalid_grant` (unknown/rotated/foreign token). Clients drop their grant on `invalid_client` / `invalid_grant`, so a failing store is never one of these: it answers a server error (500), and the client can try the same token again. For the same reason a policy of your own refuses a client in `authenticateClient` with an `AuthorizeError`; any other error is a server error.
+
+::: warning The token is not the user's session
+Every token this server mints carries a kind — the policy's `kind`, else `"oauth-client"` — and, for a registered client, its id (`metadata.authzClientId`), with or without `refresh`. So it never passes for an interactive session: it can't open change-password, manage-MFA or account linking, nor skip the sign-in of a `consent-only` authorize, and `listSessions` / `GET /auth/sessions` leave it out by default. Both values live in the credential's metadata: a credential store without a [metadata column](../auth/stores#metadata-column-options-and-the-fail-closed-rule) refuses the mint with `AuthError('INVALID_CONFIG')` and `/auth/token` answers a server error.
+:::
 
 There is **no RFC 7009 revocation endpoint** — the revocation path is your own sessions surface: pick a dedicated `kind` (e.g. `mcp-session`) so connector grants show up under `listSessions(userId, { kind: "mcp-session" })` and users can revoke them (revocation kills the whole family, refresh included). Policies **without** `refresh` issue an access token only, and the connector re-consents at expiry. Operators MAY disable DCR entirely (don't wire the getter) and fall back to a statically pre-registered connector via `RegisteredClientPolicy` — its callback URL is fixed and the connector UI accepts a manually-entered client id — at the cost of "paste URL and it works" UX.
 
@@ -397,7 +403,7 @@ class AppAuthWorkflow extends AuthWorkflow {
 }
 ```
 
-Under `consent-only`, `init-login` probes the trigger request's session (authz runs only — a plain login visit never probes): a valid credential binds the subject and the run skips the credentials form **and the MFA loop** (the session already proved its factors at login), pausing directly on `AuthorizeConsentForm` — which names the acting identity ("Signed in as …") so a wrong-account grant is catchable. Every probe failure — no session, expired/garbage credential, deleted/locked/deactivated account — falls back silently to the credentials path with no 401 leak (a timed lock that has lapsed is no lock: the probe lifts it, as a password sign-in would). Both consent-gate defenses above are untouched: the browser binding is checked before any prompt (a phished handle is inert even in a session-holding browser) and Authorize/Deny still gates the mint.
+Under `consent-only`, `init-login` probes the trigger request's session (authz runs only — a plain login visit never probes): an interactive session (`AuthContext.kind === "session"`) binds the subject and the run skips the credentials form **and the MFA loop** (the session already proved its factors at login), pausing directly on `AuthorizeConsentForm` — which names the acting identity ("Signed in as …") so a wrong-account grant is catchable. A user who has a second factor is still asked for it when the run goes on to a forced channel enrollment. Every probe failure — no session, expired/garbage credential, a personal access token or an OAuth client's token (which may carry less than the user's own authority), deleted/locked/deactivated account — falls back silently to the credentials path with no 401 leak (a timed lock that has lapsed is no lock: the probe lifts it, as a password sign-in would). Both consent-gate defenses above are untouched: the browser binding is checked before any prompt (a phished handle is inert even in a session-holding browser) and Authorize/Deny still gates the mint.
 
 Two optional knobs on the policy:
 

@@ -30,7 +30,7 @@ A credential stored without a `sessionId` falls back to the token's SHA‑256 fi
 ## Listing sessions
 
 ```ts
-listSessions(userId: string, opts?: { enrich?: SessionEnricher }): Promise<SessionInfo[] | EnrichedSession[]>;
+listSessions(userId: string, opts?: { enrich?: SessionEnricher; kind?: string | string[] }): Promise<SessionInfo[] | EnrichedSession[]>;
 ```
 
 Collapses every credential of the user into **one `SessionInfo` row per family** (access + refresh + rotations deduped by `sessionId`), newest first by `lastSeenAt ?? createdAt`:
@@ -43,6 +43,9 @@ Collapses every credential of the user into **one `SessionInfo` row per family**
 | `lastSeenAt` | Newest activity time across the family; absent unless tracked (below).  |
 | `metadata`   | The `CredentialMetadata` captured at login (ip / userAgent / …).        |
 | `current`    | Set by the caller, not the store — see [auth-moost](../moost/sessions). |
+| `kind`       | The [credential kind](./credentials), absent for an ordinary session.   |
+
+By default only a person's own interactive sign-ins are listed. Tokens of another kind — a PAT, a CLI session, an OAuth client's token (`"oauth-client"` or its policy's kind) — are listed with `kind`: one kind, an array, or `"*"` for all.
 
 `listSessions` reads through the store's `listForUser` and groups in memory, so it works on Redis / atscript-db with no extra store code. **Stateless stores (JWT, Encapsulated) can't enumerate, so it returns `[]`** — same degradation as `listForUser`. This is the main reason to pick a [stateful store](./stores) when you want a sessions screen.
 

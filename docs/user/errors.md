@@ -127,7 +127,7 @@ Distinguish the two surfaces:
 
 Both share the lockout-counter trip semantics:
 
-- The `failedLoginAttempts` counter is `$inc`'d.
+- The attempt was added to `failedLoginAttempts` before the credential was checked, and stays there.
 - If the count hits `lockout.threshold`, the account is locked and `details.lockEnds` is populated on **this** error.
 - Otherwise `details` is undefined.
 

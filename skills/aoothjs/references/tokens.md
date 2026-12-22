@@ -131,4 +131,6 @@ Conventional choices:
 | Single-use magic links                      | `'token'`   | Any stateful store, OR stateless **with** a denylist | Minutes — TTL is the gate   |
 | Long-lived refresh paired with short access | `'token'`   | Any                                                  | Short access + long refresh |
 
+`AuthContext.kind` (always present) says WHAT the credential is: `"session"` when issued without a kind (a person's own sign-in), else `IssueOptions.kind` (`"pat"` …), `"oauth-client"` for a token the authorization server minted under a policy that names none. Check `kind === "session"` before an action only the signed-in person may take — `method` does not tell.
+
 `AuthContext.credentialId` is always `sha256(accessToken)` regardless of `method`. Safe to use as a session id in databases, audit logs, or revocation UIs.

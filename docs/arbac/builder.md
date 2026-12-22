@@ -146,6 +146,10 @@ defineRole<{ tenantId?: string }, { tenantId: string }>()
   .build();
 ```
 
+::: danger Never put a possibly missing attribute into the filter
+`{ tenantId: a.tenantId }` with no `tenantId` is **not** "no rows". `null` in a filter means `IS NULL`: the user sees every row whose `tenantId` is `NULL`. Return `null` from the scope instead, as above.
+:::
+
 A rule whose scope returns nothing counts as not matching: if no other rule allows, the evaluation is **denied** (`allowed: false` → 403) on every path — the authorize interceptor, attenuated credentials, DB controllers and `/meta`. Another rule that does return a scope still applies. The scope type is `(attrs, userId) => TScope | null | undefined` (the same applies to `allowTable*` and every [`defineTableAccess`](./privileges#definetableaccess-one-policy-per-table) part). See the [empty-scope rule](/moost/db-controllers#empty-scope-rule).
 
 ## `.deny()` has no scope argument

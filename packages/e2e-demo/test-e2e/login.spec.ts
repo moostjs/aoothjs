@@ -946,17 +946,29 @@ test.describe("LoginWorkflow / variant=mfa-full (P1)", () => {
 });
 
 test.describe("LoginWorkflow / variant=enrollment (P1)", () => {
-  // BRANCH: `ensureEmail` step short-circuits when `ctx.channel?.emailConfirmed=true`
-  // (synced from `mfa.methods` in `verify-credentials`). t1_henry has
-  // `mfaEmail: true` seeded → confirmed → AskEmailForm must NOT render. Under
+  // BRANCH: henry has a confirmed factor (`mfaEmail: true` seeded), so its code
+  // comes FIRST — before any enrolment. `ensureEmail` then short-circuits on
+  // `ctx.channel?.emailConfirmed=true` → AskEmailForm must NOT render. Under
   // the `enrollment` variant `ensurePhone` is ALSO on, and henry has no
-  // confirmed SMS method, so the very next form is AskPhoneForm — that's the
-  // proof ensureEmail was skipped (workflow advanced past it without pausing).
-  test("WF-LOGIN-016: t1_henry has confirmed email → AskEmailForm skipped", async ({ page }) => {
+  // confirmed SMS method, so the form after the code is AskPhoneForm — that's
+  // the proof ensureEmail was skipped (workflow advanced past it without pausing).
+  test("WF-LOGIN-016: t1_henry has a confirmed email → its MFA code first, then AskPhoneForm; AskEmailForm skipped", async ({
+    page,
+    request,
+  }) => {
     await page.goto(wfUrl(LOGIN_WF, "enrollment"));
     await fillField(page, "username", USERS.henry.username);
     await fillField(page, "password", USERS.henry.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
+
+    // The password alone does not reach the enrolment: the second factor does.
+    await waitForFormInput(page, "code");
+    const otp = await waitForEmail(
+      request,
+      (e) => e.kind === "login.pincode" && e.recipient === "henry@acme.test",
+    );
+    await fillField(page, "code", otp.code as string);
+    await submitForm(page);
 
     // Workflow advances past ensureEmail and pauses on AskPhoneForm — the
     // `phone` field is the signature of that form.

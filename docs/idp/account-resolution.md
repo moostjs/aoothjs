@@ -26,7 +26,7 @@ const outcome = await svc.resolveUser(profile);
 | `needs-link`   | Email matched, but proof-of-control is required before linking.    | `candidateUserId` |
 | `denied`       | `signup-disabled` (no match, signup off) or `email-unavailable`.   | `reason`          |
 
-The resolution order is: **(1)** known `(provider, subject)` → `linked`; **(2)** email match via `users.findByHandle(profile.email)` → governed by policy; **(3)** otherwise create. Every resolved outcome (`linked` / `created` / `auto-linked`) refreshes the row's display snapshot and stamps `lastLoginAt` via `touchLogin`.
+The resolution order is: **(1)** known `(provider, subject)` → `linked`; **(2)** email match via `users.findByHandle(profile.email)` — the account must hold that very address (case aside), a look-alike a loose collation lets through is no match → governed by policy; **(3)** otherwise create. Every resolved outcome (`linked` / `created` / `auto-linked`) refreshes the row's display snapshot and stamps `lastLoginAt` via `touchLogin`.
 
 Two deliberate behaviors on a fresh `created`:
 
@@ -41,7 +41,7 @@ Account-state gating (`active`/`locked`), MFA, consent, and enrollment are **not
 interface FederatedPolicy {
   emailMatch?: "create-separate" | "auto-link-if-verified" | "require-interactive-link";
   allowSignup?: boolean; // default true
-  usernameStrategy?: (p: NormalizedProfile) => string; // default: email, else `${provider}:${subject}`
+  usernameStrategy?: (p: NormalizedProfile) => string; // default: the email when emailVerified, else `${provider}:${subject}`
   trustEmailVerifiedFrom?: string[]; // default []
 }
 ```

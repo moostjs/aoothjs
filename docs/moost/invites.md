@@ -318,7 +318,7 @@ The `HttpError` bodies carry the message `code` next to the text, so an SPA can 
 
 ## DOs and DON'Ts
 
-- **DO** return every required column from `prepareUser` — and handle `email === undefined` there (the same hook serves self-signup and federated sign-up).
+- **DO** return every required column from `prepareUser` — and handle `email === undefined` there (the same hook serves self-signup and federated sign-up). A federated profile may also carry an address nobody proved: derive a tenant or a role from `email` only when `emailVerified` is `true`.
 - **DO** validate tenant / scope input in `resolveInviteContext`; it comes from the client's start request.
 - **DO** sync your schema so the user table has the `account.invitedBy`, `account.inviteContext` and `account.inviteNonce` columns.
 - **DO** write what the account needs after acceptance (a tenant id) to your own columns through `prepareUser` — the acceptance clears `account.invitedBy` and `account.inviteContext`.
