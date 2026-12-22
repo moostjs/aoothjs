@@ -121,6 +121,14 @@ const apiSidebar = [
 ];
 
 export default defineConfig({
+  sitemap: { hostname: "https://aooth.moost.org" },
+  // One address per page for search engines: the same as in the sitemap.
+  transformHead: ({ pageData }) => {
+    if (pageData.isNotFound) return [];
+    const path = pageData.relativePath.replace(/(^|\/)index\.md$/, "$1").replace(/\.md$/, "");
+    return [["link", { rel: "canonical", href: `https://aooth.moost.org/${path}` }]];
+  },
+
   title: "Aooth",
   description:
     "Authentication and authorization for the Moost and Atscript ecosystem — sessions, tokens, MFA, RBAC, ABAC, all from typed models.",
