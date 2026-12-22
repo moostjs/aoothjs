@@ -11,18 +11,18 @@ catalog:
   "@atscript/db-sql-tools": ^0.1.235
   "@atscript/db-sqlite": ^0.1.235
   "@atscript/moost-db": ^0.1.235
-  "@atscript/moost-ui-presets": ^0.1.236
+  "@atscript/moost-ui-presets": ^0.1.237
   "@atscript/moost-validator": ^0.2.49
-  "@atscript/moost-wf": ^0.1.236
+  "@atscript/moost-wf": ^0.1.237
   "@atscript/typescript": ^0.2.49
-  "@atscript/ui": ^0.1.236
-  "@atscript/ui-fns": ^0.1.236
-  "@atscript/ui-styles": ^0.1.236
-  "@atscript/ui-table": ^0.1.236
-  "@atscript/vue-aooth": ^0.1.236
-  "@atscript/vue-form": ^0.1.236
-  "@atscript/vue-table": ^0.1.236
-  "@atscript/vue-wf": ^0.1.236
+  "@atscript/ui": ^0.1.237
+  "@atscript/ui-fns": ^0.1.237
+  "@atscript/ui-styles": ^0.1.237
+  "@atscript/ui-table": ^0.1.237
+  "@atscript/vue-aooth": ^0.1.237
+  "@atscript/vue-form": ^0.1.237
+  "@atscript/vue-table": ^0.1.237
+  "@atscript/vue-wf": ^0.1.237
   "@iconify/utils": ^3.1.0
   "@moostjs/event-http": ^0.7.26
   "@moostjs/event-wf": ^0.7.26
