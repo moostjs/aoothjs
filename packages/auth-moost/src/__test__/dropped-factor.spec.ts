@@ -19,6 +19,7 @@ let policy: Omit<AuthWfMfaPolicy, "issuer">;
 let pinned: Partial<Record<MfaTransport, string>>;
 let vouch: boolean;
 let ensureEmail: boolean;
+let ensurePhone: boolean;
 let trust: boolean;
 let optIn: boolean;
 /** An app's override that hides factors from the challenge. */
@@ -36,13 +37,13 @@ class DroppedWorkflow extends FlowWorkflow {
     return { ...policy, issuer: "Test" };
   }
   protected override async resolveEnrollAddress(_ctx: AuthWfCtx, method: MfaTransport) {
-    return pinned[method] ?? "collect";
+    return method in pinned ? pinned[method]! : "collect";
   }
   protected override resolveEnrollPreConfirmed() {
     return vouch;
   }
   protected override resolveEnrollment() {
-    return { ensureEmail, ensurePhone: false };
+    return { ensureEmail, ensurePhone };
   }
   protected override resolveAlternateCredentials(ctx: AuthWfCtx) {
     return { ...(super.resolveAlternateCredentials(ctx) as object), magicLink: true } as never;
@@ -70,6 +71,7 @@ beforeEach(() => {
   pinned = {};
   vouch = false;
   ensureEmail = false;
+  ensurePhone = false;
   trust = false;
   optIn = false;
   hide = false;
@@ -351,6 +353,134 @@ it("pinned-address: a pin that is gone meanwhile opens no address form", async (
   pinned = {};
   const late = await app.submit(atPicker.body.wfs, { formData: { method: "email" } });
   expect(late.status, JSON.stringify(late.body)).toBe(410);
+});
+
+// WHY: an address is pinned so that access ends with that mailbox. A factor
+// confirmed on another address before must not keep the account open.
+// WHY: a run parked between two channel enrolments must notice that the account
+// got an offered factor of its own meanwhile, also when it confirmed one itself.
+it("a factor enrolled elsewhere stops a run that already confirmed a channel", async () => {
+  ensureEmail = true;
+  ensurePhone = true;
+  policy.availableTransports = ["email", "sms"];
+  const { app, id } = await boot("totp");
+  const atEmail = await app.submit((await app.login(HANDLE, PASSWORD)).body.wfs, totp());
+  const atCode = await app.submit(atEmail.body.wfs, { formData: { email: OTHER, consents: [] } });
+  const atPhone = await app.submit(atCode.body.wfs, code());
+  expect(formOf(atPhone)).toBe("AskPhoneForm");
+  await app.users.addMfaMethod(id, { name: "email", value: HANDLE, confirmed: true });
+  const late = await app.submit(atPhone.body.wfs, { formData: { phone: PHONE, consents: [] } });
+  expect(late.status, JSON.stringify(late.body)).toBe(410);
+  expect(await names(app, id)).toEqual(["totp", "email"]);
+});
+
+describe("a pinned address and a factor on another one", () => {
+  const bootOther = async (...more: Array<keyof typeof FACTORS>) => {
+    const booted = await boot(...more);
+    await booted.app.users.addMfaMethod(booted.id, {
+      name: "email",
+      value: OTHER,
+      confirmed: true,
+    });
+    return booted;
+  };
+  const emailOf = async (app: PreparedFlowApp, id: string) =>
+    (await app.users.getUser(id)).mfa.methods.find((m) => m.name === "email")?.value;
+
+  beforeEach(() => {
+    pinned = PINNED;
+  });
+
+  it("required: proves the old address, then enrols the pinned one", async () => {
+    const { app, id } = await bootOther();
+    const res = await app.login(HANDLE, PASSWORD);
+    expect(recipients()).toEqual([OTHER]);
+    const atEnrol = await app.submit(res.body.wfs, code());
+    refused(atEnrol);
+    expect(formOf(atEnrol)).toBe("EnrollConfirmForm");
+    expect(recipients()).toEqual([OTHER, HANDLE]);
+    refused(await app.submit(atEnrol.body.wfs, { action: "skip" }));
+    const done = await app.submit(atEnrol.body.wfs, code());
+    expect(done.body.finished, JSON.stringify(done.body).slice(0, 300)).toBe(true);
+    expect(await emailOf(app, id)).toBe(HANDLE);
+  });
+
+  it("'pinned-address': the code to the pinned address is enough", async () => {
+    policy.droppedFactorProof = "pinned-address";
+    const { app, id } = await bootOther();
+    const res = await app.login(HANDLE, PASSWORD);
+    expect(formOf(res)).toBe("EnrollConfirmForm");
+    expect(recipients()).toEqual([HANDLE]);
+    expect((await app.submit(res.body.wfs, code())).body.finished).toBe(true);
+    expect(await emailOf(app, id)).toBe(HANDLE);
+  });
+
+  it("with another offered factor the other address is not accepted", async () => {
+    policy.availableTransports = ["email", "totp"];
+    const { app } = await bootOther("totp");
+    const res = await app.login(HANDLE, PASSWORD);
+    expect(formOf(res)).toBe("MfaCodeForm");
+    expect(delivered).toHaveLength(0);
+    expect((await app.submit(res.body.wfs, totp())).body.finished).toBe(true);
+  });
+
+  it("optional: the old address is enough", async () => {
+    policy.mode = "optional";
+    const { app, id } = await bootOther();
+    const done = await app.submit((await app.login(HANDLE, PASSWORD)).body.wfs, code());
+    expect(done.body.finished, JSON.stringify(done.body).slice(0, 300)).toBe(true);
+    expect(await emailOf(app, id)).toBe(OTHER);
+  });
+
+  it("a device remembered with the other address does not stand in", async () => {
+    trust = true;
+    pinned = {};
+    const { app } = await bootOther();
+    const done = await app.submit((await app.login(HANDLE, PASSWORD)).body.wfs, code());
+    const cookie = done.setCookies.map((c) => c.split(";")[0]).join("; ");
+    vi.setSystemTime(Date.now() + 120_000);
+    const signIn = async () => {
+      const { wfs } = (await app.start("auth/login/flow")).body;
+      const input = { formData: { username: HANDLE, password: PASSWORD } };
+      return app.submit(wfs, input, { cookie });
+    };
+    expect((await signIn()).body.finished).toBe(true);
+    pinned = PINNED;
+    refused(await signIn());
+    expect(recipients().at(-1)).toBe(OTHER);
+  });
+
+  it("a method dropped by the policy does not come back because of the pin", async () => {
+    policy.mode = "optional";
+    const { app } = await bootOther("totp");
+    const res = await app.login(HANDLE, PASSWORD);
+    expect(formOf(res)).toBe("PincodeForm");
+    expect(recipients()).toEqual([OTHER]);
+    refused(await app.submit(res.body.wfs, totp()));
+  });
+
+  it("a placeholder that is no phone number pins nothing: the phone is asked for", async () => {
+    ensurePhone = true;
+    pinned = { sms: "-" };
+    const { app } = await boot("totp");
+    const res = await app.submit((await app.login(HANDLE, PASSWORD)).body.wfs, totp());
+    expect(formOf(res)).toBe("AskPhoneForm");
+    expect(delivered).toHaveLength(0);
+  });
+
+  it("a hook that answers null pins nothing", async () => {
+    pinned = { email: null } as never;
+    const { app } = await boot("email");
+    const done = await app.submit((await app.login(HANDLE, PASSWORD)).body.wfs, code());
+    expect(done.body.finished, JSON.stringify(done.body).slice(0, 300)).toBe(true);
+  });
+
+  it("a factor on the pinned address signs in, however the record spells it", async () => {
+    pinned = { email: " User@Corp.example " };
+    const { app } = await boot("email");
+    const done = await app.submit((await app.login(HANDLE, PASSWORD)).body.wfs, code());
+    expect(done.body.finished, JSON.stringify(done.body).slice(0, 300)).toBe(true);
+  });
 });
 
 describe("no method on offer", () => {

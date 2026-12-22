@@ -137,7 +137,7 @@ export interface LoginCredentialsForm {
 @wf.context.pass 'public'
 @ui.form.submit.text 'Verify'
 export interface MfaCodeForm {
-    @ui.form.fn.value '(_, _d, ctx, _e, t) => ctx.public?.mfa?.method === "totp" ? t("Enter the current 6-digit code from your authenticator app.") : ctx.public?.pincode?.sentTo ? t("Code sent to {recipient}.", { recipient: ctx.public.pincode.sentTo }) : t("Enter your verification code.")'
+    @ui.form.fn.value '(_, _d, ctx, _e, t) => ctx.public?.mfa?.method === "totp" ? t("Enter the current 6-digit code from your authenticator app.") : ctx.public?.pincode?.notSent ? t("No new code was sent, because one was requested recently. An earlier code does not work here: wait a little, then request a new one.") : ctx.public?.pincode?.sentTo ? t("Code sent to {recipient}.", { recipient: ctx.public.pincode.sentTo }) : t("Enter your verification code.")'
     transportHint?: ui.paragraph
 
     @ui.form.type 'text'
@@ -415,12 +415,6 @@ export interface Select2faForm {
     @meta.label 'Save as default'
     @meta.default 'false'
     saveAsDefault: boolean
-
-    @ui.form.type 'checkbox'
-    @meta.label 'Remember this device'
-    @meta.default 'false'
-    @ui.form.fn.hidden '(_, _d, ctx) => !ctx.public?.trust?.optIn || !!ctx.public?.newPasswordRequired'
-    rememberDevice: boolean
 }
 
 /**
@@ -450,7 +444,7 @@ export interface Select2faForm {
 @wf.context.pass 'public'
 @ui.form.submit.text 'Verify'
 export interface PincodeForm {
-    @ui.form.fn.value '(_, _d, ctx, _e, t) => ctx.public?.mfa?.method === "totp" ? t("Enter the current 6-digit code from your authenticator app.") : ctx.public?.pincode?.sentTo ? t("Code sent to {recipient}.", { recipient: ctx.public.pincode.sentTo }) : t("Enter your verification code.")'
+    @ui.form.fn.value '(_, _d, ctx, _e, t) => ctx.public?.mfa?.method === "totp" ? t("Enter the current 6-digit code from your authenticator app.") : ctx.public?.pincode?.notSent ? t("No new code was sent, because one was requested recently. An earlier code does not work here: wait a little, then request a new one.") : ctx.public?.pincode?.sentTo ? t("Code sent to {recipient}.", { recipient: ctx.public.pincode.sentTo }) : t("Enter your verification code.")'
     transportHint?: ui.paragraph
 
     @ui.form.type 'text'
@@ -624,7 +618,7 @@ export interface EnrollAddressForm {
 @ui.form.submit.text 'Confirm'
 export interface EnrollConfirmForm {
     @ui.form.order 1
-    @ui.form.fn.value '(_, _d, ctx, _e, t) => ctx.public?.mfaEnroll?.method === "totp" ? t("Enter the 6-digit code from your authenticator app.") : ctx.public?.pincode?.sentTo ? t("Code sent to {recipient}. Enter it below to confirm.", { recipient: ctx.public.pincode.sentTo }) : t("Enter the code to confirm enrollment.")'
+    @ui.form.fn.value '(_, _d, ctx, _e, t) => ctx.public?.mfaEnroll?.method === "totp" ? t("Enter the 6-digit code from your authenticator app.") : ctx.public?.pincode?.notSent ? t("No new code was sent, because one was requested recently. An earlier code does not work here: wait a little, then request a new one.") : ctx.public?.pincode?.sentTo ? t("Code sent to {recipient}. Enter it below to confirm.", { recipient: ctx.public.pincode.sentTo }) : t("Enter the code to confirm enrollment.")'
     transportHint?: ui.paragraph
 
     @ui.form.order 10
@@ -674,6 +668,7 @@ export interface EnrollConfirmForm {
 @ui.form.submit.text 'Continue'
 export interface EnrollTotpQrForm {
     @ui.form.order 5
+    @meta.label ''
     @ui.form.component 'AsQrCode'
     @ui.form.fn.attr 'size', '() => 180'
     @ui.form.fn.value '(_, _d, ctx) => ctx.public?.mfaEnroll?.uri || ""'
@@ -1015,7 +1010,7 @@ export interface ProveControlForm {
 @ui.form.submit.text 'Verify and link'
 export interface ProveControlOtpForm {
     @ui.form.order 5
-    @ui.form.fn.value '(_, _d, ctx, _e, t) => ctx.public?.proveControl?.sentTo ? t("We sent a verification code to {recipient}. Enter it to link this sign-in method to your existing account.", { recipient: ctx.public.proveControl.sentTo }) : t("Enter the verification code to link this sign-in method to your existing account.")'
+    @ui.form.fn.value '(_, _d, ctx, _e, t) => ctx.public?.proveControl?.notSent ? t("No new code was sent, because one was requested recently. An earlier code does not work here: wait a little, then request a new one.") : ctx.public?.proveControl?.sentTo ? t("We sent a verification code to {recipient}. Enter it to link this sign-in method to your existing account.", { recipient: ctx.public.proveControl.sentTo }) : t("Enter the verification code to link this sign-in method to your existing account.")'
     intro: ui.paragraph
 
     @ui.form.order 10

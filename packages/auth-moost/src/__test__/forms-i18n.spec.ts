@@ -7,10 +7,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
   AuthorizeConsentForm,
+  EnrollConfirmForm,
   EnrollPickMethodForm,
   LoginCredentialsForm,
   ManageMfaForm,
   MfaCodeForm,
+  PincodeForm,
   RecoveryModeSelectForm,
   RemoveMfaConfirmForm,
   Select2faForm,
@@ -94,6 +96,12 @@ describe("forms.as expression texts", () => {
     expect(field(MfaCodeForm, "transportHint", "ui.form.fn.value", sentTo)).toBe(
       "Code sent to a•••@x.test.",
     );
+    const notSent = { public: { pincode: { notSent: true } } };
+    for (const form of [PincodeForm, EnrollConfirmForm]) {
+      expect(field(form, "transportHint", "ui.form.fn.value", notSent)).toMatch(
+        /^No new code was sent/,
+      );
+    }
     expect(
       run(fnAttr(LoginCredentialsForm, "ssoProvider", "providers"), {
         public: { altActions: { ssoProviders: [{ id: "g", label: "Google" }] } },

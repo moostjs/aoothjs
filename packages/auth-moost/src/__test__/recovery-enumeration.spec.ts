@@ -112,6 +112,20 @@ describe("recovery by one-time code: no account-existence oracle", () => {
     expect(delivered.map((d) => d.recipient)).toEqual([KNOWN]);
   });
 
+  it("a second request within the resend wait: the same answer, which announces no code", async () => {
+    const app = await boot();
+    for (const address of [KNOWN, UNKNOWN]) await request(app, address);
+    const known = await request(app, KNOWN);
+    const unknown = await request(app, UNKNOWN);
+    expect(shape(unknown)).toEqual(shape(known));
+    const { pincode } = (
+      known.body.inputRequired as { context: { public: { pincode: Record<string, unknown> } } }
+    ).context.public;
+    expect(pincode).toMatchObject({ notSent: true });
+    expect(pincode).not.toHaveProperty("sentTo");
+    expect(delivered.map((d) => d.recipient)).toEqual([KNOWN]);
+  });
+
   // WHY: an unknown identifier must not leave a rejected promise nobody
   // handles — that ends the process, and anyone can cause it.
   it("a channel resolver that reads the user: same answer for an unknown identifier, nothing unhandled", async () => {

@@ -119,15 +119,14 @@ export const invitePromoteToHandle: TWorkflowSchema<AuthWfCtx> = [
  * The `while` also breaks on `ctx.aborted` so a cancel/exit on the challenge
  * form (the `manage-stepup-confirm` consent cancel, `pincode-check`'s `exit`
  * alt-action, or a customer-added Back on the MFA challenge) terminates the
- * loop instead of spinning the engine's guardless inner loop forever. Every
+ * loop. Every
  * `addMfaFlow` step after this sub-schema is gated off `ctx.aborted` (or on
  * `otp.verified`, which an aborted step-up never set), so the run falls
  * through to `finish-add-mfa` (the cancelled terminal) — fail CLOSED: the
- * user reaches no management write without a fresh challenge. (Note: login's
- * `mfaLoopSchema` intentionally does NOT carry this guard — exiting login's
- * challenge loop without a paired failure terminal would risk issuing a
- * session, so that one stays fail-closed via the engine's no-progress stall
- * instead.)
+ * user reaches no management write without a fresh challenge. Login's
+ * `mfaLoopSchema` never sees `aborted`: an `exit` there answers 410, so no
+ * session can follow. For any other round without a pause see
+ * `load-enrolled-mfa-methods`.
  */
 export const mfaStepUpLoop: TWorkflowSchema<AuthWfCtx> = [
   {
@@ -228,11 +227,10 @@ export function enrolmentOwed(ctx: AuthWfCtx): boolean {
     ctx.mfaPolicy?.mode === "required" &&
     available.length > 0 &&
     !!ctx.mfa?.onlyDropped &&
+    !ctx.mfa.offeredProven &&
     !!ctx.otp?.verified &&
     !ctx.mfaEnroll?.done &&
-    !changesCredentials(ctx) &&
-    !(ctx.channel?.emailConfirmed && available.includes("email")) &&
-    !(ctx.channel?.phoneConfirmed && available.includes("sms"))
+    !changesCredentials(ctx)
   );
 }
 

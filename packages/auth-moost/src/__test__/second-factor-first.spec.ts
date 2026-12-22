@@ -25,6 +25,8 @@ let enrollment: { ensureEmail: boolean; ensurePhone: boolean };
 let guards: Partial<NonNullable<AuthWfCtx["guards"]>>;
 let transports: Array<"email" | "sms" | "totp">;
 let riskCalls: number;
+let loads: number;
+let exits: boolean;
 let risk: boolean;
 const delivered: AuthDeliveryPayload[] = [];
 
@@ -55,6 +57,14 @@ class FactorWorkflow extends FlowWorkflow {
   }
   // The docs' recipe: judges the request and the previous sessions only, so it
   // gives the same answer every time it is asked in one sign-in.
+  protected override resolvePincodeAltAction(ctx: AuthWfCtx, action: string) {
+    return exits ? ("exit" as const) : super.resolvePincodeAltAction(ctx, action);
+  }
+  /** A loop no step of which pauses must fail the test, not hang the run. */
+  override async loadEnrolledMfaMethods(ctx: AuthWfCtx): Promise<undefined> {
+    if (++loads > 200) throw new Error("The MFA loop does not end");
+    return super.loadEnrolledMfaMethods(ctx);
+  }
   protected override async resolveRiskStepUp() {
     riskCalls++;
     return risk ? { require: true, reason: "impossible-travel" } : { require: false };
@@ -72,6 +82,8 @@ beforeEach(() => {
   transports = ["email", "sms", "totp"];
   risk = false;
   riskCalls = 0;
+  loads = 0;
+  exits = false;
   delivered.length = 0;
 });
 afterEach(() => {
@@ -372,6 +384,67 @@ describe("risk step-up", () => {
     res = await app.submit(res.body.wfs, totp());
     expect(res.body.finished, JSON.stringify(res.body).slice(0, 300)).toBe(true);
     expect(riskCalls).toBe(1);
+  });
+
+  // WHY: the skip left the enrolment marked done, the step-up asked for another
+  // round, and no step of it paused: one request kept the process busy for ever.
+  it("after a skipped enrolment it offers the enrolment once more, then signs in", async () => {
+    const app = await boot();
+    await app.seedUser(EMAIL, PASSWORD);
+    transports = ["email"];
+    risk = true;
+    const res = await app.login(EMAIL, PASSWORD);
+    expect(formOf(res)).toBe("EnrollAddressForm");
+    const typed = { formData: { address: EMAIL } };
+    const atCode = await app.submit(res.body.wfs, typed);
+    expect(formOf(atCode)).toBe("EnrollConfirmForm");
+    const again = await app.submit(atCode.body.wfs, { action: "skip" });
+    expect(formOf(again)).toBe("EnrollAddressForm");
+    expect(formOf(await app.submit(again.body.wfs, typed))).toBe("EnrollConfirmForm");
+    const done = await app.submit(again.body.wfs, { action: "skip" });
+    expect(done.body.finished, JSON.stringify(done.body).slice(0, 300)).toBe(true);
+    expect(riskCalls).toBe(1);
+  });
+});
+
+// WHY: the engine runs a loop none of whose steps pauses for ever, so each of
+// these kept the whole process busy with one request.
+describe("an MFA loop with nothing left to ask", () => {
+  for (const [form, factor] of [
+    ["MfaCodeForm", { name: "totp", value: TOTP }],
+    ["StepUpConfirmForm", { name: "email", value: EMAIL }],
+  ] as const) {
+    it(`manage MFA at ${form}, the factor removed elsewhere: 410`, async () => {
+      const app = await boot();
+      const id = await app.seedUser(EMAIL, PASSWORD);
+      await app.users.addMfaMethod(id, { ...factor, confirmed: true });
+      const { accessToken } = await app.auth.issue(id, { ttl: 600_000 });
+      const step = (body: object) =>
+        app.post("/auth/add-mfa", body, { authorization: `Bearer ${accessToken}` });
+      const open = await step({ wfid: "auth/add-mfa/flow" });
+      expect(formOf(open)).toBe(form);
+      await app.users.removeMfaMethod(id, factor.name);
+      const res = await step({ wfs: open.body.wfs, input: { action: "useDifferentMethod" } });
+      expect(res).toMatchObject({ status: 410, body: { code: "SIGN_IN_AGAIN" } });
+    });
+  }
+
+  it("an app's exit action on the code form ends the sign-in", async () => {
+    const app = await boot();
+    const id = await app.seedUser(EMAIL, PASSWORD);
+    await app.users.addMfaMethod(id, { name: "email", value: EMAIL, confirmed: true });
+    exits = true;
+    const res = await app.login(EMAIL, PASSWORD);
+    expect(formOf(res)).toBe("PincodeForm");
+    const left = await app.submit(res.body.wfs, { action: "useDifferentMethod" });
+    expect(left).toMatchObject({ status: 410, body: { code: "SIGN_IN_AGAIN" } });
+  });
+
+  it("a transport the library does not know is an error", async () => {
+    const app = await boot();
+    await app.seedUser(EMAIL, PASSWORD);
+    transports = ["passkey"] as never;
+    expect((await app.login(EMAIL, PASSWORD)).status).toBe(500);
   });
 });
 

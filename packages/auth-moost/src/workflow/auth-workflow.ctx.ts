@@ -74,6 +74,8 @@ export interface AuthWfConsentsState {
  */
 export interface AuthWfPincodeUiState {
   sentTo?: string;
+  /** The last code was held back (resend wait, send cap): nothing to enter until a resend. */
+  notSent?: boolean;
   codeLength?: number;
   resendAllowedAt?: number;
   channelCooldowns?: Partial<Record<MfaTransport, number>>;
@@ -155,7 +157,8 @@ export interface AuthWfMfaPolicy {
    * What users may enrol, and what the sign-in asks for: a user with a
    * confirmed factor of one of these proves such a factor. A user who only has
    * factors of other (dropped) transports proves one of those and, under
-   * `'required'`, then enrols one of these before the session is issued.
+   * `'required'`, then enrols one of these before the session is issued. A
+   * factor on another address than `resolveEnrollAddress` pins counts as dropped.
    */
   availableTransports: MfaTransport[];
   issuer: string;
@@ -187,11 +190,14 @@ export interface AuthWfMfaState {
    */
   hadFactor?: boolean;
   /**
-   * Login: every confirmed factor of the account is of a transport the policy
-   * dropped. Under `mode: 'required'` the user enrols an available one after
-   * proving the old (`enrolmentOwed`).
+   * Login: every confirmed factor of the account is one the policy does not
+   * offer (a dropped transport, or not the pinned address). Under
+   * `mode: 'required'` the user enrols an offered one after proving the old
+   * (`enrolmentOwed`).
    */
   onlyDropped?: boolean;
+  /** Login: `verify/*` confirmed a channel the policy offers as a factor, so no enrolment is owed. */
+  offeredProven?: boolean;
   /**
    * Login: the enrolment's code to a pinned address stands in for the dropped
    * factors (`AuthWfMfaPolicy.droppedFactorProof`).
@@ -626,6 +632,8 @@ export interface AuthWfPendingLinkState {
   hint?: string;
   /** OTP mode only — masked delivery target for the "code sent to …" copy. Safe to expose. */
   sentTo?: string;
+  /** OTP mode only — the last code was held back, see `AuthWfPincodeUiState.notSent`. */
+  notSent?: boolean;
   // ── OTP proof code — isolated from the MFA-loop's top-level code fields ──
   pinNonce?: string;
   pinDigest?: string;
@@ -780,7 +788,7 @@ export interface AuthWfPublicState {
    * is deliberately omitted so the FE cannot see which other channels are
    * currently rate-limited.
    */
-  pincode?: { sentTo?: string; codeLength?: number; resendAllowedAt?: number };
+  pincode?: { sentTo?: string; notSent?: boolean; codeLength?: number; resendAllowedAt?: number };
   /** Mirrors `ctx.trust.optIn` — gates the "Remember this device" checkbox; absent once the challenge is passed. */
   trust?: { optIn?: boolean };
   /**
@@ -827,6 +835,7 @@ export interface AuthWfPublicState {
     mode?: "password" | "otp";
     hint?: string;
     sentTo?: string;
+    notSent?: boolean;
     resendAllowedAt?: number;
   };
   /**

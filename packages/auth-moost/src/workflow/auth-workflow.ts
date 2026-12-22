@@ -329,6 +329,9 @@ const UNKNOWN_ACCOUNT_ID = "00000000-0000-4000-8000-000000000000";
  * the account through, taken (once) by the account check after it.
  */
 const signInScopeKey = key<object | undefined>("aooth.signInScope");
+/** Rounds of an MFA loop started in this request (`load-enrolled-mfa-methods`). */
+const mfaRoundsKey = key<number>("aooth.mfaRounds");
+const MAX_MFA_ROUNDS = 20;
 
 function takeSignInScope(): object | undefined {
   const event = current();
@@ -1372,13 +1375,14 @@ export class AuthWorkflow {
   }
 
   /**
-   * Pin the enrolment address for an sms/email transport — the policy seam
+   * Pin the address of an sms/email factor — the policy seam
    * for deployments whose factor must be BOUND to an account record (e.g.
    * staff MFA locked to the work mailbox so portal access dies with it at
    * offboarding; a free-text form would let a self-service swap to a personal
    * inbox defeat that control entirely). Asked by `enroll-address` BEFORE its
    * form renders, with the staged transport (ctx-first, extra positional arg —
-   * same convention as `resolveEnrollPreConfirmed`).
+   * same convention as `resolveEnrollPreConfirmed`), and by the sign-in: a
+   * confirmed factor on another address counts as one of a dropped transport.
    *
    * Returning a string stages it as the enrolment address (normalized via
    * `normalizeMfaAddress`; the free-text form is SKIPPED — the same staging
@@ -1760,10 +1764,12 @@ export class AuthWorkflow {
       return this.users.getUser(ctx.subject).then((user) => {
         const methodName = summary?.methodName ?? channel;
         const method = user.mfa.methods.find((m) => m.name === methodName && m.confirmed);
-        if (!method) throw new HttpError(500, "MFA method no longer present");
+        if (!method) throw this.httpError(410, "SIGN_IN_AGAIN"); // removed elsewhere meanwhile
         return { address: method.value, channel };
       });
     }
+    // Signup proves the typed address; there is no account to read one from.
+    if (ctx.signup) return this.recoveryPincodeTarget(ctx, "typed");
     // Recovery branch — `resolveRecoveryDeliverySource` picks the delivery
     // model. M1 (`"typed"`, default): OTP to the typed identifier. M2
     // (`"registered"`): OTP to a channel already verified on the row (read off
@@ -1994,7 +2000,12 @@ export class AuthWorkflow {
       if (sub) pub.mfa = sub;
     }
     if (ctx.pincode) {
-      const sub = pickDefined(ctx.pincode, ["sentTo", "codeLength", "resendAllowedAt"] as const);
+      const sub = pickDefined(ctx.pincode, [
+        "sentTo",
+        "notSent",
+        "codeLength",
+        "resendAllowedAt",
+      ] as const);
       if (sub) pub.pincode = sub;
     }
     if (ctx.trust && !challengePassed) {
@@ -2057,6 +2068,7 @@ export class AuthWorkflow {
         "mode",
         "hint",
         "sentTo",
+        "notSent",
         "resendAllowedAt",
       ] as const);
       if (sub) pub.proveControl = sub;
@@ -2269,7 +2281,7 @@ export class AuthWorkflow {
    * all IPs (`mfa.pincodeMaxSendsGlobal` per `pincodeFailureWindowMs`).
    * Returns whether the code may go out: `false` inside the wait or past the
    * cap — the caller mints a code all the same and sends nothing, for known
-   * and unknown destinations alike.
+   * and unknown destinations alike, and the code form says so (`notSent`).
    */
   protected async claimCodeSend(target: string, account?: string): Promise<boolean> {
     if (account !== undefined) {
@@ -2498,10 +2510,23 @@ export class AuthWorkflow {
     const deliver =
       claimed ?? (await this.claimCodeSend(this.enrollTarget(ctx, address), ctx.subject));
     const code = this.mintPin(ctx, this.pinFor(ctx, address));
-    const pincode = (ctx.pincode ??= {});
-    pincode.resendAllowedAt = Date.now() + this.opts.mfa.pincodeResendTimeoutMs;
-    pincode.codeLength = this.opts.mfa.pincodeLength;
+    this.armPincodeForm(ctx, deliver); // `sendEnrollPincode` adds the `sentTo`
     if (deliver) await this.sendEnrollPincode(ctx, address, code);
+  }
+
+  /**
+   * What the code form shows after a send: the resend wait, the code length and
+   * the masked `sentTo` — or `notSent`, when the limits held the code back
+   * ({@link claimCodeSend}), for known and unknown destinations alike.
+   */
+  private armPincodeForm(ctx: AuthWfCtx, sent: boolean, sentTo?: string): number {
+    const pincode = (ctx.pincode ??= {});
+    delete pincode.sentTo;
+    delete pincode.notSent;
+    if (!sent) pincode.notSent = true;
+    else if (sentTo !== undefined) pincode.sentTo = sentTo;
+    pincode.codeLength = this.opts.mfa.pincodeLength;
+    return (pincode.resendAllowedAt = Date.now() + this.opts.mfa.pincodeResendTimeoutMs);
   }
 
   /** Seconds a resend still has to wait — the state's hint, else a full cooldown. */
@@ -2560,7 +2585,10 @@ export class AuthWorkflow {
       delete m.preConfirmed;
     }
     this.clearPin(ctx);
-    if (ctx.pincode) delete ctx.pincode.sentTo;
+    if (ctx.pincode) {
+      delete ctx.pincode.sentTo;
+      delete ctx.pincode.notSent;
+    }
   }
 
   /**
@@ -4974,10 +5002,7 @@ export class AuthWorkflow {
         expiresInMs: this.opts.mfa.pincodeTtlMs,
       });
     }
-    const pincode = (ctx.pincode ??= {});
-    pincode.resendAllowedAt = Date.now() + this.opts.mfa.pincodeResendTimeoutMs;
-    pincode.sentTo = this.maskAddress(address, channel);
-    pincode.codeLength = this.opts.mfa.pincodeLength;
+    this.armPincodeForm(ctx, deliver, this.maskAddress(address, channel));
   }
 
   @Step("verify/:channel(email|phone)")
@@ -5051,6 +5076,10 @@ export class AuthWorkflow {
     } else {
       channelState.phoneConfirmed = true;
     }
+    // The proven channel is a factor: where the policy offers it, none is owed.
+    if (ctx.mfaPolicy?.availableTransports.includes(isEmail ? "email" : "sms")) {
+      (ctx.mfa ??= {}).offeredProven = true;
+    }
     // Record the OTP-channel disclosure AFTER channel ownership is confirmed.
     if (channelState.otpDisclosure) {
       const channelArg: "email" | "sms" = isEmail ? "email" : "sms";
@@ -5072,6 +5101,7 @@ export class AuthWorkflow {
     if (ctx.pincode) {
       delete ctx.pincode.resendAllowedAt;
       delete ctx.pincode.sentTo;
+      delete ctx.pincode.notSent;
     }
     return undefined;
   }
@@ -5094,20 +5124,44 @@ export class AuthWorkflow {
 
   /**
    * Whether the account has a confirmed factor the MFA challenge can check —
-   * other than a channel in `own`, which this run confirmed itself; only of
-   * the transports `kinds`, when given.
+   * other than a channel in `own`, which this run confirmed itself.
    */
-  private hasCheckableFactor(
+  private hasCheckableFactor(user: UserCredentials, own?: AuthWfChannelState): boolean {
+    return this.checkableFactors(user, own).length > 0;
+  }
+
+  /**
+   * The checkable factors the policy offers: of an available transport and,
+   * where {@link resolveEnrollAddress} pins an address, on that address.
+   */
+  private async offeredFactors(
+    ctx: AuthWfCtx,
     user: UserCredentials,
     own?: AuthWfChannelState,
-    kinds?: MfaTransport[],
-  ): boolean {
-    return user.mfa.methods.some((m) => {
+  ): Promise<UserCredentials["mfa"]["methods"]> {
+    const offered: UserCredentials["mfa"]["methods"] = [];
+    for (const m of this.checkableFactors(user, own)) {
+      const kind = this.mfaKindOf(m.name) as MfaTransport;
+      if (!ctx.mfaPolicy?.availableTransports.includes(kind)) continue;
+      if (kind !== "totp") {
+        const pinned = this.pinnedAddress(kind, await this.resolveEnrollAddress(ctx, kind));
+        const address = this.normalizeMfaAddress(kind, m.value ?? "");
+        if (pinned && pinned.toLowerCase() !== address.toLowerCase()) continue;
+      }
+      offered.push(m);
+    }
+    return offered;
+  }
+
+  private checkableFactors(
+    user: UserCredentials,
+    own?: AuthWfChannelState,
+  ): UserCredentials["mfa"]["methods"] {
+    return user.mfa.methods.filter((m) => {
       const kind = this.mfaKindOf(m.name);
       return (
         m.confirmed &&
         kind !== null &&
-        (!kinds || kinds.includes(kind)) &&
         !(kind === "email" && own?.emailConfirmed && m.value === own.email) &&
         !(kind === "sms" && own?.phoneConfirmed && m.value === own.phone)
       );
@@ -5146,8 +5200,7 @@ export class AuthWorkflow {
     }
     if (!user.account.active) throw this.httpError(410, "SIGN_IN_AGAIN");
     if (ctx.otp?.verified || ctx.mfa?.pinnedProof) {
-      const available = ctx.mfaPolicy?.availableTransports;
-      if (ctx.mfa?.onlyDropped && this.hasCheckableFactor(user, ctx.channel, available)) {
+      if (ctx.mfa?.onlyDropped && (await this.offeredFactors(ctx, user, ctx.channel)).length > 0) {
         throw this.httpError(410, "SIGN_IN_AGAIN");
       }
       return;
@@ -5195,7 +5248,7 @@ export class AuthWorkflow {
     const { mode, availableTransports = [] } = ctx.mfaPolicy ?? {};
     if (mode !== "required" || availableTransports.length === 0) return false;
     const user = await this.users.getUserSnapshot(subject, current());
-    return !this.hasCheckableFactor(user, undefined, availableTransports);
+    return (await this.offeredFactors(ctx, user)).length === 0;
   }
 
   /**
@@ -5259,7 +5312,8 @@ export class AuthWorkflow {
    * Load + summarise the user's enrolled MFA methods and mirror form-gating
    * flags (`mfa.methodCount`, `trust.optIn`) onto ctx. Pure data-load.
    *
-   * Only confirmed factors of `ctx.mfaPolicy.availableTransports` are listed.
+   * Only confirmed factors of `ctx.mfaPolicy.availableTransports` are listed, at
+   * sign-in also only those on the address `resolveEnrollAddress` pins, if any.
    * A sign-in whose user has none of those lists the factors of the dropped
    * transports instead (`mfa.onlyDropped`), or dropping a transport would leave
    * its users with the password alone — unless `droppedFactorProof` lets a
@@ -5270,6 +5324,12 @@ export class AuthWorkflow {
   @Public()
   async loadEnrolledMfaMethods(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     if (!ctx.subject) return undefined;
+    // Every round of an MFA loop starts here. A request takes a few; the engine
+    // itself would run a loop none of whose steps pauses for ever.
+    const event = current();
+    const rounds = (event.has(mfaRoundsKey) ? event.get(mfaRoundsKey) : 0) + 1;
+    event.set(mfaRoundsKey, rounds);
+    if (rounds > MAX_MFA_ROUNDS) throw new HttpError(500, "The MFA loop makes no progress");
     const user = await this.users.getUserSnapshot(ctx.subject, current());
     const mfa = (ctx.mfa ??= {});
     const methods = this.users.getAvailableMfaMethods(user.mfa);
@@ -5284,14 +5344,21 @@ export class AuthWorkflow {
           isDefault: m.isDefault,
         };
       });
-    let summary = all.filter((m) => ctx.mfaPolicy?.availableTransports.includes(m.kind));
+    const available = all.filter((m) => ctx.mfaPolicy?.availableTransports.includes(m.kind));
+    let summary = available;
     if (!ctx.addMfa) {
+      const offered = new Set((await this.offeredFactors(ctx, user)).map((m) => m.name));
+      summary = available.filter((m) => offered.has(m.methodName));
       mfa.onlyDropped = summary.length === 0 && all.length > 0;
       mfa.pinnedProof = mfa.onlyDropped && (await this.pinnedAddressProves(ctx));
-      if (mfa.onlyDropped && !mfa.pinnedProof) summary = all;
+      // Rather an available transport with another address than the pinned one:
+      // a method dropped as too weak must not come back because of the pin.
+      if (mfa.onlyDropped && !mfa.pinnedProof) summary = available.length > 0 ? available : all;
       // A method picked before (the default, an older pause) may be off the list.
       if (mfa.method && !summary.some((m) => m.kind === mfa.method)) delete mfa.method;
     }
+    // The step-up started with a factor that is gone since (removed elsewhere).
+    if (ctx.addMfa && summary.length === 0) throw this.httpError(410, "SIGN_IN_AGAIN");
     mfa.enrolledMethods = summary;
     mfa.methodCount = summary.length;
     const trustOptIn = !!(ctx.deviceTrust?.enabled && ctx.deviceTrust?.optIn);
@@ -5473,19 +5540,18 @@ export class AuthWorkflow {
       otp.deliveredTo = target.address;
       otp.deliveredChannel = target.channel;
     }
-    const pincode = (ctx.pincode ??= {});
-    if (registeredRecovery) delete pincode.sentTo;
-    else pincode.sentTo = this.maskAddress(target.address, target.channel);
-    pincode.codeLength = this.opts.mfa.pincodeLength;
-    const cooldownAt = Date.now() + this.opts.mfa.pincodeResendTimeoutMs;
-    pincode.resendAllowedAt = cooldownAt;
+    const cooldownAt = this.armPincodeForm(
+      ctx,
+      deliver,
+      registeredRecovery ? undefined : this.maskAddress(target.address, target.channel),
+    );
     // Per-channel cooldown lives alongside `resendAllowedAt` so the gate
     // survives a `useDifferentMethod` clear (see `pincode-check` +
     // `select-2fa`). Only MFA-challenge sends are tracked here — recovery
     // picks ONE channel per run (email or SMS), so the single `resendAllowedAt`
     // gate suffices and per-channel persistence is moot.
     if (ctx.mfa?.method && (target.channel === "sms" || target.channel === "email")) {
-      (pincode.channelCooldowns ??= {})[target.channel] = cooldownAt;
+      ((ctx.pincode ??= {}).channelCooldowns ??= {})[target.channel] = cooldownAt;
     }
     return undefined;
   }
@@ -5522,6 +5588,8 @@ export class AuthWorkflow {
         return undefined;
       }
       if (outcome === "exit") {
+        // Out of the sign-in's (or invite's) challenge there is only a new start.
+        if (ctx.mfa?.method && !ctx.addMfa) throw this.httpError(410, "SIGN_IN_AGAIN");
         ctx.aborted = true;
         return undefined;
       }
@@ -5583,6 +5651,7 @@ export class AuthWorkflow {
       (ctx.trust ??= {}).rememberDevice = Boolean(input.rememberDevice);
     }
     this.clearPin(ctx);
+    delete ctx.pincode?.notSent;
     return undefined;
   }
 
@@ -5782,9 +5851,11 @@ export class AuthWorkflow {
   }
 
   /** A {@link resolveEnrollAddress} answer as an address, `undefined` for "collect it". */
-  private pinnedAddress(method: MfaTransport, answer: string): string | undefined {
-    if (answer === "collect" || !answer.trim()) return undefined;
-    return this.normalizeMfaAddress(method, answer.trim());
+  private pinnedAddress(method: MfaTransport, answer: string | undefined): string | undefined {
+    // A nullable column read with `!` answers null.
+    if (!answer?.trim() || answer === "collect") return undefined;
+    // (a placeholder such as "-" leaves nothing of a phone number)
+    return this.normalizeMfaAddress(method, answer.trim()) || undefined;
   }
 
   /**
@@ -6082,7 +6153,15 @@ export class AuthWorkflow {
       const reason = res.reason ?? "additional verification required";
       session.riskStepUpReason = reason;
       if (ctx.otp) delete ctx.otp.verified;
-      this.clearPin(ctx);
+      // The round starts afresh: an enrolment left marked done (a skip) would
+      // have no step of the loop pause, and the loop never end.
+      if (ctx.mfaEnroll?.done) {
+        this.clearEnrollScratch(ctx);
+        delete ctx.mfaEnroll.done;
+        delete ctx.promoteToHandleDone;
+      } else {
+        this.clearPin(ctx);
+      }
     } else {
       delete session.riskStepUpReason;
     }
@@ -7754,6 +7833,9 @@ export class AuthWorkflow {
         expiresInMs: this.opts.mfa.pincodeTtlMs,
       });
     }
+    delete pending.notSent;
+    delete pending.sentTo;
+    if (!deliver) pending.notSent = true;
     pending.resendAllowedAt = Date.now() + this.opts.mfa.pincodeResendTimeoutMs;
     return this.maskAddress(method.value, pending.otpChannel as "email" | "sms");
   }
@@ -7818,7 +7900,7 @@ export class AuthWorkflow {
         return this.finishOAuth(ctx, "needs-link");
       }
       pending.sent = true;
-      pending.sentTo = sentTo;
+      if (!pending.notSent) pending.sentTo = sentTo;
       // Re-pause WITH a fresh public projection so the form's "code sent to …"
       // copy (ctx.public.proveControl.sentTo, set just above) renders.
       throw this.throwPublic(ctx, wf);
@@ -7846,7 +7928,7 @@ export class AuthWorkflow {
         delete ctx.pendingLink;
         return this.finishOAuth(ctx, "needs-link");
       }
-      pending.sentTo = sentTo;
+      if (!pending.notSent) pending.sentTo = sentTo;
       throw this.throwPublic(ctx, wf);
     }
 

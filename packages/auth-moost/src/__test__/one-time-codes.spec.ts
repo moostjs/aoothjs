@@ -338,7 +338,12 @@ describe("code sends are bounded on the server (M-1)", () => {
         await def.seed(app);
         for (let i = 0; i < 3; i++) {
           const res = await def.run(app);
-          expect(res.body.inputRequired?.context?.public?.pincode).toBeDefined();
+          // A code that was held back is not announced as sent.
+          const shown = res.body.inputRequired?.context?.public?.pincode;
+          expect(shown).toBeDefined();
+          expect([shown.notSent, shown.sentTo === undefined]).toEqual(
+            i === 0 ? [undefined, false] : [true, true],
+          );
         }
         expect(delivered.filter((d) => d.kind === def.kind)).toHaveLength(1);
       });
