@@ -99,6 +99,15 @@ function deviceTrustSafeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ab, bb);
 }
 
+/** `trustedDevices: []` when `methods` gives `user` its first confirmed MFA method. */
+function droppedByFirstFactor(
+  user: UserCredentials,
+  methods: MfaMethod[],
+): Pick<UserCredentials, "trustedDevices"> | undefined {
+  const first = !user.mfa.methods.some((m) => m.confirmed) && methods.some((m) => m.confirmed);
+  return first && user.trustedDevices?.length ? { trustedDevices: [] } : undefined;
+}
+
 /**
  * Orchestrates user credentials over a pluggable {@link UserStore}.
  *
@@ -732,10 +741,15 @@ export class UserService<T extends object = object> {
       }));
   }
 
+  /**
+   * Add a method, replacing the one of its name. The account's FIRST confirmed
+   * method also drops the trusted devices (as does {@link confirmMfaMethod}):
+   * none of them was remembered after a second factor, so none may stand in for it.
+   */
   async addMfaMethod(id: string, method: MfaMethod): Promise<void> {
     await this.store.withCas(id, (user) => {
       const methods = [...user.mfa.methods.filter((m) => m.name !== method.name), method];
-      return { set: { mfa: { methods } } };
+      return { set: { mfa: { methods }, ...droppedByFirstFactor(user, methods) } };
     });
   }
 
@@ -750,7 +764,7 @@ export class UserService<T extends object = object> {
         return m;
       });
       if (!found) throw new UserAuthError("MFA_NOT_CONFIGURED");
-      return { set: { mfa: { methods } } };
+      return { set: { mfa: { methods }, ...droppedByFirstFactor(user, methods) } };
     });
   }
 

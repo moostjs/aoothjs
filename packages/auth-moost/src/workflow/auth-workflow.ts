@@ -2645,7 +2645,7 @@ export class AuthWorkflow {
    */
   protected handleEnrollExit(ctx: AuthWfCtx, action: string | undefined): boolean {
     const m = (ctx.mfaEnroll ??= {});
-    const mode = m.mode ?? "optional";
+    const mode = this.enrollMode(ctx);
     if (mode === "manage" && (action === "cancel" || action === "useDifferentMethod")) {
       this.cancelManageEnrollment(ctx);
       return true;
@@ -2663,6 +2663,21 @@ export class AuthWorkflow {
       return true;
     }
     return false;
+  }
+
+  /**
+   * The mode of this run's enrolment, recorded on `ctx.mfaEnroll.mode` for the
+   * forms: `'manage'` as `init-add-mfa` set it, else what `ctx.mfaPolicy` says.
+   * Every enrol step asks here before it shows its form or reads an action:
+   * `enroll-pick-method` does not run when the method is already picked (a
+   * single available transport), and only an optional enrolment may be skipped.
+   */
+  private enrollMode(ctx: AuthWfCtx): "required" | "optional" | "manage" {
+    const m = (ctx.mfaEnroll ??= {});
+    if (m.mode !== "manage" && m.mode !== "required") {
+      m.mode = ctx.mfaPolicy?.mode === "required" ? "required" : "optional";
+    }
+    return m.mode;
   }
 
   // ── @Step stubs (66 — bodies filled in steps 4-6) ───────────────────────
@@ -4865,24 +4880,13 @@ export class AuthWorkflow {
     this.requireSubject(ctx);
     await this.requireFactorFirst(ctx);
     const isEmail = channel === "email";
-    // Stage the disclosure BEFORE the pause — `useAtscriptWf` snapshots ctx
-    // at the throw site so `@wf.context.pass 'channel'` rides on the carrier
-    // descriptor (rendered adjacent to the email/phone input → submission =
-    // implied consent). Forwarded to `recordOtpChannelConsent` at verify-time.
-    const disclosure = await this.resolveOtpDisclosure(ctx, channel);
-    (ctx.channel ??= {}).otpDisclosure = disclosure;
-    const askWf = this.useAtscriptWfPublic(
-      ctx,
-      isEmail ? this.opts.forms.askEmail : this.opts.forms.askPhone,
-    );
-    const input = askWf.resolveInput() as {
-      email?: string;
-      phone?: string;
-      consents?: string[];
-    };
-    this.processInlineConsent(ctx, input, askWf);
-    const value = (isEmail ? input.email : input.phone) as string;
     const methodName = isEmail ? "email" : "sms";
+    // The channel is an MFA factor like one of the enrol trio: a pinned address
+    // is never typed here either, and a typed one passes the same check.
+    const pinned = this.pinnedAddress(methodName, await this.resolveEnrollAddress(ctx, methodName));
+    // No form, no disclosure read: also not the one of the other channel's form.
+    if (pinned) delete ctx.channel?.otpDisclosure;
+    const value = pinned ?? (await this.collectChannelAddress(ctx, channel, methodName));
     const username = ctx.subject;
     await this.withStoreErrorTranslation(() =>
       this.users.addMfaMethod(username, { name: methodName, value, confirmed: false }),
@@ -4898,6 +4902,28 @@ export class AuthWorkflow {
     const deliver = await this.claimCodeSend(this.enrollTarget(ctx, value), ctx.subject);
     await this.sendChannelPincode(ctx, value, isEmail ? "email" : "sms", deliver);
     return undefined; // `verify/*` shows the code form
+  }
+
+  /** `ask/*`'s form: the typed address, checked and normalized; pauses until there is one. */
+  private async collectChannelAddress(
+    ctx: AuthWfCtx,
+    channel: "email" | "phone",
+    methodName: "email" | "sms",
+  ): Promise<string> {
+    // Stage the disclosure BEFORE the pause — `useAtscriptWf` snapshots ctx
+    // at the throw site so `@wf.context.pass 'channel'` rides on the carrier
+    // descriptor (rendered adjacent to the email/phone input → submission =
+    // implied consent). Forwarded to `recordOtpChannelConsent` at verify-time
+    // (a pinned address shows no form, so it records no such consent).
+    (ctx.channel ??= {}).otpDisclosure = await this.resolveOtpDisclosure(ctx, channel);
+    const { askEmail, askPhone } = this.opts.forms;
+    const wf = this.useAtscriptWfPublic(ctx, channel === "email" ? askEmail : askPhone);
+    const input = wf.resolveInput() as { email?: string; phone?: string; consents?: string[] };
+    const typed = input[channel] as string;
+    const error = await this.validateMfaAddress(ctx, methodName, typed);
+    if (error) throw this.throwPublic(ctx, wf, { errors: { [channel]: error } });
+    this.processInlineConsent(ctx, input, wf);
+    return this.normalizeMfaAddress(methodName, typed);
   }
 
   /**
@@ -4978,8 +5004,13 @@ export class AuthWorkflow {
       this.enrollTarget(ctx, recipient),
     );
     if (pinErr) throw this.throwPublic(ctx, pincodeWf, { errors: pinErr });
+    // The address the code went to — the stored row may be another run's by now.
     await this.withStoreErrorTranslation(() =>
-      this.users.confirmMfaMethod(ctx.subject, isEmail ? "email" : "sms"),
+      this.users.addMfaMethod(ctx.subject, {
+        name: isEmail ? "email" : "sms",
+        value: recipient,
+        confirmed: true,
+      }),
     );
     const channelState = (ctx.channel ??= {});
     if (isEmail) {
@@ -5051,7 +5082,7 @@ export class AuthWorkflow {
 
   /**
    * Before a login step that changes the account's credentials (the forced
-   * password change, `ask/*`, `verify/*`): the bundled schema has already
+   * password change, `ask/*`, `verify/*`, the enrol trio): the bundled schema has already
    * challenged a user who has a factor (`check-confirmed-factor` + the MFA
    * loop). A run that proved none — it found no factor and the user enrolled one
    * while it was paused, or it never passed there (a login schema of the app's
@@ -5061,7 +5092,8 @@ export class AuthWorkflow {
   private async requireFactorFirst(ctx: AuthWfCtx & { subject: string }): Promise<void> {
     const hadFactor = ctx.mfa?.hadFactor;
     if (hadFactor || ctx.otp?.verified) return;
-    // The other flows' password form: their link or code is the proof.
+    // The other flows' forms: their link or code is the proof. (The manage
+    // flow's step-up sets `otp.verified`; without one the user had no factor.)
     if (ctx.accept || ctx.postReset || ctx.signup) return;
     const policyResult = this.resolveMfaPolicy(ctx);
     const policy = policyResult instanceof Promise ? await policyResult : policyResult;
@@ -5086,6 +5118,7 @@ export class AuthWorkflow {
    * that goes on to a forced password change or channel enrolment never skips:
    * remembering a device replaces the second factor for signing in, not for
    * changing the account's credentials (the manage-MFA step-up ignores it too).
+   * Nor does it replace a required factor the user has yet to enrol.
    */
   @Step("check-trusted-device")
   @Public()
@@ -5093,7 +5126,7 @@ export class AuthWorkflow {
     if (!ctx.subject) return undefined;
     const cookieValue = useCookies(current()).getCookie(this.opts.deviceTrust.cookieName);
     const trust = (ctx.trust ??= {});
-    if (!cookieValue || changesCredentials(ctx)) {
+    if (!cookieValue || changesCredentials(ctx) || (await this.enrolmentDue(ctx, ctx.subject))) {
       trust.newDevice = true;
       return undefined;
     }
@@ -5106,6 +5139,12 @@ export class AuthWorkflow {
       trust.newDevice = true;
     }
     return undefined;
+  }
+
+  /** Whether the policy requires a factor the account does not have: no cookie stands in for it. */
+  private async enrolmentDue(ctx: AuthWfCtx, subject: string): Promise<boolean> {
+    if (ctx.mfaPolicy?.mode !== "required") return false;
+    return !this.hasCheckableFactor(await this.users.getUserSnapshot(subject, current()));
   }
 
   /**
@@ -5548,14 +5587,12 @@ export class AuthWorkflow {
    */
   @Step("enroll-pick-method")
   @Public()
-  enrollPickMethod(@WorkflowParam("context") ctx: AuthWfCtx): undefined | Promise<undefined> {
+  async enrollPickMethod(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     this.requireSubject(ctx);
+    await this.requireFactorFirst(ctx);
     const transports = ctx.mfaPolicy?.availableTransports ?? [];
     const m = (ctx.mfaEnroll ??= {});
-    // Preserve a pre-set 'manage' mode (init-add-mfa); otherwise derive from policy.
-    const mode =
-      m.mode === "manage" ? "manage" : ctx.mfaPolicy?.mode === "required" ? "required" : "optional";
-    m.mode = mode;
+    const mode = this.enrollMode(ctx);
     if (!m.availableTransports) m.availableTransports = [...transports];
 
     // 0-transport guard — only `required` mode (forced enrolment) is a hard
@@ -5623,14 +5660,12 @@ export class AuthWorkflow {
    */
   @Step("enroll-address")
   @Public()
-  enrollAddress(@WorkflowParam("context") ctx: AuthWfCtx): undefined | Promise<undefined> {
+  async enrollAddress(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     this.requireSubject(ctx);
+    await this.requireFactorFirst(ctx);
     const m = (ctx.mfaEnroll ??= {});
     const methodName = m.method as MfaTransport;
-    const pinned = this.resolveEnrollAddress(ctx, methodName);
-    if (pinned instanceof Promise) {
-      return pinned.then((p) => this.collectEnrollAddress(ctx, methodName, p));
-    }
+    const pinned = await this.resolveEnrollAddress(ctx, methodName);
     return this.collectEnrollAddress(ctx, methodName, pinned);
   }
 
@@ -5647,11 +5682,12 @@ export class AuthWorkflow {
     const m = (ctx.mfaEnroll ??= {});
     // Pinned address — consumer-authoritative (no validateMfaAddress pass),
     // normalized like any typed one. Blank/'collect' falls through to the form.
-    if (pinned !== "collect" && pinned.trim()) {
-      m.address = this.normalizeMfaAddress(methodName, pinned.trim());
+    const address = this.pinnedAddress(methodName, pinned);
+    if (address) {
+      m.address = address;
       return undefined;
     }
-    const mode = m.mode ?? "optional";
+    const mode = this.enrollMode(ctx);
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.enrollAddress);
     const action = wf.resolveAction();
     if (mode === "manage" && action === "cancel") {
@@ -5678,6 +5714,12 @@ export class AuthWorkflow {
     const addrErr = this.validateMfaAddress(ctx, methodName, input.address);
     if (addrErr instanceof Promise) return addrErr.then(stage);
     return stage(addrErr);
+  }
+
+  /** A {@link resolveEnrollAddress} answer as an address, `undefined` for "collect it". */
+  private pinnedAddress(method: MfaTransport, answer: string): string | undefined {
+    if (answer === "collect" || !answer.trim()) return undefined;
+    return this.normalizeMfaAddress(method, answer.trim());
   }
 
   /**
@@ -5721,8 +5763,10 @@ export class AuthWorkflow {
   @Public()
   async enrollTotpQr(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     this.requireSubject(ctx);
+    await this.requireFactorFirst(ctx);
     const m = (ctx.mfaEnroll ??= {});
     await this.provisionTotpSecret(ctx);
+    this.enrollMode(ctx);
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.enrollTotpQr);
     if (this.handleEnrollExit(ctx, wf.resolveAction())) return undefined;
     wf.resolveInput(); // pauses on first arrival; the 'Continue' submit resumes here
@@ -5745,6 +5789,7 @@ export class AuthWorkflow {
   @Public()
   async enrollConfirm(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     this.requireSubject(ctx);
+    await this.requireFactorFirst(ctx);
     const m = (ctx.mfaEnroll ??= {});
     // Verified-by-construction address (`enroll-send` set `preConfirmed` per
     // `resolveEnrollPreConfirmed`): the inbox/number was proven by the very
@@ -5755,6 +5800,7 @@ export class AuthWorkflow {
       await this.confirmEnrolledFactor(ctx);
       return undefined;
     }
+    this.enrollMode(ctx);
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.enrollConfirm);
     const action = wf.resolveAction();
     if (this.handleEnrollExit(ctx, action)) return undefined;
@@ -5832,6 +5878,15 @@ export class AuthWorkflow {
       // the login forced-enrolment path `keepExistingDefault` is unset and the
       // user has no default yet, so the first method still becomes default.
       if (!m.keepExistingDefault) await this.users.setDefaultMfaMethod(username, methodName);
+      // The proven factor IS the account's confirmed channel, as one confirmed
+      // by `verify/*`: a later `ask/*` must not collect another in its place.
+      if (methodName === "email") {
+        Object.assign((ctx.channel ??= {}), { email: value, emailConfirmed: true });
+        // Notices keep going to the address known before this sign-in, if any.
+        if (!ctx.addMfa) (ctx.notice ??= {}).email ??= value;
+      } else if (methodName === "sms") {
+        Object.assign((ctx.channel ??= {}), { phone: value, phoneConfirmed: true });
+      }
     }
     m.done = true;
     (ctx.otp ??= {}).verified = true;

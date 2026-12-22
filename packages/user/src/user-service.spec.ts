@@ -1848,6 +1848,28 @@ describe("UserService", () => {
       expect(await dtSvc.verifyTrustedDevice(aliceId, rec.token)).toBe(true);
     });
 
+    it("the first confirmed MFA method drops them; an unconfirmed or a further one does not", async () => {
+      const remember = async () => {
+        const rec = dtSvc.issueTrustedDevice(aliceId, { ttlMs: 60_000 });
+        await dtSvc.addTrustedDevice(aliceId, rec);
+      };
+      const count = async () => (await dtSvc.listTrustedDevices(aliceId)).length;
+      const email = { name: "email", value: "a@b.test" };
+      await remember();
+      await dtSvc.addMfaMethod(aliceId, { ...email, confirmed: false });
+      expect(await count()).toBe(1);
+      await dtSvc.confirmMfaMethod(aliceId, "email");
+      expect(await count()).toBe(0);
+      await remember();
+      await dtSvc.addMfaMethod(aliceId, { name: "sms", value: "+15550001111", confirmed: true });
+      await dtSvc.addMfaMethod(aliceId, { ...email, confirmed: true });
+      expect(await count()).toBe(1);
+      await dtSvc.removeMfaMethod(aliceId, "sms");
+      await dtSvc.removeMfaMethod(aliceId, "email");
+      await dtSvc.addMfaMethod(aliceId, { ...email, confirmed: true });
+      expect(await count()).toBe(0);
+    });
+
     it("issueTrustedDevice + verifyTrustedDevice round-trips with IP binding", async () => {
       const rec = dtSvc.issueTrustedDevice(aliceId, { ttlMs: 60_000, ip: "10.0.0.1" });
       await dtSvc.addTrustedDevice(aliceId, rec);
