@@ -150,6 +150,7 @@ allowTableWrite("projects", {
 });
 ```
 
+- **The table opts in as well.** Creating or changing a related row also needs [`@db.depth.limit`](https://db.atscript.dev/relations/deep-operations#depth-limit) 1 or more on the table, whichever kind the relation is; without it the request is a **400** `DEPTH_EXCEEDED`. Linking by key needs no annotation.
 - **Opt-in only.** An unrestricted scope (`{}`) does not allow nested writes. Across roles the listed relations union; a [credential](/arbac/attenuation) can only narrow them.
 - **Parent authority.** The related rows are written under the PARENT scope. The related table's own ARBAC policy, `filter`, `set` and `check` are not applied to them. Opt a relation in only when the parent's policy is enough for its rows.
 - **`/meta` follows the same rule.** A relation is never offered as writable unless a write scope lists it: one the caller cannot read but may write through keeps its nav type in `/meta`, stamped `db.writeOnly`; any other hidden relation is dropped.
