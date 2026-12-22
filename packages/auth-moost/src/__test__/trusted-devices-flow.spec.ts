@@ -168,25 +168,36 @@ describe("remembered devices across password changes", () => {
     expect(asksForSecondFactor(res)).toBe(true);
   });
 
-  it("a forced change at sign-in drops the old device before that run's second factor; the device trusted in that run stays trusted", async () => {
+  it("a forced change at sign-in: the old device does not skip the second factor, and no longer counts afterwards", async () => {
     const { app, id } = await boot();
     const before = await trustThisDevice(app);
     await app.users.update(id, { password: { isInitial: true } } as never);
 
     later();
-    const { res: atForm, headers } = await signIn(app, PASSWORD, before);
+    // The factor comes first: a remembered device is not enough to set a new password.
+    const { res: atCode, headers } = await signIn(app, PASSWORD, before);
+    expect(asksForSecondFactor(atCode)).toBe(true);
+    const atForm = await app.submit(
+      atCode.body.wfs,
+      { formData: { code: lastCode("mfa-pincode"), rememberDevice: false } },
+      headers,
+    );
     expect(atForm.body.inputRequired?.payload?.id).toBe("SetPasswordForm");
     const changed = await app.submit(
       atForm.body.wfs,
       { formData: { newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD, consents: [] } },
       headers,
     );
-    // The old device no longer skips the second factor in this very run.
-    const after = await rememberDevice(app, changed, headers);
+    // Proven once: the same run does not ask for the factor again.
+    expect(changed.body.inputRequired, JSON.stringify(changed.body).slice(0, 300)).toBeUndefined();
+
+    later();
+    const { res } = await signIn(app, NEW_PASSWORD, before);
+    const after = await rememberDevice(app, res);
     expect(after).not.toBe(before);
 
     later();
-    const { res } = await signIn(app, NEW_PASSWORD, after);
-    expect(res.body.inputRequired).toBeUndefined();
+    const { res: again } = await signIn(app, NEW_PASSWORD, after);
+    expect(again.body.inputRequired).toBeUndefined();
   });
 });

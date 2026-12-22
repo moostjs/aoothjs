@@ -18,6 +18,7 @@ import { resolveRefreshToken, useAuth } from "./auth.composables";
 import { Public } from "./auth.decorator";
 import { normalizeCookiePath, RefreshCookiePathHolder } from "./auth.route";
 import { RateLimit } from "./rate-limit/decorator";
+import { assertAccountActive } from "./account-guard";
 import type {
   AuthLoginResponse,
   AuthLogoutBody,
@@ -112,9 +113,9 @@ export const TRIGGER_RATE_LIMITS = {
 export class AuthController {
   constructor(
     protected readonly auth: AuthCredential,
-    // `@Optional()` — only `invitePostRedemption` touches `users`. Apps that
-    // don't register a `UserService` still wire the other 4 endpoints; the
-    // post-redemption route returns 500 when unset.
+    // `@Optional()` — an app without a `UserService` still wires the
+    // endpoints: `refresh` then checks no account, and
+    // `invitePostRedemption` returns 500.
     @Optional() protected readonly users?: UserService,
   ) {}
 
@@ -205,6 +206,10 @@ export class AuthController {
    * refresh token from any IP (a request without one skips it — the handler
    * answers 401).
    *
+   * A token minted for an OAuth client is refused (it redeems at `/auth/token`,
+   * by that client), and so is one whose account is inactive or gone; both
+   * answer like an unknown token.
+   *
    * The response's `userId` is the owner of the redeemed refresh token, as
    * `AuthCredential.refresh()` reports it — the minted access token is not
    * read back. If a revocation lands after the rotation, the body still names
@@ -227,7 +232,14 @@ export class AuthController {
 
     let issue: RefreshResult;
     try {
-      issue = await this.auth.refresh(refreshToken);
+      issue = await this.auth.refresh(refreshToken, {
+        guard: async (state) => {
+          // A token of an OAuth client redeems at `/auth/token` only, where
+          // the client authenticates.
+          if (state.metadata?.authzClientId !== undefined) throw new AuthError("INVALID_TOKEN");
+          await assertAccountActive(this.users, state.userId);
+        },
+      });
     } catch (err) {
       if (!(err instanceof AuthError)) throw err;
       // A refused refresh COOKIE clears both auth cookies, so a dead refresh

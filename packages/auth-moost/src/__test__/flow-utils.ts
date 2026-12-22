@@ -10,6 +10,7 @@ import {
 import { AuthCredential, CredentialStoreMemory, RateLimitStoreMemory } from "@aooth/auth";
 import {
   AuthCodeStoreMemory,
+  type ClientRedirectPolicy,
   LoopbackClientPolicy,
   PendingAuthorizationStoreMemory,
 } from "@aooth/auth/authz";
@@ -212,8 +213,8 @@ export interface PrepareFlowOpts extends AuthOptions {
   controllerClass?: typeof AuthController;
   /** Use this credential orchestrator instead of the default memory-store one. */
   credential?: AuthCredential;
-  /** Also mount `AuthorizeController` (loopback clients, memory pending/code stores). */
-  authorizationServer?: boolean;
+  /** Also mount `AuthorizeController` (memory pending/code stores) — with this policy, or `true`: loopback clients. */
+  authorizationServer?: true | ClientRedirectPolicy;
   /** App-wide workflow-trigger hooks (`WfTriggerProvider.triggerHooks()`). */
   triggerHooks?: WfTriggerHooks;
   /** Wire ARBAC (the authorize interceptor runs on every event, workflow steps included). */
@@ -317,7 +318,8 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
   const consentStore = new ConsentStore();
   const pending = new PendingAuthorizationStoreMemory();
   const codes = new AuthCodeStoreMemory();
-  const clientPolicy = new LoopbackClientPolicy();
+  const clientPolicy =
+    typeof authorizationServer === "object" ? authorizationServer : new LoopbackClientPolicy();
   moost.setProvideRegistry(
     createProvideRegistry(
       [AuthCredential, () => auth],

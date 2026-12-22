@@ -6,7 +6,7 @@ import { current } from "@wooksjs/event-core";
 import { useResponse } from "@wooksjs/event-http";
 import { Controller, Inject, Param } from "moost";
 
-import { useAuth } from "../auth.composables";
+import { requireSessionUserId, useAuth } from "../auth.composables";
 import { Public } from "../auth.decorator";
 import { buildOAuthAuthorizeRequest, OAUTH_TTL_SEC } from "./oauth-authorize";
 import { OAUTH_CSRF_COOKIE, oauthCsrfCookieAttrs } from "./oauth-csrf";
@@ -44,7 +44,9 @@ import { aoothHttpError } from "../http-messages";
  *
  * `identities` / `link` / `unlink` are `@Public()` self-scoped primitives
  * (mirroring `AuthController.logout`/`status`): they derive identity from the
- * session, never from a parameter. Subclass + add `@ArbacAction(...)` to gate
+ * session, never from a parameter. `link` and `unlink` change how the user
+ * signs in, so they take an interactive session only (403
+ * `AOOTH_SESSION_REQUIRED` for a PAT, CLI or OAuth-client token). Subclass + add `@ArbacAction(...)` to gate
  * them further (e.g. an admin cross-user view).
  */
 @Controller("auth/oauth")
@@ -89,10 +91,12 @@ export class OAuthController {
     @Param("provider") providerId: string,
     @Query("redirect") redirect: string | undefined,
   ): Promise<string> {
-    // Self-scoped: bind the link to the CURRENT user (401 if anonymous). The
+    // Self-scoped: bind the link to the CURRENT user (401 if anonymous, 403 for
+    // anything but an interactive session — the linked identity signs in with
+    // full authority, whatever the asking token was limited to). The
     // userId rides in the SERVER-SIDE transaction (never the URL/state), so the
     // `oauth-exchange` step links to exactly this user.
-    const userId = useAuth().getUserId();
+    const userId = requireSessionUserId();
     return this.begin(providerId, redirect, userId);
   }
 
@@ -179,7 +183,8 @@ export class OAuthController {
 
   /**
    * Disconnect a linked provider identity from the current user. Self-scoped
-   * (`getUserId()` 401s an anonymous caller). Refuses to remove the user's ONLY
+   * and for an interactive session only (401 for an anonymous caller, 403 for
+   * any other token). Refuses to remove the user's ONLY
    * remaining sign-in method (no other federated identity AND no real password)
    * — that would strand them. On success revokes the user's sessions so a
    * session established through the now-removed identity can't outlive it.
@@ -190,7 +195,7 @@ export class OAuthController {
     @Param("provider") providerId: string,
     @Param("subject") subject: string,
   ): Promise<{ ok: true }> {
-    const userId = useAuth().getUserId();
+    const userId = requireSessionUserId();
     const store = this.federated;
 
     const owned = await store.listForUser(userId);

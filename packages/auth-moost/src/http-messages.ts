@@ -18,6 +18,8 @@ export const AOOTH_HTTP_MESSAGES = {
   AOOTH_CREDENTIAL_INVALID: "Invalid credential",
   /** 401 — `useAuth().getUserId()` and `AuthController` routes without a signed-in user. */
   AOOTH_NOT_AUTHENTICATED: "Not authenticated",
+  /** 403 — an action for the signed-in person, asked for with another kind of token (a PAT, a CLI or OAuth-client token). */
+  AOOTH_SESSION_REQUIRED: "Sign in to do this",
   /** 401 — "log out other sessions" without a current session. */
   NO_CURRENT_SESSION: "No current session to keep",
   /** 401 — `POST /auth/refresh` without a refresh token. */

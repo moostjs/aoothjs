@@ -311,6 +311,21 @@ export const useAuth = defineWook((ctx: EventContext): AuthBindings => {
   };
 });
 
+/**
+ * Internal: the user id of the interactive session (`AuthContext.kind ===
+ * "session"`) behind this request — for actions meant for the signed-in person,
+ * whose result outlives or exceeds the token that asks (a new session, a new
+ * sign-in method). Throws 401 without a credential, 403 for any other kind.
+ */
+export function requireSessionUserId(): string {
+  const auth = useAuth();
+  const userId = auth.getUserId();
+  if (auth.getAuthContext()?.kind !== "session") {
+    throw aoothHttpError(403, "AOOTH_SESSION_REQUIRED");
+  }
+  return userId;
+}
+
 /** Internal: only `authGuardInterceptor` writes the slot. */
 export function setAuthContext<TPayload extends object>(
   ctx: EventContext,

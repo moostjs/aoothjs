@@ -265,6 +265,33 @@ describe("OAuthController identities (connected accounts)", () => {
   });
 });
 
+// WHY: a linked identity is a sign-in method. A token of lesser authority (a
+// personal access token, an OAuth client's) must not add or remove one.
+describe("OAuthController link / unlink need the signed-in person's own session", () => {
+  for (const [name, opts] of [
+    ["a personal access token", { kind: "pat" }],
+    ["an OAuth client's token", { metadata: { authzClientId: "client-1" } }],
+  ] as const) {
+    it(`403s ${name}`, async () => {
+      const h = await buildApp();
+      const user = await h.users.createUser("alice", "Password123!");
+      const { accessToken } = await h.auth.issue(user.id, opts);
+      await h.federated.link({ provider: "google", subject: "sub-1", userId: user.id });
+      for (const [path, method] of [
+        ["/auth/oauth/google/link", "GET"],
+        ["/auth/oauth/google/sub-1", "DELETE"],
+      ]) {
+        const res = await h.request(path, { ...bearer(accessToken), method });
+        expect(res, path).toMatchObject({
+          status: 403,
+          body: { code: "AOOTH_SESSION_REQUIRED" },
+        });
+      }
+      expect(await h.federated.find("google", "sub-1")).toBeTruthy();
+    });
+  }
+});
+
 // Apple's `response_mode=form_post` POSTs the callback cross-site; the bounce
 // route 303s it back to the SAME SPA callback path as a GET so everything
 // downstream (state / CSRF / exchange in `sso-callback`) is identical to the

@@ -1,5 +1,6 @@
-import { AuthCredential, generateOpaqueToken, type RefreshResult } from "@aooth/auth";
+import { AuthCredential, AuthError, generateOpaqueToken, type RefreshResult } from "@aooth/auth";
 import {
+  AuthorizeError,
   buildAuthorizationServerMetadata,
   canonicalizeIssuer,
   ClientRegistrationError,
@@ -14,15 +15,17 @@ import {
   type PendingAuthorizationStore,
 } from "@aooth/auth/authz";
 import { pkceChallengeFor } from "@aooth/idp";
+import { UserService } from "@aooth/user";
 import { Body, Get, Post, Query } from "@moostjs/event-http";
 import { current } from "@wooksjs/event-core";
 import { useHeaders, useResponse, useUrlParams } from "@wooksjs/event-http";
-import { Controller, Inject } from "moost";
+import { Controller, Inject, Optional } from "moost";
 
 import { useAuth } from "../auth.composables";
 import { Public } from "../auth.decorator";
 import { RateLimit } from "../rate-limit/decorator";
 import { oauthRefreshTokenSubject } from "../rate-limit/subjects";
+import { assertAccountActive } from "../account-guard";
 import { AUTHZ_BINDING_COOKIE, authzBindingCookieAttrs } from "./authz-binding";
 import { authzRedirectUrl } from "./authz-redirect";
 import {
@@ -144,6 +147,10 @@ export class AuthorizeController {
     @Inject(PENDING_AUTHORIZATION_STORE_TOKEN)
     protected readonly pending: PendingAuthorizationStore,
     @Inject(AUTH_CODE_STORE_TOKEN) protected readonly codes: AuthCodeStore,
+    // Read by both grants of `/auth/token`: an inactive or missing account gets
+    // no tokens. A subclass with its own constructor passes it on — without it
+    // the account is not checked.
+    @Optional() protected readonly users?: UserService,
   ) {}
 
   /**
@@ -335,19 +342,26 @@ export class AuthorizeController {
       res.status = 400;
       return { error: "unsupported_grant_type" };
     }
-    if (!body.code || !body.code_verifier) {
+    const { code, code_verifier: codeVerifier, client_id: clientId, client_secret: secret } = body;
+    // A JSON body may carry anything: only text goes on to the stores.
+    if (
+      !isText(code) ||
+      !isText(codeVerifier) ||
+      (clientId !== undefined && typeof clientId !== "string") ||
+      (secret !== undefined && typeof secret !== "string")
+    ) {
       res.status = 400;
       return { error: "invalid_request" };
     }
 
     // Single-use: consume atomically — a reuse / double-redeem misses here.
-    const row = await this.codes.consume(body.code);
+    const row = await this.codes.consume(code);
     if (!row) {
       res.status = 400;
       return { error: "invalid_grant" };
     }
     // PKCE: the verifier must hash to the challenge bound at authorize time.
-    if (pkceChallengeFor(body.code_verifier) !== row.codeChallenge) {
+    if (pkceChallengeFor(codeVerifier) !== row.codeChallenge) {
       res.status = 400;
       return { error: "invalid_grant" };
     }
@@ -358,15 +372,15 @@ export class AuthorizeController {
     // A code minted for a loopback (public, no-`client_id`) CLI must conversely
     // carry NO `client_id` — reject a spurious one so the binding stays symmetric.
     if (row.clientId !== undefined) {
-      if (body.client_id !== row.clientId) {
+      if (clientId !== row.clientId) {
         res.status = 401;
         return { error: "invalid_client" };
       }
-      if (!(await this.clientAuthenticates(row.clientId, body.client_secret))) {
+      if (!(await this.clientAuthenticates(row.clientId, secret))) {
         res.status = 401;
         return { error: "invalid_client" };
       }
-    } else if (body.client_id !== undefined) {
+    } else if (clientId !== undefined) {
       res.status = 401;
       return { error: "invalid_client" };
     }
@@ -410,6 +424,13 @@ export class AuthorizeController {
       signing = { signer, audience };
     }
 
+    // The account may be gone or deactivated since it consented.
+    try {
+      await assertAccountActive(this.users, row.userId);
+    } catch (err) {
+      return this.invalidGrant(err);
+    }
+
     let accessToken: string | undefined;
     let expiresIn: number | undefined;
     let refreshToken: string | undefined;
@@ -450,7 +471,8 @@ export class AuthorizeController {
    * token endpoint for a registered client redeems here — the
    * `metadata.authzClientId` stamp is the binding, checked BEFORE any rotation
    * (so a browser-session refresh token, or another client's, is a plain
-   * `invalid_grant` with the family untouched). Client authentication mirrors
+   * `invalid_grant` with the family untouched — as is a token whose account is
+   * inactive or gone). Client authentication mirrors
    * the code branch; the grant's authority (kind, payload, per-mint ttl) rides
    * the credential family — nothing is re-derived here. Reuse of an
    * already-rotated token revokes the whole family inside the session layer
@@ -459,7 +481,8 @@ export class AuthorizeController {
   protected async refreshTokenGrant(body: TokenRequestBody): Promise<TokenSuccess | TokenError> {
     const res = useResponse(current());
 
-    if (typeof body.refresh_token !== "string" || body.refresh_token.length === 0) {
+    const { client_secret: secret } = body;
+    if (!isText(body.refresh_token) || (secret !== undefined && typeof secret !== "string")) {
       res.status = 400;
       return { error: "invalid_request" };
     }
@@ -467,11 +490,11 @@ export class AuthorizeController {
     // for clientless loopback grants), so a request without a client_id has
     // nothing it could redeem.
     const clientId = body.client_id;
-    if (typeof clientId !== "string" || clientId.length === 0) {
+    if (!isText(clientId)) {
       res.status = 401;
       return { error: "invalid_client" };
     }
-    if (!(await this.clientAuthenticates(clientId, body.client_secret))) {
+    if (!(await this.clientAuthenticates(clientId, secret))) {
       res.status = 401;
       return { error: "invalid_client" };
     }
@@ -479,17 +502,15 @@ export class AuthorizeController {
     let issued: RefreshResult;
     try {
       issued = await this.auth.refresh(body.refresh_token, {
-        guard: (state) => {
+        guard: async (state) => {
           // RFC 6749 §5.2: a refresh token issued to another client — or not
           // by this endpoint at all (no stamp) — is an invalid grant.
-          if (state.metadata?.authzClientId !== clientId) {
-            throw new Error("refresh token was not issued to this client");
-          }
+          if (state.metadata?.authzClientId !== clientId) throw new AuthError("INVALID_TOKEN");
+          await assertAccountActive(this.users, state.userId);
         },
       });
-    } catch {
-      res.status = 400;
-      return { error: "invalid_grant" };
+    } catch (err) {
+      return this.invalidGrant(err);
     }
 
     res.status = 200;
@@ -503,9 +524,21 @@ export class AuthorizeController {
   }
 
   /**
+   * A refused grant (`AuthError`) as `400 invalid_grant`. Any other error is
+   * thrown on (a server error): a client drops its grant on `invalid_grant`, so
+   * a store that is down must not answer it.
+   */
+  private invalidGrant(err: unknown): TokenError {
+    if (!(err instanceof AuthError)) throw err;
+    useResponse(current()).status = 400;
+    return { error: "invalid_grant" };
+  }
+
+  /**
    * Client authentication shared by both grant branches (RFC 6749 §2.3):
    * `true` iff the policy accepts the presented credentials (or defines no
-   * `authenticateClient` hook). Callers map `false` to `401 invalid_client`.
+   * `authenticateClient` hook). Callers map `false` to `401 invalid_client`;
+   * only the policy's `AuthorizeError` is one — any other error is thrown on.
    */
   protected async clientAuthenticates(
     clientId: string,
@@ -517,7 +550,8 @@ export class AuthorizeController {
         ...(clientSecret !== undefined && { clientSecret }),
       });
       return true;
-    } catch {
+    } catch (err) {
+      if (!(err instanceof AuthorizeError)) throw err;
       return false;
     }
   }
@@ -675,6 +709,10 @@ export class AuthorizeController {
     res.setHeader("Location", authzRedirectUrl(redirectUri, { error, state }));
     return "";
   }
+}
+
+function isText(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
 }
 
 /** RFC 6749 `expires_in`: whole seconds from now until `expiresAt`, floored at 0. */

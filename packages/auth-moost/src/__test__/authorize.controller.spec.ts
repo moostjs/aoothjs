@@ -19,6 +19,7 @@ import {
   PendingAuthorizationStoreMemory,
   RegisteredClientPolicy,
 } from "@aooth/auth/authz";
+import { UserService, UserStoreMemory } from "@aooth/user";
 import { MoostHttp } from "@moostjs/event-http";
 import { createHttpApp } from "@wooksjs/event-http";
 import {
@@ -30,7 +31,7 @@ import {
   Inject,
   Moost,
 } from "moost";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Wooks } from "wooks";
 
 import { authGuardInterceptor } from "../auth.guard";
@@ -295,6 +296,32 @@ describe("AuthorizeController POST /auth/token", () => {
     );
     expect(second.status).toBe(400);
     expect((second.body as { error: string }).error).toBe("invalid_grant");
+  });
+
+  // WHY: a JSON body can carry an object where a store builds a query from the
+  // value — `{ "$ne": null }` would match somebody else's code.
+  it("refuses values that are not text before any store sees them", async () => {
+    const consume = vi.spyOn(h.codes, "consume");
+    const post = (body: object) =>
+      h.request("/auth/token", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const good = { grant_type: "authorization_code", code: "c", code_verifier: "v" };
+    for (const bad of [
+      { code: { $ne: null } },
+      { code_verifier: ["v"] },
+      { client_id: { $ne: null } },
+      { client_secret: 1 },
+    ]) {
+      const res = await post({ ...good, ...bad });
+      expect(res, JSON.stringify(bad)).toMatchObject({
+        status: 400,
+        body: { error: "invalid_request" },
+      });
+    }
+    expect(consume).not.toHaveBeenCalled();
   });
 
   it("rejects an unsupported grant_type", async () => {
@@ -661,6 +688,7 @@ const DYN_REDIRECT = "https://connector.example/cb";
 
 interface DcrHarness extends Harness {
   clients: DynamicClientStoreMemory;
+  users: UserService;
 }
 
 /** Injectable clock for the refresh-grant rotation/grace tests. */
@@ -680,6 +708,8 @@ async function buildDcrApp(opts?: {
   clock?: FakeClock;
   /** Install `rateLimitInterceptors(rateLimit)` next to the guard. */
   rateLimit?: RateLimitInterceptorOptions;
+  /** Hand the controller a `UserService`: both grants then need an active account. */
+  withUsers?: boolean;
 }): Promise<DcrHarness> {
   (getMoostInfact() as unknown as { _cleanup?: () => void })._cleanup?.();
 
@@ -695,6 +725,7 @@ async function buildDcrApp(opts?: {
   const pending = new PendingAuthorizationStoreMemory();
   const codes = new AuthCodeStoreMemory();
   const clients = new DynamicClientStoreMemory();
+  const users = new UserService(new UserStoreMemory());
   // The OAUTH.md §6 composition: loopback CLI + dynamic connectors, NO static
   // registry — `registered` is optional on the composite now.
   const policy = new CompositeClientPolicy({
@@ -722,7 +753,7 @@ async function buildDcrApp(opts?: {
       @Inject(PENDING_AUTHORIZATION_STORE_TOKEN) pe: PendingAuthorizationStore,
       @Inject(AUTH_CODE_STORE_TOKEN) c: AuthCodeStore,
     ) {
-      super(a, p, pe, c);
+      super(a, p, pe, c, opts?.withUsers ? users : undefined);
     }
     protected override getIssuer(): string {
       return DCR_ISSUER;
@@ -749,7 +780,7 @@ async function buildDcrApp(opts?: {
   moost.registerControllers(DcrAuthorizeController);
   await moost.init();
 
-  return { request: makeRequester(http), auth, pending, codes, clients };
+  return { request: makeRequester(http), auth, pending, codes, clients, users };
 }
 
 const registerJson = (body: unknown): RequestInit => ({
@@ -1077,6 +1108,8 @@ describe("AuthorizeController — MCP connectors (RFC 8414 + RFC 7591 + dynamic 
 // ── refresh_token grant (OAuth 2.1 §4.3) — mint on code redemption (opt-in per
 //    TokenPolicy), rotate on redemption, family revocation on replay ──
 
+const down = () => Promise.reject(new Error("store down"));
+
 describe("AuthorizeController — refresh_token grant", () => {
   let h: DcrHarness;
   let clock: FakeClock;
@@ -1099,9 +1132,10 @@ describe("AuthorizeController — refresh_token grant", () => {
     client: DynamicClient | undefined,
     verifier: string,
     refresh: { ttl?: number; graceMs?: number } | null = { ttl: 100_000 },
+    userId = "u-1",
   ): Promise<string> {
     const { code } = await h.codes.mint({
-      userId: "u-1",
+      userId,
       codeChallenge: pkce(verifier),
       redirectUri: client ? DYN_REDIRECT : LOOPBACK,
       ...(client && { clientId: client.clientId }),
@@ -1372,6 +1406,95 @@ describe("AuthorizeController — refresh_token grant", () => {
     );
     expect(ok.status).toBe(200);
     expect((ok.body as { refresh_token?: string }).refresh_token).toBeTruthy();
+  });
+
+  // WHY: a connector keeps its grant only as long as the account lives — but a
+  // LOCKED account keeps it (failed sign-ins lock, and anyone can cause those).
+  it("needs an account that exists and is active; a locked one still refreshes", async () => {
+    h = await buildDcrApp({ clock, withUsers: true });
+    const client = await registerClient();
+    const alice = await h.users.createUser("alice", "Password123!");
+    await h.users.activateAccount(alice.id);
+    const { refreshToken } = await h.auth.issue(alice.id, {
+      kind: "mcp-session",
+      refresh: { ttl: 100_000 },
+      metadata: { authzClientId: client.clientId },
+    });
+    const refresh = (token: string) =>
+      h.request(
+        "/auth/token",
+        form({ grant_type: "refresh_token", refresh_token: token, client_id: client.clientId }),
+      );
+
+    await h.users.lockAccount(alice.id, "test");
+    const whileLocked = await refresh(refreshToken!);
+    expect(whileLocked.status).toBe(200);
+    const { refresh_token: next } = whileLocked.body as { refresh_token: string };
+
+    await h.users.deactivateAccount(alice.id);
+    expect(await refresh(next)).toMatchObject({ status: 400, body: { error: "invalid_grant" } });
+
+    // Refused, not used up: it works again once the account is active.
+    await h.users.activateAccount(alice.id);
+    const reactivated = await refresh(next);
+    expect(reactivated.status).toBe(200);
+
+    await h.users.deleteUser(alice.id);
+    const { refresh_token: last } = reactivated.body as { refresh_token: string };
+    expect(await refresh(last)).toMatchObject({ status: 400, body: { error: "invalid_grant" } });
+  });
+
+  // WHY: an account deactivated between the consent and the redemption must
+  // not get a token that lives for its whole ttl.
+  it("the code grant needs an account that exists and is active, too", async () => {
+    h = await buildDcrApp({ clock, withUsers: true });
+    const client = await registerClient();
+    const alice = await h.users.createUser("alice", "Password123!");
+    const redeem = async (verifier: string, userId = alice.id) =>
+      h.request(
+        "/auth/token",
+        form({
+          grant_type: "authorization_code",
+          code: await mintCode(client, verifier, undefined, userId),
+          code_verifier: verifier,
+          client_id: client.clientId,
+        }),
+      );
+    const refused = { status: 400, body: { error: "invalid_grant" } };
+    expect(await redeem("v-inactive")).toMatchObject(refused);
+    expect(await redeem("v-gone-user", "no-such-user")).toMatchObject(refused);
+    expect(await h.auth.listSessions(alice.id, { kind: "*" })).toEqual([]);
+    await h.users.activateAccount(alice.id);
+    expect((await redeem("v-active")).status).toBe(200);
+  });
+
+  // WHY: a client drops its grant on `invalid_grant` / `invalid_client`. A
+  // database that is down for a minute must not cost every user their consent.
+  it("a store failure is a server error, and the refresh token still works after it", async () => {
+    h = await buildDcrApp({ clock, withUsers: true });
+    const client = await registerClient();
+    const alice = await h.users.createUser("alice", "Password123!");
+    await h.users.activateAccount(alice.id);
+    const { refreshToken } = await h.auth.issue(alice.id, {
+      refresh: { ttl: 100_000 },
+      metadata: { authzClientId: client.clientId },
+    });
+    const refresh = () =>
+      h.request(
+        "/auth/token",
+        form({
+          grant_type: "refresh_token",
+          refresh_token: refreshToken!,
+          client_id: client.clientId,
+        }),
+      );
+    const failures = [
+      vi.spyOn(h.auth, "refresh").mockImplementationOnce(down),
+      vi.spyOn(h.users, "getUser").mockImplementationOnce(down),
+      vi.spyOn(h.clients, "get").mockImplementationOnce(down),
+    ];
+    for (const _ of failures) expect((await refresh()).status).toBe(500);
+    expect((await refresh()).status).toBe(200);
   });
 
   it("unknown grant_type still answers unsupported_grant_type", async () => {

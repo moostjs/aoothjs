@@ -2469,6 +2469,7 @@ describe("Consent-only authorize (silent session → consent)", () => {
     return {
       userId,
       method: "token",
+      kind: "session",
       credentialId: "cred-1",
       expiresAt: Date.now() + 60_000,
       ...(sessionId !== undefined && { sessionId }),

@@ -160,6 +160,12 @@ export interface AuthWfMfaPolicy {
  * cooldown migrated to `AuthWfPincodeUiState`.
  */
 export interface AuthWfMfaState {
+  /**
+   * Login: whether the account had a confirmed factor when the run bound it
+   * (`check-confirmed-factor`). Such a user proves a factor before anything
+   * changes the account's credentials; unset on a run that skipped the step.
+   */
+  hadFactor?: boolean;
   enrolledMethods?: MfaSummary[];
   current?: MfaTransport;
   method?: "sms" | "email" | "totp";

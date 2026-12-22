@@ -67,10 +67,10 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 
 import { current, key, tryGetCurrent } from "@wooksjs/event-core";
 import { useCookies, useHeaders, useResponse, useUrlParams } from "@wooksjs/event-http";
-import { ArbacAction, ArbacResource, useArbac } from "@aooth/arbac-moost";
+import { ArbacAction, ArbacResource, ArbacUserProviderToken, useArbac } from "@aooth/arbac-moost";
 import { Controller, Inherit, Param, useControllerContext, useLogger } from "moost";
 
-import { useAuth } from "../auth.composables";
+import { requireSessionUserId, useAuth } from "../auth.composables";
 import { aoothHttpError, codedHttpError } from "../http-messages";
 import { ConsentStore } from "../consent.store";
 import { Public } from "../auth.decorator";
@@ -88,6 +88,7 @@ import {
   userAuthErrorToHttp,
 } from "../user-errors";
 import type {
+  AuthWfChannelState,
   AuthWfCtx,
   AuthWfAltCredsPolicy,
   AuthWfPasswordUiState,
@@ -149,6 +150,9 @@ import {
   consentsPersistTailSchema,
   enrollTrioSteps,
   invitePromoteToHandle,
+  changesCredentials,
+  channelEnrolSchema,
+  factorFirstSchema,
   mfaLoopSchema,
   mfaStepUpLoop,
   passwordPhaseSchema,
@@ -991,22 +995,26 @@ export class AuthWorkflow {
 
   /**
    * Intersect a role universe with the current inviter's ARBAC grants — keep
-   * only roles they hold `auth.invite` / `assign:<role>` for. Falls back to the
-   * universe verbatim when ARBAC is unreachable (no event context / not wired),
-   * which keeps the whitelist CLOSED rather than failing open.
+   * only roles they hold `auth.invite` / `assign:<role>` for. Returns the
+   * universe verbatim when the app has no ARBAC (no event context, or no
+   * `ArbacUserProvider` registered), which keeps the whitelist CLOSED rather
+   * than failing open. An evaluation that FAILS (the user's roles cannot be
+   * loaded …) throws: it is no grant.
    */
   protected async filterInvitableRolesByArbac(universe: string[]): Promise<string[]> {
+    let arbac: ReturnType<typeof useArbac>;
     try {
-      const arbac = useArbac();
-      const verdicts = await Promise.all(
-        universe.map((role) =>
-          arbac.evaluate({ resource: "auth.invite", action: `assign:${role}` }),
-        ),
-      );
-      return universe.filter((_, i) => verdicts[i].allowed);
+      arbac = useArbac();
+      const provider = await useControllerContext().instantiate(ArbacUserProviderToken);
+      // Not registered: DI yields the bare abstract class.
+      if (typeof provider.getUserId !== "function") return [...universe];
     } catch {
       return [...universe];
     }
+    const verdicts = await Promise.all(
+      universe.map((role) => arbac.evaluate({ resource: "auth.invite", action: `assign:${role}` })),
+    );
+    return universe.filter((_, i) => verdicts[i].allowed);
   }
 
   /**
@@ -1031,10 +1039,19 @@ export class AuthWorkflow {
    * `{}`. Override to populate e.g. a required `tenantId` from request context.
    *
    * `email` is optional: a federated profile can carry no email, so overrides
-   * must tolerate `email === undefined`.
+   * must tolerate `email === undefined`. Such a profile can also carry an
+   * address nobody proved: check `emailVerified` before deriving a tenant or a
+   * role from `email`.
    */
   protected prepareUser(_input: {
     email?: string;
+    /**
+     * Whether the new user has proven `email`. Signup: always `true` (its code
+     * did). Federated: whether the provider's claim is trusted
+     * ({@link resolveFederatedEmailTrust}). Unset for an invite (the invitee has
+     * not opened it yet) and without an `email`.
+     */
+    emailVerified?: boolean;
     roles: string[];
     invitedBy?: string;
     /** Invite only: the app context from {@link resolveInviteContext}. */
@@ -1762,8 +1779,12 @@ export class AuthWorkflow {
    * Resolve the recovery OTP `{ address, channel }` for the chosen delivery
    * `source`.
    *
-   * - `"typed"` (M1): the address is the typed recovery identifier (`ctx.email`)
-   *   — identifier == destination, so no cross-account redirect — and the
+   * - `"typed"` (M1): the address is the account's own handle that the typed
+   *   recovery identifier (`ctx.email`) names, as STORED
+   *   (`UserService.storedHandle`) — never the typed text: a store that compares
+   *   loosely finds the account for a look-alike address someone else owns.
+   *   With no such handle this throws `RecoveryMethodUnavailableError`, like
+   *   M2. Without a subject (what the screen shows) it is the typed text. The
    *   channel comes from `resolveRecoveryChannel` (identifier-shape inference).
    * - `"registered"` (M2): the address is read off a confirmed MFA method on the
    *   row (`selectRecoveryRegisteredMethod`) and the channel is that method's own
@@ -1790,11 +1811,18 @@ export class AuthWorkflow {
         return { address: method.value, channel };
       });
     }
-    const address = ctx.email ?? "";
+    const typed = ctx.email ?? "";
+    const { subject } = ctx;
+    const target = (channel: "sms" | "email") => {
+      if (!subject) return { address: typed, channel };
+      return this.users.getUser(subject).then((user) => {
+        const address = this.users.storedHandle(user, typed);
+        if (address === undefined) throw new RecoveryMethodUnavailableError();
+        return { address, channel };
+      });
+    };
     const channel = this.resolveRecoveryChannel(ctx);
-    return channel instanceof Promise
-      ? channel.then((c) => ({ address, channel: c }))
-      : { address, channel };
+    return channel instanceof Promise ? channel.then(target) : target(channel);
   }
 
   /** `resolveRecoveryDeliverySource`, awaited. */
@@ -1804,12 +1832,10 @@ export class AuthWorkflow {
   }
 
   /**
-   * Recovery OTP delivery channel. The address is ALWAYS the typed recovery
-   * identifier (`ctx.email`) — symmetric with how email recovery already works:
-   * the OTP goes to the value the user typed, which is the handle that resolved
-   * the account (`findByHandle`), so identifier == destination and there is no
-   * cross-account redirect. Default `"email"`. A deployment whose recovery form
-   * accepts a phone overrides this to route SMS (e.g. infer from the identifier
+   * Recovery OTP delivery channel. The address is ALWAYS the account's handle
+   * the typed recovery identifier (`ctx.email`) names, so identifier ==
+   * destination and there is no cross-account redirect. Default `"email"`. A
+   * deployment whose recovery form accepts a phone overrides this to route SMS (e.g. infer from the identifier
    * shape) — see the demo's `DemoAuthWorkflow`. Recovery picks ONE channel per
    * run, so the single `resendAllowedAt` cooldown gate still suffices.
    */
@@ -1821,8 +1847,8 @@ export class AuthWorkflow {
    * Recovery OTP delivery model. Two options:
    *
    * - `"typed"` (default — M1): the OTP goes to the recovery identifier the user
-   *   types. Identifier == destination, so there is no cross-account redirect;
-   *   `resolveRecoveryChannel` picks email vs SMS from the identifier shape.
+   *   types, as stored on the account. Identifier == destination, so there is no
+   *   cross-account redirect; `resolveRecoveryChannel` picks email vs SMS from the identifier shape.
    * - `"registered"` (M2): the user enters only an account identifier (e.g. a
    *   username) and the OTP is delivered to a channel **already verified on the
    *   row** — `selectRecoveryRegisteredMethod` picks the confirmed MFA method;
@@ -2714,9 +2740,10 @@ export class AuthWorkflow {
   }
 
   /**
-   * Silent-authorize session probe (consent-only re-auth policy). Reads the
-   * auth context the guard interceptor stashed for THIS trigger request —
-   * `getAuthContext()` is `null` for a missing, expired, or invalid credential
+   * Silent-authorize session probe (consent-only re-auth policy). Takes an
+   * interactive session only (`AuthContext.kind === "session"`); any other
+   * credential goes to the credentials form. Reads the auth context the guard
+   * interceptor stashed for THIS trigger request — `getAuthContext()` is `null` for a missing, expired, or invalid credential
    * on a `@Public()` route, so the probe is non-throwing by construction (no
    * 401 can leak out of the flow). Requires the trigger route to actually see
    * the session credential (true for cookie-carried sessions on a same-origin
@@ -2753,7 +2780,9 @@ export class AuthWorkflow {
 
   protected async probeSilentAuthz(ctx: AuthWfCtx, policy: AuthzReauthPolicy): Promise<boolean> {
     const session = useAuth().getAuthContext();
-    if (!session) return false;
+    // The signed-in person's own session only: a PAT, CLI or OAuth-client token
+    // may carry less authority than the grant this run would mint.
+    if (session?.kind !== "session") return false;
     // Freshness ceiling — GitHub sudo-style: the SESSION ORIGIN (family
     // `createdAt`, stable across refresh rotation) must be younger than the
     // ceiling. A legacy token without a `sessionId` has no provable origin →
@@ -2776,10 +2805,19 @@ export class AuthWorkflow {
     const authz = ctx.authz!;
     authz.silent = true;
     authz.signedInAs = user.username;
-    // The live session already proved its factors at login time; skip the MFA
-    // loop unless the deployment demands a fresh challenge for authorize legs.
-    if (!policy.requireMfa) (ctx.otp ??= {}).verified = true;
     await this.seedChannelState(ctx, user);
+    if (policy.requireMfa) return true;
+    // The live session already proved its factors at login time, so the MFA loop
+    // is skipped — except when this run goes on to enrol a channel: a user with
+    // a factor proves it first, as after a password. Resolved here (idempotent
+    // vs. the later prepare-* steps).
+    [ctx.enrollment, ctx.guards] = await Promise.all([
+      this.resolveEnrollment(ctx),
+      this.resolveGuards(ctx),
+    ]);
+    if (!changesCredentials(ctx) || !this.hasCheckableFactor(user)) {
+      (ctx.otp ??= {}).verified = true;
+    }
     return true;
   }
 
@@ -2821,14 +2859,16 @@ export class AuthWorkflow {
    * step in this flow are gated by `@ArbacResource("auth.change-password")` +
    * `@ArbacAction("self")`, so a customer enables the whole feature with a
    * single `allow("auth.change-password", "*")` grant and forbids it (SSO-only
-   * orgs) by omitting it. `getUserId()` throws 401 if unauthenticated — defense
-   * in depth on top of the guarded trigger route.
+   * orgs) by omitting it. Takes an interactive session only (403
+   * `AOOTH_SESSION_REQUIRED` for any other token — the flow ends by issuing a
+   * session); throws 401 if unauthenticated — defense in depth on top of the
+   * guarded trigger route.
    */
   @Step("init-change-password")
   @ArbacResource("auth.change-password")
   @ArbacAction("self")
   initChangePassword(@WorkflowParam("context") ctx: AuthWfCtx): void {
-    ctx.subject = useAuth().getUserId();
+    ctx.subject = requireSessionUserId();
     const password = (ctx.password ??= {});
     password.headingCode = "CHANGE_PASSWORD_HEADING";
     password.introCode = "CHANGE_PASSWORD_INTRO";
@@ -2842,8 +2882,9 @@ export class AuthWorkflow {
    * MY factors". Mirrors `init-change-password`'s arbac gate (`auth.add-mfa` /
    * `self`): a customer enables the feature with a single
    * `allow("auth.add-mfa", "*")` grant and forbids it by omitting it.
-   * `getUserId()` throws 401 if unauthenticated — defence in depth on top of the
-   * guarded trigger route.
+   * Takes an interactive session only (403 `AOOTH_SESSION_REQUIRED` for any
+   * other token); throws 401 if unauthenticated — defence in depth on top of
+   * the guarded trigger route.
    *
    * Sets `ctx.mfaPolicy.availableTransports` to the FULL policy set (so the
    * step-up's `load-enrolled-mfa-methods` can see the confirmed factors to
@@ -2860,7 +2901,7 @@ export class AuthWorkflow {
   @ArbacResource("auth.add-mfa")
   @ArbacAction("self")
   async initAddMfa(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
-    const username = useAuth().getUserId();
+    const username = requireSessionUserId();
     ctx.subject = username;
     const policyResult = this.resolveMfaPolicy(ctx);
     const policy = policyResult instanceof Promise ? await policyResult : policyResult;
@@ -2965,14 +3006,14 @@ export class AuthWorkflow {
         this.lockoutOverride(ctx),
         { recordLogin: false },
       );
-      // `prepare-semantic-flags` keeps this decision.
-      ctx.isFirstLogin = result.firstLogin;
       // First validated input passed → move off the cheap encapsulated start to
       // the durable store strategy, so the MFA / enrollment / password-change
       // pauses survive restarts. Pre-validation stays encapsulated (no server row),
       // so an idle login form can't 410-GONE. Sticky for the rest of the run.
       swapStrategy("store");
       await this.bindSignedInUser(ctx, result.user);
+      // `prepare-semantic-flags` keeps this decision.
+      ctx.isFirstLogin = result.firstLogin;
     } catch (err) {
       if (err instanceof UserAuthError) {
         const locked = await this.failedLoginReadsLocked(ctx, err, input.username);
@@ -2996,6 +3037,12 @@ export class AuthWorkflow {
    *   what is already confirmed and security notices have a recipient.
    */
   private async bindSignedInUser(ctx: AuthWfCtx, user: UserCredentials): Promise<void> {
+    const email = user.mfa.methods.find((m) => m.name === "email" && m.confirmed);
+    // Correspondence fallback — users who proved an inbox WITHOUT enrolling
+    // email MFA (invite magic-link, signup / recovery OTP, trusted federated
+    // claim) still get security notices. Read before anything is set: if it
+    // fails, the paused run names no account.
+    if (!email) await this.seedCorrespondenceEmail(ctx, user);
     ctx.subject = user.id;
     ctx.passwordStamp = user.password.lastChanged ?? 0;
     if (ctx.guards?.passwordInitial && user.password.isInitial) ctx.isPasswordInitial = true;
@@ -3004,7 +3051,6 @@ export class AuthWorkflow {
     }
     if (ctx.isPasswordInitial) (ctx.password ??= {}).changeReason = "initial";
     else if (ctx.isPasswordExpired) (ctx.password ??= {}).changeReason = "expired";
-    const email = user.mfa.methods.find((m) => m.name === "email" && m.confirmed);
     if (email) {
       (ctx.notice ??= {}).email = email.value;
       (ctx.channel ??= {}).emailConfirmed = true;
@@ -3015,10 +3061,6 @@ export class AuthWorkflow {
       channel.phone = phone.value;
       channel.phoneConfirmed = true;
     }
-    // Correspondence fallback — users who proved an inbox WITHOUT enrolling
-    // email MFA (invite magic-link, signup / recovery OTP, trusted federated
-    // claim) still get security notices.
-    if (!ctx.notice?.email) await this.seedCorrespondenceEmail(ctx, user);
   }
 
   /**
@@ -3214,7 +3256,7 @@ export class AuthWorkflow {
     }
     const known = Boolean(subject && user?.account.active);
     try {
-      // `resolvePincodeTarget` (M1: the typed address; M2: a confirmed channel
+      // `resolvePincodeTarget` (M1: the handle the typed one names; M2: a confirmed channel
       // of the row) — on a copy, so `ctx.subject` stays unset until verified.
       // Without an account it runs too, on the placeholder row: the same
       // resolvers and reads (M2 reads the row again) as for a known account.
@@ -3474,7 +3516,7 @@ export class AuthWorkflow {
    * Merges login's `prepare-mfa-setup` + invite's `prepare-mfa` + `setup-mfa`.
    * Writes `ctx.mfaPolicy`; with `ctx.subject` bound, pre-picks
    * `ctx.mfa.current` from the user's `defaultMethod` (challenge branch);
-   * with zero confirmed methods and a single available transport, pre-picks
+   * with no confirmed factor and a single available transport, pre-picks
    * `ctx.mfaEnroll.method` (enrol branch). `enrolledMethods` is NOT written
    * here — `load-enrolled-mfa-methods` owns that masking. Idempotent.
    */
@@ -3498,17 +3540,15 @@ export class AuthWorkflow {
       }
       return this.users.getUserSnapshot(ctx.subject, current()).then(
         (user) => {
-          const allowed = new Set(transports);
-          const confirmed = (user?.mfa?.methods ?? []).filter(
-            (m) => m.confirmed && allowed.has(m.name as MfaTransport),
-          );
-          if (confirmed.length > 0 && user?.mfa?.defaultMethod) {
-            const def = user.mfa.defaultMethod as MfaTransport;
-            if (allowed.has(def) && confirmed.some((m) => m.name === def)) {
-              (ctx.mfa ??= {}).current = def;
-            }
+          const def = this.mfaKindOf(user.mfa.defaultMethod);
+          if (
+            def &&
+            transports.includes(def) &&
+            user.mfa.methods.some((m) => m.confirmed && m.name === def)
+          ) {
+            (ctx.mfa ??= {}).current = def;
           }
-          if (confirmed.length === 0) autoPickEnroll();
+          if (!this.hasCheckableFactor(user)) autoPickEnroll();
           return undefined;
         },
         (err) => {
@@ -3664,6 +3704,11 @@ export class AuthWorkflow {
     refuseUnavailableRoles(parsed);
     if (Object.keys(extra).length > 0) (ctx.admin ??= {}).form = extra;
     const existing = await this.users.findByHandle(email);
+    // A loose match is another person's account: never re-invite it, whose link
+    // would go to the address typed here.
+    if (existing && this.users.storedHandle(existing, email) === undefined) {
+      throw this.throwPublic(ctx, wf, { errors: { email: this.msg("AOOTH_USER_ALREADY_EXISTS") } });
+    }
     const invitedBy = useAuth().getAuthContext()?.userId;
     const pending = existing?.account?.pendingInvitation
       ? pendingInviteOf(existing.account)
@@ -3843,6 +3888,9 @@ export class AuthWorkflow {
       // `undefined` = the row vanished (gone at the lookup, or revoked between
       // the lookup and the refresh's own read).
       let refreshed: boolean | undefined;
+      if (existing && this.users.storedHandle(existing, ctx.email) === undefined) {
+        throw this.httpError(409, "AOOTH_USER_ALREADY_EXISTS");
+      }
       if (existing) {
         const patch = admin.resend ? { account } : { ...fields, account };
         try {
@@ -4186,6 +4234,7 @@ export class AuthWorkflow {
   @Public()
   async createPasswordForm(@WorkflowParam("context") ctx: AuthWfCtx): Promise<unknown> {
     this.requireSubject(ctx);
+    await this.requireFactorFirst(ctx);
     // Stage context-aware copy BEFORE the pause so the inputRequired envelope
     // carries the rendered heading/intro alongside the form schema.
     const password = (ctx.password ??= {});
@@ -4814,6 +4863,7 @@ export class AuthWorkflow {
     @Param("channel") channel: "email" | "phone",
   ): Promise<unknown> {
     this.requireSubject(ctx);
+    await this.requireFactorFirst(ctx);
     const isEmail = channel === "email";
     // Stage the disclosure BEFORE the pause — `useAtscriptWf` snapshots ctx
     // at the throw site so `@wf.context.pass 'channel'` rides on the carrier
@@ -4847,8 +4897,7 @@ export class AuthWorkflow {
     }
     const deliver = await this.claimCodeSend(this.enrollTarget(ctx, value), ctx.subject);
     await this.sendChannelPincode(ctx, value, isEmail ? "email" : "sms", deliver);
-    const pincodeWf = this.useAtscriptWfPublic(ctx, this.opts.forms.pincode);
-    throw this.throwPublic(ctx, pincodeWf);
+    return undefined; // `verify/*` shows the code form
   }
 
   /**
@@ -4886,6 +4935,7 @@ export class AuthWorkflow {
     @Param("channel") channel: "email" | "phone",
   ): Promise<unknown> {
     this.requireSubject(ctx);
+    await this.requireFactorFirst(ctx);
     const isEmail = channel === "email";
     const pincodeWf = this.useAtscriptWfPublic(ctx, this.opts.forms.pincode);
     // Handle alt-action clicks BEFORE input parsing — the user may click
@@ -4972,9 +5022,70 @@ export class AuthWorkflow {
   // ── MFA loop (11; shared login + invite, plus recovery's reuse of pincode pair) ──
 
   /**
+   * Login: whether the bound account already has a confirmed factor
+   * (`ctx.mfa.hadFactor`) — if so the MFA challenge comes next, before the
+   * forced password change and channel enrolment.
+   */
+  @Step("check-confirmed-factor")
+  @Public()
+  async checkConfirmedFactor(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
+    this.requireSubject(ctx);
+    const user = await this.users.getUserSnapshot(ctx.subject, current());
+    (ctx.mfa ??= {}).hadFactor = this.hasCheckableFactor(user);
+    return undefined;
+  }
+
+  /**
+   * Whether the account has a confirmed factor the MFA challenge can check —
+   * other than a channel in `own`, which this run confirmed itself.
+   */
+  private hasCheckableFactor(user: UserCredentials, own?: AuthWfChannelState): boolean {
+    return user.mfa.methods.some(
+      (m) =>
+        m.confirmed &&
+        this.mfaKindOf(m.name) !== null &&
+        !(m.name === "email" && own?.emailConfirmed && m.value === own.email) &&
+        !(m.name === "sms" && own?.phoneConfirmed && m.value === own.phone),
+    );
+  }
+
+  /**
+   * Before a login step that changes the account's credentials (the forced
+   * password change, `ask/*`, `verify/*`): the bundled schema has already
+   * challenged a user who has a factor (`check-confirmed-factor` + the MFA
+   * loop). A run that proved none — it found no factor and the user enrolled one
+   * while it was paused, or it never passed there (a login schema of the app's
+   * own that puts these steps first) — answers 410 `SIGN_IN_AGAIN` unless the
+   * account still has no factor to prove but the channels this run confirmed.
+   */
+  private async requireFactorFirst(ctx: AuthWfCtx & { subject: string }): Promise<void> {
+    const hadFactor = ctx.mfa?.hadFactor;
+    if (hadFactor || ctx.otp?.verified) return;
+    // The other flows' password form: their link or code is the proof.
+    if (ctx.accept || ctx.postReset || ctx.signup) return;
+    const policyResult = this.resolveMfaPolicy(ctx);
+    const policy = policyResult instanceof Promise ? await policyResult : policyResult;
+    if (policy.mode === "disabled") return;
+    let user: UserCredentials;
+    try {
+      user = await this.users.getUser(ctx.subject);
+    } catch (err) {
+      // A deleted account: the step's own write answers it.
+      if (err instanceof UserAuthError && err.type === "NOT_FOUND") return;
+      throw err;
+    }
+    // Without the recorded check, a confirmed channel may be one the user had.
+    const own = hadFactor === false ? ctx.channel : undefined;
+    if (this.hasCheckableFactor(user, own)) throw this.httpError(410, "SIGN_IN_AGAIN");
+  }
+
+  /**
    * Read the device-trust cookie; if it matches a valid record, set
    * `ctx.otp.verified = true` to skip the MFA loop. Otherwise stamp
-   * `ctx.trust.newDevice = true` to drive the post-MFA notify gate.
+   * `ctx.trust.newDevice = true` to drive the post-MFA notify gate. A sign-in
+   * that goes on to a forced password change or channel enrolment never skips:
+   * remembering a device replaces the second factor for signing in, not for
+   * changing the account's credentials (the manage-MFA step-up ignores it too).
    */
   @Step("check-trusted-device")
   @Public()
@@ -4982,7 +5093,7 @@ export class AuthWorkflow {
     if (!ctx.subject) return undefined;
     const cookieValue = useCookies(current()).getCookie(this.opts.deviceTrust.cookieName);
     const trust = (ctx.trust ??= {});
-    if (!cookieValue) {
+    if (!cookieValue || changesCredentials(ctx)) {
       trust.newDevice = true;
       return undefined;
     }
@@ -5055,9 +5166,13 @@ export class AuthWorkflow {
   }
 
   /**
-   * Load + summarise the user's enrolled MFA methods (filtered against
-   * `ctx.mfaPolicy.availableTransports`) and mirror form-gating flags
-   * (`mfa.methodCount`, `trust.optIn`) onto ctx. Pure data-load.
+   * Load + summarise the user's enrolled MFA methods and mirror form-gating
+   * flags (`mfa.methodCount`, `trust.optIn`) onto ctx. Pure data-load.
+   *
+   * `ctx.mfaPolicy.availableTransports` limits what can be ENROLLED: at
+   * sign-in every confirmed factor counts, one of a dropped transport too, or
+   * dropping it would leave its users with the password alone. The manage flow
+   * lists only the available ones (its step-up falls back to the password).
    */
   @Step("load-enrolled-mfa-methods")
   @Public()
@@ -5065,12 +5180,12 @@ export class AuthWorkflow {
     if (!ctx.subject) return undefined;
     const user = await this.users.getUserSnapshot(ctx.subject, current());
     const mfa = (ctx.mfa ??= {});
-    const allowed = new Set(ctx.mfaPolicy?.availableTransports ?? []);
+    const listed = ctx.addMfa && new Set(ctx.mfaPolicy?.availableTransports);
     const methods = this.users.getAvailableMfaMethods(user.mfa);
     const summary: MfaSummary[] = methods
       .filter((m: MfaMethodInfo) => {
         const kind = this.mfaKindOf(m.name);
-        return kind !== null && allowed.has(kind);
+        return kind !== null && (!listed || listed.has(kind));
       })
       .map((m: MfaMethodInfo) => {
         const kind = this.mfaKindOf(m.name) as "sms" | "email" | "totp";
@@ -5093,6 +5208,9 @@ export class AuthWorkflow {
    * no IO. Honors `ctx.mfa.current` (pre-selected by `prepare-mfa` from the
    * user's `defaultMethod`), auto-picks when only one method is enrolled,
    * falls back to the `isDefault` method. Gated on `!ctx.mfa.ignoreDefault`.
+   * A factor of a transport the policy dropped is picked for the user only
+   * when they have no other (its codes may no longer be delivered); the
+   * picker offers it either way.
    */
   @Step("select-mfa-method")
   @Public()
@@ -5109,8 +5227,12 @@ export class AuthWorkflow {
       return undefined;
     }
     if (!mfa.ignoreDefault) {
-      const def = summary.find((m) => m.isDefault);
-      if (def) mfa.method = def.kind;
+      const available = summary.filter((m) => ctx.mfaPolicy?.availableTransports.includes(m.kind));
+      const pick =
+        available.length === 1
+          ? available[0]
+          : (available.length > 0 ? available : summary).find((m) => m.isDefault);
+      if (pick) mfa.method = pick.kind;
     }
     return undefined;
   }
@@ -5354,8 +5476,7 @@ export class AuthWorkflow {
     if (ctx.subject && otp.deliveredChannel === "email" && otp.deliveredTo) {
       await this.users.setVerifiedEmail(ctx.subject, otp.deliveredTo);
     }
-    // Re-arm risk step-up so it re-evaluates after this verification.
-    (ctx.session ??= {}).riskStepUpEvaluated = false;
+    this.rearmRiskStepUp(ctx);
     if (ctx.deviceTrust?.enabled && ctx.deviceTrust?.optIn) {
       (ctx.trust ??= {}).rememberDevice = Boolean(input.rememberDevice);
     }
@@ -5386,7 +5507,7 @@ export class AuthWorkflow {
         this.users.verifyMfa(ctx.subject, input.code, undefined, this.lockoutOverride(ctx)),
       );
       (ctx.otp ??= {}).verified = true;
-      (ctx.session ??= {}).riskStepUpEvaluated = false;
+      this.rearmRiskStepUp(ctx);
       if (ctx.deviceTrust?.enabled && ctx.deviceTrust?.optIn) {
         (ctx.trust ??= {}).rememberDevice = Boolean(input.rememberDevice);
       }
@@ -5655,7 +5776,8 @@ export class AuthWorkflow {
         });
       }
       await this.mintAndSendEnrollPincode(ctx, m.address as string, true);
-      return undefined;
+      // Stay on this form: not every schema has a loop around the trio.
+      throw this.throwPublic(ctx, wf);
     }
     const input = wf.resolveInput() as { code: string };
     if (m.method === "totp") {
@@ -5814,9 +5936,20 @@ export class AuthWorkflow {
   }
 
   /**
-   * Risk step-up: re-evaluate whether to require another MFA round. Default
+   * Have `risk-step-up` evaluate after an accepted code — unless this run
+   * already demanded its step-up: the code just accepted IS the extra round,
+   * and a resolver that judges the request alone would demand it for ever.
+   */
+  private rearmRiskStepUp(ctx: AuthWfCtx): void {
+    const session = (ctx.session ??= {});
+    if (session.riskStepUpReason === undefined) session.riskStepUpEvaluated = false;
+  }
+
+  /**
+   * Risk step-up: evaluate whether to require another MFA round. Default
    * `resolveRiskStepUp` returns `{require: false}`. When `require: true`,
-   * clear `ctx.otp.verified` to re-arm the loop.
+   * clear `ctx.otp.verified` to re-arm the loop. A run demands at most one
+   * extra round.
    */
   @Step("risk-step-up")
   @Public()
@@ -6231,6 +6364,8 @@ export class AuthWorkflow {
    * session for an account that is no longer active (deactivated meanwhile —
    * every flow reaching here activated or verified it first). Recovery and
    * invite fall back to the fresh-login finish (no session); signup fails.
+   * A recovered account with a second factor takes the fresh-login finish too:
+   * the reset proved the inbox, the sign-in that follows asks for the factor.
    * Also decides `isFirstLogin` where the flow has not (signup, recovery) from
    * the same read, before `record-login` stamps `lastLogin`.
    */
@@ -6238,8 +6373,9 @@ export class AuthWorkflow {
   @Public()
   async autoLoginCheck(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     this.requireSubject(ctx);
-    const { account } = await this.users.getUser(ctx.subject);
-    if (account.active) {
+    const user = await this.users.getUser(ctx.subject);
+    const { account } = user;
+    if (account.active && !(await this.recoveryOwesFactor(ctx, user))) {
       ctx.isFirstLogin ??= !account.lastLogin;
       return undefined;
     }
@@ -6248,6 +6384,14 @@ export class AuthWorkflow {
     // The run no longer logs in: `record-login` and `finalize-auto-login` skip.
     ctx.autoLogin = false;
     return undefined;
+  }
+
+  /** Whether a recovery run's account has a factor its next sign-in would ask for. */
+  private async recoveryOwesFactor(ctx: AuthWfCtx, user: UserCredentials): Promise<boolean> {
+    if (!ctx.postReset || !this.hasCheckableFactor(user)) return false;
+    const policyResult = this.resolveMfaPolicy(ctx);
+    const policy = policyResult instanceof Promise ? await policyResult : policyResult;
+    return policy.mode !== "disabled";
   }
 
   /**
@@ -6750,7 +6894,9 @@ export class AuthWorkflow {
    * is only revealed to someone who actually controls the inbox, at which point
    * we route them to sign-in. A new email creates the (still-inactive) user and
    * arms the shared password-set phase (`newPasswordRequired`); the reused
-   * `activate-user` step flips it active AFTER the password is set.
+   * `activate-user` step flips it active AFTER the password is set. A signup
+   * abandoned before its password ({@link isAbandonedSignup}) is continued on
+   * the same account, with fresh `prepareUser` extras.
    */
   @Step("signup-create-user")
   @Public()
@@ -6758,14 +6904,19 @@ export class AuthWorkflow {
     const email = ctx.email;
     if (!email) throw new HttpError(500, "Workflow state corrupted: missing email");
     const existing = await this.users.findByHandle(email);
-    if (existing) {
+    const resumed = existing && this.isAbandonedSignup(existing, email);
+    if (existing && !resumed) {
       this.finishSignupAlreadyRegistered();
       return undefined;
     }
     // Reuse the invite `prepareUser` hook to source app-required columns
     // (e.g. a NOT-NULL `tenantId`). Signup is distinguishable inside an
     // override by the absence of `invitedBy` + empty `roles`.
-    const extras = await this.prepareUser({ email, roles: [] });
+    const extras = (await this.prepareUser({ email, roles: [], emailVerified: true })) ?? {};
+    if (resumed) {
+      if (Object.keys(extras).length > 0) await this.users.update(existing.id, extras);
+      return this.armSignupPassword(ctx, existing.id);
+    }
     let created: UserCredentials;
     try {
       // username := email (bundled form is email-only); no password yet — the
@@ -6780,7 +6931,32 @@ export class AuthWorkflow {
       }
       throw err;
     }
-    ctx.subject = created.id;
+    // Until the password is set, signing up again with this email continues here.
+    await this.users.update(created.id, {
+      account: { pendingSignup: true },
+    } as Partial<UserCredentials>);
+    return this.armSignupPassword(ctx, created.id);
+  }
+
+  /**
+   * Whether `user` is a signup that stopped before its password: created by
+   * this flow (`account.pendingSignup`), never activated, for exactly this
+   * email — which the run has just proven. An account an admin created or
+   * deactivated never matches.
+   */
+  private isAbandonedSignup(user: UserCredentials, email: string): boolean {
+    const { pendingSignup, active, locked } = user.account;
+    return (
+      pendingSignup === true &&
+      !active &&
+      !locked &&
+      this.users.storedHandle(user, email) !== undefined
+    );
+  }
+
+  /** Continue a signup run on the account `id`: its password comes next. */
+  private armSignupPassword(ctx: AuthWfCtx, id: string): undefined {
+    ctx.subject = id;
     // No verifiedEmail write here — the reused `activate-user` step captures
     // the OTP-proven inbox from `ctx.email` once the password is set.
     ctx.newPasswordRequired = true;
@@ -6891,8 +7067,8 @@ export class AuthWorkflow {
   /**
    * Where a magic link may go — an inbox the account proved, or `undefined`
    * (nothing is sent). Recovery with the typed identifier as destination (M1,
-   * email channel) sends to the typed address, like the recovery code; every
-   * other case sends to the account's proven inbox: `account.verifiedEmail`,
+   * email channel) sends to the account's handle it names, like the recovery
+   * code; every other case sends to the account's proven inbox: `account.verifiedEmail`,
    * else a confirmed email MFA method — never an unproven address. The account
    * must be active; a sign-in link also needs it unlocked (a recovery link may
    * go to a locked account — self-service unlock). Override to change the
@@ -6923,7 +7099,9 @@ export class AuthWorkflow {
     // Recovery, like the one-time code: an inactive (pending / deactivated)
     // account gets nothing; a locked one may recover.
     if (!ml.subject || !user.account.active) return undefined;
-    if (typed) return typed.channel === "email" && typed.address ? typed.address : undefined;
+    if (typed) {
+      return typed.channel === "email" ? this.users.storedHandle(user, typed.address) : undefined;
+    }
     return (
       user.account.verifiedEmail ??
       user.mfa.methods.find((m) => m.name === "email" && m.confirmed)?.value
@@ -7254,7 +7432,14 @@ export class AuthWorkflow {
       // activated + linked the row, so this is the post-create extras pass —
       // mirroring the invite `create-user` step's follow-up `users.update`. A
       // federated profile may carry no email; `prepareUser.email` is optional.
-      const extras = await this.prepareUser({ email: profile.email, roles: [] });
+      const extras =
+        (await this.prepareUser({
+          email: profile.email,
+          roles: [],
+          ...(profile.email !== undefined && {
+            emailVerified: await this.resolveFederatedEmailTrust(ctx, profile),
+          }),
+        })) ?? {};
       if (Object.keys(extras).length > 0) {
         await this.users.update(outcome.userId, extras);
       }
@@ -7662,57 +7847,29 @@ export class AuthWorkflow {
     { id: "prepare-lockout" },
     { id: "prepare-session-policy" },
 
-    // Semantic flags AFTER prepare-guards so it can read ctx.guards.* + ctx.isPasswordInitial/Expired
-    // (which credentials sets inline). Idempotent on re-entry.
-    { id: "prepare-semantic-flags" },
+    // Semantic flags, then — for a user with a confirmed factor — the MFA
+    // challenge: nothing below may change the account's credentials before it.
+    ...factorFirstSchema,
 
     // Forced password change (shared) — runs BEFORE channel enrolment + MFA
-    // setup so the rest of the flow operates against a real authenticated
-    // password (a passwordInitial / passwordExpired user shouldn't be
-    // enrolling MFA factors against a placeholder credential). Mirrors the
-    // invite-accept schema ordering. `create-password-form` also clears
-    // `ctx.newPasswordRequired` on success so the downstream PincodeForm
-    // pause shows the `rememberDevice` checkbox normally.
+    // SETUP so a user without a factor doesn't enrol one against a placeholder
+    // credential. Mirrors the invite-accept schema ordering.
+    // `create-password-form` also clears `ctx.newPasswordRequired` on success
+    // so a downstream PincodeForm pause shows the `rememberDevice` checkbox
+    // normally.
     ...passwordPhaseSchema,
     { break: (ctx) => !!ctx.aborted },
 
     // Alt-cred stub registration (always condition: false; consumer overrides)
     { condition: () => false, steps: [{ id: "passkey" }] },
 
-    // Forced channel enrolment. The email pair keys on `channel.email` — the
-    // address `ask/email` actually collected and sent a code to — mirroring
-    // the phone pair's `channel.phone`. NEVER on `notice.email`: that slot is
-    // the security-notice recipient and may be pre-seeded (verifiedEmail
-    // capture, provider display email) without any code sent — keying on it
-    // either skips the ask (pausing on a code form no code was sent for) or,
-    // inverted, breaks the ask→verify resume (`askChannel` pauses INSIDE
-    // `ask/email`; the resume skips past it only because the stash flips this
-    // gate false).
-    {
-      id: "ask/email",
-      condition: (ctx) =>
-        (!!ctx.enrollment?.ensureEmail || !!ctx.guards?.emailVerifiedRequired) &&
-        !ctx.channel?.email &&
-        !ctx.channel?.emailConfirmed,
-    },
-    {
-      id: "verify/email",
-      condition: (ctx) =>
-        (!!ctx.enrollment?.ensureEmail || !!ctx.guards?.emailVerifiedRequired) &&
-        !!ctx.channel?.email &&
-        !ctx.channel?.emailConfirmed,
-    },
-    {
-      id: "ask/phone",
-      condition: (ctx) => !!ctx.enrollment?.ensurePhone && !ctx.channel?.phone,
-    },
-    {
-      id: "verify/phone",
-      condition: (ctx) =>
-        !!ctx.enrollment?.ensurePhone && !!ctx.channel?.phone && !ctx.channel?.phoneConfirmed,
-    },
+    // Forced channel enrolment, after the factor-first challenge above (each
+    // step re-checks it, `requireFactorFirst`).
+    ...channelEnrolSchema("email"),
+    ...channelEnrolSchema("phone"),
 
-    // MFA loop (shared)
+    // MFA loop (shared) — a user without a factor enrols one here; whoever
+    // proved a factor above passes through.
     ...mfaLoopSchema,
 
     // Forced password change completed (password phase above) → end every

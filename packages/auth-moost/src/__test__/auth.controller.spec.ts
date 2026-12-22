@@ -238,6 +238,44 @@ describe("AuthController", () => {
       expect(ctx?.userId).toBe(userId);
     });
 
+    const refresh = (token: string) =>
+      app.request("/auth/refresh", { method: "POST", json: { refreshToken: token } });
+
+    // WHY: deactivating (or deleting) an account must end its sessions with the
+    // current access token. A LOCKED one keeps refreshing: failed sign-ins
+    // lock, and anyone can cause those.
+    it("refuses an inactive or deleted account; a locked one still refreshes", async () => {
+      await app.users.lockAccount(userId, "test");
+      const whileLocked = await refresh(refreshToken);
+      expect(whileLocked.status).toBe(201);
+      const next = (whileLocked.body as AuthLoginResponse).refreshToken!;
+
+      await app.users.deactivateAccount(userId);
+      const refused = await refresh(next);
+      expect(refused.status).toBe(401);
+
+      // Refused, not used up: it works again once the account is active.
+      await app.users.activateAccount(userId);
+      const reactivated = await refresh(next);
+      expect(reactivated.status).toBe(201);
+
+      await app.users.deleteUser(userId);
+      const last = (reactivated.body as AuthLoginResponse).refreshToken!;
+      expect((await refresh(last)).status).toBe(401);
+    });
+
+    // WHY: here nobody authenticates as the client, so a stolen refresh token
+    // of a confidential client would redeem without its secret.
+    it("refuses the refresh token of an OAuth client, and leaves it usable at /auth/token", async () => {
+      const grant = await app.auth.issue(userId, {
+        kind: "mcp-session",
+        refresh: { ttl: 100_000 },
+        metadata: { authzClientId: "client-1" },
+      });
+      expect((await refresh(grant.refreshToken!)).status).toBe(401);
+      await expect(app.auth.refresh(grant.refreshToken!)).resolves.toBeDefined();
+    });
+
     it("rotates tokens when given the refresh cookie", async () => {
       const res = await app.request("/auth/refresh", {
         method: "POST",

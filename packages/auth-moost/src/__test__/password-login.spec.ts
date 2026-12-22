@@ -397,3 +397,28 @@ describe("pre-sign-in checks", () => {
     expect(checkReads.n).toBe(1);
   });
 });
+
+// WHY: a paused run must not name an account whose sign-in did not go through:
+// a later submit of the same form may be another person's.
+describe("a password sign-in that fails after the password was right", () => {
+  it("leaves nothing of the account in the paused run, and the form is asked again", async () => {
+    const app = await boot();
+    await app.seedUser("alice", PASSWORD);
+    const mallory = await app.seedUser("mallory", NEW_PASSWORD);
+    vi.spyOn(app.users, "getCorrespondenceEmail").mockRejectedValueOnce(
+      new UserAuthError("NOT_FOUND"),
+    );
+    const refused = await app.login("alice", PASSWORD);
+    expect(refused.body.inputRequired?.payload?.id).toBe("LoginCredentialsForm");
+    const { context } = app.savedStates.at(-1) as { context: AuthWfCtx };
+    expect(context.subject).toBeUndefined();
+    expect(context.passwordStamp).toBeUndefined();
+    expect(context.isFirstLogin).toBeUndefined();
+
+    const res = await app.submit(refused.body.wfs, {
+      formData: { username: "mallory", password: NEW_PASSWORD },
+    });
+    expect(res.body.finished, JSON.stringify(res.body).slice(0, 300)).toBe(true);
+    expect((await app.auth.validate(res.body.data!.accessToken))?.userId).toBe(mallory);
+  });
+});

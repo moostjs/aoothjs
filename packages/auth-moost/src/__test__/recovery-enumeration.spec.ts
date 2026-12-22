@@ -43,6 +43,17 @@ class EnumWorkflow extends FlowWorkflow {
   }
 }
 
+/** Picks the channel from the account's row. */
+@Inherit()
+@Injectable()
+@Controller()
+class ChannelLookupWorkflow extends EnumWorkflow {
+  protected override async resolveRecoveryChannel(ctx: { subject?: string }): Promise<"email"> {
+    if (ctx.subject) await this.users.getUser(ctx.subject);
+    return "email";
+  }
+}
+
 const PASSWORD = "Password123!";
 const KNOWN = "alice@example.test";
 const UNKNOWN = "ghost@example.test";
@@ -51,12 +62,13 @@ async function boot(
   source: "typed" | "registered" = "typed",
   storeMode: "durable" | "encapsulated" = "durable",
   rateLimit?: RateLimitInterceptorOptions,
+  workflowClass: typeof EnumWorkflow = EnumWorkflow,
 ): Promise<PreparedFlowApp> {
   deliverySource = source;
   delivered.length = 0;
   minted.length = 0;
   const app = await prepareFlowApp({
-    workflowClass: EnumWorkflow,
+    workflowClass,
     storeMode,
     ...(rateLimit && { rateLimit }),
   });
@@ -98,6 +110,26 @@ describe("recovery by one-time code: no account-existence oracle", () => {
     expect(JSON.stringify(unknown.body)).toContain('"sentTo":"g***t@example.test"');
     // nothing was sent for the ghost
     expect(delivered.map((d) => d.recipient)).toEqual([KNOWN]);
+  });
+
+  // WHY: an unknown identifier must not leave a rejected promise nobody
+  // handles — that ends the process, and anyone can cause it.
+  it("a channel resolver that reads the user: same answer for an unknown identifier, nothing unhandled", async () => {
+    const unhandled: unknown[] = [];
+    const listeners = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    process.on("unhandledRejection", (reason) => unhandled.push(reason));
+    try {
+      const app = await boot("typed", "durable", undefined, ChannelLookupWorkflow);
+      const known = await request(app, KNOWN);
+      const unknown = await request(app, UNKNOWN);
+      expect(shape(unknown)).toEqual(shape(known));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.removeAllListeners("unhandledRejection");
+      for (const listener of listeners) process.on("unhandledRejection", listener);
+    }
   });
 
   it("an inactive (e.g. pending invitation) account is a ghost too", async () => {

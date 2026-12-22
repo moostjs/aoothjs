@@ -20,6 +20,8 @@ export const AOOTH_MESSAGES = {
   INCORRECT_PASSWORD: "Incorrect password",
   SESSION_LIMIT_REACHED: "Session limit reached",
   PASSWORD_CHANGED_SIGN_IN_AGAIN: "Your password was changed. Please sign in again.",
+  /** HTTP 410 — a paused sign-in that cannot go on from where it stopped. */
+  SIGN_IN_AGAIN: "Please sign in again.",
 
   // ── Codes (MFA / OTP) ──
   AOOTH_INVALID_CODE: "Invalid code",

@@ -213,6 +213,85 @@ export const mfaLoopSchema: TWorkflowSchema<AuthWfCtx> = [
   },
 ];
 
+/** Whether this sign-in still has to confirm an email (or phone) channel. */
+export function channelDue(ctx: AuthWfCtx, channel: "email" | "phone"): boolean {
+  if (channel === "phone") return !!ctx.enrollment?.ensurePhone && !ctx.channel?.phoneConfirmed;
+  return (
+    (!!ctx.enrollment?.ensureEmail || !!ctx.guards?.emailVerifiedRequired) &&
+    !ctx.channel?.emailConfirmed
+  );
+}
+
+/**
+ * login.flow's forced enrolment of one channel: `ask/*` collects the address
+ * and sends the code, `verify/*` shows the code form and checks it. Each step
+ * pauses on its OWN form only — the engine resumes exactly the step that
+ * paused, so a step that showed the next one's form would get its answer.
+ *
+ * Both key on `ctx.channel.email` / `.phone`, the address `ask/*` stored —
+ * never on `notice.email` (the security-notice recipient, may be seeded
+ * without any code sent) nor on `ctx.email` (the address of recovery / invite /
+ * signup): either would open a code form for a code nobody sent.
+ *
+ * The pair is one item, `verify/*` alone the next: a run paused on the code
+ * form by a version whose two steps were two items is stored at either
+ * position. In both the submitted code reaches `verify/*` — through the group
+ * the `ask/*` condition is asked, and fails as the address is stored. A run
+ * verified in the group passes the second item by.
+ */
+export function channelEnrolSchema(channel: "email" | "phone"): TWorkflowSchema<AuthWfCtx> {
+  const verify: TWorkflowSchema<AuthWfCtx>[number] = {
+    id: `verify/${channel}`,
+    condition: (ctx) => channelDue(ctx, channel) && !!ctx.channel?.[channel],
+  };
+  return [
+    {
+      steps: [
+        {
+          id: `ask/${channel}`,
+          condition: (ctx) => channelDue(ctx, channel) && !ctx.channel?.[channel],
+        },
+        verify,
+      ],
+    },
+    verify,
+  ];
+}
+
+/**
+ * Whether this sign-in goes on to change the account's credentials: a forced
+ * password change or a forced channel enrolment. A remembered device does not
+ * stand in for the second factor then (`check-trusted-device`).
+ */
+export function changesCredentials(ctx: AuthWfCtx): boolean {
+  return !!ctx.newPasswordRequired || channelDue(ctx, "email") || channelDue(ctx, "phone");
+}
+
+/**
+ * login.flow, right after the policies are resolved: a user who already has a
+ * confirmed factor proves it HERE — before the forced password change and the
+ * forced channel enrolment, which would otherwise let the password alone
+ * replace the password or confirm a channel that then answers the challenge.
+ * A user without a factor passes through; the {@link mfaLoopSchema} after the
+ * enrolment is theirs (and a no-op for whoever proved a factor here).
+ *
+ * ONE schema item, with `prepare-semantic-flags` inside: a paused run is
+ * stored with the indexes of its step, so every later step keeps its index and
+ * a sign-in paused before this item existed resumes where it was —
+ * `AuthWorkflow.requireFactorFirst` then refuses the steps it guards.
+ */
+export const factorFirstSchema: TWorkflowSchema<AuthWfCtx> = [
+  {
+    steps: [
+      // AFTER prepare-guards so it can read ctx.guards.* + ctx.isPasswordInitial/Expired
+      // (which credentials sets inline). Idempotent on re-entry.
+      { id: "prepare-semantic-flags" },
+      { id: "check-confirmed-factor" },
+      { condition: (ctx) => !!ctx.mfa?.hadFactor, steps: mfaLoopSchema },
+    ],
+  },
+];
+
 /**
  * Forced password change — used by login.flow + invite.start (NOT recovery — recovery's
  * gating differs: gated directly on `otp.verified`, NOT `newPasswordRequired`).

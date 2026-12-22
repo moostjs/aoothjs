@@ -22,7 +22,10 @@ import { describe, expect, it } from "vite-plus/test";
 import { prepareControllerApp } from "./controller-utils";
 
 async function issueRefresh(app: Awaited<ReturnType<typeof prepareControllerApp>>) {
-  const issue = await app.auth.issue("alice");
+  // A refresh needs an active account.
+  const alice = await app.users.createUser("alice", "Password123!");
+  await app.users.activateAccount(alice.id);
+  const issue = await app.auth.issue(alice.id);
   if (!issue.refreshToken) {
     throw new Error("test setup: refresh tokens must be enabled");
   }

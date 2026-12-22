@@ -30,6 +30,7 @@ describe("useAuth composable", () => {
       const ctx: AuthContext = {
         userId: "alice",
         method: "token",
+        kind: "session",
         credentialId: "deadbeef",
         expiresAt: Date.now() + 60_000,
       };
