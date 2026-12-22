@@ -45,6 +45,7 @@ import {
   PENDING_AUTHORIZATION_STORE_TOKEN,
 } from "../authz/authz-tokens";
 import { parseCookieValue } from "./controller-utils";
+import { FAST_SCRYPT } from "./fast-scrypt";
 
 const LOOPBACK = "http://127.0.0.1:5000/callback";
 const pkce = (verifier: string): string =>
@@ -725,7 +726,7 @@ async function buildDcrApp(opts?: {
   const pending = new PendingAuthorizationStoreMemory();
   const codes = new AuthCodeStoreMemory();
   const clients = new DynamicClientStoreMemory();
-  const users = new UserService(new UserStoreMemory());
+  const users = new UserService(new UserStoreMemory(), { password: FAST_SCRYPT });
   // The OAUTH.md §6 composition: loopback CLI + dynamic connectors, NO static
   // registry — `registered` is optional on the composite now.
   const policy = new CompositeClientPolicy({

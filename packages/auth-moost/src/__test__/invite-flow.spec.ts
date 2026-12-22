@@ -25,6 +25,7 @@ import {
   prepareFlowApp,
   type PreparedFlowApp,
 } from "./flow-utils";
+import { FAST_SCRYPT } from "./fast-scrypt";
 
 describe("F33: invite issue fails loudly", () => {
   it("a prepareUser returning nothing still creates the pending user and sends the link", async () => {
@@ -815,7 +816,7 @@ describe("S7 (H2): superseded / used links never write to the account", () => {
 
 describe("A1: a store that reads an unset invite marker back as null", () => {
   it("the accept gates treat a null marker as absent; a real one still refuses", async () => {
-    const users = new UserService(new UserStoreMemory());
+    const users = new UserService(new UserStoreMemory(), { password: FAST_SCRYPT });
     const saved: unknown[] = [];
     class RecordingConsents extends ConsentStore {
       override async save(userId: string, events: unknown[]): Promise<void> {
@@ -878,7 +879,7 @@ describe("A1: a store that reads an unset invite marker back as null", () => {
 
 describe("S7 (L2): consent records never land through a superseded link", () => {
   it("persist-consents re-checks the invite before writing", async () => {
-    const users = new UserService(new UserStoreMemory());
+    const users = new UserService(new UserStoreMemory(), { password: FAST_SCRYPT });
     const saved: unknown[] = [];
     class RecordingConsents extends ConsentStore {
       override async save(userId: string, events: unknown[]): Promise<void> {

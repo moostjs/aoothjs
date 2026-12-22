@@ -2,7 +2,7 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 
 import { UserAuthError } from "./errors";
 import { verifyTotpCode } from "./mfa/totp";
-import { PasswordHasher } from "./password/hasher";
+import { PasswordHasher, scryptCost } from "./password/hasher";
 import { normalizePolicies, PasswordPolicy } from "./password/policy";
 import type {
   DeepPartial,
@@ -38,13 +38,14 @@ interface ResolvedConfig {
 const DEFAULT_LOCKOUT: Required<LockoutConfig> = { threshold: 10, duration: 15 * 60_000 };
 
 function resolveConfig(config?: UserServiceConfig): ResolvedConfig {
+  const cost = scryptCost(config?.password);
   return {
     password: {
       pepper: config?.password?.pepper ?? "",
       historyLength: config?.password?.historyLength ?? 0,
-      scryptN: config?.password?.scryptN ?? 16384,
-      scryptR: config?.password?.scryptR ?? 8,
-      scryptP: config?.password?.scryptP ?? 1,
+      scryptN: cost.N,
+      scryptR: cost.r,
+      scryptP: cost.p,
       keyLength: config?.password?.keyLength ?? 64,
       policies: normalizePolicies(config?.password?.policies),
       maxAgeMs: config?.password?.maxAgeMs ?? 0,
@@ -307,6 +308,10 @@ export class UserService<T extends object = object> {
    * it is right, so of any number of parallel guesses at most
    * `lockout.threshold` are ever checked — the rest get `LOCKED`.
    *
+   * A right password whose stored hash cost less than the configured scrypt
+   * parameters is hashed again with those (the password stays the same:
+   * `lastChanged`, history, sessions and trusted devices are not touched).
+   *
    * `opts.recordLogin: false` verifies without stamping, so `lastLogin` and
    * the failed count are left as they were (a lapsed lock is still lifted) — for
    * a caller that completes the sign-in later (MFA, a forced password change …)
@@ -335,6 +340,7 @@ export class UserService<T extends object = object> {
 
     if (await this.hasher.verify(password, user.password.hash)) {
       await this.releaseAttempt(user.id, attempt);
+      await this.upgradeHash(user, password);
       const mfaRequired = this.hasConfirmedMfaMethods(user.mfa);
       // Read before the stamp below overwrites it.
       const firstLogin = !user.account.lastLogin;
@@ -350,6 +356,7 @@ export class UserService<T extends object = object> {
       return { user, mfaRequired, firstLogin };
     }
 
+    await this.hasher.spendDifference(password, user.password.hash);
     return this.failAttempt(user.id, attempt, "INVALID_CREDENTIALS");
   }
 
@@ -399,6 +406,11 @@ export class UserService<T extends object = object> {
     return now;
   }
 
+  /**
+   * Whether `password` is the account's. A plain check: it counts no failed
+   * attempt and ignores a lock, so guard a route that lets a client try
+   * passwords with {@link reauthenticate} instead.
+   */
   async verifyPassword(id: string, password: string): Promise<boolean> {
     const user = await this.store.findById(id);
     if (!user) throw new UserAuthError("NOT_FOUND");
@@ -406,25 +418,42 @@ export class UserService<T extends object = object> {
   }
 
   /**
-   * Change the password after verifying the current one. Applies the password
-   * policies and history, and drops every trusted device (remembered MFA skip)
-   * in the same write.
+   * A signed-in user enters their password again. Shares the failed-attempt
+   * count and the lockout with {@link login}: a wrong password throws
+   * `INVALID_CREDENTIALS` and counts (with `details.lockEnds` when it locked
+   * the account), a locked or inactive account throws `LOCKED` / `INACTIVE`
+   * without checking it. A right one counts nothing and records no login.
+   * Returns the account row.
+   */
+  async reauthenticate(
+    id: string,
+    password: string,
+    lockoutOverride?: Partial<LockoutConfig>,
+  ): Promise<UserCredentials & T> {
+    const attempt = await this.takeAttempt(id, lockoutOverride);
+    if (!(await this.hasher.verify(password, attempt.user.password.hash))) {
+      return this.failAttempt(id, attempt, "INVALID_CREDENTIALS");
+    }
+    await this.releaseAttempt(id, attempt);
+    return attempt.user;
+  }
+
+  /**
+   * Change the password after verifying the current one, which counts as in
+   * {@link reauthenticate}. Applies the password policies and history, and
+   * drops every trusted device (remembered MFA skip) in the same write.
    */
   async changePassword(
     id: string,
     currentPassword: string,
     newPassword: string,
     repeatPassword?: string,
+    lockoutOverride?: Partial<LockoutConfig>,
   ): Promise<void> {
     if (repeatPassword !== undefined && newPassword !== repeatPassword) {
       throw new UserAuthError("PASSWORDS_MISMATCH");
     }
-
-    const user = await this.getUser(id);
-
-    const valid = await this.hasher.verify(currentPassword, user.password.hash);
-    if (!valid) throw new UserAuthError("INVALID_CREDENTIALS");
-
+    const user = await this.reauthenticate(id, currentPassword, lockoutOverride);
     await this.applyPasswordChange(id, user, newPassword);
   }
 
@@ -1229,6 +1258,25 @@ export class UserService<T extends object = object> {
     };
   }
 
+  /**
+   * Replace a stored hash weaker than the configured cost, now that the
+   * password is known — only while the row still holds that hash, so a
+   * password changed meanwhile is not undone. A failure must not fail the
+   * sign-in: the next one tries again.
+   */
+  private async upgradeHash(user: UserCredentials & T, password: string): Promise<void> {
+    const old = user.password.hash;
+    if (!this.hasher.isWeaker(old)) return;
+    try {
+      const hash = await this.hasher.hash(password);
+      await this.store.withCas(user.id, (current) =>
+        current.password.hash === old ? { set: { password: { hash } } } : null,
+      );
+    } catch {
+      // the old hash still verifies
+    }
+  }
+
   private hasConfirmedMfaMethods(mfa: MfaData): boolean {
     return mfa.methods.some((m) => m.confirmed);
   }
@@ -1289,8 +1337,8 @@ export class UserService<T extends object = object> {
    * threshold. A right credential gives the attempt back
    * ({@link releaseAttempt}, or `verifyMfa`'s own write); a wrong one leaves it
    * ({@link failAttempt}). So parallel guesses can never have more than
-   * `threshold` credentials checked. Shared by `login` and `verifyMfa`: the two
-   * factors have one counter.
+   * `threshold` credentials checked. Shared by `login`, `verifyMfa` and
+   * `reauthenticate`: they have one counter.
    *
    * `lockoutOverride` lets a caller (e.g. a workflow policy resolver) force a
    * different posture for THIS lock — notably `{ duration: 0 }` to make the

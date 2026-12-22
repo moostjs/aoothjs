@@ -18,6 +18,7 @@ import type { AuthOptions } from "../auth.config";
 import { authGuardInterceptor } from "../auth.guard";
 import { rateLimitInterceptors, type RateLimitInterceptorOptions } from "../rate-limit/interceptor";
 import { requestVia, setTestArbacUserRoles, TestArbacUserProvider } from "./test-harness";
+import { FAST_SCRYPT } from "./fast-scrypt";
 
 export interface MyClaims extends Record<string, unknown> {
   roles?: string[];
@@ -112,7 +113,10 @@ export async function prepareControllerApp(
   });
 
   const userStore = new UserStoreMemory();
-  const users = new UserService(userStore, opts.userConfig);
+  const users = new UserService(userStore, {
+    ...opts.userConfig,
+    password: { ...FAST_SCRYPT, ...opts.userConfig?.password },
+  });
 
   const {
     authOptions: _a,

@@ -116,7 +116,7 @@ Every `protected` member below is an override seam — change behavior by subcla
 | `resolveMfaPolicy`                                                               | MFA mode / available transports / TOTP issuer                                           | `optional`, all transports  | login, invite, add-mfa                                                                           |
 | `resolveEnrollment`                                                              | force a confirmed email/phone before issuing                                            | `ensureEmail/Phone: false`  | login                                                                                            |
 | `resolveDeviceTrust`                                                             | trusted-device posture (enabled / optIn / skipsMfa)                                     | disabled                    | login                                                                                            |
-| `resolveLockout`                                                                 | failed-login lockout mode (temporary / self-service / admin-only)                       | `temporary`                 | login, recovery                                                                                  |
+| `resolveLockout`                                                                 | failed-login lockout mode (temporary / self-service / admin-only)                       | `temporary`                 | login, recovery, change-password, add-mfa                                                        |
 | `resolveGuards`                                                                  | login-time guards (passwordInitial / passwordExpiry / emailVerifiedRequired)            | initial-password guard on   | login                                                                                            |
 | `resolveSessionPolicy`                                                           | session concurrency limit                                                               | none                        | login                                                                                            |
 | `resolveFinalize`                                                                | new-device notice ([recognition](#device-recognition)-gated) + post-login redirect mode | both off                    | login                                                                                            |
@@ -222,7 +222,7 @@ A login run pauses on one or more of these forms before issuing tokens. Which pa
 7. **Concurrency-limit prompt** — when `resolveSessionPolicy` sets a max-sessions limit and it's exceeded.
 8. **Authorize consent** — only when the login was started from `GET /auth/authorize` (the [authorization-server](./authorization-server) flow). After authentication the run verifies the `aooth_authz` browser binding and pauses on `AuthorizeConsentForm`; **Authorize** mints the code, **Deny** returns `error=access_denied`. With `resolveAuthzReauthPolicy() → { mode: 'consent-only' }`, a live browser session skips the credentials and the MFA challenge and, when nothing else is due, pauses straight here ("Signed in as …" names the acting identity). See [Consent gate & browser binding](./authorization-server#consent-gate-browser-binding) and [Consent-only for live sessions](./authorization-server#consent-only).
 
-A login step that changes credentials (the password form, `ask/*`, `verify/*`) refuses a run in which a user who has a confirmed factor has not been asked for it — the user enrolled one while the run was paused, or a login schema of your own puts these steps before the MFA loop — with `410 SIGN_IN_AGAIN`.
+A login step that changes credentials (the password form, `ask/*`, `verify/*`) refuses a run in which a user who has a confirmed factor has not been asked for it — the user enrolled one while the run was paused, or a login schema of your own puts these steps before the MFA loop — with `410 SIGN_IN_AGAIN`. The same steps answer 410 when the account was deactivated (`SIGN_IN_AGAIN`) or its password was changed elsewhere (`PASSWORD_CHANGED_SIGN_IN_AGAIN`) while the run was paused.
 
 Before finishing, a run that verified the password re-checks that the password hasn't changed since. A run paused on a later form (MFA, enrolment, terms, the authorize consent prompt, …) and resumed after the password was changed elsewhere ends with `PASSWORD_CHANGED_SIGN_IN_AGAIN` instead of issuing tokens or an authorization code.
 
@@ -376,6 +376,36 @@ protected override resolveEnrollPreConfirmed(ctx: AuthWfCtx, method: MfaTranspor
 ```
 
 **Keep the equality check** — the magic-link proof transfers ONLY to the address it was delivered to; vouching for whatever the user typed would write an unproven inbox as a confirmed factor. TOTP is never asked (possession of an authenticator cannot be proven by construction), and a vouch never outlives its address (`useDifferentMethod`/cancel clear it with the rest of the enrol scratch). Deployments that prefer the double-check simply keep the default.
+
+### Dropping an MFA method {#dropped-mfa-methods}
+
+`resolveMfaPolicy` may stop offering a method, for everyone or for one role. A user who confirmed it before then signs in like this:
+
+| The user's confirmed factors | `mode: 'required'`                                                            | `mode: 'optional'`   |
+| ---------------------------- | ----------------------------------------------------------------------------- | -------------------- |
+| at least one offered         | proves an offered one; the dropped ones are neither listed nor accepted       | the same             |
+| only dropped ones            | proves a dropped one, then enrols an offered one before the session is issued | proves a dropped one |
+
+So the password alone never replaces a factor, and neither does a sign-in link. **Keep delivering the codes** of a dropped sms / email method until its users have another one, or they cannot pass the first step. A remembered device does not stand in for the enrolment.
+
+With no method on offer at all (`availableTransports: []`), `'optional'` signs in a user without a factor, and `'required'` answers 500: nobody could enrol. To turn MFA off, use `mode: 'disabled'`.
+
+**Users who lost the old device.** With an address you [pin](#pin-enrolment-address), its inbox can be the proof instead:
+
+```ts
+protected override resolveMfaPolicy(ctx: AuthWfCtx) {
+  return {
+    mode: "required" as const,
+    availableTransports: ["email" as const],
+    issuer: "My App",
+    droppedFactorProof: "pinned-address" as const, // default: "factor"
+  };
+}
+```
+
+A user who only has dropped factors then goes straight to the enrolment, and the code sent to the pinned address replaces the old factor. Whoever knows the password and reads that inbox is in — if the inbox also receives password resets, it alone is enough. The setting takes effect only under `mode: 'required'` and when **every** offered method is sms or email with a pinned address; otherwise the old factor is asked for, because a typed address or an authenticator app would let the password alone enrol a factor. The code is always sent: `resolveEnrollPreConfirmed` is not asked.
+
+An override of `loadEnrolledMfaMethods` that hides a confirmed factor does not open the enrolment: its forms answer `410 SIGN_IN_AGAIN` until the user proved a factor.
 
 ### Pin the enrolment address to an account record {#pin-enrolment-address}
 

@@ -9,6 +9,7 @@ import { withoutPublicProjection } from "../workflow/public-projection";
 import { AuthWorkflow } from "../workflow/auth-workflow";
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
 import { inLocale, localizedHttpApp, type PreparedFlowApp, prepareFlowApp } from "./flow-utils";
+import { FAST_SCRYPT } from "./fast-scrypt";
 
 // Texts are translated when a response is rendered, never into persisted
 // workflow state: a flow opened in one language and resumed in another
@@ -158,7 +159,7 @@ describe("ctx.public: a per-response projection, stripped at persist time", () =
   it("is an ordinary property of the live context", () => {
     const wf = new Exposed(
       {},
-      new UserService(new UserStoreMemory()),
+      new UserService(new UserStoreMemory(), { password: FAST_SCRYPT }),
       new AuthCredential({ store: new CredentialStoreMemory() }),
       new ConsentStore(),
     );
@@ -207,7 +208,7 @@ class Exposed extends AuthWorkflow {
 describe("workflow texts that bypassed the catalogue", () => {
   const wf = new Exposed(
     {},
-    new UserService(new UserStoreMemory()),
+    new UserService(new UserStoreMemory(), { password: FAST_SCRYPT }),
     new AuthCredential({ store: new CredentialStoreMemory() }),
     new ConsentStore(),
   );

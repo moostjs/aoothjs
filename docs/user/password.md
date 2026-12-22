@@ -24,14 +24,14 @@ hasher.generatePassword(length?: number /* default 16 */): string
 | `historyLength` | `number` | `0`     | How many old hashes `UserService` keeps in `password.history[]`. |
 | `scryptN`       | `number` | `16384` | scrypt cost (CPU/memory). Power of two.                          |
 | `scryptR`       | `number` | `8`     | scrypt block size.                                               |
-| `scryptP`       | `number` | `1`     | scrypt parallelization.                                          |
+| `scryptP`       | `number` | `5`     | scrypt parallelization. `1` when you set `scryptN` or `scryptR`. |
 | `keyLength`     | `number` | `64`    | Derived key length, bytes.                                       |
 
 Most consumers don't construct `PasswordHasher` directly — `UserService` does it from `config.password`. Use `users.getPasswordHasher()` if you need direct access.
 
 ## Self-describing hashes
 
-Hashes carry their scrypt parameters inline, so raising `scryptN` in config tomorrow doesn't break yesterday's hashes — `verify` always runs scrypt with the parameters baked into the stored value. Existing records re-hash at the current cost the next time the user changes their password.
+Hashes carry their scrypt parameters inline, so raising `scryptN` in config tomorrow doesn't break yesterday's hashes — `verify` always runs scrypt with the parameters baked into the stored value. A stored hash that took less work (`N × r × p`) than the configured cost is hashed again at the user's next right password in `login`.
 
 ## Hash + verify example
 
@@ -108,18 +108,19 @@ hasher.generatePassword(24); // → 24 chars, same guarantees
 
 ## Cost tuning
 
-The defaults (`N=16384, r=8, p=1, keyLength=64`) target ~50 ms on a modern x86 server core. Raise `scryptN` to a higher power of two (32768, 65536, ...) to slow the hash as hardware improves:
+The default cost is `N=16384, r=8, p=5`: [OWASP's minimum for scrypt](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#scrypt) in its 16 MiB form. `p` multiplies the CPU time and not the memory; the other OWASP settings trade CPU for memory (`2 ** 15`/3 passes at 32 MiB, `2 ** 16`/2 at 64 MiB, `2 ** 17`/1 at 128 MiB):
 
 ```ts
-// 2026 defaults — about ~100 ms per hash
 const users = new UserService(store, {
-  password: { scryptN: 32768, pepper: process.env.PEPPER },
+  password: { scryptN: 2 ** 17, scryptP: 1, pepper: process.env.PEPPER },
 });
 ```
 
+A cost you set is taken as set: once any of `scryptN`, `scryptR`, `scryptP` is given, a missing `scryptR` is 8 and a missing `scryptP` is 1. Every sign-in pays the cost, so measure it on your server: Node runs scrypt on its thread pool (4 threads unless `UV_THREADPOOL_SIZE` says otherwise), which bounds how many passwords are checked at once.
+
 Memory-hard settings work out of the box: scrypt needs about `128 × N × r` bytes, and the hasher sizes Node's `maxmem` to the parameters (capped at 1 GiB), so OWASP-level costs such as `scryptN: 2 ** 17` hash and verify.
 
-Because the hash string carries N/r/p/l, **existing hashes still verify**. They get re-written at the new cost the next time the user changes their password. If you need a forced re-hash, run a job that calls `setPassword` for every user (e.g. on a forced password reset).
+**Existing hashes still verify, and `login` upgrades them.** After a right password, a stored hash that took less work than the configured cost is replaced by one with that cost. Nothing else changes: not `lastChanged`, the history, the sessions or the trusted devices. A stronger stored hash is left alone. Until then a wrong password for such an account takes as long as for any other, so response time does not single it out. Users who never sign in keep the old hash.
 
 ## Surfacing policy errors after `changePassword` fails
 

@@ -300,8 +300,10 @@ describe("a login run paused across a password change", () => {
     await app.users.setPassword(userId, NEW_PASSWORD);
 
     const resumed = await app.submit(paused.body.wfs, { action: "skip" });
-    expect(resumed.body.data?.accessToken).toBeUndefined();
-    expect(resumed.body.message?.level).toBe("error");
+    expect(resumed).toMatchObject({
+      status: 410,
+      body: { code: "PASSWORD_CHANGED_SIGN_IN_AGAIN" },
+    });
     expect(await app.auth.listSessions(userId)).toEqual([]);
   });
 });

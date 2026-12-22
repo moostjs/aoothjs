@@ -13,6 +13,7 @@ import { ConsentStore } from "../consent.store";
 import { AuthWorkflow, buildInviteAlreadyAcceptedEnvelope } from "../workflow/auth-workflow";
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
 import { prepareFlowApp } from "./flow-utils";
+import { FAST_SCRYPT } from "./fast-scrypt";
 
 // A2 (F59/F35): every user-facing workflow text is code-keyed and overridable.
 
@@ -68,7 +69,7 @@ describe("AuthWorkflow messages option", () => {
   });
 
   it("invite HttpErrors carry a stable code next to the resolved text", async () => {
-    const users = new UserService(new UserStoreMemory());
+    const users = new UserService(new UserStoreMemory(), { password: FAST_SCRYPT });
     const flow = new AuthWorkflow(
       { messages: (code) => (code === "AOOTH_USER_ALREADY_EXISTS" ? "Gibt es" : undefined) },
       users,

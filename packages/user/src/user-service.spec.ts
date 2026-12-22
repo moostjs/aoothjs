@@ -833,14 +833,14 @@ describe("UserService", () => {
 
   describe("changePassword", () => {
     it("should change password with correct current password", async () => {
-      const alice = await svc.createUser("alice", "oldpass");
+      const alice = await createActiveUser(svc, "alice", "oldpass");
       await svc.changePassword(alice.id, "oldpass", "newpass");
       expect(await svc.verifyPassword(alice.id, "newpass")).toBe(true);
       expect(await svc.verifyPassword(alice.id, "oldpass")).toBe(false);
     });
 
     it("should throw INVALID_CREDENTIALS for wrong current password", async () => {
-      const alice = await svc.createUser("alice", "oldpass");
+      const alice = await createActiveUser(svc, "alice", "oldpass");
       try {
         await svc.changePassword(alice.id, "wrong", "newpass");
         expect.unreachable();
@@ -850,7 +850,7 @@ describe("UserService", () => {
     });
 
     it("should throw PASSWORDS_MISMATCH when repeat doesn't match", async () => {
-      const alice = await svc.createUser("alice", "oldpass");
+      const alice = await createActiveUser(svc, "alice", "oldpass");
       try {
         await svc.changePassword(alice.id, "oldpass", "newpass", "different");
         expect.unreachable();
@@ -860,7 +860,7 @@ describe("UserService", () => {
     });
 
     it("should throw PASSWORD_IN_HISTORY for current password reuse", async () => {
-      const alice = await svc.createUser("alice", "mypass");
+      const alice = await createActiveUser(svc, "alice", "mypass");
       try {
         await svc.changePassword(alice.id, "mypass", "mypass");
         expect.unreachable();
@@ -874,7 +874,7 @@ describe("UserService", () => {
         password: { ...FAST_SCRYPT, historyLength: 3 },
         clock: () => now,
       });
-      const alice = await historySvc.createUser("alice", "pass1");
+      const alice = await createActiveUser(historySvc, "alice", "pass1");
       await historySvc.changePassword(alice.id, "pass1", "pass2");
       await historySvc.changePassword(alice.id, "pass2", "pass3");
 
@@ -892,7 +892,7 @@ describe("UserService", () => {
         password: { ...FAST_SCRYPT, policies: [ppHasMinLength(8), ppHasUpperCase(1)] },
         clock: () => now,
       });
-      const alice = await policySvc.createUser("alice", "OldPass1!");
+      const alice = await createActiveUser(policySvc, "alice", "OldPass1!");
       try {
         await policySvc.changePassword(alice.id, "OldPass1!", "short");
         expect.unreachable();

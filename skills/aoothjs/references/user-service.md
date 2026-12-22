@@ -20,20 +20,18 @@
 
 `UserServiceConfig` resolves with these defaults (`user-service.ts:36`):
 
-| Key                      | Default      | Notes                                                                                                                                                                          |
-| ------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `password.pepper`        | `""`         | Prefixed to every password before scrypt. Irrecoverable if lost.                                                                                                               |
-| `password.historyLength` | `0`          | `0` disables password-history check.                                                                                                                                           |
-| `password.scryptN`       | `16384`      | Stored on the hash string; per-hash forward compat on `verify`.                                                                                                                |
-| `password.scryptR`       | `8`          |                                                                                                                                                                                |
-| `password.scryptP`       | `1`          |                                                                                                                                                                                |
-| `password.keyLength`     | `64`         | Hash output bytes.                                                                                                                                                             |
-| `password.policies`      | `[]`         | Array of `PasswordPolicyDef` or `PasswordPolicyInstance` — normalized on init.                                                                                                 |
-| `lockout.threshold`      | `10` / `0`   | `lockout` omitted → `10` (with `duration` 15 min). A passed `lockout` object → each missing field is `0`; `{ threshold: 0 }` disables lockout.                                 |
-| `lockout.duration`       | 15 min / `0` | `0` produces permanent locks when the threshold trips (so `{ threshold: 5 }` locks permanently).                                                                               |
-| `clock`                  | `Date.now`   | Injectable for tests.                                                                                                                                                          |
-| `deviceTrust.secret`     | _(unset)_    | Required for trusted-device AND seen-device APIs — those throw if absent; `hasDeviceTrustSecret()` is the non-throwing probe.                                                  |
-| `emailField`             | _(unset)_    | Name of the `@aooth.user.email`-annotated column — the UNPROVEN last link in `getCorrespondenceEmail`'s chain. Thread from `getAoothUserHandleSpec(Model).emailField` at boot. |
+| Key                            | Default             | Notes                                                                                                                                                                                           |
+| ------------------------------ | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `password.pepper`              | `""`                | Prefixed to every password before scrypt. Irrecoverable if lost.                                                                                                                                |
+| `password.historyLength`       | `0`                 | `0` disables password-history check.                                                                                                                                                            |
+| `password.scryptN` / `R` / `P` | `16384` / `8` / `5` | OWASP minimum at 16 MiB. Setting any one of them makes a missing R `8` and P `1`. Stored on the hash string; `login` re-hashes a stored hash of less work (`N·r·p`) at the next right password. |
+| `password.keyLength`           | `64`                | Hash output bytes.                                                                                                                                                                              |
+| `password.policies`            | `[]`                | Array of `PasswordPolicyDef` or `PasswordPolicyInstance` — normalized on init.                                                                                                                  |
+| `lockout.threshold`            | `10` / `0`          | `lockout` omitted → `10` (with `duration` 15 min). A passed `lockout` object → each missing field is `0`; `{ threshold: 0 }` disables lockout.                                                  |
+| `lockout.duration`             | 15 min / `0`        | `0` produces permanent locks when the threshold trips (so `{ threshold: 5 }` locks permanently).                                                                                                |
+| `clock`                        | `Date.now`          | Injectable for tests.                                                                                                                                                                           |
+| `deviceTrust.secret`           | _(unset)_           | Required for trusted-device AND seen-device APIs — those throw if absent; `hasDeviceTrustSecret()` is the non-throwing probe.                                                                   |
+| `emailField`                   | _(unset)_           | Name of the `@aooth.user.email`-annotated column — the UNPROVEN last link in `getCorrespondenceEmail`'s chain. Thread from `getAoothUserHandleSpec(Model).emailField` at boot.                  |
 
 `getConfig()` returns the resolved config as `Readonly<ResolvedConfig>`; `getPasswordHasher()` exposes the constructed `PasswordHasher` for escape-hatch use.
 
@@ -105,12 +103,16 @@ The SINGLE writer of `lastLogin`: stamps `account.lastLogin = clock()` + resets 
 
 ### `verifyPassword(id, password) → Promise<boolean>`
 
-No side effects, bypasses lockout. Useful for re-auth confirmations (e.g. "confirm to change password" UI flows).
+No side effects, bypasses lockout → NEVER behind a route (unlimited guesses for a session holder); use `reauthenticate`.
 
-### `changePassword(id, current, new, repeat?) → Promise<void>`
+### `reauthenticate(id, password, lockoutOverride?) → Promise<UserCredentials & T>`
+
+A signed-in user enters the password again (delete account, change email …). Shares the failed count + lock with `login`: wrong → `INVALID_CREDENTIALS` (`details.lockEnds` when it locked), locked / inactive → `LOCKED` / `INACTIVE` unchecked; right → counts nothing, no `lastLogin`. The bundled manage-MFA password step uses it.
+
+### `changePassword(id, current, new, repeat?, lockoutOverride?) → Promise<void>`
 
 1. `repeat !== undefined && new !== repeat` → `PASSWORDS_MISMATCH`.
-2. `current` mismatch → `INVALID_CREDENTIALS`.
+2. `current` is checked with `reauthenticate` → `INACTIVE` / `LOCKED` / `INVALID_CREDENTIALS` (counted).
 3. `checkPolicies(new, passwordData)` — failure throws `POLICY_VIOLATION` with `details.policies = [{description, passed}, ...]`.
 4. Parallel `Promise.all` verifies `new` against `current.hash` + every `password.history[]` entry — any match throws `PASSWORD_IN_HISTORY`.
 5. Persist new hash + rotate history (length capped at `historyLength`; `0` keeps history empty) AND empty `trustedDevices` in the same write (every remembered device asks for MFA again; `seenDevices` untouched).

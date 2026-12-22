@@ -10,6 +10,7 @@ import {
   type PreparedFlowApp,
   prepareFlowApp,
 } from "./flow-utils";
+import { FAST_SCRYPT } from "./fast-scrypt";
 
 // WHY: the bundled password forms hard-coded an 8-character minimum, so a
 // stricter configured policy passed the form and was refused by the server,
@@ -18,7 +19,6 @@ import {
 // password exactly as the form does in the browser with the context it served.
 
 const CURRENT = "Password123!";
-const FAST_SCRYPT = { scryptN: 1024, scryptR: 1, scryptP: 1, keyLength: 32 };
 
 // biome-ignore lint/suspicious/noExplicitAny: navigating atscript runtime metadata
 type AnyForm = any;

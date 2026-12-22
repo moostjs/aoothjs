@@ -9,6 +9,7 @@ import { AOOTH_MESSAGES, resolveAoothMessage } from "../workflow/auth-messages";
 import { AuthWorkflow, buildInviteAlreadyAcceptedEnvelope } from "../workflow/auth-workflow";
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
 import { inLocale, localizedHttpApp, prepareFlowApp } from "./flow-utils";
+import { FAST_SCRYPT } from "./fast-scrypt";
 
 // The message chain: `messages` (app override) → moost translator → English.
 
@@ -110,7 +111,7 @@ describe("AuthWorkflow under Accept-Language", () => {
 
   it("a coded HttpError carries code and params, its text in the event's language", async () => {
     setTranslator({ en: {}, de: DE });
-    const users = new UserService(new UserStoreMemory());
+    const users = new UserService(new UserStoreMemory(), { password: FAST_SCRYPT });
     const flow = new AuthWorkflow(
       {},
       users,

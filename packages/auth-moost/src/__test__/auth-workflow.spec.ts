@@ -23,6 +23,7 @@ import type { AuthDeliveryPayload } from "../workflow/auth-workflow";
 import { AuthWorkflow, haversineKm, humanizeUserAgent } from "../workflow/auth-workflow";
 import { enrollTrioSteps, mfaStepUpLoop } from "../workflow/auth-workflow.schemas";
 import type { AuthWorkflowOpts } from "../workflow/auth-workflow.opts";
+import { FAST_SCRYPT } from "./fast-scrypt";
 
 // ── Test scaffolding ───────────────────────────────────────────────────────
 
@@ -128,7 +129,7 @@ function makeDeps(): {
   auth: AuthCredential;
   consentStore: ConsentStore;
 } {
-  const users = new UserService(new UserStoreMemory());
+  const users = new UserService(new UserStoreMemory(), { password: FAST_SCRYPT });
   const auth = new AuthCredential({
     store: new CredentialStoreMemory(),
     method: "token",
@@ -1855,7 +1856,7 @@ describe("resolveEnrollPreConfirmed (verified-by-construction enrolment)", () =>
         return !!ctx.accept && method === "email" && address === ctx.email;
       }
     }
-    const users = new UserService(new UserStoreMemory());
+    const users = new UserService(new UserStoreMemory(), { password: FAST_SCRYPT });
     const auth = new AuthCredential({
       store: new CredentialStoreMemory(),
       method: "token",
@@ -2334,6 +2335,7 @@ describe("resolveTotpAccountLabel (authenticator account label)", () => {
   it("enroll-pick-method bakes the label into the otpauth URI (auto-pick path)", async () => {
     const { wf, users } = makeStubFormWorkflow();
     const { id } = await users.createUser("alice@corp.example", "pw");
+    await users.activateAccount(id);
     const ctx: AuthWfCtx = {
       subject: id,
       mfaPolicy: { mode: "optional", availableTransports: ["totp"], issuer: "MyApp" },
@@ -2347,6 +2349,7 @@ describe("resolveTotpAccountLabel (authenticator account label)", () => {
   it("enroll-totp-qr provisions with the same label (manage pre-seeded path)", async () => {
     const { wf, users } = makeStubFormWorkflow();
     const { id } = await users.createUser("bob@corp.example", "pw");
+    await users.activateAccount(id);
     const ctx: AuthWfCtx = {
       subject: id,
       mfaPolicy: { mode: "optional", availableTransports: ["totp", "email"], issuer: "MyApp" },
@@ -2385,6 +2388,7 @@ describe("resolveTotpAccountLabel (authenticator account label)", () => {
   it("provisioning stays idempotent — a re-pause never rotates the staged secret", async () => {
     const { wf, users } = makeStubFormWorkflow();
     const { id } = await users.createUser("carol@corp.example", "pw");
+    await users.activateAccount(id);
     const ctx: AuthWfCtx = {
       subject: id,
       mfaPolicy: { mode: "optional", availableTransports: ["totp", "email"], issuer: "MyApp" },
@@ -2653,7 +2657,7 @@ describe("Consent-only authorize (silent session → consent)", () => {
   });
 
   it("maxSessionAgeMs: stale session origin (and origin-less legacy tokens) fall back; fresh origin binds", async () => {
-    const users = new UserService(new UserStoreMemory());
+    const users = new UserService(new UserStoreMemory(), { password: FAST_SCRYPT });
     // Session ORIGIN minted 1h ago (injected clock), still live (2h ttl).
     const originAt = Date.now() - 60 * 60_000;
     const auth = new AuthCredential({

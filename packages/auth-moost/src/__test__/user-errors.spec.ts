@@ -17,6 +17,7 @@ import { userAuthErrorInterceptor, userAuthErrorToHttp } from "../user-errors";
 import { AuthWorkflow } from "../workflow/auth-workflow";
 import { prepareControllerApp } from "./controller-utils";
 import { prepareFlowApp } from "./flow-utils";
+import { FAST_SCRYPT } from "./fast-scrypt";
 
 describe("userAuthErrorToHttp", () => {
   it.each<[UserAuthErrorType, number, string | undefined]>([
@@ -126,7 +127,7 @@ describe("bundled workflow store-error translation", () => {
     }
     const wf = new Exposed(
       {},
-      new UserService(new UserStoreMemory()),
+      new UserService(new UserStoreMemory(), { password: FAST_SCRYPT }),
       new AuthCredential({ store: new CredentialStoreMemory() }),
       new ConsentStore(),
     );

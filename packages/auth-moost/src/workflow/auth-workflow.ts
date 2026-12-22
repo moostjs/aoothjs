@@ -1505,8 +1505,8 @@ export class AuthWorkflow {
    * Resolve the failed-login lockout posture (admin-only / self-service /
    * temporary — see `AuthWfLockoutMode`). Reached from login.flow (decides the
    * lock duration passed to `users.login` / `users.verifyMfa` on a threshold
-   * trip) and recovery.flow (decides whether `unlock-account` runs after a
-   * reset). Default `temporary` preserves the prior auto-expiry behavior.
+   * trip), recovery.flow (decides whether `unlock-account` runs after a
+   * reset), and the password re-entry of change-password and manage-MFA. Default `temporary` preserves the prior auto-expiry behavior.
    * Customers override per-tenant / per-user (e.g. force `admin-only` for
    * privileged accounts).
    */
@@ -1983,15 +1983,21 @@ export class AuthWorkflow {
       ] as const);
       if (sub) pub.altActions = sub;
     }
+    // `mfa.method`, `mfa.methodCount` and `trust` describe the running challenge:
+    // a later form (the code of `verify/email`, say) must not read the one
+    // already passed.
+    const challengePassed = !!ctx.otp?.verified;
     if (ctx.mfa) {
-      const sub = pickDefined(ctx.mfa, ["method", "methodCount", "enrolledMethods"] as const);
+      const sub = challengePassed
+        ? pickDefined(ctx.mfa, ["enrolledMethods"] as const)
+        : pickDefined(ctx.mfa, ["method", "methodCount", "enrolledMethods"] as const);
       if (sub) pub.mfa = sub;
     }
     if (ctx.pincode) {
       const sub = pickDefined(ctx.pincode, ["sentTo", "codeLength", "resendAllowedAt"] as const);
       if (sub) pub.pincode = sub;
     }
-    if (ctx.trust) {
+    if (ctx.trust && !challengePassed) {
       const sub = pickDefined(ctx.trust, ["optIn"] as const);
       if (sub) pub.trust = sub;
     }
@@ -3498,6 +3504,12 @@ export class AuthWorkflow {
     return ctx.lockout && ctx.lockout.mode !== "temporary" ? { duration: 0 } : undefined;
   }
 
+  /** {@link lockoutOverride} for a password entered again by a signed-in user (no `prepare-lockout` there). */
+  private async reentryLockout(ctx: AuthWfCtx): Promise<{ duration: number } | undefined> {
+    ctx.lockout ??= await this.resolveLockout(ctx);
+    return this.lockoutOverride(ctx);
+  }
+
   @Step("prepare-session-policy")
   @Public()
   prepareSessionPolicy(@WorkflowParam("context") ctx: AuthWfCtx): undefined | Promise<undefined> {
@@ -4289,10 +4301,13 @@ export class AuthWorkflow {
     }
     ctx.isPasswordInitial = false;
     ctx.isPasswordExpired = false;
-    // login.flow: gates the post-MFA `revoke-sessions` and exempts the run
-    // from `check-password-unchanged`. Other flows ignore it.
+    // login.flow: gates the post-MFA `revoke-sessions`.
     ctx.passwordChanged = true;
     delete ctx.passwordFormStamp;
+    if (ctx.passwordStamp !== undefined) {
+      const { password } = await this.users.getUser(ctx.subject);
+      ctx.passwordStamp = password.lastChanged ?? 0;
+    }
     // Clear the forced-change flag now that the user has set a fresh
     // password — without this, downstream forms keep seeing the gate as
     // active. Notably `PincodeForm.rememberDevice` is hidden while
@@ -4384,9 +4399,13 @@ export class AuthWorkflow {
         input.currentPassword,
         input.newPassword,
         input.confirmPassword,
+        await this.reentryLockout(ctx),
       );
     } catch (err) {
       if (err instanceof UserAuthError) {
+        if (err.type === "LOCKED") {
+          throw this.throwPublic(ctx, wf, { formMessage: this.msg("AOOTH_ACCOUNT_LOCKED") });
+        }
         const field = userAuthErrorField(err.type) ?? "newPassword";
         throw this.throwPublic(ctx, wf, { errors: { [field]: userAuthErrorText(err) } });
       }
@@ -4699,12 +4718,12 @@ export class AuthWorkflow {
    * confirmed factor(s) are of kinds the policy no longer allows, so nothing is
    * MFA-challengeable (`addMfa.stepUpMode === "password"`; see `init-add-mfa`).
    * Pauses on `PasswordReauthForm`, verifies the account password via
-   * `UserService.verifyPassword`, and on success flips `ctx.otp.verified` — the
+   * `UserService.reauthenticate` (a wrong one counts toward the lockout), and on success flips `ctx.otp.verified` — the
    * SAME step-up success signal `mfaStepUpLoop` sets — so `manage-stepup-done`
    * (swap-to-store) and `manage-menu` proceed identically. `cancel` aborts to
    * the cancelled terminal (fail closed: no management write without a fresh
    * proof of identity). Only ARBAC-gated callers reach it (session-bound
-   * subject), and `verifyPassword` is the same check `changePassword` enforces.
+   * subject), and it is the same check `changePassword` enforces.
    */
   @Step("manage-password-reauth")
   @ArbacResource("auth.add-mfa")
@@ -4718,9 +4737,16 @@ export class AuthWorkflow {
       return undefined;
     }
     const input = wf.resolveInput() as { password: string };
-    const ok = await this.users.verifyPassword(username, input.password);
-    if (!ok)
-      throw this.throwPublic(ctx, wf, { errors: { password: this.msg("INCORRECT_PASSWORD") } });
+    try {
+      await this.users.reauthenticate(username, input.password, await this.reentryLockout(ctx));
+    } catch (err) {
+      if (!(err instanceof UserAuthError)) throw err;
+      if (err.type === "INVALID_CREDENTIALS") {
+        throw this.throwPublic(ctx, wf, { errors: { password: this.msg("INCORRECT_PASSWORD") } });
+      }
+      if (err.type !== "LOCKED") throw userAuthErrorToHttp(err);
+      throw this.throwPublic(ctx, wf, { formMessage: this.msg("AOOTH_ACCOUNT_LOCKED") });
+    }
     (ctx.otp ??= {}).verified = true;
     return undefined;
   }
@@ -5068,16 +5094,24 @@ export class AuthWorkflow {
 
   /**
    * Whether the account has a confirmed factor the MFA challenge can check —
-   * other than a channel in `own`, which this run confirmed itself.
+   * other than a channel in `own`, which this run confirmed itself; only of
+   * the transports `kinds`, when given.
    */
-  private hasCheckableFactor(user: UserCredentials, own?: AuthWfChannelState): boolean {
-    return user.mfa.methods.some(
-      (m) =>
+  private hasCheckableFactor(
+    user: UserCredentials,
+    own?: AuthWfChannelState,
+    kinds?: MfaTransport[],
+  ): boolean {
+    return user.mfa.methods.some((m) => {
+      const kind = this.mfaKindOf(m.name);
+      return (
         m.confirmed &&
-        this.mfaKindOf(m.name) !== null &&
-        !(m.name === "email" && own?.emailConfirmed && m.value === own.email) &&
-        !(m.name === "sms" && own?.phoneConfirmed && m.value === own.phone),
-    );
+        kind !== null &&
+        (!kinds || kinds.includes(kind)) &&
+        !(kind === "email" && own?.emailConfirmed && m.value === own.email) &&
+        !(kind === "sms" && own?.phoneConfirmed && m.value === own.phone)
+      );
+    });
   }
 
   /**
@@ -5088,16 +5122,17 @@ export class AuthWorkflow {
    * while it was paused, or it never passed there (a login schema of the app's
    * own that puts these steps first) — answers 410 `SIGN_IN_AGAIN` unless the
    * account still has no factor to prove but the channels this run confirmed.
+   *
+   * A run that did prove one may have been left open since: it answers 410 when
+   * the account was deactivated or its password changed elsewhere
+   * (`ctx.passwordStamp`; `check-password-unchanged` comes too late for a step
+   * that writes), or — when it proved a factor of a dropped transport — once
+   * the account has one of an available transport.
    */
   private async requireFactorFirst(ctx: AuthWfCtx & { subject: string }): Promise<void> {
-    const hadFactor = ctx.mfa?.hadFactor;
-    if (hadFactor || ctx.otp?.verified) return;
     // The other flows' forms: their link or code is the proof. (The manage
     // flow's step-up sets `otp.verified`; without one the user had no factor.)
     if (ctx.accept || ctx.postReset || ctx.signup) return;
-    const policyResult = this.resolveMfaPolicy(ctx);
-    const policy = policyResult instanceof Promise ? await policyResult : policyResult;
-    if (policy.mode === "disabled") return;
     let user: UserCredentials;
     try {
       user = await this.users.getUser(ctx.subject);
@@ -5106,8 +5141,22 @@ export class AuthWorkflow {
       if (err instanceof UserAuthError && err.type === "NOT_FOUND") return;
       throw err;
     }
+    if (ctx.passwordStamp !== undefined && ctx.passwordStamp !== (user.password.lastChanged ?? 0)) {
+      throw this.httpError(410, "PASSWORD_CHANGED_SIGN_IN_AGAIN");
+    }
+    if (!user.account.active) throw this.httpError(410, "SIGN_IN_AGAIN");
+    if (ctx.otp?.verified || ctx.mfa?.pinnedProof) {
+      const available = ctx.mfaPolicy?.availableTransports;
+      if (ctx.mfa?.onlyDropped && this.hasCheckableFactor(user, ctx.channel, available)) {
+        throw this.httpError(410, "SIGN_IN_AGAIN");
+      }
+      return;
+    }
+    const policyResult = this.resolveMfaPolicy(ctx);
+    const policy = policyResult instanceof Promise ? await policyResult : policyResult;
+    if (policy.mode === "disabled") return;
     // Without the recorded check, a confirmed channel may be one the user had.
-    const own = hadFactor === false ? ctx.channel : undefined;
+    const own = ctx.mfa?.hadFactor === false ? ctx.channel : undefined;
     if (this.hasCheckableFactor(user, own)) throw this.httpError(410, "SIGN_IN_AGAIN");
   }
 
@@ -5143,8 +5192,10 @@ export class AuthWorkflow {
 
   /** Whether the policy requires a factor the account does not have: no cookie stands in for it. */
   private async enrolmentDue(ctx: AuthWfCtx, subject: string): Promise<boolean> {
-    if (ctx.mfaPolicy?.mode !== "required") return false;
-    return !this.hasCheckableFactor(await this.users.getUserSnapshot(subject, current()));
+    const { mode, availableTransports = [] } = ctx.mfaPolicy ?? {};
+    if (mode !== "required" || availableTransports.length === 0) return false;
+    const user = await this.users.getUserSnapshot(subject, current());
+    return !this.hasCheckableFactor(user, undefined, availableTransports);
   }
 
   /**
@@ -5208,10 +5259,12 @@ export class AuthWorkflow {
    * Load + summarise the user's enrolled MFA methods and mirror form-gating
    * flags (`mfa.methodCount`, `trust.optIn`) onto ctx. Pure data-load.
    *
-   * `ctx.mfaPolicy.availableTransports` limits what can be ENROLLED: at
-   * sign-in every confirmed factor counts, one of a dropped transport too, or
-   * dropping it would leave its users with the password alone. The manage flow
-   * lists only the available ones (its step-up falls back to the password).
+   * Only confirmed factors of `ctx.mfaPolicy.availableTransports` are listed.
+   * A sign-in whose user has none of those lists the factors of the dropped
+   * transports instead (`mfa.onlyDropped`), or dropping a transport would leave
+   * its users with the password alone — unless `droppedFactorProof` lets a
+   * pinned address prove the enrolment (`mfa.pinnedProof`). The manage flow
+   * lists none then (its step-up falls back to the password).
    */
   @Step("load-enrolled-mfa-methods")
   @Public()
@@ -5219,13 +5272,9 @@ export class AuthWorkflow {
     if (!ctx.subject) return undefined;
     const user = await this.users.getUserSnapshot(ctx.subject, current());
     const mfa = (ctx.mfa ??= {});
-    const listed = ctx.addMfa && new Set(ctx.mfaPolicy?.availableTransports);
     const methods = this.users.getAvailableMfaMethods(user.mfa);
-    const summary: MfaSummary[] = methods
-      .filter((m: MfaMethodInfo) => {
-        const kind = this.mfaKindOf(m.name);
-        return kind !== null && (!listed || listed.has(kind));
-      })
+    const all: MfaSummary[] = methods
+      .filter((m: MfaMethodInfo) => this.mfaKindOf(m.name) !== null)
       .map((m: MfaMethodInfo) => {
         const kind = this.mfaKindOf(m.name) as "sms" | "email" | "totp";
         return {
@@ -5235,6 +5284,14 @@ export class AuthWorkflow {
           isDefault: m.isDefault,
         };
       });
+    let summary = all.filter((m) => ctx.mfaPolicy?.availableTransports.includes(m.kind));
+    if (!ctx.addMfa) {
+      mfa.onlyDropped = summary.length === 0 && all.length > 0;
+      mfa.pinnedProof = mfa.onlyDropped && (await this.pinnedAddressProves(ctx));
+      if (mfa.onlyDropped && !mfa.pinnedProof) summary = all;
+      // A method picked before (the default, an older pause) may be off the list.
+      if (mfa.method && !summary.some((m) => m.kind === mfa.method)) delete mfa.method;
+    }
     mfa.enrolledMethods = summary;
     mfa.methodCount = summary.length;
     const trustOptIn = !!(ctx.deviceTrust?.enabled && ctx.deviceTrust?.optIn);
@@ -5242,14 +5299,24 @@ export class AuthWorkflow {
     return undefined;
   }
 
+  /** Whether the policy lets the enrolment's code stand in for a dropped factor — see `droppedFactorProof`. */
+  private async pinnedAddressProves(ctx: AuthWfCtx): Promise<boolean> {
+    const policy = ctx.mfaPolicy;
+    if (policy?.mode !== "required" || policy.droppedFactorProof !== "pinned-address") return false;
+    // A sign-in link proved an inbox already: a second code to one is no second factor.
+    if (ctx.magicLink) return false;
+    for (const method of policy.availableTransports) {
+      if (method === "totp") return false;
+      if (!this.pinnedAddress(method, await this.resolveEnrollAddress(ctx, method))) return false;
+    }
+    return policy.availableTransports.length > 0;
+  }
+
   /**
    * Pick which MFA method to use from `ctx.mfa.enrolledMethods`. Decision-only,
    * no IO. Honors `ctx.mfa.current` (pre-selected by `prepare-mfa` from the
    * user's `defaultMethod`), auto-picks when only one method is enrolled,
    * falls back to the `isDefault` method. Gated on `!ctx.mfa.ignoreDefault`.
-   * A factor of a transport the policy dropped is picked for the user only
-   * when they have no other (its codes may no longer be delivered); the
-   * picker offers it either way.
    */
   @Step("select-mfa-method")
   @Public()
@@ -5266,11 +5333,7 @@ export class AuthWorkflow {
       return undefined;
     }
     if (!mfa.ignoreDefault) {
-      const available = summary.filter((m) => ctx.mfaPolicy?.availableTransports.includes(m.kind));
-      const pick =
-        available.length === 1
-          ? available[0]
-          : (available.length > 0 ? available : summary).find((m) => m.isDefault);
+      const pick = summary.find((m) => m.isDefault);
       if (pick) mfa.method = pick.kind;
     }
     return undefined;
@@ -5687,6 +5750,8 @@ export class AuthWorkflow {
       m.address = address;
       return undefined;
     }
+    // The pin the enrolment relies on as the proof is gone since: never a typed one.
+    if (ctx.mfa?.pinnedProof) throw this.httpError(410, "SIGN_IN_AGAIN");
     const mode = this.enrollMode(ctx);
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.enrollAddress);
     const action = wf.resolveAction();
@@ -5740,7 +5805,8 @@ export class AuthWorkflow {
     const m = (ctx.mfaEnroll ??= {});
     const method = m.method as MfaTransport;
     const address = m.address as string;
-    if (await this.resolveEnrollPreConfirmed(ctx, method, address)) {
+    // (a vouch is no proof when the code has to stand in for the old factor)
+    if (!ctx.mfa?.pinnedProof && (await this.resolveEnrollPreConfirmed(ctx, method, address))) {
       m.preConfirmed = true;
       return undefined;
     }
@@ -6281,10 +6347,10 @@ export class AuthWorkflow {
    * Login-only guard before the `record-login` funnel (and again before
    * `mint-authz-code`, past the consent pause): the account's
    * `password.lastChanged` must still be the one the `credentials` step
-   * verified (`ctx.passwordStamp`). A run paused after the password check (MFA,
-   * enrolment, consents …) and resumed after the password was changed
-   * elsewhere finishes with an error instead of issuing tokens or minting an
-   * authorization code. Skipped when this run changed the password itself.
+   * verified, or the one this run then set itself (`ctx.passwordStamp`). A run
+   * paused after that (MFA, enrolment, consents …) and resumed after the
+   * password was changed elsewhere finishes with an error instead of issuing
+   * tokens or minting an authorization code.
    */
   @Step("check-password-unchanged")
   @Public()
@@ -7977,7 +8043,7 @@ export class AuthWorkflow {
     // password was changed elsewhere must not finish on it (no tokens, no code).
     {
       id: "check-password-unchanged",
-      condition: (ctx) => ctx.passwordStamp !== undefined && !ctx.passwordChanged,
+      condition: (ctx) => ctx.passwordStamp !== undefined,
     },
     // …nor on an account deactivated or locked while it was paused.
     { id: "check-can-sign-in", condition: (ctx) => !!ctx.subject && !ctx.aborted },
@@ -8020,8 +8086,7 @@ export class AuthWorkflow {
     // the password right before the code is minted.
     {
       id: "check-password-unchanged",
-      condition: (ctx) =>
-        ctx.authz?.approved === true && ctx.passwordStamp !== undefined && !ctx.passwordChanged,
+      condition: (ctx) => ctx.authz?.approved === true && ctx.passwordStamp !== undefined,
     },
     { break: (ctx) => !!ctx.aborted },
     { id: "mint-authz-code", condition: (ctx) => ctx.authz?.approved === true },

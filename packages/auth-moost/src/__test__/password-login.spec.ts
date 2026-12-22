@@ -44,6 +44,8 @@ const seams = {
   federatedOutcome: "needs-link" as "needs-link" | "linked",
   /** Called between `check-password-unchanged` and `check-can-sign-in`. */
   betweenChecks: undefined as ((subject: string) => Promise<void>) | undefined,
+  /** Called at `extra-step`, the last step before those checks. */
+  beforeChecks: undefined as ((subject: string) => Promise<void>) | undefined,
 };
 
 class CountingStore extends UserStoreMemory {
@@ -68,9 +70,9 @@ class Capturing extends FlowWorkflow {
   protected override afterLogin(ctx: AuthWfCtx): void {
     firstLogins.push(ctx.isFirstLogin);
   }
-  override extraStep(_ctx: AuthWfCtx): unknown {
+  override extraStep(ctx: AuthWfCtx): unknown {
     extraSteps.n++;
-    return undefined;
+    return ctx.subject ? seams.beforeChecks?.(ctx.subject) : undefined;
   }
   protected override resolveFinalize(_ctx: AuthWfCtx): NonNullable<AuthWfCtx["finalize"]> {
     return { notifyNewDevice: true, redirect: false };
@@ -127,6 +129,7 @@ async function boot(workflowOpts?: Partial<AuthWorkflowOpts>): Promise<PreparedF
   seams.mfa = false;
   seams.federatedOutcome = "needs-link";
   seams.betweenChecks = undefined;
+  seams.beforeChecks = undefined;
   return prepareFlowApp({
     workflowClass: Capturing,
     workflowOpts,
@@ -362,21 +365,39 @@ describe("pre-sign-in checks", () => {
     expect(locked.body.data?.accessToken).toBeUndefined();
     expect(checkReads.n).toBe(2);
 
-    // Same order: a run paused (on the optional MFA offer) across a password
-    // change AND a lock answers with the password change.
+    // Same order: a password change AND a lock since the password was verified
+    // answer with the password change.
     seams.betweenChecks = undefined;
-    seams.mfa = true;
-    const id = await app.seedUser("order@example.test", PASSWORD);
-    const paused = await app.login("order@example.test", PASSWORD);
-    expect(paused.body.inputRequired?.payload?.id).toBe("EnrollPickMethodForm");
-    later(); // a new `password.lastChanged`
-    await app.users.setPassword(id, NEW_PASSWORD);
-    await app.users.lockAccount(id, "admin", 60_000);
-    const res = await app.submit(paused.body.wfs, { action: "skip" });
+    await app.seedUser("order@example.test", PASSWORD);
+    seams.beforeChecks = async (subject) => {
+      later(); // a new `password.lastChanged`
+      await app.users.setPassword(subject, NEW_PASSWORD);
+      await app.users.lockAccount(subject, "admin", 60_000);
+    };
+    const res = await app.login("order@example.test", PASSWORD);
     expect(res.body.message).toMatchObject({
       level: "error",
       text: "Your password was changed. Please sign in again.",
     });
+  });
+
+  it("also refuse a password replaced after the run's own forced change", async () => {
+    const app = await boot();
+    const id = await seedNeverSignedIn(app, "twice@example.test");
+    await app.users.update(id, { password: { isInitial: true } } as never);
+    const atForm = await app.login("twice@example.test", PASSWORD);
+    expect(atForm.body.inputRequired?.payload?.id).toBe("SetPasswordForm");
+    seams.beforeChecks = async (subject) => {
+      later();
+      await app.users.setPassword(subject, "Another123!");
+    };
+    const res = await app.submit(atForm.body.wfs, setPasswordInput);
+    expect(extraSteps.n).toBe(1);
+    expect(res.body.message).toMatchObject({
+      level: "error",
+      text: "Your password was changed. Please sign in again.",
+    });
+    expect(res.body.data?.accessToken).toBeUndefined();
   });
 
   it("consult the app's assertCanSignIn, handing it the shared fresh row", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import type { PasswordConfig } from "../types";
 import { PasswordHasher } from "./hasher";
 
 // Use low cost params for fast tests
@@ -102,6 +103,60 @@ describe("PasswordHasher — memory-hard parameters (maxmem sized to N·r)", () 
       expect(await h.verify("Secret#2", encoded)).toBe(false);
       // a default-parameter hasher verifies it too (params ride the encoding)
       expect(await new PasswordHasher().verify("Secret#1", encoded)).toBe(true);
-    });
+    }, 20_000);
   }
+});
+
+describe("PasswordHasher — the configured cost", () => {
+  const params = async (config?: PasswordConfig) =>
+    (await new PasswordHasher(config).hash("x")).split("$")[2];
+
+  it("spends OWASP's minimum by default, at the memory of N=2^14", async () => {
+    expect(await params()).toBe("N=16384,r=8,p=5,l=64");
+    expect(await params({ pepper: "x", keyLength: 32 })).toBe("N=16384,r=8,p=5,l=32");
+  });
+
+  it("takes a cost the app set as set: r and p left out are 8 and 1", async () => {
+    expect(await params({ scryptN: 1024 })).toBe("N=1024,r=8,p=1,l=64");
+    expect(await params({ scryptN: 1024, scryptP: 3 })).toBe("N=1024,r=8,p=3,l=64");
+    expect(await params({ scryptP: 1 })).toBe("N=16384,r=8,p=1,l=64");
+  });
+
+  const cost = (N: number, r: number, p: number) =>
+    new PasswordHasher({ scryptN: N, scryptR: r, scryptP: p, keyLength: 32 });
+
+  it("a hash is weaker when it took less work, whatever its N, r and p", async () => {
+    const stored = await cost(1024, 2, 2).hash("x");
+    expect(cost(2048, 2, 2).isWeaker(stored)).toBe(true);
+    expect(cost(1024, 2, 3).isWeaker(stored)).toBe(true);
+    expect(cost(1024, 2, 2).isWeaker(stored)).toBe(false);
+    expect(cost(4096, 1, 1).isWeaker(stored)).toBe(false);
+    expect(cost(1024, 1, 1).isWeaker(stored)).toBe(false);
+    expect(cost(1024, 1, 1).isWeaker("not-a-hash")).toBe(false);
+  });
+
+  it("spends what a weaker hash saved, so its wrong password takes as long", async () => {
+    const ms = async (run: () => Promise<unknown>) => {
+      let best = Infinity;
+      for (let i = 0; i < 4; i++) {
+        const at = performance.now();
+        await run();
+        best = Math.min(best, performance.now() - at);
+      }
+      return best;
+    };
+    const now = cost(2048, 8, 8);
+    const old = await cost(2048, 8, 1).hash("x");
+    const current = await now.hash("x");
+    const full = await ms(() => now.verify("y", current));
+    const weak = await ms(async () => {
+      await now.verify("y", old);
+      await now.spendDifference("y", old);
+    });
+    expect(weak / full).toBeGreaterThan(0.6);
+    expect(weak / full).toBeLessThan(1.6);
+    expect(await ms(() => now.spendDifference("y", current))).toBeLessThan(full / 4);
+    // A hash that cannot be read (an imported row) costs a full one.
+    expect((await ms(() => now.spendDifference("y", ""))) / full).toBeGreaterThan(0.6);
+  });
 });

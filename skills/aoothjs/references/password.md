@@ -23,9 +23,6 @@ import { PasswordHasher } from "@aooth/user";
 
 const hasher = new PasswordHasher({
   pepper: process.env.PASSWORD_PEPPER ?? "",
-  scryptN: 16384,
-  scryptR: 8,
-  scryptP: 1,
   keyLength: 64,
 });
 
@@ -39,7 +36,7 @@ const ok = await hasher.verify("Strong-Pass-1!", encoded);
 | `verify(password, encoded)`   | Parses N/r/p/keyLength + salt + hash out of `encoded`, re-derives with `pepper + password`, `timingSafeEqual`s the derived buffer against the stored. |
 | `generatePassword(length=16)` | Cryptographically-random string with ≥1 char from each category (lower / upper / digit / special). Fisher-Yates shuffled.                             |
 
-Defaults match `PasswordConfig` defaults: `N=16384, r=8, p=1, keyLength=64, saltLength=32`.
+Defaults match `PasswordConfig` defaults: `N=16384, r=8, p=5, keyLength=64, saltLength=32` (p = 1 once you set `scryptN` or `scryptR`). `isWeaker(encoded)`: less work (`N·r·p`) than this hasher → `UserService.login` re-hashes it after a right password.
 
 ## Hash-string format
 

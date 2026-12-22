@@ -65,6 +65,7 @@ import {
   setTestArbacUserRoles,
   TestArbacUserProvider,
 } from "./test-harness";
+import { FAST_SCRYPT } from "./fast-scrypt";
 
 /**
  * In-process full-stack harness: `AuthController` triggers + a real
@@ -314,7 +315,10 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
       accessTtl: 60_000,
       refresh: { ttl: 600_000, rotation: "always" },
     });
-  const users = new UserService(userStore ?? new UserStoreMemory(), userConfig);
+  const users = new UserService(userStore ?? new UserStoreMemory(), {
+    ...userConfig,
+    password: { ...FAST_SCRYPT, ...userConfig?.password },
+  });
   const consentStore = new ConsentStore();
   const pending = new PendingAuthorizationStoreMemory();
   const codes = new AuthCodeStoreMemory();

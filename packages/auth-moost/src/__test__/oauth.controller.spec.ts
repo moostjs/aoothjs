@@ -11,6 +11,7 @@ import { authGuardInterceptor } from "../auth.guard";
 import { OAUTH_CSRF_COOKIE } from "../oauth/oauth-csrf";
 import { OAuthController } from "../oauth/oauth.controller";
 import { FEDERATED_IDENTITY_STORE_TOKEN } from "../oauth/oauth-tokens";
+import { FAST_SCRYPT } from "./fast-scrypt";
 
 const STATE_SECRET = "test-oauth-state-secret-0123456789";
 
@@ -37,7 +38,7 @@ async function buildApp(): Promise<Harness> {
     accessTtl: 60_000,
     refresh: { ttl: 600_000, rotation: "always" },
   });
-  const users = new UserService(new UserStoreMemory());
+  const users = new UserService(new UserStoreMemory(), { password: FAST_SCRYPT });
   const registry = new OAuthProviderRegistry({
     baseUrl: "https://app.test",
     stateSecret: STATE_SECRET,

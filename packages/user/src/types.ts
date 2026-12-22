@@ -170,7 +170,7 @@ export interface PasswordConfig {
   scryptN?: number;
   /** scrypt block size r (default 8) */
   scryptR?: number;
-  /** scrypt parallelism p (default 1) */
+  /** scrypt parallelism p (default 5; 1 when `scryptN` or `scryptR` is set) */
   scryptP?: number;
   /** Hash output length in bytes (default 64) */
   keyLength?: number;

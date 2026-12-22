@@ -173,7 +173,8 @@ export const mfaStepUpLoop: TWorkflowSchema<AuthWfCtx> = [
 export const mfaLoopSchema: TWorkflowSchema<AuthWfCtx> = [
   { id: "prepare-mfa" },
   {
-    while: (ctx) => ctx.mfaPolicy?.mode !== "disabled" && !ctx.otp?.verified,
+    while: (ctx) =>
+      ctx.mfaPolicy?.mode !== "disabled" && (!ctx.otp?.verified || enrolmentOwed(ctx)),
     steps: [
       {
         id: "check-trusted-device",
@@ -196,12 +197,10 @@ export const mfaLoopSchema: TWorkflowSchema<AuthWfCtx> = [
       },
       // TOTP challenge
       { id: "totp-check", condition: (ctx) => !ctx.otp?.verified && ctx.mfa?.method === "totp" },
-      // Forced enrolment trio (fires when user has no enrolled methods)
+      // Forced enrolment trio (fires when user has no enrolled methods). Also
+      // with no transport available: `enroll-pick-method` then ends the loop.
       {
-        condition: (ctx) =>
-          !ctx.otp?.verified &&
-          (ctx.mfa?.enrolledMethods?.length ?? 0) === 0 &&
-          (ctx.mfaPolicy?.availableTransports?.length ?? 0) > 0,
+        condition: (ctx) => !ctx.otp?.verified && (ctx.mfa?.enrolledMethods?.length ?? 0) === 0,
         steps: enrollTrioSteps,
       },
       // Risk step-up — may clear otp.verified to re-arm the loop
@@ -209,9 +208,33 @@ export const mfaLoopSchema: TWorkflowSchema<AuthWfCtx> = [
         id: "risk-step-up",
         condition: (ctx) => !!ctx.otp?.verified && !ctx.session?.riskStepUpEvaluated,
       },
+      // A user who proved a factor of a dropped transport enrols an available
+      // one. LAST in the loop: a paused run is stored with the index of its step.
+      { condition: enrolmentOwed, steps: enrollTrioSteps },
     ],
   },
 ];
+
+/**
+ * Whether the sign-in, its second factor proven, still has to enrol a factor of
+ * an available transport: the policy requires one, and the account only has
+ * factors of dropped ones. Waits for a due password change or channel
+ * enrolment (the channel it confirms may be the factor), so the factor-first
+ * loop leaves it to the loop after those.
+ */
+export function enrolmentOwed(ctx: AuthWfCtx): boolean {
+  const available = ctx.mfaPolicy?.availableTransports ?? [];
+  return (
+    ctx.mfaPolicy?.mode === "required" &&
+    available.length > 0 &&
+    !!ctx.mfa?.onlyDropped &&
+    !!ctx.otp?.verified &&
+    !ctx.mfaEnroll?.done &&
+    !changesCredentials(ctx) &&
+    !(ctx.channel?.emailConfirmed && available.includes("email")) &&
+    !(ctx.channel?.phoneConfirmed && available.includes("sms"))
+  );
+}
 
 /** Whether this sign-in still has to confirm an email (or phone) channel. */
 export function channelDue(ctx: AuthWfCtx, channel: "email" | "phone"): boolean {

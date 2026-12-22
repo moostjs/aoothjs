@@ -151,8 +151,28 @@ export interface AuthWfCompletionState {
 /** Unified MFA policy — replaces login's hardcoded defaults + invite's `{issuer}` resolver. */
 export interface AuthWfMfaPolicy {
   mode: "required" | "optional" | "disabled";
+  /**
+   * What users may enrol, and what the sign-in asks for: a user with a
+   * confirmed factor of one of these proves such a factor. A user who only has
+   * factors of other (dropped) transports proves one of those and, under
+   * `'required'`, then enrols one of these before the session is issued.
+   */
   availableTransports: MfaTransport[];
   issuer: string;
+  /**
+   * What a user proves whose confirmed factors are all of dropped transports:
+   * - `'factor'` (default) — one of those factors;
+   * - `'pinned-address'` — nothing of the old: the enrolment of an available
+   *   transport starts right away, and its code to the address
+   *   `resolveEnrollAddress` pins is the proof (for users who lost the old
+   *   device). Whoever reads that inbox and has the password is in; where the
+   *   inbox also receives password resets, it alone is enough. Applies
+   *   under `mode: 'required'` and only when EVERY available transport is
+   *   sms / email with a pinned address, else as `'factor'`: a typed address or
+   *   an authenticator would let the password alone enrol a factor. A sign-in
+   *   by magic link also asks for the old factor.
+   */
+  droppedFactorProof?: "factor" | "pinned-address";
 }
 
 /**
@@ -166,6 +186,17 @@ export interface AuthWfMfaState {
    * changes the account's credentials; unset on a run that skipped the step.
    */
   hadFactor?: boolean;
+  /**
+   * Login: every confirmed factor of the account is of a transport the policy
+   * dropped. Under `mode: 'required'` the user enrols an available one after
+   * proving the old (`enrolmentOwed`).
+   */
+  onlyDropped?: boolean;
+  /**
+   * Login: the enrolment's code to a pinned address stands in for the dropped
+   * factors (`AuthWfMfaPolicy.droppedFactorProof`).
+   */
+  pinnedProof?: boolean;
   enrolledMethods?: MfaSummary[];
   current?: MfaTransport;
   method?: "sms" | "email" | "totp";
@@ -739,7 +770,8 @@ export interface AuthWfPublicState {
   /**
    * Mirrors `ctx.mfa` — only the fields forms read (method picker /
    * useDifferentMethod gating / transport-hint copy). Internal fields like
-   * `saveAsDefault`, `ignoreDefault`, `current` stay on `ctx.mfa`.
+   * `saveAsDefault`, `ignoreDefault`, `current` stay on `ctx.mfa`. `method` and
+   * `methodCount` are there only until the challenge is passed.
    */
   mfa?: { method?: MfaTransport; methodCount?: number; enrolledMethods?: MfaSummary[] };
   /**
@@ -749,7 +781,7 @@ export interface AuthWfPublicState {
    * currently rate-limited.
    */
   pincode?: { sentTo?: string; codeLength?: number; resendAllowedAt?: number };
-  /** Mirrors `ctx.trust.optIn` — gates the "Remember this device" checkbox. */
+  /** Mirrors `ctx.trust.optIn` — gates the "Remember this device" checkbox; absent once the challenge is passed. */
   trust?: { optIn?: boolean };
   /**
    * Mirrors `ctx.password` — policy ruleset for the live-rules renderer
@@ -849,13 +881,12 @@ export interface AuthWfCtx {
   /**
    * Set by `create-password-form` once it stored a new password. In login.flow
    * it gates the `revoke-sessions` step after the MFA loop (sessions opened
-   * with the old password end) and exempts the run from
-   * `check-password-unchanged`. Server-only flow control.
+   * with the old password end). Server-only flow control.
    */
   passwordChanged?: boolean;
   /**
    * `password.lastChanged` of the account as the `credentials` step verified
-   * it. `check-password-unchanged` compares it before the login is recorded,
+   * it, or as `create-password-form` then set it. `check-password-unchanged` compares it before the login is recorded,
    * so a run paused across a password change can't finish on the replaced
    * password. Server-only flow control.
    */

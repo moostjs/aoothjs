@@ -127,7 +127,7 @@ Distinguish the two surfaces:
 
 Both share the lockout-counter trip semantics:
 
-- The attempt was added to `failedLoginAttempts` before the credential was checked, and stays there.
+- The attempt (`login`, `verifyMfa`, `reauthenticate`, `changePassword`) was added to `failedLoginAttempts` before the credential was checked, and stays there.
 - If the count hits `lockout.threshold`, the account is locked and `details.lockEnds` is populated on **this** error.
 - Otherwise `details` is undefined.
 

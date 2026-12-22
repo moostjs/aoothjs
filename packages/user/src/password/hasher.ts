@@ -1,7 +1,7 @@
 import { scrypt, randomBytes, timingSafeEqual } from "node:crypto";
 import type { PasswordConfig } from "../types";
 
-const DEFAULTS = { N: 16384, r: 8, p: 1, keyLength: 64, saltLength: 32 };
+const DEFAULTS = { N: 16384, r: 8, p: 5, keyLength: 64, saltLength: 32 };
 const PREFIX = "$scrypt$";
 
 interface ParsedHash {
@@ -62,6 +62,21 @@ function parseHash(encoded: string): ParsedHash | null {
   };
 }
 
+/**
+ * The scrypt cost of `config`. With none of the three parameters set it is the
+ * default (N = 16384, r = 8, p = 5: OWASP's minimum at 16 MiB per hash). A cost
+ * the app set itself is taken as set: what it leaves out is r = 8, p = 1.
+ */
+export function scryptCost(config?: PasswordConfig): { N: number; r: number; p: number } {
+  const { scryptN, scryptR, scryptP } = config ?? {};
+  const own = scryptN !== undefined || scryptR !== undefined || scryptP !== undefined;
+  return {
+    N: scryptN ?? DEFAULTS.N,
+    r: scryptR ?? DEFAULTS.r,
+    p: scryptP ?? (own ? 1 : DEFAULTS.p),
+  };
+}
+
 export class PasswordHasher {
   private readonly pepper: string;
   private readonly N: number;
@@ -71,9 +86,7 @@ export class PasswordHasher {
 
   constructor(config?: PasswordConfig) {
     this.pepper = config?.pepper ?? "";
-    this.N = config?.scryptN ?? DEFAULTS.N;
-    this.r = config?.scryptR ?? DEFAULTS.r;
-    this.p = config?.scryptP ?? DEFAULTS.p;
+    ({ N: this.N, r: this.r, p: this.p } = scryptCost(config));
     this.keyLength = config?.keyLength ?? DEFAULTS.keyLength;
   }
 
@@ -98,6 +111,36 @@ export class PasswordHasher {
     });
     if (derived.length !== parsed.hash.length) return false;
     return timingSafeEqual(derived, parsed.hash);
+  }
+
+  /**
+   * Whether `encoded` was made with less work (N · r · p) than this hasher
+   * spends. A stronger hash is no reason to re-hash, so two apps on one user
+   * table with different costs do not rewrite each other's hashes.
+   */
+  isWeaker(encoded: string): boolean {
+    const parsed = parseHash(encoded);
+    return !!parsed && parsed.N * parsed.r * parsed.p < this.N * this.r * this.p;
+  }
+
+  /**
+   * Spend the work `encoded`'s verification saved against a hash of this
+   * hasher's cost, so the answer to a wrong password takes as long for a
+   * weaker stored hash, or one that cannot be read at all, as for any other.
+   * No-op for a hash that is not weaker.
+   */
+  async spendDifference(password: string, encoded: string): Promise<void> {
+    const parsed = parseHash(encoded);
+    if (!parsed) {
+      await this.hash(password);
+      return;
+    }
+    if (!this.isWeaker(encoded)) return;
+    // Work is linear in p, so the rest is more lanes of the stored N and r.
+    const { N, r } = parsed;
+    const p = Math.round((this.N * this.r * this.p) / (N * r)) - parsed.p;
+    if (p > 0)
+      await scryptAsync(this.pepper + password, parsed.salt, parsed.keyLength, { N, r, p });
   }
 
   generatePassword(length = 16): string {
