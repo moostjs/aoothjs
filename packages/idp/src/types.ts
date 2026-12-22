@@ -131,7 +131,10 @@ export interface FederatedPolicy {
   emailMatch?: EmailMatchPolicy;
   /** `false` → unknown subjects with no link are rejected (invite-only). Default `true`. */
   allowSignup?: boolean;
-  /** Derives the new account's username. Default: `email`, else `${provider}:${subject}`. */
+  /**
+   * Derives the new account's username. Default: the `email` when the provider
+   * says it is verified, else `${provider}:${subject}`.
+   */
   usernameStrategy?: (p: NormalizedProfile) => string;
   /** Providers whose `email_verified` we trust for `auto-link-if-verified`. Default `[]`. */
   trustEmailVerifiedFrom?: string[];
@@ -139,9 +142,15 @@ export interface FederatedPolicy {
 
 export type ResolvedFederatedPolicy = Required<FederatedPolicy>;
 
-/** Default username strategy: the verified email, else the stable `provider:subject`. */
+/**
+ * Default username strategy: the email when the provider attests it
+ * (`emailVerified === true`), else the stable `provider:subject`. The username
+ * is a sign-in and recovery handle, so an unverified email must not become one:
+ * whoever typed it at the provider would own the account its real owner later
+ * recovers.
+ */
 export function defaultUsernameStrategy(p: NormalizedProfile): string {
-  return p.email ?? `${p.provider}:${p.subject}`;
+  return p.emailVerified === true && p.email ? p.email : `${p.provider}:${p.subject}`;
 }
 
 /** Apply RFC §4 safe defaults over a partial policy. */

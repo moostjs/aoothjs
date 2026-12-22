@@ -71,7 +71,10 @@ export class FederatedLoginService<T extends object = object> {
     // 2. Email match — only meaningful with a fresh email and not create-separate.
     if (profile.email && this.policy.emailMatch !== "create-separate") {
       const candidate = await this.users.findByHandle(profile.email);
-      if (candidate) {
+      // The lookup may match loosely (a database collation): only an account
+      // whose stored handle IS this email is a match — a look-alike address,
+      // verified or not, is someone else's.
+      if (candidate && this.users.storedHandle(candidate, profile.email) !== undefined) {
         if (this.policy.emailMatch === "auto-link-if-verified" && this.canAutoLink(profile)) {
           await this.federated.link(this.newIdentity(profile, candidate.id));
           await this.touch(profile);

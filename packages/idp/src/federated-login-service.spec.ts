@@ -53,6 +53,19 @@ describe("resolveUser — new account (branch 3)", () => {
     expect((user as Record<string, unknown>).email).toBeUndefined();
   });
 
+  // WHY: the username is a sign-in and recovery handle. An address nobody
+  // proved must not become one — its real owner would later "recover" an
+  // account the provider login that typed it still opens.
+  it.each([
+    [true, "ana@corp.test"],
+    [false, "google:sub-1"],
+    [undefined, "google:sub-1"],
+  ])("default username with emailVerified %s is %s", async (emailVerified, username) => {
+    const out = await svc().resolveUser(profile({ email: "ana@corp.test", emailVerified }));
+    if (out.kind !== "created") throw new Error("expected created");
+    expect((await users.getUser(out.userId)).username).toBe(username);
+  });
+
   it("denies signup when allowSignup is false", async () => {
     const out = await svc({ allowSignup: false }).resolveUser(profile());
     expect(out).toEqual({ kind: "denied", reason: "signup-disabled" });
@@ -131,6 +144,47 @@ describe("resolveUser — email match (branch 2)", () => {
     );
     if (out.kind !== "created") throw new Error("expected created");
     expect(out.userId).not.toBe(candidateId);
+  });
+});
+
+// WHY: a SQL column may compare text accent-insensitively (MySQL's default
+// collation), so looking up a look-alike address anyone can register and verify
+// finds the account of the real one.
+describe("resolveUser — a store that matches handles loosely", () => {
+  const fold = (s: string) =>
+    s
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+  class LooseStore extends UserStoreMemory {
+    override findByHandle(handle: string) {
+      return super.findByHandle(fold(handle));
+    }
+  }
+
+  beforeEach(() => {
+    users = new UserService(new LooseStore(), { clock: () => clockMs });
+  });
+
+  it.each([
+    { emailMatch: "auto-link-if-verified", trustEmailVerifiedFrom: ["google"] },
+    { emailMatch: "require-interactive-link" },
+  ] satisfies FederatedPolicy[])("a look-alike email is no match ($emailMatch)", async (policy) => {
+    const victim = await users.createUser("ana@example.com");
+    const out = await svc(policy).resolveUser(
+      profile({ email: "ana@éxample.com", emailVerified: true }),
+    );
+    if (out.kind !== "created") throw new Error(`expected created, got ${out.kind}`);
+    expect(out.userId).not.toBe(victim.id);
+  });
+
+  it("an email that differs only in case still matches", async () => {
+    const { id } = await users.createUser("ana@example.com");
+    const out = await svc({
+      emailMatch: "auto-link-if-verified",
+      trustEmailVerifiedFrom: ["google"],
+    }).resolveUser(profile({ email: "Ana@Example.com", emailVerified: true }));
+    expect(out).toEqual({ kind: "auto-linked", userId: id, isNew: false });
   });
 });
 
