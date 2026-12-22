@@ -13,8 +13,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 pnpm install                  # or `vp install`
 
 # Build, test, type-check across the workspace
-pnpm run build                # vp run build -r
-pnpm run test                 # vp run test -r
+pnpm run build                # vp run --filter './packages/*' build
+pnpm run test                 # vp run --filter './packages/*' test
 vp check                      # format + lint + tsc on changed files
 
 # Single package
@@ -26,7 +26,7 @@ cd packages/<pkg> && pnpm run dev          # vp pack --watch
 cd packages/<pkg> && pnpm exec vp test src/<file>.spec.ts
 
 # Pre-release quality gate (fmt + lint + test + build across workspace)
-pnpm run ready                # vp fmt && vp lint && vp run test -r && vp run build -r
+pnpm run ready                # vp fmt && vp lint, then test and build of every package
 
 # Release (bumps version, runs ready, publishes, commits + tags)
 pnpm run release              # patch — also :minor, :major
