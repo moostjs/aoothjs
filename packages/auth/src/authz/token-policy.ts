@@ -13,7 +13,11 @@ import type { IssueOptions } from "../credential/auth-credential";
  * the consumer's attenuation root fields.
  */
 export interface TokenPolicy {
-  /** Semantic credential kind stamped on the token (e.g. `"cli-session"`). See `IssueOptions.kind`. */
+  /**
+   * Semantic credential kind stamped on the token (e.g. `"cli-session"`), see
+   * `IssueOptions.kind`. Default `"oauth-client"` — a token this server mints
+   * is never an interactive session.
+   */
   kind?: string;
   /** Per-mint access-token lifetime in ms (forwarded to `IssueOptions.ttl`). */
   ttl?: number;
@@ -32,8 +36,8 @@ export interface TokenPolicy {
    * access token only, re-consent at expiry.
    *
    * Honored only for grants bound to a registered `client_id` (Tier-2 /
-   * dynamic clients) — the family is stamped with `metadata.authzClientId` and
-   * a refresh token redeems only for that client. A clientless (Tier-1
+   * dynamic clients) — a refresh token redeems only for the client its family is
+   * stamped with (`metadata.authzClientId`). A clientless (Tier-1
    * loopback) grant has nothing to bind to, so the flag is IGNORED there.
    *
    * `graceMs` (ms, ≥ 0) fixes the family's rotation grace window — the window
@@ -58,10 +62,12 @@ export const DEFAULT_AUTHZ_REFRESH_TTL_MS = 30 * 24 * 60 * 60_000;
 
 /**
  * Flatten a {@link TokenPolicy} into the `AuthCredential.issue()` options a
- * token endpoint forwards. The refresh dimension applies only to client-bound
- * grants — the family is stamped with `metadata.authzClientId`, the binding
- * the `refresh_token` grant enforces — so a clientless (loopback) grant
- * ignores `policy.refresh`. `refresh: false` otherwise: an authz mint never
+ * token endpoint forwards. Every mint carries a kind (`"oauth-client"` unless
+ * the policy names one) and, for a registered client, its id
+ * (`metadata.authzClientId`): a token acting for a client never reads as the
+ * user's own session. The refresh dimension applies only to client-bound
+ * grants — `authzClientId` is the binding the `refresh_token` grant enforces —
+ * so a clientless (loopback) grant ignores `policy.refresh`. `refresh: false` otherwise: an authz mint never
  * rides the instance-level session refresh config (no orphaned refresh row
  * for a policy that didn't opt in). Lives HERE, next to the policy type and
  * its default ttl, so every HTTP adapter applies the same semantics.
@@ -73,7 +79,7 @@ export function tokenPolicyToIssueOptions(
   const withRefresh = policy.refresh !== undefined && clientId !== undefined;
   return {
     ...policy.payload,
-    ...(policy.kind !== undefined && { kind: policy.kind }),
+    kind: policy.kind ?? "oauth-client",
     ...(policy.ttl !== undefined && { ttl: policy.ttl }),
     refresh: withRefresh
       ? {
@@ -81,6 +87,6 @@ export function tokenPolicyToIssueOptions(
           ...(policy.refresh?.graceMs !== undefined && { graceMs: policy.refresh.graceMs }),
         }
       : false,
-    ...(withRefresh && { metadata: { authzClientId: clientId } }),
+    ...(clientId !== undefined && { metadata: { authzClientId: clientId } }),
   };
 }

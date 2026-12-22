@@ -236,20 +236,19 @@ describe("AuthCredential", () => {
     it("the semantic kind survives refresh rotation (carried in metadata)", async () => {
       const { auth } = makeAuth({ refresh: { ttl: 60_000, rotation: "always" } });
       const r = await auth.issue("alice", { kind: "cli-session" });
-      // Rotate — the new pair must keep the family's kind (read off the session,
-      // since the kind lives in metadata, not on the request AuthContext).
+      // Rotate — the new pair must keep the family's kind.
       await auth.refresh(r.refreshToken!);
       const [s] = await auth.listSessions("alice", { kind: "cli-session" });
       expect(s.kind).toBe("cli-session");
     });
 
-    it("kind is a reserved hint — it does not leak onto the typed payload", async () => {
+    it("kind is a reserved hint — it surfaces as the envelope's `kind`, not as a payload field", async () => {
       const { auth } = makeAuth();
       const r = await auth.issue("alice", { kind: "pat", roles: ["admin"] });
       const ctx = await auth.validate(r.accessToken);
       expect(ctx?.roles).toEqual(["admin"]);
       const rec = ctx as unknown as Record<string, unknown>;
-      expect(rec.kind).toBeUndefined();
+      expect(rec.kind).toBe("pat");
     });
   });
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { type Clock, defaultClock } from "../utils/clock";
+import { ExpiringMap } from "../utils/expiring-map";
 import type { TokenPolicy } from "./token-policy";
 
 /**
@@ -85,10 +86,11 @@ export const DEFAULT_CODE_TTL_MS = 60_000;
 /**
  * In-memory {@link AuthCodeStore} — the reference impl. `consume` is atomic
  * because the `get` + `delete` run with no intervening `await`, so a second
- * concurrent `consume` of the same code always misses.
+ * concurrent `consume` of the same code always misses. Codes never redeemed
+ * are dropped once expired, as new ones arrive.
  */
 export class AuthCodeStoreMemory extends AuthCodeStore {
-  private store = new Map<string, AuthCode>();
+  private store = new ExpiringMap<AuthCode>();
   private clock: Clock;
   private ttlMs: number;
 
@@ -100,13 +102,14 @@ export class AuthCodeStoreMemory extends AuthCodeStore {
 
   async mint(rec: NewAuthCode): Promise<{ code: string }> {
     const code = randomUUID();
+    const now = this.clock.now();
     const row: AuthCode = {
       code,
       userId: rec.userId,
       codeChallenge: rec.codeChallenge,
       redirectUri: rec.redirectUri,
       tokenPolicy: structuredClone(rec.tokenPolicy),
-      expiresAt: this.clock.now() + this.ttlMs,
+      expiresAt: now + this.ttlMs,
       ...(rec.clientId !== undefined && { clientId: rec.clientId }),
       ...(rec.scope !== undefined && { scope: rec.scope }),
       ...(rec.resource !== undefined && { resource: rec.resource }),
@@ -115,7 +118,7 @@ export class AuthCodeStoreMemory extends AuthCodeStore {
       ...(rec.accessToken !== undefined && { accessToken: rec.accessToken }),
       ...(rec.audience !== undefined && { audience: rec.audience }),
     };
-    this.store.set(code, structuredClone(row));
+    this.store.add(code, structuredClone(row), now);
     return { code };
   }
 

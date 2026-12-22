@@ -56,6 +56,7 @@ interface StateClaim {
    */
   payload?: Record<string, unknown>;
   metadata?: unknown;
+  sessionId?: string;
   parentCredentialId?: string;
   rotatedAt?: number;
   /**
@@ -145,6 +146,7 @@ export class CredentialStoreJwt<
     const payload = credentialPayloadOf<Record<string, unknown>>(state);
     if (Object.keys(payload).length > 0) stateClaim.payload = payload;
     if (state.metadata !== undefined) stateClaim.metadata = state.metadata;
+    if (state.sessionId !== undefined) stateClaim.sessionId = state.sessionId;
     if (state.parentCredentialId !== undefined)
       stateClaim.parentCredentialId = state.parentCredentialId;
     if (state.rotatedAt !== undefined) stateClaim.rotatedAt = state.rotatedAt;
@@ -310,6 +312,7 @@ export class CredentialStoreJwt<
     if (stateClaim.kind !== undefined) out.kind = stateClaim.kind;
     if (stateClaim.metadata !== undefined)
       out.metadata = stateClaim.metadata as CredentialState["metadata"];
+    if (stateClaim.sessionId !== undefined) out.sessionId = stateClaim.sessionId;
     if (stateClaim.parentCredentialId !== undefined)
       out.parentCredentialId = stateClaim.parentCredentialId;
     if (stateClaim.rotatedAt !== undefined) out.rotatedAt = stateClaim.rotatedAt;

@@ -6,6 +6,15 @@
 export interface AuthContextBase {
   userId: string;
   method: "session" | "token";
+  /**
+   * What the credential is, fixed when it was minted: `"session"` for an
+   * ordinary interactive sign-in, else the kind it was issued with
+   * (`IssueOptions.kind`, e.g. `"pat"` / `"cli-session"`), or
+   * `"oauth-client"` for a token the authorization server minted under a policy
+   * that names no kind. Check it (`kind === "session"`) before an action meant for the
+   * signed-in person rather than for any token that acts for them.
+   */
+  kind: string;
   credentialId: string;
   /**
    * Stable id of the session (token family) that authenticated this request.
@@ -172,8 +181,9 @@ export interface SessionInfo {
   current?: boolean;
   metadata?: CredentialMetadata;
   /**
-   * Semantic credential kind of the family (`metadata.credentialKind`) — e.g.
-   * `"cli-session"` / `"pat"`. Omitted for ordinary interactive sessions. Lets a
+   * Semantic credential kind of the family (see {@link AuthContextBase.kind}) —
+   * e.g. `"cli-session"` / `"pat"` / `"oauth-client"`. Omitted for ordinary
+   * interactive sessions. Lets a
    * UI segment non-browser credentials into their own bucket; the matching
    * filter is `listSessions({ kind })`.
    */

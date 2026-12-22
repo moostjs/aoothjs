@@ -137,6 +137,7 @@ describe("AuthCredential.validate — lookups", () => {
     expect(Object.keys(ctx)).toEqual([
       "userId",
       "method",
+      "kind",
       "credentialId",
       "sessionId",
       "expiresAt",

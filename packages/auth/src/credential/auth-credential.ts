@@ -184,6 +184,13 @@ function matchesSessionKind(kind: string, filter?: string | string[]): boolean {
   return wanted.includes("*") || wanted.includes(kind);
 }
 
+/** {@link AuthContext} `kind` of a credential, from the metadata stamped at mint. */
+function credentialKindOf(metadata: CredentialMetadata | null | undefined): string {
+  return (
+    metadata?.credentialKind ?? (metadata?.authzClientId === undefined ? "session" : "oauth-client")
+  );
+}
+
 export interface AuthCredentialOptions<TPayload extends object = object> {
   /** Pluggable credential store (Memory, JWT, Encapsulated, ...). */
   store: CredentialStore<TPayload>;
@@ -613,6 +620,7 @@ export class AuthCredential<TPayload extends object = object> {
       ...credentialPayloadOf<TPayload>(state),
       userId: state.userId,
       method: this.method,
+      kind: credentialKindOf(state.metadata),
       credentialId: "",
       // Legacy tokens predating sessionId fall back to the token fingerprint —
       // the SAME fallback listSessions uses, so "this device" matching holds.
@@ -785,10 +793,14 @@ export class AuthCredential<TPayload extends object = object> {
     now: number,
   ): Promise<RefreshResult> {
     if (!this.store.listForUser) {
-      // Stateless store: no in-place mutation → no store-backed grace. Consume
-      // the old token and record the reuse signal in the process-local map so
-      // a same-process replay still fires the theft response.
-      await this.store.consume(key);
+      // Stateless store: no in-place mutation → no store-backed grace. Record
+      // the reuse signal in the process-local map — a same-process replay fires
+      // the theft response — and consume the old token. Recorded BEFORE the
+      // await: of concurrent refreshes with one token only one mints in this
+      // process. Across instances the denylist refuses a token already consumed,
+      // but checks and adds in two steps: two instances redeeming one token at
+      // the same moment can each mint a pair.
+      if (this.consumedRefreshes.has(refreshToken)) throw new AuthError("INVALID_TOKEN");
       this.sweepConsumedRefreshes();
       this.consumedRefreshes.set(refreshToken, {
         userId: oldState.userId,
@@ -796,6 +808,14 @@ export class AuthCredential<TPayload extends object = object> {
         exp: oldState.expiresAt,
         ...(oldState.sessionId != null && { sessionId: oldState.sessionId }),
       });
+      let consumed: CredentialState | null;
+      try {
+        consumed = await this.store.consume(key);
+      } catch (err) {
+        this.consumedRefreshes.delete(refreshToken);
+        throw err;
+      }
+      if (!consumed) throw new AuthError("INVALID_TOKEN");
       return await this.issueRotatedPair(
         oldState,
         refreshToken,
@@ -950,6 +970,7 @@ export class AuthCredential<TPayload extends object = object> {
         ...credentialPayloadOf<TPayload>(entry),
         userId: entry.userId,
         method: this.method,
+        kind: credentialKindOf(entry.metadata),
         credentialId: this.fingerprintOfKey(entry.token),
         sessionId: this.sessionKeyOf(entry),
         expiresAt: entry.expiresAt,
@@ -1017,10 +1038,9 @@ export class AuthCredential<TPayload extends object = object> {
       }
       // Semantic kind of the family (stamped at mint, carried in `metadata`).
       // Filter HERE, against the raw rows — the SessionInfo deliberately drops
-      // payload/attenuation, so kind can't be recovered downstream. Absent ⇒
-      // an ordinary interactive session.
-      const credentialKind = metadata?.credentialKind;
-      if (!matchesSessionKind(credentialKind ?? "session", opts?.kind)) continue;
+      // payload/attenuation, so kind can't be recovered downstream.
+      const kind = credentialKindOf(metadata);
+      if (!matchesSessionKind(kind, opts?.kind)) continue;
       sessions.push({
         sessionId,
         userId,
@@ -1029,7 +1049,7 @@ export class AuthCredential<TPayload extends object = object> {
         expiresAt: refreshExpiresAt ?? accessExpiresAt ?? 0,
         ...(lastSeenAt !== undefined && { lastSeenAt }),
         ...(metadata && { metadata }),
-        ...(credentialKind !== undefined && { kind: credentialKind }),
+        ...(kind !== "session" && { kind }),
       });
     }
 

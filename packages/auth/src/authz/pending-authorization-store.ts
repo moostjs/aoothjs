@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { type Clock, defaultClock } from "../utils/clock";
+import { ExpiringMap } from "../utils/expiring-map";
 import type { TokenPolicy } from "./token-policy";
 
 /**
@@ -111,9 +112,11 @@ export const DEFAULT_PENDING_TTL_MS = 15 * 60_000;
 /**
  * In-memory {@link PendingAuthorizationStore} — the reference impl for a
  * single-process app + tests. `structuredClone` on read/write isolates callers.
+ * Expired rows are dropped as new ones arrive, so anonymous authorize requests
+ * cannot grow it without bound.
  */
 export class PendingAuthorizationStoreMemory extends PendingAuthorizationStore {
-  private store = new Map<string, PendingAuthorization>();
+  private store = new ExpiringMap<PendingAuthorization>();
   private clock: Clock;
   private ttlMs: number;
 
@@ -143,7 +146,7 @@ export class PendingAuthorizationStoreMemory extends PendingAuthorizationStore {
       ...(rec.accessToken !== undefined && { accessToken: rec.accessToken }),
       ...(rec.audience !== undefined && { audience: rec.audience }),
     };
-    this.store.set(row.handle, structuredClone(row));
+    this.store.add(row.handle, structuredClone(row), now);
     return { handle: row.handle, expiresAt: row.expiresAt };
   }
 
