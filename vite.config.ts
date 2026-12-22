@@ -26,6 +26,8 @@ export default defineConfig({
       "no-inferrable-types": "off",
       "no-implied-eval": "off",
       "no-unsafe-type-assertion": "off",
+      // its autofix turns `x !== false` into `x`, also where `x` may be absent
+      "no-unnecessary-boolean-literal-compare": "off",
       "no-shadow": "off",
       "no-await-in-loop": "off",
       "no-useless-constructor": "off",
