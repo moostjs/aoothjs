@@ -26,7 +26,7 @@ import {
   RpUser,
 } from "./fixtures/rel-fixtures.as";
 
-const TYPES = [RpOrg, RpUser, RpTag, RpTask, RpTaskTag, RpSlug, RpProject, RpNote] as const;
+export const TYPES = [RpOrg, RpUser, RpTag, RpTask, RpTaskTag, RpSlug, RpProject, RpNote] as const;
 
 export interface Harness {
   driver: BetterSqlite3Driver;
@@ -64,6 +64,11 @@ export function wipe(h: Harness, types: readonly unknown[]): void {
 /** Wipe + seed (children first on wipe, parents first on insert). */
 export async function seed(h: Harness): Promise<void> {
   wipe(h, [...TYPES].toReversed());
+  await insertRows(h);
+}
+
+/** The seed rows, into empty tables of any adapter. */
+export async function insertRows(h: Pick<Harness, "table">): Promise<void> {
   await h.table(RpOrg).insertMany([
     { id: 1, name: "orgA", tenant: "a", budget: 100 },
     { id: 2, name: "orgB", tenant: "b", budget: 999999 },

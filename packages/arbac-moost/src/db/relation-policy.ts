@@ -22,7 +22,12 @@ import {
 } from "../arbac.evaluate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { filterFieldPaths, getOrCreate, hasSelfOrAncestor } from "./helpers";
-import { buildScopeVisibility, identifierSet } from "./visibility";
+import {
+  buildScopeVisibility,
+  identifierProjection,
+  identifierSet,
+  isMetaFieldVisible,
+} from "./visibility";
 import type { ArbacRelationResolution, MetaVisibility, VisibilityTableSource } from "./visibility";
 
 /*
@@ -241,8 +246,9 @@ function narrowToTable(
       out.push({ ...rest, projection: Object.fromEntries(kept) });
     } else if (getProjectionMode(projection) === "exclude") {
       out.push(rest);
-    } else if (identifiers.size > 0) {
-      out.push({ ...rest, projection: Object.fromEntries([...identifiers].map((id) => [id, 1])) });
+    } else {
+      const ids = identifierProjection(identifiers);
+      if (ids) out.push({ ...rest, projection: ids });
     }
   }
   return out.length > 0 ? out : undefined;
@@ -317,6 +323,19 @@ export function relationFilterNameTree(
 }
 
 /**
+ * Whether `resolved` names a relation the caller cannot load: nonexistent,
+ * without a grant, or left out by the scopes' projection.
+ */
+function namesHidden(
+  resolved: ArbacRelationResolution,
+  scopes: readonly ArbacDbScope[],
+  table: VisibilityTableSource,
+): boolean {
+  const vis = buildScopeVisibility(scopes as ArbacDbScope[], table, { relations: resolved });
+  return [...resolved].some(([name, node]) => !node || !isMetaFieldVisible(name, vis));
+}
+
+/**
  * Resolve every relation in `names` against `scopes` over `table` into the
  * visibility its joined rows obey: a declared `with.<name>` → its
  * sub-scopes; otherwise the caller's own read grant on the related table
@@ -361,7 +380,7 @@ export async function resolveRelationTree(
     out.set(name, buildScopeVisibility(nodeScopes, target, { relations }));
   };
   await Promise.all([...names].map(([name, nested]) => resolveOne(name, nested)));
-  if (opts.listSiblings !== false && [...out.values()].includes(null) && table?.relations) {
+  if (opts.listSiblings !== false && table?.relations && namesHidden(out, scopes, table)) {
     const siblings = [...table.relations.keys()].filter((name) => !out.has(name));
     await Promise.all(siblings.map((name) => resolveOne(name, new Map())));
   }

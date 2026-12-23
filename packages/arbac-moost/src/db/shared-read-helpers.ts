@@ -1,17 +1,19 @@
 import {
   conjoinScopeFilters,
   effectiveScope,
-  expandExcludeToLeaves,
-  restrictProjection,
+  getProjectionMode,
+  intersectProjections,
 } from "@aooth/arbac";
 import type { TProjection } from "@aooth/arbac";
+import { badRequest } from "@atscript/moost-db";
 
 import { enforceControlsPolicy } from "./as-arbac-db-controller";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { fieldChildrenOf } from "./field-children";
+import { hasSelfOrAncestor, navFieldsOf } from "./helpers";
 import type { RelationNameTree } from "./relation-policy";
 import { visibilityFor } from "./request-scopes";
-import { isMetaFieldVisible, visibleRelation } from "./visibility";
+import { identifierProjection, isMetaFieldVisible, visibleRelation } from "./visibility";
 import type { MetaVisibility, VisibilityTableSource } from "./visibility";
 
 /**
@@ -27,13 +29,17 @@ import type { MetaVisibility, VisibilityTableSource } from "./visibility";
  * whitelisted descendants (`a.b: 1`), or — for a hidden descendant
  * (`a.c: 0`) — to its visible children via `childrenOf` (without a schema
  * the parent is dropped). Never the whole object, and never the empty
- * (universe) projection: when nothing survives, the scope's own projection
- * applies (`restrictProjection`'s ceiling fallback).
+ * (universe) projection: when nothing survives, only the table's identifiers
+ * are read (a 400 without any). A requested identifier always survives,
+ * whatever the scope lists.
  *
- * An exclusion result names nested-object parents by their leaves
- * (`{ a: 0 }` → `{ "a.b": 0, "a.c": 0 }`): flattening adapters invert an
- * exclusion against their leaf columns, so a parent key alone would strip
- * nothing (a scope `{ a: 0 }` would otherwise return all of `a`).
+ * Relation names (and paths below them) in the scope's projection decide
+ * visibility only: a relation is loaded by `$with`, never by `$select`.
+ *
+ * A `$select` map that both includes and excludes fields is moost-db's 400.
+ *
+ * An excluded parent stays named as one: its leaves would leave out neither
+ * undeclared keys nor, on document storage, the elements of an array.
  */
 export function applyArbacProjection(
   projection: unknown,
@@ -45,10 +51,35 @@ export function applyArbacProjection(
 
 /** {@link applyArbacProjection} over an already-built visibility level. */
 function restrictSelect(projection: unknown, vis: MetaVisibility): TProjection | undefined {
-  if (Object.keys(vis.allowed).length === 0) return projection as TProjection | undefined;
+  const ceiling = ownFieldCeiling(vis);
+  if (Object.keys(ceiling).length === 0) return projection as TProjection | undefined;
   const childrenOf = fieldChildrenOf(vis.table);
-  const result = restrictProjection(normalizeSelect(projection) ?? {}, vis.allowed, childrenOf);
-  return expandExcludeToLeaves(result, childrenOf);
+  const requested = normalizeSelect(projection) ?? {};
+  const out = intersectProjections(requested, ceiling, childrenOf) ?? {};
+  if (getProjectionMode(requested) === "include") {
+    const names = new Set(Object.keys(requested));
+    for (const id of vis.alwaysVisible) if (hasSelfOrAncestor(names, id)) out[id] = 1;
+  }
+  if (Object.keys(out).length === 0) {
+    const ids = identifierProjection(vis.alwaysVisible);
+    if (!ids) throw badRequest("$select", "it names no readable field", "INVALID_QUERY");
+    return ids;
+  }
+  return out;
+}
+
+/**
+ * `vis.allowed` without the relations it names. An inclusion naming nothing
+ * else shows the identifiers — `{}` would show every field; a table without
+ * identifiers keeps it as is (not executable, so the read fails closed).
+ */
+function ownFieldCeiling(vis: MetaVisibility): TProjection {
+  const { allowed, alwaysVisible, table } = vis;
+  if (!table) return allowed;
+  const nav = navFieldsOf(table);
+  const own = Object.entries(allowed).filter(([path]) => !hasSelfOrAncestor(nav, path));
+  if (own.length > 0 || getProjectionMode(allowed) !== "include") return Object.fromEntries(own);
+  return identifierProjection(alwaysVisible) ?? allowed;
 }
 
 /**
@@ -136,26 +167,28 @@ function applyRelationLevel(controls: Record<string, unknown>, vis: MetaVisibili
     const conjoined = conjoinScopeFilters(sub.filter, entry.filter);
     if (conjoined) entry.filter = conjoined;
 
+    // Per-relation control gates (e.g. `with.X.controls.$with: false`) judge what
+    // the client sent — before the scope's own projection becomes the `$select`.
     const entryControls = entry.controls ?? {};
+    enforceControlsPolicy(sub.controls, entryControls);
+
     const restricted = restrictSelect(entryControls.$select, level);
     if (restricted !== undefined) {
       entryControls.$select = restricted;
       entry.controls = entryControls;
     }
 
-    // Per-relation control gates (e.g. `with.X.controls.$with: false`), then
-    // the next level.
-    enforceControlsPolicy(sub.controls, entryControls);
     applyRelationLevel(entryControls, level);
   }
 }
 
 /**
  * `$select` may be an array of field names (uniquery inclusion list) or a
- * `TProjection` object. `restrictProjection` operates on the object form
+ * `TProjection` object. The projection algebra operates on the object form
  * (it would read `["a"]` as an exclusion keyed `"0"`), so normalize the array
  * to `{ field: 1 }` first. Returns undefined if the input is empty (caller
- * treats as "no projection set").
+ * treats as "no projection set"). A map mixing both modes throws the 400
+ * moost-db answers for it (not every source refuses one on its own).
  */
 function normalizeSelect(value: unknown): TProjection | undefined {
   if (value === undefined || value === null) return undefined;
@@ -166,6 +199,11 @@ function normalizeSelect(value: unknown): TProjection | undefined {
     }
     return Object.keys(out).length > 0 ? out : undefined;
   }
-  if (typeof value === "object") return value as TProjection;
-  return undefined;
+  if (typeof value !== "object") return undefined;
+  const flags = Object.values(value);
+  if (flags.includes(1) && flags.includes(0)) {
+    const message = "Mixed inclusion/exclusion $select maps are not supported";
+    throw badRequest("$select", message, "INVALID_QUERY");
+  }
+  return value as TProjection;
 }

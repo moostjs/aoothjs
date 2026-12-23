@@ -311,6 +311,12 @@ export function identifierSet(table: VisibilityTableSource | undefined): Readonl
   );
 }
 
+/** The projection showing only `identifiers`; `undefined` without any (never the universe `{}`). */
+export function identifierProjection(identifiers: ReadonlySet<string>): TProjection | undefined {
+  if (identifiers.size === 0) return undefined;
+  return Object.fromEntries([...identifiers].map((id) => [id, 1 as const]));
+}
+
 /**
  * PK + `preferredId` for a controller's table/readable — the
  * {@link MetaVisibility.alwaysVisible} set. Kept for compatibility: the
@@ -478,8 +484,7 @@ function normalizeAllowed(
     }
   }
   if (!out || exclude || Object.keys(out).length > 0) return out ?? allowed;
-  if (identifiers.size === 0) return allowed;
-  return Object.fromEntries([...identifiers].map((id) => [id, 1 as const]));
+  return identifierProjection(identifiers) ?? allowed;
 }
 
 /**

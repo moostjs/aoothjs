@@ -467,17 +467,22 @@ describe("applyArbacProjection — $select ∩ scope projection", () => {
     expect(applyArbacProjection(["a", "title"], exc)).toEqual({ title: 1 });
   });
 
-  it("never returns the universe for a non-empty $select", () => {
-    expect(applyArbacProjection(["a"], exc)).toEqual({ "a.c": 0 });
+  it("nothing visible left and no identifiers: a 400, never the universe or the whole ceiling", () => {
+    expect(() => applyArbacProjection(["a"], exc)).toThrow("it names no readable field");
   });
 
-  it("names excluded parents by their own leaves (never nav descendants)", () => {
-    expect(applyArbacProjection(undefined, [{ projection: { a: 0 } }], table)).toEqual({
-      "a.b": 0,
-      "a.c": 0,
-    });
+  it("an excluded parent is excluded as one, never by its declared leaves only", () => {
+    expect(applyArbacProjection(undefined, [{ projection: { a: 0 } }], table)).toEqual({ a: 0 });
     expect(applyArbacProjection({ title: 0 }, exc, table)).toEqual({ title: 0, "a.c": 0 });
     expect(children!("owner")).toEqual([]);
+  });
+
+  it("only relations named, no identifiers to fall back to: never the universe", () => {
+    const rel: ArbacDbScope[] = [{ projection: { owner: 1 } }];
+    expect(applyArbacProjection(undefined, rel, table)).toEqual({ id: 1 });
+    const keyless = { ...table, primaryKeys: [], preferredId: [] };
+    // Not executable (a relation cannot be selected) — the read fails closed.
+    expect(applyArbacProjection(undefined, rel, keyless)).toEqual({ owner: 1 });
   });
 
   it("no scope projection: the $select passes through untouched", () => {

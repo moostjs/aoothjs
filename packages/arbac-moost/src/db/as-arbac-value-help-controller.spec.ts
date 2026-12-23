@@ -194,6 +194,25 @@ describe("AsArbacJsonValueHelpController — column scope", () => {
     expect((await get("query?$select=title")).body[0]).toEqual({ title: "Alpha" });
   });
 
+  it("$select=id under an inclusion scope reads only the PK", async () => {
+    const get = await boot(["whitelist"]);
+    expect((await get("query?$select=id")).body).toEqual(ROWS.map(({ id }) => ({ id })));
+    expect((await get("pages?$select=id")).body.data[0]).toEqual({ id: 1 });
+    // Nothing visible is left: the PK, not the whole scope.
+    expect((await get("query?$select=-title")).body[0]).toEqual({ id: 1 });
+  });
+
+  it.each(["title,-id", "-id,title"])(
+    "a mixed $select=%s is a 400 under a scope",
+    async (select) => {
+      for (const role of ["whitelist", "reader"]) {
+        const res = await (await boot([role]))(`query?$select=${select}`);
+        expect(res.status).toBe(400);
+        expect(res.body.message).toMatch(/Mixed inclusion\/exclusion/);
+      }
+    },
+  );
+
   it.each([
     ["filter", "query?secret='tok-two'"],
     ["sort", "query?$sort=rank"],
