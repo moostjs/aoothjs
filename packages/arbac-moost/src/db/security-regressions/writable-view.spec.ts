@@ -245,8 +245,8 @@ describe("a @db.compute column follows its operands", () => {
     expect((await get("/tickets/meta")).body.fields.remaining).toMatchObject({ computed: true });
     const rows = (await get("/tickets/query?$select=id,remaining&$sort=-remaining")).body;
     expect(rows).toEqual([
-      { id: 2, remaining: 15 },
-      { id: 1, remaining: 6 },
+      { id: 2, remaining: 15, version: 0 },
+      { id: 1, remaining: 6, version: 0 },
     ]);
   });
 });
@@ -266,7 +266,7 @@ describe("a @db.compute.host field follows its inputs", () => {
   it("visible inputs serve it; it is selectable only (FIELD_HOST_COMPUTED)", async () => {
     await boot({ tickets: { read: { filter: { tenant: "a" } } } });
     const rows = (await get("/tickets/query?$select=id,badge")).body;
-    expect(rows).toEqual([{ id: 1, badge: "a:a1" }]);
+    expect(rows).toEqual([{ id: 1, badge: "a:a1", version: 0 }]);
     const filtered = await get("/tickets/query?badge=x");
     expect(filtered.status).toBe(400);
     expect(filtered.text).toContain("FIELD_HOST_COMPUTED");

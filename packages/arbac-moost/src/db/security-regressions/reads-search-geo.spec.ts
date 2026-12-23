@@ -103,7 +103,9 @@ describe("native full-text search over a hidden column", () => {
   it("a fallback-only table searches only its visible searchable columns", async () => {
     const get = await bootWith({ depts: { projection: { secretCode: 0 } } });
     expect((await get("/read-depts/query?$search=xylo&$select=id")).body).toEqual([]);
-    expect((await get("/read-depts/query?$search=eng&$select=id")).body).toEqual([{ id: 1 }]);
+    expect((await get("/read-depts/query?$search=eng&$select=id")).body).toEqual([
+      { id: 1, rowVersion: 0 },
+    ]);
   });
 });
 
