@@ -64,9 +64,9 @@ export async function loadMemoryAdapter(): Promise<new () => BaseDbAdapter> {
   const moostDb = req.resolve("@atscript/moost-db/package.json");
   const pkgPath = createRequire(moostDb).resolve("@atscript/db-memory/package.json");
   const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
-    exports: { ".": { import: string } };
+    exports: { ".": { import: { default: string } } };
   };
-  const entry = pathToFileURL(join(dirname(pkgPath), pkg.exports["."].import)).href;
+  const entry = pathToFileURL(join(dirname(pkgPath), pkg.exports["."].import.default)).href;
   const mod = (await import(/* @vite-ignore */ entry)) as {
     MemoryAdapter: new () => BaseDbAdapter;
   };
