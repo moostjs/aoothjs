@@ -768,7 +768,7 @@ function pickDefined<T extends object, K extends keyof T>(
  */
 class RecoveryMethodUnavailableError extends Error {}
 
-/** The app's ARBAC user provider, when it registered one. */
+/** The app's ARBAC user provider, when it registered one (an `@Injectable()` class). */
 @Injectable("FOR_EVENT")
 class RegisteredArbacUser {
   constructor(@Optional() readonly provider?: ArbacUserProvider) {}

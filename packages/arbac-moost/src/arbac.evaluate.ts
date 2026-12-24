@@ -344,7 +344,7 @@ export function evaluateArbac<TScope extends object>(
   const table =
     target.table ??
     (requireControllerContext(ctx).instance as { readable?: VisibilityTableSource }).readable;
-  const pending = (async (): Promise<ArbacOutcome<TScope>> => {
+  const evaluation = async (): Promise<ArbacOutcome<TScope>> => {
     // Read here, not hoisted: with `target.table` given, no controller context rejects.
     const [user, arbac] = (await arbacDeps(requireControllerContext(ctx).instance, ctx)) as [
       ArbacUserProvider,
@@ -367,7 +367,16 @@ export function evaluateArbac<TScope extends object>(
       return { allowed: true, scopes: [conjoined] as unknown as TScope[], userId: p.userId };
     }
     return { allowed: result.allowed, scopes: result.scopes, userId: p.userId };
-  })();
+  };
+  const pending = evaluation().catch((error: unknown) => {
+    if (error instanceof HttpError) throw error;
+    // Neutral here already: passed on, a store's own error (a `DbError`) would become the
+    // answer of a DB controller, text included.
+    useLogger("arbac", ctx).error(
+      error instanceof Error ? (error.stack ?? error.message) : String(error),
+    );
+    throw new HttpError(500, "Internal Server Error");
+  });
   outcomeMemo(ctx, table).set(`${target.resource}\u0000${target.action}`, pending);
   return pending;
 }

@@ -50,8 +50,8 @@ export const arbacAuthorizeInterceptor: TAuthGuardDef = Object.assign(
 
 /**
  * Evaluate the ids the interceptor resolved (principal source `seed`); on allow, set the scopes.
- * An evaluation error passes through: an unknown caller is a 401 already, anything else
- * (a failing store, a scope bug) is the framework's neutral 500, its cause logged.
+ * A failed evaluation throws: a 401 for an unknown caller, a neutral 500 for anything else
+ * (a failing store, a scope bug), its cause logged.
  */
 async function authorize(ctx: EventContext, resource: string, action: string): Promise<void> {
   const { allowed, scopes, userId } = await evaluateArbac(ctx, { resource, action }, "seed");

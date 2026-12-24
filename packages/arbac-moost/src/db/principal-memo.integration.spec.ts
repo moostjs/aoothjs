@@ -291,7 +291,7 @@ describe("per-event principal memo", () => {
     // stores only a loaded principal.
     const get = await boot(false);
     const res = await get("/pm-probe/failed-seed");
-    expect(res.body).toEqual({ seeded: "user lookup failed", allowed: true, loads: 2 });
+    expect(res.body).toEqual({ seeded: "Internal Server Error", allowed: true, loads: 2 });
   });
 
   it("without the interceptor, a DB route answers a failed load like the interceptor", async () => {
