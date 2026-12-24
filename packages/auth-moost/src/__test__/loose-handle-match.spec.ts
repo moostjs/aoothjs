@@ -27,6 +27,7 @@ class LooseStore extends UserStoreMemory {
 }
 
 let mode: AuthWfRecoveryDeliveryMode;
+let source: "typed" | "registered";
 const delivered: Array<AuthDeliveryPayload & { recipient?: string }> = [];
 
 @Inherit()
@@ -39,11 +40,21 @@ class LooseWorkflow extends FlowWorkflow {
   protected override resolveRecoveryDeliveryMode(_ctx: AuthWfCtx) {
     return mode;
   }
+  protected override resolveRecoveryDeliverySource() {
+    return source;
+  }
+  protected override resolveAlternateCredentials(ctx: AuthWfCtx) {
+    const alt = super.resolveAlternateCredentials(ctx) as NonNullable<
+      AuthWfCtx["alternateCredentials"]
+    >;
+    return { ...alt, magicLink: true };
+  }
 }
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   mode = "otp";
+  source = "typed";
   delivered.length = 0;
 });
 afterEach(() => {
@@ -91,6 +102,51 @@ describe("a look-alike of someone else's address", () => {
     expect(app.emails).toEqual([]);
     expect(JSON.stringify(res.body)).toContain("already exists");
     expect((await app.users.getUser(id)).account.pendingInvitation).toBe(true);
+  });
+});
+
+// WHY: the limits on messages and wrong codes are kept per typed address. Were
+// each spelling the store folds onto one account a destination of its own, an
+// attacker would get fresh limits with every accent.
+describe("a registered-channel recovery and look-alike spellings", () => {
+  const SPELLINGS = ["v\u00edctim", "vict\u00edm", "victim\u0301", "vi\u0107tim"].map(
+    (name) => `${name}@example.test`,
+  );
+
+  async function bootRegistered() {
+    source = "registered";
+    const booted = await boot();
+    await booted.app.users.addMfaMethod(booted.id, {
+      name: "sms",
+      value: "+15550100",
+      confirmed: true,
+    });
+    return booted;
+  }
+
+  it("send nothing, and answer as for an unknown address", async () => {
+    const { recover } = await bootRegistered();
+    const unknown = screen(await recover("nobody@example.test"));
+    for (const spelling of SPELLINGS) expect(screen(await recover(spelling))).toEqual(unknown);
+    expect(delivered).toEqual([]);
+    await recover(VICTIM);
+    expect(delivered.map((d) => d.recipient)).toEqual(["+15550100"]);
+  });
+
+  it("a sign-in link is sent for the account's own address only", async () => {
+    const { app } = await boot();
+    const { id } = (await app.users.findByHandle(VICTIM))!;
+    await app.users.setVerifiedEmail(id, VICTIM);
+    const ask = async (identifier: string) => {
+      const started = await app.start("auth/login/flow");
+      const form = await app.submit(started.body.wfs, { action: "magicLink" });
+      return app.submit(form.body.wfs, { formData: { identifier } });
+    };
+    const lookalike = await ask(LOOKALIKE);
+    expect(app.emails).toEqual([]);
+    expect(lookalike.body).toEqual((await ask("nobody@example.test")).body);
+    await ask(` ${VICTIM.toUpperCase()} `);
+    expect(app.emails.map((e) => e.target)).toEqual([VICTIM]);
   });
 });
 

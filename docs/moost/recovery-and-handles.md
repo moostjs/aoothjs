@@ -46,7 +46,7 @@ No workflow change is required. `UserStore.findByHandle(value)` tries `username`
 
 ## Recovery channel (M1)
 
-In the default recovery model the OTP is delivered to **the identifier the user typed** — identifier _is_ the destination, so there is no cross-account redirect. The address used is the one stored on the account (a text column equal to the typed value, case and outer space aside): when a case- or accent-insensitive collation finds the account for a look-alike address, nothing is sent. An app whose `emailToUserId` accepts an identifier that is not on the row overrides `resolvePincodeTarget` (and `magicLinkAddress`) to name the destination. `resolveRecoveryChannel(ctx)` only decides the _transport_ for that typed value:
+In the default recovery model the OTP is delivered to **the identifier the user typed** — identifier _is_ the destination, so there is no cross-account redirect. The address used is the one stored on the account (a text column equal to the typed value, case and outer space aside): when a case- or accent-insensitive collation finds the account for a look-alike address, that address counts as unknown: nothing is sent, in M2 too, so accents cannot multiply the limits on messages and wrong codes. An app whose `emailToUserId` accepts an identifier that is not on the row overrides `resolvePincodeTarget` (and `magicLinkAddress`) to name the destination. Those limits are kept per typed identifier (case and outer space aside), so your mapping must not take several spellings for one account. `resolveRecoveryChannel(ctx)` only decides the _transport_ for that typed value:
 
 ```ts
 protected resolveRecoveryChannel(_ctx: AuthWfCtx): "email" | "sms" | Promise<"email" | "sms"> {

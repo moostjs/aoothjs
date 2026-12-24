@@ -3347,13 +3347,24 @@ export class AuthWorkflow {
 
   /**
    * Resolves the recovery-step `email` input to the user's stable `id` (the
-   * token subject). Default: resolves via `findByHandle` (username exact, then
-   * email exact). Override for custom handle→id mapping; return `null` when no
-   * user matches.
+   * token subject). Default: the account that holds `email` as one of its
+   * handles (`UserService.storedHandle`; case and surrounding space aside).
+   * Override for custom handle→id mapping; return `null` when no user matches.
+   * The limits on codes and links are kept per typed identifier, so two
+   * identifiers that differ in more than case must not name one account.
    */
   protected async emailToUserId(email: string): Promise<string | null> {
-    const user = await this.users.findByHandle(email);
-    return user?.id ?? null;
+    return (await this.accountOf(email))?.id ?? null;
+  }
+
+  /**
+   * The account that holds `handle`, or `null` — also when the store found one
+   * by a look-alike (a collation that ignores accents): each spelling would
+   * reach that account with fresh limits on messages and wrong codes.
+   */
+  private async accountOf(handle: string): Promise<UserCredentials | null> {
+    const user = await this.users.findByHandle(handle);
+    return user && this.users.storedHandle(user, handle) !== undefined ? user : null;
   }
 
   /**
@@ -7283,7 +7294,7 @@ export class AuthWorkflow {
     if (!ml || ml.purpose !== "login" || ml.sentAt !== undefined) return undefined;
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.magicLinkRequest);
     const { identifier } = wf.resolveInput() as { identifier: string };
-    const user = await this.users.findByHandle(identifier.trim());
+    const user = await this.accountOf(identifier.trim());
     if (user) ml.subject = user.id;
     ml.identifier = identifier.trim().toLowerCase();
     return undefined;
