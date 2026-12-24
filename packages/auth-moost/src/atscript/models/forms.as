@@ -757,11 +757,10 @@ export interface RemoveMfaConfirmForm {
 }
 
 /**
- * Manage-MFA password re-auth — the step-up FALLBACK rendered when the user's
- * only confirmed factor(s) are of kinds the policy no longer allows, so nothing
- * is MFA-challengeable (`ctx.addMfa.stepUpMode === "password"`). A single
- * current-password field; the submit verifies it via `UserService.verifyPassword`
- * and 'Cancel' backs out. See `AuthWorkflow.managePasswordReauth`.
+ * Manage-MFA password re-auth — the step-up of a user without a factor to ask
+ * for (`ctx.addMfa.stepUpMode === "password"`): none yet, or only of kinds the
+ * policy no longer allows. A single current-password field; a wrong one counts
+ * towards the lockout; 'Cancel' backs out. See `AuthWorkflow.managePasswordReauth`.
  */
 @meta.label 'Confirm your password'
 @meta.description 'Re-enter your account password to manage your two-factor methods.'
