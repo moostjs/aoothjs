@@ -6322,7 +6322,8 @@ export class AuthWorkflow {
 
   /**
    * Concurrency-limit gate — pauses for `ConcurrencyLimitForm`. `reject` mode
-   * blocks the login outright with a form-level error. `kickPrompt` mode pauses
+   * blocks the login with a form-level error; each submit counts the sessions
+   * again, so the login goes on once one of them ended. `kickPrompt` mode pauses
    * on the fieldless prompt; submitting it (the 'Login' button) logs out the
    * user's other sessions and continues. `resolveInput()` throws to pause on
    * first arrival and returns once the submit resumes the step.
@@ -6334,6 +6335,9 @@ export class AuthWorkflow {
     if (!cfg) return undefined;
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.concurrencyLimit);
     if (cfg.onLimit === "reject") {
+      if (ctx.subject && (await this.loadActiveSessionsCount(ctx.subject)) < cfg.max) {
+        return undefined;
+      }
       throw this.throwPublic(ctx, wf, { formMessage: this.msg("SESSION_LIMIT_REACHED") });
     }
     wf.resolveInput(); // first arrival throws requireInput (pauses); the 'Login' submit resumes here
