@@ -43,7 +43,7 @@ interface AuthCredentialOptions<TPayload extends object = object> {
    * raw tokens and UUID jtis never collide.
    */
   denylist?: DenylistStore;
-  maxConcurrent?: number;
+  maxConcurrent?: number; // sessions per user — see Refresh & Rotation
   onLimit?: "reject" | "evict-oldest"; // default 'reject'
   trackLastSeen?: "refresh" | "validate" | false; // default false — see Sessions
   validateCache?: { ttlMs: number; max?: number }; // opt-in, see Credentials

@@ -41,7 +41,7 @@ interface AuthCredentialOptions<TPayload extends object> {
 | `accessTtl`     | `60 * 60 * 1000` (1 h)      | Lifetime of access credentials, ms. Validated `> 0` at construction — throws `INVALID_CONFIG` otherwise.                                                                                             |
 | `refresh`       | `undefined`                 | Opt in to refresh tokens. See [Refresh & Rotation](./refresh).                                                                                                                                       |
 | `denylist`      | `undefined`                 | Required when using a stateless store for `revoke` / `consume` / `update`.                                                                                                                           |
-| `maxConcurrent` | `undefined`                 | Cap on live access credentials per user. Refresh tokens don't count.                                                                                                                                 |
+| `maxConcurrent` | `undefined`                 | Cap on a user's sessions — see [the limit policies](#maxconcurrent-and-onlimit).                                                                                                                     |
 | `onLimit`       | `'reject'`                  | What happens when `maxConcurrent` is reached on `issue()` — see [the limit policies](#maxconcurrent-and-onlimit).                                                                                    |
 | `trackLastSeen` | `false`                     | Activity stamping — see [Sessions](./sessions#activity-tracking-lastseenat).                                                                                                                         |
 | `validateCache` | `undefined` (off)           | Opt-in cache of validated access-token state — see [Opt-in validate cache](#opt-in-validate-cache-validatecache).                                                                                    |
@@ -94,7 +94,7 @@ interface IssueResult {
 
 **Behavior**
 
-1. Enforces `maxConcurrent` against the user's current live count (only `kind: 'access'`).
+1. For an ordinary sign-in (no other `kind`), enforces `maxConcurrent` against the user's current sessions.
 2. Calls `store.persist(state, ttl)` with `kind: 'access'`.
 3. If `refresh` is configured, also persists a `kind: 'refresh'` credential.
 4. Returns both tokens plus their absolute expiry timestamps.
@@ -114,16 +114,14 @@ The instance-level `accessTtl` can be overridden per mint: `issue()` accepts `tt
 
 ### `maxConcurrent` and `onLimit`
 
-`maxConcurrent` is an integer cap on live **access** credentials per user. Refresh tokens are excluded from the count. The orchestrator counts via `store.listForUser(userId)` — stateful stores only. Stateless stores cannot enumerate, so `maxConcurrent` is silently a no-op on JWT / Encapsulated stores.
+`maxConcurrent` is an integer cap on the **sessions** a user has at once. A session counts once however often it was refreshed, and as long as it can be used or refreshed. Credentials of another `kind` (PAT, CLI session, OAuth client token) take no place. Stateful stores only: stateless stores cannot enumerate, so `maxConcurrent` is silently a no-op on JWT / Encapsulated stores.
 
-| `onLimit`            | Behavior                                                                                                                                                                                             |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `'reject'` (default) | Throws `AuthError('MAX_CONCURRENT_REACHED')` with `details: { userId, limit, active }`.                                                                                                              |
-| `'evict-oldest'`     | Revokes the access credentials with the smallest `issuedAt` (oldest first) until the user is under the cap, then proceeds with the new `issue()`. Refresh tokens are unaffected. No error is thrown. |
+| `onLimit`            | Behavior                                                                                                                                                                |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'reject'` (default) | Throws `AuthError('MAX_CONCURRENT_REACHED')` with `details: { userId, limit, active }`.                                                                                 |
+| `'evict-oldest'`     | Ends the sessions that signed in first, access and refresh tokens alike, until there is room for the new one, then proceeds with the new `issue()`. No error is thrown. |
 
-::: tip Refresh tokens are free
-Long-lived refresh credentials don't count toward `maxConcurrent`. A user on three devices with `maxConcurrent: 3` has three access slots; the refresh tokens behind them don't tip the count.
-:::
+Sign-ins at the same moment can exceed the limit — see [Refresh & Rotation](./refresh#maxconcurrent-a-limit-on-sessions).
 
 ## `validate(accessToken)`
 
@@ -311,7 +309,7 @@ The default `CredentialStoreJwt` tracks per-user revocation in process memory. A
 
 ## `listForUser(userId)`
 
-Returns every live `AuthContext` for the user. Useful for "active sessions" UI.
+Returns the `AuthContext` of every live access token of the user. A session that was refreshed can have several; for an "active sessions" UI use [`listSessions`](./sessions).
 
 **Signature**
 
@@ -324,8 +322,8 @@ Stateful stores enumerate. Stateless stores **cannot enumerate** — `listForUse
 **Example**
 
 ```ts
-const sessions = await auth.listForUser("alice");
-for (const s of sessions) {
+const tokens = await auth.listForUser("alice");
+for (const s of tokens) {
   console.log(s.credentialId, s.method, new Date(s.expiresAt));
 }
 ```
@@ -421,14 +419,13 @@ const ctx = await auth.validate(accessToken);
 const next = await auth.refresh(refreshToken!);
 
 // Logout this device
-await auth.revoke(next.accessToken);
-await auth.revoke(next.refreshToken!);
+await auth.revokeSession(ctx!.userId, ctx!.sessionId!);
 
 // Logout everywhere (e.g. password reset)
 await auth.revokeAllForUser("alice");
 
 // Active sessions UI
-const live = await auth.listForUser("alice");
+const live = await auth.listSessions("alice");
 ```
 
 That covers every method on the orchestrator. Pick the right store next: see [Stores](./stores) for the implementation matrix, [Tokens](./tokens) for the stateless options, and [Refresh & Rotation](./refresh) for the rotation modes.

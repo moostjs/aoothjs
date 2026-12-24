@@ -33,7 +33,7 @@ A credential stored without a `sessionId` falls back to the token's SHA‑256 fi
 listSessions(userId: string, opts?: { enrich?: SessionEnricher; kind?: string | string[] }): Promise<SessionInfo[] | EnrichedSession[]>;
 ```
 
-Collapses every credential of the user into **one `SessionInfo` row per family** (access + refresh + rotations deduped by `sessionId`), newest first by `lastSeenAt ?? createdAt`:
+Collapses every credential of the user into **one `SessionInfo` row per family** (access + refresh + rotations deduped by `sessionId`; a family left with nothing but rotated-out refresh tokens is over and not listed), newest first by `lastSeenAt ?? createdAt`:
 
 | Field        | Meaning                                                                 |
 | ------------ | ----------------------------------------------------------------------- |

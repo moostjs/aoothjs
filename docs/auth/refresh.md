@@ -267,9 +267,9 @@ Four related seams, all used by the authorization server's [`refresh_token` gran
 On `CredentialStoreAtscriptDb` the stamps above need the model's `@aooth.auth.metadata` column. A store without one refuses such a mint with `AuthError('INVALID_CONFIG')` instead of silently dropping the restriction — see [Stores — metadata column](./stores#metadata-column-options-and-the-fail-closed-rule). Memory and Redis stores keep the whole state and need nothing.
 :::
 
-## `maxConcurrent` and refresh tokens
+## `maxConcurrent`: a limit on sessions
 
-`maxConcurrent` enforces a cap on **access** credentials only. Refresh tokens never count toward the limit.
+`maxConcurrent` caps how many **sessions** a user has at once. A session is a whole [token family](./sessions): it takes one place however often it was refreshed, and holds it as long as it can still be used or refreshed — a device whose access token expired but whose refresh token is alive counts.
 
 ```ts
 const auth = new AuthCredential({
@@ -290,14 +290,20 @@ await auth.issue("alice", {/* ... */});
 // AuthError('MAX_CONCURRENT_REACHED', { userId: 'alice', limit: 3, active: 3 })
 ```
 
+Only ordinary sign-ins count, the ones `listSessions(userId)` returns. A credential of another [kind](./credentials) — a PAT, a CLI session, an OAuth client's token — takes no place, is never refused and is never evicted. An `issue(userId, { sessionId })` into a session the user already has takes no further place either.
+
 ### `onLimit` strategies
 
-| Strategy             | Behavior                                                                                                                        | Use case                                                  |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `'reject'` (default) | Throws `MAX_CONCURRENT_REACHED`. Caller must handle.                                                                            | Strict cap — third device on a Pro plan, fourth rejected. |
-| `'evict-oldest'`     | Revokes oldest access credentials (by smallest `issuedAt`) until under the cap, then proceeds with the new `issue()`. No throw. | Free plan — silently kick the oldest session.             |
+| Strategy             | Behavior                                                                                                                                               | Use case                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| `'reject'` (default) | Throws `MAX_CONCURRENT_REACHED`. Caller must handle.                                                                                                   | Strict cap — third device on a Pro plan, fourth rejected. |
+| `'evict-oldest'`     | Ends the sessions that signed in first — every access and refresh token of them — until there is room, then proceeds with the new `issue()`. No throw. | Free plan — silently kick the oldest session.             |
 
-`'reject'` throws `AuthError('MAX_CONCURRENT_REACHED')` with `details: { userId, limit, active }`; `'evict-oldest'` returns the new `IssueResult` after the cascade. To render a "pick a device to kick" UI, use `'reject'` plus `listForUser` + `revoke` in the framework layer.
+`'reject'` throws `AuthError('MAX_CONCURRENT_REACHED')` with `details: { userId, limit, active }`; `'evict-oldest'` returns the new `IssueResult` after the eviction. To render a "pick a device to kick" UI, use `'reject'` plus `listSessions` + `revokeSession` in the framework layer.
+
+::: info Sign-ins at the same moment
+The count and the new credential are two steps. Sign-ins of one user that run at the same moment can all pass the count, so the user may briefly have a session or two more than the limit; the next sign-in counts them all, and `'evict-oldest'` then ends the surplus. Don't use `maxConcurrent` where the number must hold exactly.
+:::
 
 ### Counting and stateless stores
 
@@ -308,7 +314,7 @@ The count uses `store.listForUser(userId)`. Stateless stores can't enumerate, so
 | Memory, Redis, AtscriptDb | Yes                       |
 | Jwt, Encapsulated         | No — silently a no-op     |
 
-If you need `maxConcurrent` on JWT, run the JWT store alongside a stateful index keyed by `credentialId`, and call `listForUser` against the index — or simply pick a stateful store.
+If you need `maxConcurrent`, pick a stateful store.
 
 ## Patterns
 

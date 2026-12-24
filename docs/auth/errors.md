@@ -201,11 +201,11 @@ See [Stores](./stores) for the denylist options.
 
 ## `MAX_CONCURRENT_REACHED`
 
-`issue()` was called but the user already has `maxConcurrent` live access credentials.
+`issue()` was called for a new sign-in but the user already has `maxConcurrent` sessions.
 
 **Triggers**
 
-- `auth.issue(userId, ...)` when `await store.listForUser(userId).filter(kind === 'access').length >= maxConcurrent`.
+- `auth.issue(userId, ...)` when `(await auth.listSessions(userId)).length >= maxConcurrent` and `onLimit` is `'reject'`. A credential of another kind (`issue(userId, { kind: "pat" })`) is never refused.
 
 Only fires on stateful stores — stateless stores can't enumerate, so `maxConcurrent` is silently a no-op there (see the [Refresh page](./refresh#counting-and-stateless-stores)).
 
@@ -215,34 +215,34 @@ Only fires on stateful stores — stateless stores can't enumerate, so `maxConcu
 {
   userId: string;
   limit: number; // the configured maxConcurrent cap
-  active: number; // current count of live access credentials for this user
+  active: number; // current count of this user's sessions
 }
 ```
 
 **HTTP mapping**
 
-`'evict-oldest'` never throws this error — it silently revokes the oldest credentials and proceeds with the new `issue()`. Only `'reject'` surfaces the throw, and the recommended status varies by intent:
+`'evict-oldest'` never throws this error — it silently ends the oldest sessions and proceeds with the new `issue()`. Only `'reject'` surfaces the throw, and the recommended status varies by intent:
 
-| Policy / use case  | Recommended status      | Body                                                                     |
-| ------------------ | ----------------------- | ------------------------------------------------------------------------ |
-| Hard cap           | `429 Too Many Requests` | `{ kind: 'maxConcurrent', limit, active }`                               |
-| "Pick a device" UX | `409 Conflict`          | `{ kind: 'maxConcurrent', limit, active, sessions: <listForUser data> }` |
+| Policy / use case  | Recommended status      | Body                                                                      |
+| ------------------ | ----------------------- | ------------------------------------------------------------------------- |
+| Hard cap           | `429 Too Many Requests` | `{ kind: 'maxConcurrent', limit, active }`                                |
+| "Pick a device" UX | `409 Conflict`          | `{ kind: 'maxConcurrent', limit, active, sessions: <listSessions data> }` |
 
 ```ts
 catch (e) {
   if (e instanceof AuthError && e.type === 'MAX_CONCURRENT_REACHED') {
-    const sessions = await auth.listForUser(e.details!.userId as string);
+    const sessions = await auth.listSessions(e.details!.userId as string);
     return res.status(409).json({
       kind: 'maxConcurrent',
       limit: e.details!.limit,
       active: e.details!.active,
-      sessions: sessions.map(s => ({ credentialId: s.credentialId, label: /* … */ })),
+      sessions: sessions.map(s => ({ sessionId: s.sessionId, label: /* … */ })),
     });
   }
 }
 ```
 
-The framework then prompts the user, calls `auth.revoke(theirChoice.credentialId)` (or its source token), and retries the `issue`.
+The framework then prompts the user, calls `auth.revokeSession(userId, theirChoice.sessionId)`, and retries the `issue`.
 
 ## `INVALID_CONFIG`
 

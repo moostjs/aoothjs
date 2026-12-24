@@ -842,9 +842,9 @@ describe("AuthCredential", () => {
       expect(await auth.validate(newest.accessToken)).not.toBeNull();
     });
 
-    it("counts only access-kind credentials, ignoring refresh tokens", async () => {
+    it("a sign-in with a refresh token takes one place", async () => {
       // With refresh enabled, each issue creates 2 entries (access + refresh).
-      // The limit must still allow `maxConcurrent` issuances.
+      // They are one session: the limit must still allow `maxConcurrent` sign-ins.
       const { auth } = makeAuth({
         maxConcurrent: 2,
         refresh: { ttl: 60_000, rotation: "none" },

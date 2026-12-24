@@ -110,24 +110,23 @@ Triggered by reuse **after grace**, by ANY reuse under strict `rotationGraceMs: 
 
 1. `refreshConfig.onRotationReuse?.(state)` — synchronous hook for audit-log / alert.
 2. Revoke per `reuseResponse`: `'session'` (default) → `revokeSession(userId, sessionId)` (the compromised family only); `'user'` → `revokeAllForUser(userId)`. Falls back to `revokeAllForUser` when `sessionId` is absent or `null`, or the store can't enumerate (stateless).
-3. `consumedRefreshes.delete(token)` for the stateless `'always'` path.
+3. On a stateless store, `consumedRefreshes.delete(token)`.
 4. `throw new AuthError('REFRESH_REUSE_DETECTED', undefined, { userId, sessionId?, rotatedAt? })`.
 
 `'session'` (the default) revokes both `kind: 'access'` and `kind: 'refresh'` of the **compromised family** — the legitimate user and attacker share it, so both are ended while the user's other devices keep working. `'user'` widens that to every session. The default is the OAuth-best-practice token-family revocation.
 
 ## Stateless degradation
 
-`'sliding'` requires the store to mutate an issued token's state in place (set `rotatedAt`). JWT and Encapsulated tokens are immutable once minted — `store.update` on those re-issues a different token instead. Concrete consequence:
+JWT and Encapsulated tokens are immutable once minted, so a rotated token can't be marked and there is no grace window. `'sliding'` and `'always'` both make the refresh token single-use; they differ only in expiry.
 
 ```
 t=0   issue       →  A1 + R1                     (JWT)
-t=100 refresh R1  →  A2 + R2; R1.jti added to denylist; R1.rotatedAt is "lost"
-t=200 refresh R1  →  store.retrieve(R1) returns null (denylist hit)
-                   →  consumedRefreshes lookup misses (sliding never wrote)
-                   →  AuthError('INVALID_TOKEN')   — NOT REUSE_DETECTED
+t=100 refresh R1  →  store.consume(R1): R1.jti on the denylist; A2 + R2
+t=200 refresh R1  →  same process: REFRESH_REUSE_DETECTED → revokeAllForUser
+                     other instance: INVALID_TOKEN
 ```
 
-The store-backed grace window is unreachable on stateless stores, and the reuse signal is lost under sliding (no `consumedRefreshes` entry). **Use `rotation: 'always'` explicitly for stateless deployments** ([invariants.md](invariants.md) #9). `'always'` keeps the `consumedRefreshes` map populated and detects theft — but that map is **process-local**, so on a multi-instance deployment a replay that lands on a different instance returns `INVALID_TOKEN` rather than `REFRESH_REUSE_DETECTED`. Cross-instance grace + theft detection requires a stateful store (Memory/Redis/AtscriptDb), where `rotatedAt` lives in the shared store.
+The reuse signal (`consumedRefreshes`) is **process-local**. Same-moment refreshes: one wins, the others get `INVALID_TOKEN` — across instances too, when the shared denylist's `add` resolves `false` for a listed token (both shipped ones do). Grace + cross-instance theft detection need a stateful store (Memory/Redis/AtscriptDb).
 
 ## Concurrency limits
 
@@ -139,10 +138,13 @@ new AuthCredential({
 });
 ```
 
-- Only `kind: 'access'` credentials count. Refresh tokens are excluded.
+- Counts **sessions** = `listSessions(uid)`: a token family once, however often refreshed, as long as it can be used or refreshed (an expired access token with a live refresh token still counts).
+- Only ordinary sign-ins. Other kinds (PAT, CLI session, OAuth client token) take no place, are never refused, never evicted. `issue(uid, { sessionId })` into an existing session adds none.
 - Requires `store.listForUser` — `CredentialStoreMemory`, `Redis`, `AtscriptDb` support it. JWT / Encapsulated do not (`listForUser` is undefined), so `maxConcurrent` is a no-op on stateless stores.
 - `onLimit: 'reject'` throws `AuthError('MAX_CONCURRENT_REACHED', undefined, { userId, limit, active })` on `issue`.
-- `onLimit: 'evict-oldest'` revokes credentials with the smallest `issuedAt` until `active < maxConcurrent`, then proceeds.
+- `onLimit: 'evict-oldest'` ends the sessions that signed in first (all their access + refresh tokens) until there is room, then proceeds.
+- Count and mint are two steps: sign-ins at the same moment can exceed the limit by a session or two. Not for a number that must hold exactly.
+- "Pick a device to kick": `'reject'` + `listSessions` + `revokeSession`.
 
 ## `revokeAllForUser` cascade
 

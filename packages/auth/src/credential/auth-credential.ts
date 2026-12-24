@@ -209,9 +209,21 @@ export interface AuthCredentialOptions<TPayload extends object = object> {
    * raw tokens vs UUID jti) but conceptually they serve different purposes.
    */
   denylist?: DenylistStore;
-  /** Maximum concurrent active access credentials per user. */
+  /**
+   * Maximum number of sessions a user may have at once, checked by `issue()`.
+   * A session is a whole token family, however often it was refreshed, and
+   * holds its place as long as it can be used or refreshed. Only ordinary
+   * sign-ins count: a credential of another kind (PAT, CLI session, OAuth
+   * client token) takes no place and is neither refused nor evicted. Needs a
+   * store with `listForUser`; a no-op on stateless stores. The check and the
+   * mint are two steps, so sign-ins at the same moment can exceed the limit.
+   */
   maxConcurrent?: number;
-  /** Behavior when limit reached: 'reject' (default) or 'evict-oldest'. */
+  /**
+   * Behavior when the limit is reached: `'reject'` (default) refuses the new
+   * sign-in, `'evict-oldest'` ends the sessions with the earliest sign-in (every
+   * token of them) until there is room.
+   */
   onLimit?: "reject" | "evict-oldest";
   /**
    * Track per-session activity time (`lastSeenAt`). Default `false` — no extra
@@ -361,8 +373,8 @@ export interface RefreshCallOptions<TPayload extends object = object> {
  *   M3 will switch to a `jti` claim for JWT/encapsulated stores.
  * - `kind: 'access' | 'refresh'` on {@link CredentialState} discriminates
  *   tokens stored side-by-side in the same store.
- * - `listForUser` and `maxConcurrent` consider only access-kind credentials,
- *   matching how callers typically display "active sessions".
+ * - `listForUser` returns access-kind credentials only; `listSessions` and
+ *   `maxConcurrent` work on whole token families.
  * - On detected refresh-reuse, the orchestrator best-effort revokes the
  *   compromised token family (the OAuth-best-practice theft response). Set
  *   `refresh.reuseResponse: 'user'` to escalate to revoking ALL of the user's
@@ -452,10 +464,6 @@ export class AuthCredential<TPayload extends object = object> {
   }
 
   async issue(userId: string, options?: IssueOptions<TPayload>): Promise<IssueResult> {
-    if (this.maxConcurrent !== undefined && this.store.listForUser) {
-      await this.enforceConcurrencyLimit(userId);
-    }
-
     const now = this.clock.now();
     // Split the framework-level hints from the consumer's typed payload — the
     // remaining keys (`...payload`) are the credential's root fields and ride
@@ -540,6 +548,9 @@ export class AuthCredential<TPayload extends object = object> {
     // tokens (and, via the rotation copies below, every future rotation), so a
     // single login is one stable, opaque session for its whole lifetime.
     const sessionId = providedSessionId ?? randomUUID();
+    if (credentialKindOf(effectiveMetadata) === "session") {
+      await this.enforceConcurrencyLimit(userId, sessionId);
+    }
     const accessState = stateWithPayload<TPayload>(payload, {
       userId,
       issuedAt: now,
@@ -1008,6 +1019,8 @@ export class AuthCredential<TPayload extends object = object> {
           lastSeenAt = e.lastSeenAt;
         }
         if (e.kind === "refresh") {
+          // A rotated-out token is no sign of life: its successor is.
+          if (typeof e.rotatedAt === "number") continue;
           if (refreshExpiresAt === undefined || e.expiresAt > refreshExpiresAt) {
             refreshExpiresAt = e.expiresAt;
           }
@@ -1018,6 +1031,9 @@ export class AuthCredential<TPayload extends object = object> {
         // login-time metadata (copied forward on rotation).
         if (!metadata && e.metadata) metadata = e.metadata;
       }
+      // Only rotated-out rows left: the current tokens were revoked one by one.
+      const expiresAt = refreshExpiresAt ?? accessExpiresAt;
+      if (expiresAt === undefined) continue;
       // Semantic kind of the family (stamped at mint, carried in `metadata`).
       // Filter HERE, against the raw rows — the SessionInfo deliberately drops
       // payload/attenuation, so kind can't be recovered downstream.
@@ -1028,7 +1044,7 @@ export class AuthCredential<TPayload extends object = object> {
         userId,
         createdAt: createdAt === Infinity ? this.clock.now() : createdAt,
         // Refresh outlives access; prefer its expiry as the session's lifetime.
-        expiresAt: refreshExpiresAt ?? accessExpiresAt ?? 0,
+        expiresAt,
         ...(lastSeenAt !== undefined && { lastSeenAt }),
         ...(metadata && { metadata }),
         ...(kind !== "session" && { kind }),
@@ -1126,25 +1142,29 @@ export class AuthCredential<TPayload extends object = object> {
     return this.store.deriveSubkey(label);
   }
 
-  private async enforceConcurrencyLimit(userId: string): Promise<void> {
+  /**
+   * `maxConcurrent` for a sign-in into `sessionId`: counts the user's OTHER
+   * ordinary sessions (see {@link listSessions}), so a credential added to a
+   * session the user already has takes no further place.
+   */
+  private async enforceConcurrencyLimit(userId: string, sessionId: string): Promise<void> {
     if (!this.store.listForUser || this.maxConcurrent === undefined) return;
-    const all = await this.store.listForUser(userId);
-    const accessOnly = all.filter((entry) => entry.kind !== "refresh");
-    if (accessOnly.length < this.maxConcurrent) return;
+    const others = (await this.listSessions(userId)).filter((s) => s.sessionId !== sessionId);
+    if (others.length < this.maxConcurrent) return;
 
     if (this.onLimit === "reject") {
       throw new AuthError("MAX_CONCURRENT_REACHED", undefined, {
         userId,
         limit: this.maxConcurrent,
-        active: accessOnly.length,
+        active: others.length,
       });
     }
-    // 'evict-oldest': revoke entries with the smallest issuedAt until under the cap.
-    const sorted = accessOnly.toSorted((a, b) => a.issuedAt - b.issuedAt);
-    const toEvict = accessOnly.length - this.maxConcurrent + 1;
-    for (let i = 0; i < toEvict && i < sorted.length; i++) {
-      await this.revokeKey(sorted[i].token);
-    }
+    // 'evict-oldest': end whole sessions, the earliest sign-in first.
+    const oldest = others
+      .toSorted((a, b) => a.createdAt - b.createdAt)
+      .slice(0, others.length - this.maxConcurrent + 1);
+    const evicted = new Set(oldest.map((s) => s.sessionId));
+    await this.sweepUntilEmpty(userId, (key) => evicted.has(key));
   }
 
   private async issueAccessFromRefresh(
