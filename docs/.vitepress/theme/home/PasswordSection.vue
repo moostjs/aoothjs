@@ -10,7 +10,7 @@ const RULES = [
 /** What `UserService` answers. */
 const ANSWERS = [
   ["Too short", "POLICY_VIOLATION", "Password must be at least 12 characters long"],
-  ["Used before", "PASSWORD_IN_HISTORY", "Password was recently used"],
+  ["Same as now", "PASSWORD_IN_HISTORY", "Password was recently used"],
   ["Too many tries", "LOCKED", "Account is locked"],
 ];
 </script>

@@ -24,7 +24,7 @@ defineRole<User>().id("sales").use(
       ‹columns|projection: { margin: 0 }›,
     }),
   }),
-)`,
+).build()`,
     sees: ROWS.map((row) => row[2] === "North"),
     margin: false,
     asks: [
@@ -39,7 +39,7 @@ defineRole<User>().id("sales").use(
     code: `
 defineRole().id("finance").use(
   allowTableRead("orders"),
-)`,
+).build()`,
     sees: ROWS.map(() => true),
     margin: true,
     asks: [

@@ -47,7 +47,7 @@ const GROUPS: Array<[title: string, all: string, links: Link[]]> = [
       ["Rate limits", "/moost/rate-limit"],
       ["Audit events", "/moost/audit"],
       ["A sessions screen", "/moost/sessions"],
-      ["MCP connectors", "/moost/authorization-server#wiring-mcp-connectors"],
+      ["Sign-in for MCP connectors", "/moost/authorization-server#wiring-mcp-connectors"],
     ],
   ],
 ];

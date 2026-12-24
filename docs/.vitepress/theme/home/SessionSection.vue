@@ -14,7 +14,7 @@ const TIMES = [
     <div class="inner">
       <SectionHead
         title="See every session. End any."
-        line="A refresh token replayed later ends its own session, and no other."
+        line="With sessions in Redis or your database, a late replay ends that one session."
         more="/auth/refresh"
         about="refresh tokens"
       />

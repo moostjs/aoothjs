@@ -12,7 +12,10 @@ const FLOWS = [
   ["Second factor", ["password", "QR code", "code"]],
 ] as const;
 const OVERRIDE = `
+@Inherit()
+@Controller()
 class MyAuth extends AuthWorkflow {
+  constructor(…) { super(…); }
   protected override ‹own|resolveMfaPolicy›() {
     return {
       mode: ‹rows|"required" as const›,
@@ -28,7 +31,7 @@ class MyAuth extends AuthWorkflow {
     <div class="inner">
       <SectionHead
         title="The whole account life."
-        line="Six workflows are ready. Each decision is a method you override."
+        line="Six workflows are ready. Most decisions are methods you override."
         more="/moost/workflows"
         about="the workflows"
       />
@@ -46,6 +49,7 @@ class MyAuth extends AuthWorkflow {
           <MarkedCode :code="OVERRIDE" />
         </div>
       </div>
+      <p class="note">Sign-up is off until you allow it.</p>
     </div>
   </section>
 </template>
@@ -60,6 +64,11 @@ class MyAuth extends AuthWorkflow {
 .stage {
   display: grid;
   gap: 24px;
+}
+.note {
+  margin: 20px 0 0;
+  color: var(--vp-c-text-2);
+  font-size: 15px;
 }
 ul,
 ol {
