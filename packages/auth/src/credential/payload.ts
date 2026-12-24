@@ -2,7 +2,9 @@ import type { CredentialState } from "./types";
 
 /**
  * The reserved {@link CredentialState} envelope keys (plus `token`, attached by
- * `listForUser`/atscript-db rows). A consumer's typed payload fields are
+ * `listForUser`/atscript-db rows, and `_id`, MongoDB's own id of a row — copied
+ * along it would make a rotated token's row collide with the old one). A
+ * consumer's typed payload fields are
  * everything on a `CredentialState & TPayload` object that is NOT one of these.
  *
  * The `Record<…, true>` shape makes this self-syncing with {@link CredentialState}:
@@ -11,7 +13,7 @@ import type { CredentialState } from "./types";
  * leak into the extracted payload (and onto {@link import("./types").AuthContext}).
  * A payload field must never reuse one of these names.
  */
-const ENVELOPE_KEY_FLAGS: Record<keyof CredentialState | "token", true> = {
+const ENVELOPE_KEY_FLAGS: Record<keyof CredentialState | "token" | "_id", true> = {
   userId: true,
   issuedAt: true,
   expiresAt: true,
@@ -23,6 +25,7 @@ const ENVELOPE_KEY_FLAGS: Record<keyof CredentialState | "token", true> = {
   sessionId: true,
   lastSeenAt: true,
   token: true,
+  _id: true,
 };
 const ENVELOPE_KEYS: ReadonlySet<string> = new Set(Object.keys(ENVELOPE_KEY_FLAGS));
 

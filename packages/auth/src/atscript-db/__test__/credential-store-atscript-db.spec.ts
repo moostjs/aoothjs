@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
+import { AuthCredential } from "../../credential/auth-credential";
 import type { CredentialState } from "../../credential/types";
 import { AuthError } from "../../errors";
-import { CredentialStoreAtscriptDb, getAoothCredentialMetadataSpec } from "../index";
+import {
+  type AuthCredentialRow,
+  CredentialStoreAtscriptDb,
+  getAoothCredentialMetadataSpec,
+} from "../index";
 import { MockTable } from "./mock-table";
 
 function makeState(userId: string, overrides?: Partial<CredentialState>): CredentialState {
@@ -49,6 +54,25 @@ describe("CredentialStoreAtscriptDb — contract", () => {
       const store = new CredentialStoreAtscriptDb({ table: new MockTable() });
       await expect(store.revoke("nope")).resolves.toBeUndefined();
     });
+  });
+
+  // WHY: MongoDB gives every row its own `_id` and returns it on reads. Taken for
+  // the consumer's payload it is copied into the next token's row (refused: a
+  // property the model does not have, or a duplicate id), so no refresh works.
+  it("a row id of the database's own is not payload: sessions refresh and never show it", async () => {
+    class MongoLikeTable extends MockTable {
+      override async insertOne(row: AuthCredentialRow): Promise<{ insertedId: unknown }> {
+        if ("_id" in row) throw new Error("_id: Unexpected property");
+        return await super.insertOne(Object.assign({ _id: `oid-${row.token}` }, row));
+      }
+    }
+    const auth = new AuthCredential({
+      store: new CredentialStoreAtscriptDb({ table: new MongoLikeTable() }),
+      refresh: { ttl: 60_000 },
+    });
+    const { refreshToken } = await auth.issue("alice");
+    const { accessToken } = await auth.refresh(refreshToken!);
+    expect(await auth.validate(accessToken)).not.toHaveProperty("_id");
   });
 
   describe("consume", () => {
