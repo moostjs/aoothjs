@@ -155,11 +155,11 @@ Stateless stores cannot delete the token (the client holds it), so revocation wo
 
 JWT is a stateless store, so the rotation interaction matters:
 
-| `rotation`  | Works on JWT?                       | Requires denylist? |
-| ----------- | ----------------------------------- | ------------------ |
-| `'none'`    | yes                                 | no                 |
-| `'always'`  | yes                                 | yes                |
-| `'sliding'` | degraded — see [Refresh](./refresh) | yes                |
+| `rotation`  | Works on JWT?                              | Requires denylist? |
+| ----------- | ------------------------------------------ | ------------------ |
+| `'none'`    | yes                                        | no                 |
+| `'always'`  | yes, single-use — see [Refresh](./refresh) | yes                |
+| `'sliding'` | yes, single-use — see [Refresh](./refresh) | yes                |
 
 Without a `denylist`, `'always'` and `'sliding'` throw `STATELESS_OPERATION_UNSUPPORTED` on the first call to `consume`. With a denylist, they work as documented but the epoch map remains in-memory.
 

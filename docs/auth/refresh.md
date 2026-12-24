@@ -106,11 +106,13 @@ The default. The first `refresh()` marks the old token's `rotatedAt` and pins th
 
 **A grace hit is an idempotent re-delivery, not a second rotation.** Within the window the orchestrator returns the **same** successor pair the original rotation produced — N grace hits return N identical responses, and nothing is minted. This is the security-critical property: an attacker who captures the old token inside the window learns only what capturing the original rotation response would have taught them — zero new minting capability — and the multi-tab race converges on a single live refresh token instead of forking the family. A grace hit also has **no liveness side effects**: the sliding expiry does not extend and `lastSeenAt` is not stamped, so a captured stale token cannot be used as a keep-alive.
 
+**Of several refreshes at the same moment one wins.** The mark on the old row is written only if the row carries none yet, in one atomic step in every shipped stateful store. The refresh that writes it goes on; every other one revokes the pair it minted and is answered as a re-presentation, so all callers hold the same pair and exactly one chain remains. Someone who redeems a stolen token at the same moment as its owner therefore ends up on the owner's chain, where reuse detection sees them. With `rotationGraceMs: 0` the others are a reuse and end the session. A [store of your own](./stores#writing-your-own-store) needs `markRotated` for this; without it two such refreshes can each start a chain of their own.
+
 **Supersession ends the window early.** The moment the successor itself rotates (or is revoked — e.g. logout), the old token is dead regardless of the window: presenting it then is the strict theft path, never a resurrection.
 
 **Mobile and home-screen web apps: use a longer window.** An installed PWA (iOS Home Screen especially) or a mobile browser can be suspended or killed while a refresh response is in flight. The store has rotated, the client never stored the successor, and its next refresh — often when the app is reopened minutes later — presents the rotated-out token. Once that's past `rotationGraceMs` it is reuse: `REFRESH_REUSE_DETECTED`, the session is revoked, and the user has to sign in again. For these clients size the window to how long the app is typically backgrounded, e.g. `rotationGraceMs: 5 * 60_000`. Pair it with `onRotationGraceHit` / `onRotationReuse` logging to see how often it happens. The trade-off: a rotated-out token stays usable for longer, but a grace hit only re-delivers the pair that already exists — nothing new is minted (see above).
 
-**Revocation wins over an in-flight refresh.** On a stateful store, after persisting the new pair a refresh re-reads the refresh row it started from; if a logout, session revocation or password change deleted it meanwhile, the new pair is revoked and the refresh fails with `INVALID_TOKEN` (see [Sessions — revoking sessions](./sessions#revoking-sessions)).
+**Revocation wins over an in-flight refresh.** On a stateful store, a refresh checks the refresh row it started from after persisting the new pair; if a logout, session revocation or password change deleted it meanwhile, the new pair is revoked and the refresh fails with `INVALID_TOKEN` (see [Sessions — revoking sessions](./sessions#revoking-sessions)).
 
 **Strict mode** — an explicit `rotationGraceMs: 0` disables the window entirely: every re-presentation of a rotated token is treated as theft.
 
@@ -132,9 +134,11 @@ refresh: {
 **Choose when** — browsers are involved. Default for a reason.
 
 ::: warning Stateless stores can't offer the grace window
-On stateless stores (JWT, Encapsulated), the `rotatedAt` marker cannot resurface — the orchestrator writes the rotated state via `store.update`, which on stateless stores denylists the old `jti` and re-encodes into a brand-new token. The next presentation of the original refresh therefore looks like "unknown token" to the store (it's denylisted), so the cross-instance grace window cannot apply. Both `'sliding'` and `'always'` fall back to single-use semantics there, with a **process-local** reuse signal: a same-process replay still fires `REFRESH_REUSE_DETECTED`, but a replay that lands on a different instance just returns `INVALID_TOKEN`. The denylist checks and adds a token in two steps, so two instances that redeem the same token at the same moment can each mint a pair; pick a stateful store where that matters.
+A stateless store (JWT, Encapsulated) cannot mark a token it already issued, so there is no grace window: with `'sliding'` and `'always'` alike the refresh token is **single-use**. The refresh consumes it — its `jti` goes on the denylist — and then mints the new pair. Of several refreshes at the same moment one succeeds and the others get `INVALID_TOKEN`, also across instances that share a denylist whose `add` [reports a token already listed](./stores#denyliststore-—-the-interface) (both shipped ones do).
 
-If you're running stateless **use `rotation: 'always'` explicitly** — the single-use intent matches the actual behavior and the rotation timeline becomes predictable.
+The reuse signal is **process-local**: a later replay in the same process is a reuse — `REFRESH_REUSE_DETECTED`, and since single sessions can't be targeted there, every session of the user is revoked — while a replay that lands on a different instance just returns `INVALID_TOKEN`. A lost refresh response therefore costs the user a sign-in; pick a stateful store where that matters.
+
+If you're running stateless, set `rotation: 'always'` for a fixed session lifetime; `'sliding'` differs only in that each refresh extends the expiry.
 
 ```ts
 const auth = new AuthCredential({
@@ -142,7 +146,7 @@ const auth = new AuthCredential({
   accessTtl: 5 * 60 * 1000,
   refresh: {
     ttl: 7 * 24 * 3600 * 1000,
-    rotation: 'always',   // not 'sliding' on stateless
+    rotation: 'always',
   },
 });
 ```
@@ -271,7 +275,7 @@ On `CredentialStoreAtscriptDb` the stamps above need the model's `@aooth.auth.me
 const auth = new AuthCredential({
   store: new CredentialStoreMemory(),
   accessTtl: 15 * 60 * 1000,
-  refresh: { ttl: 30 * 24 * 3600 * 1000, rotation: "always" },
+  refresh: { ttl: 30 * 24 * 3600 * 1000 },
   maxConcurrent: 3,
   onLimit: "reject",
 });
@@ -297,7 +301,7 @@ await auth.issue("alice", {/* ... */});
 
 ### Counting and stateless stores
 
-The `current` count uses `store.listForUser(userId)`. Stateless stores can't enumerate, so:
+The count uses `store.listForUser(userId)`. Stateless stores can't enumerate, so:
 
 | Store                     | `maxConcurrent` enforced? |
 | ------------------------- | ------------------------- |
@@ -338,7 +342,7 @@ const auth = new AuthCredential({
   accessTtl: 5 * 60 * 1000,
   refresh: {
     ttl: 7 * 24 * 3600 * 1000,
-    rotation: "always", // explicit — not 'sliding'
+    rotation: "always",
     onRotationReuse: (s) => audit.record({ kind: "reuse", userId: s.userId }),
   },
 });
@@ -374,6 +378,6 @@ See [Errors](./errors) for the full table.
 
 - [Credentials & Sessions](./credentials) — the orchestrator that wraps refresh logic.
 - [Client (Browser Silent Refresh)](./client) — `createAuthedFetch`, the SPA-side wrapper that calls `/auth/refresh` on a 401.
-- [Tokens (JWT)](./tokens) — why stateless `'sliding'` degrades.
+- [Tokens (JWT)](./tokens) — the stateless stores and their denylist.
 - [Stores](./stores) — `DenylistStore` implementations for stateless rotation.
 - The refresh logic source at [packages/auth/src/auth-credential.ts](https://github.com/moostjs/aoothjs/blob/main/packages/auth/src/auth-credential.ts).

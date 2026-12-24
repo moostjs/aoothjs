@@ -30,6 +30,7 @@ import type { CredentialStore, DenylistStore } from "../stores/store";
  *   sadd: (k, ...m) => client.sAdd(k, m),
  *   srem: (k, ...m) => client.sRem(k, m),
  *   smembers: (k) => client.sMembers(k),
+ *   eval: (script, _n, key, ...args) => client.eval(script, { keys: [key], arguments: args }),
  * }
  * ```
  *
@@ -87,7 +88,25 @@ export interface RedisLike {
   sadd(key: string, ...members: string[]): Promise<number>;
   srem(key: string, ...members: string[]): Promise<number>;
   smembers(key: string): Promise<string[]>;
+  /**
+   * `EVAL script 1 key ...args` — used by `CredentialStoreRedis` to mark a
+   * refresh token rotated only if it is not yet, in one step. Optional for
+   * adapters written without it: the store then reads the key and writes it in
+   * two steps, and two refreshes of one token at the same moment can both pass
+   * the read. ioredis has it; add it to a wrapper of your own.
+   */
+  eval?(script: string, numKeys: 1, key: string, ...args: string[]): Promise<unknown>;
 }
+
+/**
+ * KEYS[1] = credential, ARGV = its rotated JSON, ttl in ms. Writes only while
+ * the key exists and carries no `rotatedAt`; returns 1 when written.
+ */
+const MARK_ROTATED = `
+local raw = redis.call('GET', KEYS[1])
+if not raw or cjson.decode(raw).rotatedAt then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+return 1`;
 
 interface RedisCredentialStoreOptions {
   redis: RedisLike;
@@ -172,8 +191,10 @@ export class CredentialStoreRedis<
   async consume(token: string): Promise<(CredentialState & TPayload) | null> {
     const state = await this.retrieve(token);
     if (!state) return null;
-    await this.revoke(token);
-    return state;
+    // Of concurrent calls only one deletes the key.
+    const deleted = await this.redis.del(this.tokenKey(token));
+    await this.redis.srem(this.userKey(state.userId), token);
+    return deleted > 0 ? state : null;
   }
 
   async update(token: string, state: CredentialState & TPayload): Promise<string> {
@@ -201,6 +222,19 @@ export class CredentialStoreRedis<
       await this.redis.sadd(this.userKey(state.userId), token);
     }
     return token;
+  }
+
+  async markRotated(token: string, state: CredentialState & TPayload): Promise<boolean> {
+    const key = this.tokenKey(token);
+    const ttlMs = state.expiresAt - Date.now();
+    if (ttlMs <= 0) return false;
+    const json = JSON.stringify(state);
+    if (this.redis.eval) {
+      return Number(await this.redis.eval(MARK_ROTATED, 1, key, json, String(ttlMs))) === 1;
+    }
+    const raw = await this.redis.get(key);
+    if (raw === null || (JSON.parse(raw) as CredentialState).rotatedAt !== undefined) return false;
+    return (await this.redis.set(key, json, "PX", ttlMs, "XX")) !== null;
   }
 
   async revoke(token: string): Promise<void> {
@@ -280,9 +314,10 @@ interface RedisDenylistStoreOptions {
 }
 
 /**
- * Redis-backed `DenylistStore`. Each `add` writes a key with a `PX` TTL set
- * to `expiresAt - now`, so Redis self-evicts the entry once the underlying
- * token would have expired anyway. `cleanup` is a no-op for that reason.
+ * Redis-backed `DenylistStore`. Each entry is a counter (`INCR` — the call that
+ * brings it to 1 is the one that listed the token) with a TTL of `expiresAt -
+ * now`, so Redis self-evicts it once the underlying token would have expired
+ * anyway. `cleanup` is a no-op for that reason.
  */
 export class DenylistStoreRedis implements DenylistStore {
   private readonly redis: RedisLike;
@@ -297,10 +332,12 @@ export class DenylistStoreRedis implements DenylistStore {
     return `${this.prefix}:${jti}`;
   }
 
-  async add(jti: string, expiresAt: number): Promise<void> {
+  async add(jti: string, expiresAt: number): Promise<boolean> {
     const ttlMs = expiresAt - Date.now();
-    if (ttlMs <= 0) return;
-    await this.redis.set(this.key(jti), "1", "PX", ttlMs);
+    if (ttlMs <= 0) return true;
+    const added = (await this.redis.incr(this.key(jti))) === 1;
+    await this.redis.pexpire(this.key(jti), ttlMs);
+    return added;
   }
 
   async has(jti: string): Promise<boolean> {

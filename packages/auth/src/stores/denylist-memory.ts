@@ -23,12 +23,14 @@ export class DenylistStoreMemory implements DenylistStore {
     this.clock = opts?.clock ?? defaultClock;
   }
 
-  async add(jti: string, expiresAt: number): Promise<void> {
-    if (this.entries.size >= this.sweepAt && !this.entries.has(jti)) {
+  async add(jti: string, expiresAt: number): Promise<boolean> {
+    const listedUntil = this.entries.get(jti);
+    if (this.entries.size >= this.sweepAt && listedUntil === undefined) {
       this.sweep(this.clock.now());
       this.sweepAt = Math.max(MIN_SWEEP_SIZE, this.entries.size * 2);
     }
     this.entries.set(jti, expiresAt);
+    return listedUntil === undefined || listedUntil <= this.clock.now();
   }
 
   async has(jti: string): Promise<boolean> {

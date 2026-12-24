@@ -182,7 +182,8 @@ export class CredentialStoreJwt<
     const jti = verified.payload.jti;
     if (jti) {
       if (await denylist.has(jti)) return null;
-      await denylist.add(jti, this.payloadExpMs(verified.payload));
+      // Another call listed it since the check above: that one consumed it.
+      if ((await denylist.add(jti, this.payloadExpMs(verified.payload))) === false) return null;
     }
     return this.payloadToState(verified.payload);
   }

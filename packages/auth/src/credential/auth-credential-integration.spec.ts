@@ -139,10 +139,10 @@ describe.each(stateless)("AuthCredential + %s store", (_, makeStore) => {
     expect(a.accessToken).not.toBe(b.accessToken);
   });
 
-  it("rotation 'sliding' degrades gracefully on stateless: first rotation succeeds, replay fails", async () => {
-    // Documented behavior: stateless stores cannot mutate a token in place,
-    // so the sliding grace window is unavailable; the second presentation of
-    // the original refresh token is treated as unknown.
+  it("rotation 'sliding' is single-use on stateless: the expiry slides, a replay is a reuse", async () => {
+    // Documented behavior: stateless stores cannot mark a token in place, so
+    // there is no grace window — a second presentation in this process is theft
+    // (user-wide, as single sessions can't be targeted), exactly as 'always'.
     const clock = new FakeClock();
     const { store } = makeStore(clock);
     const auth = new AuthCredential<MyClaims>({
@@ -154,16 +154,15 @@ describe.each(stateless)("AuthCredential + %s store", (_, makeStore) => {
     const initial = await auth.issue("alice");
     clock.advance(10);
     const first = await auth.refresh(initial.refreshToken!);
-    expect(first.refreshToken).toBeTruthy();
-    expect(first.refreshToken).not.toBe(initial.refreshToken);
+    expect(first.refreshExpiresAt).toBe(initial.refreshExpiresAt! + 10);
+    clock.advance(10);
 
     await expect(auth.refresh(initial.refreshToken!)).rejects.toMatchObject({
+      type: "REFRESH_REUSE_DETECTED",
+    });
+    await expect(auth.refresh(first.refreshToken!)).rejects.toMatchObject({
       type: "INVALID_TOKEN",
     });
-
-    // The fresh refresh token still works.
-    const second = await auth.refresh(first.refreshToken!);
-    expect(second.accessToken).toBeTruthy();
   });
 
   it("denylist hit returns null on validate (without store revoke)", async () => {

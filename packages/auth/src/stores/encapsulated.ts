@@ -109,7 +109,8 @@ export class CredentialStoreEncapsulated<
     if (decrypted.expiresAt <= this.clock.now()) return null;
     if (!this.passesEpoch(decrypted)) return null;
     if (await denylist.has(decrypted.jti)) return null;
-    await denylist.add(decrypted.jti, decrypted.expiresAt);
+    // Another call listed it since the check above: that one consumed it.
+    if ((await denylist.add(decrypted.jti, decrypted.expiresAt)) === false) return null;
     return stripJti(decrypted);
   }
 

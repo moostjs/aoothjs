@@ -1,10 +1,11 @@
+import type { CredentialSuccessorRef } from "../../credential/types";
 import type { AuthCredentialRow, AuthCredentialTable } from "../index";
 
 /**
  * In-memory `AuthCredentialTable` double. Backs the rows by their `token`
  * (matching the `.as` model's PK) and supports the small filter vocabulary
  * the adapter actually uses (`{ token }`, `{ userId }`, and the `$in`
- * operator for `{ token: { $in: [...] } }`).
+ * operator for `{ token: { $in: [...] } }`; `null` matches an unset column).
  *
  * All calls are recorded in `ops` so tests can verify, e.g., that `update`
  * calls `deleteOne` when the new state is already expired (parity with the
@@ -52,6 +53,20 @@ export class MockTable<TPayload extends object = object> implements AuthCredenti
     return { matchedCount: 1, modifiedCount: 1 };
   }
 
+  async updateMany(
+    filter: Record<string, unknown>,
+    patch: { rotatedAt?: number; successor?: CredentialSuccessorRef },
+  ): Promise<{ matchedCount: number }> {
+    this.ops.push({ cmd: "updateMany", args: [filter, patch] });
+    let matchedCount = 0;
+    for (const row of this.rows.values()) {
+      if (!this.matches(row, filter)) continue;
+      Object.assign(row, patch);
+      matchedCount++;
+    }
+    return { matchedCount };
+  }
+
   async deleteOne(idOrPk: unknown): Promise<{ deletedCount: number }> {
     this.ops.push({ cmd: "deleteOne", args: [idOrPk] });
     const token = idOrPk as string;
@@ -85,7 +100,7 @@ export class MockTable<TPayload extends object = object> implements AuthCredenti
         if (!values.includes(rowDict[k])) return false;
         continue;
       }
-      if (rowDict[k] !== v) return false;
+      if ((rowDict[k] ?? null) !== v) return false;
     }
     return true;
   }

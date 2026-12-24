@@ -24,7 +24,10 @@ export interface CredentialStore<TPayload extends object = object> {
   persistAs?(id: string, state: CredentialState & TPayload, ttl?: number): Promise<void>;
   /** Retrieve state from token. Returns null if expired/invalid/revoked. */
   retrieve(token: string): Promise<(CredentialState & TPayload) | null>;
-  /** Retrieve + invalidate (single-use). For stateless: needs denylist. */
+  /**
+   * Retrieve + invalidate (single-use): of concurrent calls with one token
+   * exactly one gets the state, the others `null`. For stateless: needs denylist.
+   */
   consume(token: string): Promise<(CredentialState & TPayload) | null>;
   /**
    * Update state. The returned token MAY differ from the input — stateful
@@ -32,6 +35,21 @@ export interface CredentialStore<TPayload extends object = object> {
    * a new token (denylisting the old). Callers must use the returned value.
    */
   update(token: string, state: CredentialState & TPayload): Promise<string>;
+  /**
+   * Write `state` — a refresh row's state with `rotatedAt` and `successor`
+   * set — only if the row exists and has no `rotatedAt` yet; `true` when it was
+   * written. The check and the write MUST be one atomic step in the backend (a
+   * conditional `UPDATE … WHERE rotated_at IS NULL`, a script), not a read
+   * followed by a write: it decides which of several refreshes presenting the
+   * same token at the same moment goes on.
+   *
+   * Optional, for stores written without it: rotation then falls back to the
+   * unconditional {@link update}, and two such refreshes can each start a chain
+   * of their own that reuse detection does not see. Every stateful store used
+   * with refresh tokens should implement it. Stateless stores omit it (a
+   * refresh token is single-use there, see {@link consume}).
+   */
+  markRotated?(token: string, state: CredentialState & TPayload): Promise<boolean>;
   /** Revoke a single token. For stateless: requires denylist; otherwise throws. */
   revoke(token: string): Promise<void>;
   /**
@@ -67,7 +85,14 @@ export interface CredentialStore<TPayload extends object = object> {
  * Auto-bounded by token TTLs.
  */
 export interface DenylistStore {
-  add(jti: string, expiresAt: number): Promise<void>;
+  /**
+   * List `jti` until `expiresAt`. Resolves `false` when it was listed already,
+   * checked and added in one atomic step — that makes `consume` on the
+   * stateless stores single-use across instances. A denylist that resolves
+   * nothing still revokes, but two instances consuming one token at the same
+   * moment can then both succeed.
+   */
+  add(jti: string, expiresAt: number): Promise<boolean | void>;
   has(jti: string): Promise<boolean>;
   cleanup(): Promise<number>;
 }

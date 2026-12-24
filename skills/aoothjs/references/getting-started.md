@@ -169,10 +169,9 @@ its inputs/outputs without a runtime cost.
 | `CredentialStoreRedis`        | yes            | yes (SET)   | `SREM`/`DEL`                     | low-latency revocation across pods                              |
 | `CredentialStoreAtscriptDb`   | yes            | yes (table) | row delete                       | single source of truth = your DB                                |
 
-For stateless stores: `rotation: 'always'` is the only sane choice. `'sliding'` requires
-the store to mark `rotatedAt` and tolerate reuse within the grace window — JWT can't.
-The library silently degrades `'sliding'` to "always-once" on stateless stores; the
-explicit configuration is safer.
+On stateless stores a refresh token is single-use under both `'always'` and `'sliding'` —
+JWT can't mark a token rotated, so there is no grace window. Set `'always'` for a fixed
+session lifetime.
 
 ```ts
 // JWT with HS256 + denylist

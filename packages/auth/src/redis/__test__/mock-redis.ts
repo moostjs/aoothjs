@@ -95,6 +95,19 @@ export class MockRedis implements RedisLike {
     return Array.from(this.sets.get(key) ?? []);
   }
 
+  /**
+   * The only script the adapters send marks a refresh token rotated: write
+   * ARGV[1] with a ttl of ARGV[2] while the key exists and has no `rotatedAt`.
+   */
+  async eval(script: string, numKeys: 1, key: string, ...args: string[]): Promise<unknown> {
+    this.ops.push({ cmd: "eval", args: [script, numKeys, key, ...args] });
+    const raw = this.kv.get(key);
+    if (raw === undefined || JSON.parse(raw).rotatedAt !== undefined) return 0;
+    this.kv.set(key, args[0]);
+    this.ttls.set(key, Number(args[1]));
+    return 1;
+  }
+
   // ---- test helpers (not part of RedisLike) -------------------------------
 
   /** Simulate "Redis evicted this key due to PX TTL." */

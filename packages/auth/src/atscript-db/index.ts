@@ -87,6 +87,17 @@ export interface AuthCredentialTable<TPayload extends object = object> {
    */
   updateOne?(patch: { token: string; lastSeenAt: number }): Promise<unknown>;
   /**
+   * Conditional patch (atscript-db's `updateMany`), one atomic statement:
+   * `markRotated` patches the row only while its `rotatedAt` is `null` / unset.
+   * Optional for hand-rolled tables — without it `markRotated` reads the row
+   * and then replaces it, and two refreshes of one token at the same moment can
+   * both pass the read.
+   */
+  updateMany?(
+    filter: Record<string, unknown>,
+    patch: { rotatedAt?: number; successor?: CredentialSuccessorRef },
+  ): Promise<{ matchedCount: number }>;
+  /**
    * The table's annotated model (atscript-db's `table.type`). Read once to
    * find the `@aooth.auth.metadata` column when `metadataField` is not given.
    */
@@ -282,8 +293,9 @@ export class CredentialStoreAtscriptDb<
   async consume(token: string): Promise<(CredentialState & TPayload) | null> {
     const state = await this.retrieve(token);
     if (!state) return null;
-    await this.revoke(token);
-    return state;
+    // Of concurrent calls only one deletes the row.
+    const { deletedCount } = await this.table.deleteOne(token);
+    return deletedCount > 0 ? state : null;
   }
 
   async update(token: string, state: CredentialState & TPayload): Promise<string> {
@@ -299,6 +311,21 @@ export class CredentialStoreAtscriptDb<
     // stores' no-op, without reading the row first.
     await this.table.replaceOne(stateToRow(state, token, state.expiresAt, this.metadataField));
     return token;
+  }
+
+  async markRotated(token: string, state: CredentialState & TPayload): Promise<boolean> {
+    const { rotatedAt, successor } = state;
+    if (this.table.updateMany) {
+      const { matchedCount } = await this.table.updateMany(
+        { token, rotatedAt: null },
+        { rotatedAt, successor },
+      );
+      return matchedCount > 0;
+    }
+    const row = await this.table.findOne({ filter: { token } });
+    if (!row || row.rotatedAt != null) return false;
+    const { matchedCount } = await this.table.replaceOne({ ...row, rotatedAt, successor });
+    return matchedCount > 0;
   }
 
   async revoke(token: string): Promise<void> {

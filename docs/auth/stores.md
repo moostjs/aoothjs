@@ -30,6 +30,7 @@ interface CredentialStore<TPayload = object> {
   retrieve(token: string): Promise<(CredentialState & TPayload) | null>;
   consume(token: string): Promise<(CredentialState & TPayload) | null>;
   update(token: string, state: CredentialState & TPayload): Promise<string>;
+  markRotated?(token: string, state: CredentialState & TPayload): Promise<boolean>;
   revoke(token: string): Promise<void>;
   revokeAllForUser(userId: string): Promise<number>;
   listForUser?(userId: string): Promise<Array<CredentialState & TPayload & { token: string }>>;
@@ -48,14 +49,19 @@ interface CredentialStore<TPayload = object> {
 | `retrieve`         | state or `null`          | DB lookup; null on miss / expired / epoch-shadowed                                                                                                                                        | crypto verify; null on bad sig / expired / denylisted / epoch-shadowed |
 | `consume`          | state or `null`          | atomic retrieve+delete                                                                                                                                                                    | retrieve + `denylist.add(jti, expiresAt)`; throws without denylist     |
 | `update`           | possibly-different token | updates row in place, returns same token                                                                                                                                                  | re-encodes state, returns new token; throws without denylist           |
+| `markRotated`      | boolean                  | writes the rotated refresh row only if it exists and has no `rotatedAt` yet; `true` when written. Optional, but needed for safe rotation — see below                                      | absent — a refresh token is single-use                                 |
 | `revoke`           | `void`                   | deletes row                                                                                                                                                                               | adds to denylist; throws without denylist                              |
 | `revokeAllForUser` | count                    | `deleteMany({ userId })`, real count                                                                                                                                                      | bumps epoch, returns sentinel `1`                                      |
 | `listForUser`      | array                    | enumerated                                                                                                                                                                                | optional and absent on stateless                                       |
 | `touch`            | `void`                   | sets `lastSeenAt` on the row (used by `trackLastSeen: 'validate'`); `state` = the state `validate` just read, so a store may skip re-reading it                                           | optional and absent — token is immutable once issued                   |
 | `listSessions`     | array                    | optional native session grouping (forward-compat; unused today)                                                                                                                           | optional and absent on stateless                                       |
 
-::: warning `update` and `touch` must never re-create a deleted row
-On a stateful store, `update` and `touch` rewrite a row that exists — a missing token is a no-op. That must also hold when the row is deleted **between** the store's read and its write (a logout or session revocation racing a refresh or a `lastSeenAt` stamp): write conditionally — a matched-only `UPDATE … WHERE`, Redis `SET … XX` — never an upsert. The shipped stores do. A custom store that upserts here can bring revoked credentials back.
+::: warning `markRotated` must check and write in one step
+It decides which of several refreshes presenting the same token at the same moment goes on. A read followed by a write lets two of them pass, and then each starts a chain of tokens of its own that reuse detection never sees — so let the backend do both at once: `UPDATE … WHERE token = ? AND rotated_at IS NULL`, a Redis script, a compare-and-set.
+:::
+
+::: warning `update`, `markRotated` and `touch` must never re-create a deleted row
+On a stateful store they rewrite a row that exists — a missing token is a no-op. That must also hold when the row is deleted **between** the store's read and its write (a logout or session revocation racing a refresh or a `lastSeenAt` stamp): write conditionally — a matched-only `UPDATE … WHERE`, Redis `SET … XX` — never an upsert. The shipped stores do. A custom store that upserts here can bring revoked credentials back.
 
 Revocation also relies on read-your-writes: `listForUser` must see every row whose `persist` completed, and `retrieve` must see a completed delete (see [Sessions — revoking sessions](./sessions#revoking-sessions)). Don't serve either from an eventually consistent replica.
 :::
@@ -90,17 +96,17 @@ interface CredentialState {
 
 ```ts
 interface DenylistStore {
-  add(jti: string, expiresAt: number): Promise<void>;
+  add(jti: string, expiresAt: number): Promise<boolean | void>; // false: listed already
   has(jti: string): Promise<boolean>;
   cleanup(): Promise<number>;
 }
 ```
 
-| Method    | Returns                  | Notes                                                                                                                    |
-| --------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `add`     | `void`                   | Adds with absolute ms expiry. After `expiresAt`, the entry can be evicted — it's irrelevant once the JWT itself expired. |
-| `has`     | boolean                  | Lazy expiry: returning `false` for an entry past its `expiresAt` is allowed.                                             |
-| `cleanup` | count of removed entries | Bulk eviction sweep. May be a no-op on backends with native TTL.                                                         |
+| Method    | Returns                  | Notes                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `add`     | boolean (or nothing)     | Adds with absolute ms expiry. After `expiresAt`, the entry can be evicted — it's irrelevant once the JWT itself expired. Resolves `false` when the token was listed already, decided in one atomic step — `consume` on a stateless store relies on it to be single-use across instances. A denylist that resolves nothing still revokes, but two instances consuming one token at the same moment can then both succeed. |
+| `has`     | boolean                  | Lazy expiry: returning `false` for an entry past its `expiresAt` is allowed.                                                                                                                                                                                                                                                                                                                                             |
+| `cleanup` | count of removed entries | Bulk eviction sweep. May be a no-op on backends with native TTL.                                                                                                                                                                                                                                                                                                                                                         |
 
 ## `CredentialStoreMemory`
 
@@ -159,7 +165,7 @@ const auth = new AuthCredential({
 
 ### `RedisLike` — structural typing
 
-The adapters don't depend on any specific Redis client. They accept anything that implements the nine methods they use (shared by `CredentialStoreRedis`, `DenylistStoreRedis`, and [`RateLimitStoreRedis`](./rate-limit#ratelimitstoreredis)):
+The adapters don't depend on any specific Redis client. They accept anything that implements the methods they use (shared by `CredentialStoreRedis`, `DenylistStoreRedis`, and [`RateLimitStoreRedis`](./rate-limit#ratelimitstoreredis)):
 
 ```ts
 interface RedisLike {
@@ -183,10 +189,14 @@ interface RedisLike {
   sadd(key: string, ...members: string[]): Promise<number>;
   srem(key: string, ...members: string[]): Promise<number>;
   smembers(key: string): Promise<string[]>;
+  /** `EVAL script 1 key ...args` — optional in the type, needed for safe rotation (below). */
+  eval?(script: string, numKeys: 1, key: string, ...args: string[]): Promise<unknown>;
 }
 ```
 
-**The `XX` form is required.** `CredentialStoreRedis` rewrites an existing credential (the rotation stamp, `lastSeenAt`) with `SET … XX`, so a write that races a logout or session revocation can never re-create the deleted key. Your adapter must pass `XX` through and resolve `null` when the key is missing — returning `"OK"` without honouring `XX` silently brings revoked credentials back.
+**The `XX` form is required.** `CredentialStoreRedis` rewrites an existing credential (e.g. `lastSeenAt`) with `SET … XX`, so a write that races a logout or session revocation can never re-create the deleted key. Your adapter must pass `XX` through and resolve `null` when the key is missing — returning `"OK"` without honouring `XX` silently brings revoked credentials back.
+
+**Provide `eval` if you use refresh tokens.** `CredentialStoreRedis` marks a refresh token rotated with a one-key Lua script, so that of several refreshes at the same moment one wins. An adapter without `eval` still works, but the store then reads the key and writes it in two steps, and two such refreshes can each start a chain of their own that reuse detection does not see.
 
 All TTLs are **milliseconds** — that's why the interface exposes `pexpire` rather than `expire`: redis's `EXPIRE` takes seconds, and a raw client passed by shape would satisfy an `expire` signature while silently setting a 1000× TTL. With `pexpire`, a seconds-based double fails to typecheck instead of misbehaving.
 
@@ -203,6 +213,7 @@ const redisLike: RedisLike = {
   sadd: (k, ...m) => client.sAdd(k, m),
   srem: (k, ...m) => client.sRem(k, m),
   smembers: (k) => client.sMembers(k),
+  eval: (script, _n, key, ...args) => client.eval(script, { keys: [key], arguments: args }),
 };
 ```
 
@@ -212,7 +223,7 @@ const redisLike: RedisLike = {
 | ----------------------- | --------------------------------- | ----------------------------------------------------------- |
 | `aooth:cred:t:<token>`  | JSON-serialised `CredentialState` | `PX` (ms) from `expiresAt - now`                            |
 | `aooth:cred:u:<userId>` | Redis SET of tokens for the user  | None — entries are removed on `revoke` / `revokeAllForUser` |
-| `aooth:dl:<jti>`        | `"1"`                             | `PX` from `expiresAt - now`                                 |
+| `aooth:dl:<jti>`        | a counter                         | `expiresAt - now`                                           |
 
 The prefix is configurable:
 
@@ -223,15 +234,16 @@ new CredentialStoreRedis({ redis, prefix: "app:" });
 
 ### Operation costs
 
-| Operation          | Redis ops                                                                            |
-| ------------------ | ------------------------------------------------------------------------------------ |
-| `persist`          | `set` (token) + `sadd` (user index)                                                  |
-| `retrieve`         | `get`                                                                                |
-| `consume`          | `get` + `del` (single-shot — small race window; sweeps with `revoke` are idempotent) |
-| `update`           | `set` (token)                                                                        |
-| `revoke`           | `del` + `srem`                                                                       |
-| `revokeAllForUser` | `smembers` + `del`(many) + `del`(set)                                                |
-| `listForUser`      | `smembers` + N × `get`                                                               |
+| Operation          | Redis ops                                                                    |
+| ------------------ | ---------------------------------------------------------------------------- |
+| `persist`          | `set` (token) + `sadd` (user index)                                          |
+| `retrieve`         | `get`                                                                        |
+| `consume`          | `get` + `del` + `srem` (the call whose `del` removed the key gets the state) |
+| `update`           | `get` + `set` (token)                                                        |
+| `markRotated`      | `eval` (one key)                                                             |
+| `revoke`           | `del` + `srem`                                                               |
+| `revokeAllForUser` | `smembers` + `del`(many) + `del`(set)                                        |
+| `listForUser`      | `smembers` + N × `get`                                                       |
 
 ### `persist` fails loud on dead credentials
 
@@ -248,7 +260,7 @@ await store.persist({ userId: "alice", issuedAt: now, expiresAt: now - 1000 /* .
 const denylist = new DenylistStoreRedis({ redis, prefix: "app:" });
 ```
 
-`add` writes `app:dl:<jti>` with `PX` TTL. `has` checks `exists`. `cleanup` is a **no-op** — Redis self-evicts. The method exists only for interface conformance.
+`add` counts `app:dl:<jti>` up (`INCR` + `PEXPIRE`), which tells it whether the token was listed already. `has` checks `exists`. `cleanup` is a **no-op** — Redis self-evicts. The method exists only for interface conformance.
 
 ### Wiring stateless JWT against Redis
 
@@ -392,22 +404,28 @@ interface AuthCredentialTable<TPayload = object> {
   /** Deletes by PK value (the token string), not by filter. */
   deleteOne(idOrPk: unknown): Promise<{ deletedCount: number }>;
   deleteMany(filter: Record<string, unknown>): Promise<{ deletedCount: number }>;
+  /** Conditional patch in one statement; `null` in the filter matches an unset column. */
+  updateMany?(
+    filter: Record<string, unknown>,
+    patch: { rotatedAt?: number; successor?: CredentialSuccessorRef },
+  ): Promise<{ matchedCount: number }>;
 }
 ```
 
-Any class with those six methods is acceptable. The atscript-db generated table type satisfies the structure naturally. `replaceOne` must only update: `update` relies on an unknown or revoked token matching nothing (it does not read the row first), so a `replaceOne` that inserts a missing row could write a revoked token back. The table's optional `type` (atscript-db's `table.type`, the annotated model) is read once to find the metadata column; a hand-rolled table without it should pass `metadataField` explicitly.
+Any class with those methods is acceptable. `updateMany` may be left out, but a table used with refresh tokens should have it: `markRotated` patches the row `{ token, rotatedAt: null }` with it, so that of several refreshes at the same moment one wins. Without it the store reads the row and replaces it in two steps, and two such refreshes can each start a chain of their own that reuse detection does not see. The atscript-db generated table type satisfies the structure naturally. `replaceOne` must only update: `update` relies on an unknown or revoked token matching nothing (it does not read the row first), so a `replaceOne` that inserts a missing row could write a revoked token back. The table's optional `type` (atscript-db's `table.type`, the annotated model) is read once to find the metadata column; a hand-rolled table without it should pass `metadataField` explicitly.
 
 ### Operation costs
 
-| Operation          | DB ops                                                 |
-| ------------------ | ------------------------------------------------------ |
-| `persist`          | `insertOne`                                            |
-| `retrieve`         | `findOne` (+ opportunistic `deleteOne` on expired row) |
-| `consume`          | `findOne` + `deleteOne`                                |
-| `update`           | `replaceOne` (or `deleteOne` if `expiresAt <= now`)    |
-| `revoke`           | `deleteOne`                                            |
-| `revokeAllForUser` | `deleteMany({ userId })` — **one round trip**          |
-| `listForUser`      | `findMany` + background `deleteMany` for expired rows  |
+| Operation          | DB ops                                                                 |
+| ------------------ | ---------------------------------------------------------------------- |
+| `persist`          | `insertOne`                                                            |
+| `retrieve`         | `findOne` (+ opportunistic `deleteOne` on expired row)                 |
+| `consume`          | `findOne` + `deleteOne` (the call that deleted the row gets the state) |
+| `update`           | `replaceOne` (or `deleteOne` if `expiresAt <= now`)                    |
+| `markRotated`      | `updateMany` (one row, conditional)                                    |
+| `revoke`           | `deleteOne`                                                            |
+| `revokeAllForUser` | `deleteMany({ userId })` — **one round trip**                          |
+| `listForUser`      | `findMany` + background `deleteMany` for expired rows                  |
 
 ### Opportunistic GC
 
@@ -439,8 +457,10 @@ Implement `CredentialStore<TPayload>`. Match these invariants:
 6. **`listForUser`** is optional. If you support it, return every live credential, including refresh.
 7. **`update`** returns the (possibly-new) token. Document whether you mutate in place or re-issue.
 8. **`persistAs`** (optional) stores a row under the given key instead of minting one. Implement it if your store should support [`tokens.hashAtRest`](./credentials#tokens-at-rest-tokens-hashatrest).
+9. **`markRotated`** (optional in the type, required for safe refresh tokens) writes the given state only if the row exists and has no `rotatedAt` yet, checked and written by the backend in one step; returns whether it wrote. Without it rotation uses the unconditional `update`: two refreshes with one token at the same moment then each start a chain of their own, and reuse detection never sees it.
+10. **Every envelope field survives the round trip**, `sessionId`, `rotatedAt` and `successor` included. Without `sessionId` each token counts as a session of its own, in `listSessions` and for `maxConcurrent`.
 
-Tests against your store should cover: same-millisecond `revokeAllForUser` + `issue` (the `>=` epoch gate); concurrent `consume` (only one wins); `persist` of a dead row (fail loud, in line with Redis / atscript adapters); `listForUser` returns both access and refresh kinds.
+Tests against your store should cover: same-millisecond `revokeAllForUser` + `issue` (the `>=` epoch gate); concurrent `consume` (only one wins); concurrent `markRotated` (only one returns `true`) and `markRotated` after `revoke` (`false`, no row); `persist` of a dead row (fail loud, in line with Redis / atscript adapters); `listForUser` returns both access and refresh kinds.
 
 ## Picking a store
 

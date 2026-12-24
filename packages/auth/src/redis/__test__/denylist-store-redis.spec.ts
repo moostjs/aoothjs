@@ -18,19 +18,25 @@ describe("DenylistStoreRedis", () => {
     expect(await store.has("never-added")).toBe(false);
   });
 
-  it("add writes a SET ... PX <ttl> entry with the correct prefix", async () => {
+  it("add reports whether THIS call listed the jti", async () => {
+    // `consume` on the stateless stores relies on it: of several instances
+    // consuming one token at the same moment exactly one gets `true`.
+    const redis = new MockRedis();
+    const [a, b] = [new DenylistStoreRedis({ redis }), new DenylistStoreRedis({ redis })];
+    const until = Date.now() + 60_000;
+    const added = await Promise.all([a.add("abc", until), b.add("abc", until)]);
+    expect(added.filter(Boolean)).toHaveLength(1);
+  });
+
+  it("add gives the entry a ms TTL under the correct prefix", async () => {
     // Redis is responsible for evicting expired denylist entries — that's
-    // why cleanup is a no-op. If add ever stopped passing PX, the denylist
+    // why cleanup is a no-op. If add ever stopped setting it, the denylist
     // would grow unbounded.
     const redis = new MockRedis();
     const store = new DenylistStoreRedis({ redis });
     const expiresAt = Date.now() + 5_000;
     await store.add("abc", expiresAt);
-    const setOp = redis.opsOf("set").at(-1);
-    expect(setOp).toBeDefined();
-    expect(setOp?.args[0]).toBe("aooth:dl:abc");
-    expect(setOp?.args[2]).toBe("PX");
-    const ttl = setOp?.args[3] as number;
+    const ttl = redis.ttls.get("aooth:dl:abc");
     // Within a small window of (expiresAt - now).
     expect(ttl).toBeGreaterThan(0);
     expect(ttl).toBeLessThanOrEqual(5_000);
@@ -42,7 +48,7 @@ describe("DenylistStoreRedis", () => {
     const redis = new MockRedis();
     const store = new DenylistStoreRedis({ redis });
     await store.add("abc", Date.now() - 1_000);
-    expect(redis.opsOf("set")).toHaveLength(0);
+    expect(redis.ops).toHaveLength(0);
     expect(await store.has("abc")).toBe(false);
   });
 
@@ -55,7 +61,7 @@ describe("DenylistStoreRedis", () => {
     const redis = new MockRedis();
     const store = new DenylistStoreRedis({ redis, prefix: "myapp:dl" });
     await store.add("xyz", Date.now() + 1_000);
-    expect(redis.opsOf("set").at(-1)?.args[0]).toBe("myapp:dl:xyz");
+    expect(redis.ttls.has("myapp:dl:xyz")).toBe(true);
     expect(await store.has("xyz")).toBe(true);
   });
 });

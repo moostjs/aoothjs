@@ -368,6 +368,7 @@ interface CredentialStore<TPayload extends object = object> {
   retrieve(token: string): Promise<(CredentialState & TPayload) | null>;
   consume(token: string): Promise<(CredentialState & TPayload) | null>; // single-use
   update(token: string, state: CredentialState & TPayload): Promise<string>; // may return new token
+  markRotated?(token: string, state: CredentialState & TPayload): Promise<boolean>; // atomic "only if not rotated yet"
   revoke(token: string): Promise<void>;
   revokeAllForUser(userId: string): Promise<number>;
   listForUser?(userId: string): Promise<Array<CredentialState & TPayload & { token: string }>>;
@@ -376,7 +377,7 @@ interface CredentialStore<TPayload extends object = object> {
 }
 ```
 
-The pluggable storage contract. Stateless stores throw `STATELESS_OPERATION_UNSUPPORTED` on `consume`/`revoke`/`update` unless a `DenylistStore` is configured. `update` MAY return a different token (callers MUST use the returned value). `touch` / `listSessions` are optional session capabilities — see [Sessions](/auth/sessions). See [Stores](/auth/).
+The pluggable storage contract. Stateless stores throw `STATELESS_OPERATION_UNSUPPORTED` on `consume`/`revoke`/`update` unless a `DenylistStore` is configured. `update` MAY return a different token (callers MUST use the returned value). `markRotated` is optional in the type, but a stateful store without it cannot tell two refreshes at the same moment apart — see [Stores](/auth/stores#writing-your-own-store). `touch` / `listSessions` are optional session capabilities — see [Sessions](/auth/sessions). See [Stores](/auth/).
 
 ### `SessionInfo`
 
@@ -420,7 +421,7 @@ Consumer-supplied read-time mapper passed to `listSessions(userId, { enrich })`.
 
 ```ts
 interface DenylistStore {
-  add(jti: string, expiresAt: number): Promise<void>;
+  add(jti: string, expiresAt: number): Promise<boolean | void>; // false: listed already
   has(jti: string): Promise<boolean>;
   cleanup(): Promise<number>;
 }
@@ -674,10 +675,11 @@ interface RedisLike {
   sadd(key: string, ...members: string[]): Promise<number>;
   srem(key: string, ...members: string[]): Promise<number>;
   smembers(key: string): Promise<string[]>;
+  eval?(script: string, numKeys: 1, key: string, ...args: string[]): Promise<unknown>; // needed for safe rotation
 }
 ```
 
-Structural Redis interface — only the 9 methods the adapters use. The conditional `SET … PX ms XX` overload is required (resolve `null` when the key is missing); credential rewrites use it so they never re-create a revoked key. All TTLs are milliseconds (hence `pexpire`, not `expire` — a raw seconds-based client would silently set 1000× TTLs). `ioredis` matches by shape; `node-redis` (`redis@4+`) needs a small camelCase wrapper. See [Stores](/auth/stores#redislike-—-structural-typing).
+Structural Redis interface — only the methods the adapters use. Leave `eval` out only if you don't use refresh tokens: without it two refreshes at the same moment can each start a chain of their own. The conditional `SET … PX ms XX` overload is required (resolve `null` when the key is missing); credential rewrites use it so they never re-create a revoked key. All TTLs are milliseconds (hence `pexpire`, not `expire` — a raw seconds-based client would silently set 1000× TTLs). `ioredis` matches by shape; `node-redis` (`redis@4+`) needs a small camelCase wrapper. See [Stores](/auth/stores#redislike-—-structural-typing).
 
 ## Subpath: `@aooth/auth/atscript-db`
 
@@ -796,6 +798,11 @@ interface AuthCredentialTable<TPayload extends object = object> {
   /** Deletes by PK value (the token string). */
   deleteOne(idOrPk: unknown): Promise<{ deletedCount: number }>;
   deleteMany(filter: Record<string, unknown>): Promise<{ deletedCount: number }>;
+  /** Conditional patch in one statement — marks a refresh token rotated. */
+  updateMany?(
+    filter: Record<string, unknown>,
+    patch: { rotatedAt?: number; successor?: CredentialSuccessorRef },
+  ): Promise<{ matchedCount: number }>;
   /** atscript-db's `table.type` — read once to find the metadata column. */
   readonly type?: unknown;
 }

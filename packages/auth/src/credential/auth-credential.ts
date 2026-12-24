@@ -733,9 +733,15 @@ export class AuthCredential<TPayload extends object = object> {
         // Issue new access only; keep the refresh token in place.
         return await this.refreshNone(oldState, refreshToken, found.key, now);
       case "always":
-        return await this.refreshAlways(oldState, refreshToken, found.key, now);
-      case "sliding":
-        return await this.refreshSliding(oldState, refreshToken, found.key, now);
+      case "sliding": {
+        // Fixed ceiling (`always`) keeps the family's expiry, `sliding` moves it.
+        const preserveExpiry = rotation === "always";
+        // A stateless store cannot mark an issued token, so there is no grace
+        // window to keep in it: the refresh token is single-use.
+        return this.store.listForUser
+          ? await this.rotateWithGrace(oldState, refreshToken, found.key, now, preserveExpiry)
+          : await this.rotateSingleUse(oldState, refreshToken, found.key, now, preserveExpiry);
+      }
       default: {
         // Exhaustiveness guard — surfaces an explicit error if a new rotation
         // mode is added to RefreshConfig without updating this switch.
@@ -763,75 +769,45 @@ export class AuthCredential<TPayload extends object = object> {
   }
 
   /**
-   * `sliding` rotation: rotate on every use and slide the refresh expiry
-   * forward (rolling session). Grace-tolerant via the shared store-backed
-   * window.
+   * Rotation on a stateless store, for `sliding` and `always`: consume the old
+   * token, then mint. The reuse signal is process-local — a replay in this
+   * process fires the theft response, one that lands on another instance is
+   * refused by the denylist as an unknown token.
    */
-  private async refreshSliding(
+  private async rotateSingleUse(
     oldState: CredentialState & TPayload,
     refreshToken: string,
     key: string,
     now: number,
+    preserveExpiry: boolean,
   ): Promise<RefreshResult> {
-    return await this.rotateWithGrace(oldState, refreshToken, key, now, /* preserveExpiry */ false);
-  }
-
-  /**
-   * `always` rotation: rotate on every use but keep a FIXED session ceiling —
-   * each rotated token inherits the family's original `expiresAt` (no sliding).
-   *
-   * On a stateful store this reuses the same store-backed grace window as
-   * `sliding` (so a benign concurrent refresh within grace is NOT mistaken for
-   * theft, even across instances). On a stateless store the old token cannot be
-   * kept valid (`update` re-issues), so it falls back to single-use semantics
-   * with a process-local reuse signal — the only mechanism possible there.
-   */
-  private async refreshAlways(
-    oldState: CredentialState & TPayload,
-    refreshToken: string,
-    key: string,
-    now: number,
-  ): Promise<RefreshResult> {
-    if (!this.store.listForUser) {
-      // Stateless store: no in-place mutation → no store-backed grace. Record
-      // the reuse signal in the process-local map — a same-process replay fires
-      // the theft response — and consume the old token. Recorded BEFORE the
-      // await: of concurrent refreshes with one token only one mints in this
-      // process. Across instances the denylist refuses a token already consumed,
-      // but checks and adds in two steps: two instances redeeming one token at
-      // the same moment can each mint a pair.
-      if (this.consumedRefreshes.has(refreshToken)) throw new AuthError("INVALID_TOKEN");
-      this.sweepConsumedRefreshes();
-      this.consumedRefreshes.set(refreshToken, {
-        userId: oldState.userId,
-        iat: oldState.issuedAt,
-        exp: oldState.expiresAt,
-        ...(oldState.sessionId != null && { sessionId: oldState.sessionId }),
-      });
-      let consumed: CredentialState | null;
-      try {
-        consumed = await this.store.consume(key);
-      } catch (err) {
-        this.consumedRefreshes.delete(refreshToken);
-        throw err;
-      }
-      if (!consumed) throw new AuthError("INVALID_TOKEN");
-      return await this.issueRotatedPair(
-        oldState,
-        refreshToken,
-        key,
-        /* rotateOld */ false,
-        now,
-        true,
-      );
+    // Recorded BEFORE the await: of concurrent refreshes with one token only one
+    // goes on in this process. Across instances the denylist decides (`consume`).
+    if (this.consumedRefreshes.has(refreshToken)) throw new AuthError("INVALID_TOKEN");
+    this.sweepConsumedRefreshes();
+    this.consumedRefreshes.set(refreshToken, {
+      userId: oldState.userId,
+      iat: oldState.issuedAt,
+      exp: oldState.expiresAt,
+      ...(oldState.sessionId != null && { sessionId: oldState.sessionId }),
+    });
+    let consumed: CredentialState | null;
+    try {
+      consumed = await this.store.consume(key);
+    } catch (err) {
+      this.consumedRefreshes.delete(refreshToken);
+      throw err;
     }
-    return await this.rotateWithGrace(oldState, refreshToken, key, now, /* preserveExpiry */ true);
+    if (!consumed) throw new AuthError("INVALID_TOKEN");
+    return await this.mintRotatedPair(oldState, refreshToken, now, preserveExpiry);
   }
 
   /**
    * Shared rotation-with-grace mechanism for `sliding` and `always` on stateful
    * stores. The first rotation keeps the old refresh valid and stamps
-   * `rotatedAt` + the {@link CredentialState.successor} pair on it; within the
+   * `rotatedAt` + the {@link CredentialState.successor} pair on it — only while
+   * it carries no stamp yet, so of several refreshes at the same moment one
+   * goes on and the others are answered as re-presentations. Within the
    * grace window a re-presentation **re-delivers that same pair verbatim** —
    * idempotent, minting nothing, with no liveness side effects (no expiry
    * slide, no `lastSeenAt`) — so a captured stale token teaches an attacker
@@ -857,11 +833,17 @@ export class AuthCredential<TPayload extends object = object> {
 
     // First rotation: nothing to validate against the grace window yet.
     if (typeof oldState.rotatedAt !== "number") {
-      return await this.issueRotatedPair(
-        oldState,
+      const pair = await this.mintRotatedPair(oldState, refreshToken, now, preserveExpiry);
+      if (await this.markRotated(oldState, refreshToken, key, now, pair)) return pair;
+      // Another refresh marked the row first, or a revocation deleted it: this
+      // pair must not live on. A marked row answers by the grace window.
+      await this.dropMinted([pair.accessToken, pair.refreshToken!]);
+      const current = await this.find(refreshToken);
+      if (typeof current?.state.rotatedAt !== "number") throw new AuthError("INVALID_TOKEN");
+      return await this.rotateWithGrace(
+        current.state,
         refreshToken,
-        key,
-        /* rotateOld */ true,
+        current.key,
         now,
         preserveExpiry,
       );
@@ -1094,13 +1076,14 @@ export class AuthCredential<TPayload extends object = object> {
    * list-then-delete until a listing finds no match; returns the distinct
    * session keys revoked. No-op on stores that can't enumerate.
    *
-   * Paired with the post-mint re-check in {@link assertStillLive}, this closes
-   * the race with refreshes in flight. A refresh re-reads the row it was
-   * minted from AFTER persisting its new rows, and revokes them if that row is
-   * gone. So a row surviving the final (empty) listing would have to be minted
-   * after that listing off a parent still alive after it — a parent that, not
-   * being listed, was itself minted after it, and so on down a chain that
-   * must start at a row that existed before the listing: a contradiction.
+   * Paired with the post-mint check ({@link markRotated}, or
+   * {@link assertStillLive}), this closes the race with refreshes in flight. A
+   * refresh checks the row it was minted from AFTER persisting its new rows,
+   * and revokes them if that row is gone. So a row surviving the final (empty)
+   * listing would have to be minted after that listing off a parent still alive
+   * after it — a parent that, not being listed, was itself minted after it, and
+   * so on down a chain that must start at a row that existed before the
+   * listing: a contradiction.
    * Typically two passes (the second finds nothing); capped, failing loudly
    * rather than spinning against a refresh loop.
    */
@@ -1188,19 +1171,16 @@ export class AuthCredential<TPayload extends object = object> {
   }
 
   /**
-   * Issue a fresh access + refresh pair off an existing refresh credential.
+   * Mint a fresh access + refresh pair off an existing refresh credential.
    * `preserveExpiry` keeps the family's original refresh `expiresAt` (a fixed
    * session ceiling, used by `always`); otherwise the new refresh slides to
-   * `now + ttl` (used by `sliding`). `rotateOld` stamps the old refresh as
-   * rotated (keeping it valid through the grace window) instead of consuming it.
+   * `now + ttl` (used by `sliding`).
    */
-  private async issueRotatedPair(
+  private async mintRotatedPair(
     oldRefreshState: CredentialState & TPayload,
     oldRefreshToken: string,
-    oldKey: string,
-    rotateOld: boolean,
     now: number,
-    preserveExpiry = false,
+    preserveExpiry: boolean,
   ): Promise<RefreshResult> {
     // Sliding needs an instance ttl to slide by; fixed-ceiling (`always` — and
     // every no-instance-config redemption) derives everything from the family.
@@ -1231,34 +1211,9 @@ export class AuthCredential<TPayload extends object = object> {
       },
     );
     // SEQUENTIAL like issue(): stores need not support concurrent writes on
-    // one connection (see the note there). The old-row rotation stamp comes
-    // last so the new refresh is durable before the old enters grace.
+    // one connection (see the note there).
     const access = await this.issueAccessFromRefresh(oldRefreshState, now);
     const newRefreshToken = await this.put(newRefreshState, refreshTtl);
-
-    let liveKey = oldKey;
-    if (rotateOld) {
-      // Mark the old refresh as rotated and pin the successor pair on it; it
-      // stays valid until grace expires (its expiresAt remains as originally
-      // set; grace logic uses rotatedAt) and a within-grace re-presentation
-      // re-delivers EXACTLY this pair — grace hits mint nothing.
-      const rotatedState: CredentialState & TPayload = {
-        ...oldRefreshState,
-        rotatedAt: now,
-        successor: this.sealSuccessor(
-          {
-            accessToken: access.token,
-            accessExpiresAt: access.expiresAt,
-            refreshToken: newRefreshToken,
-            refreshExpiresAt,
-          },
-          oldRefreshToken,
-        ),
-      };
-      liveKey = await this.store.update(oldKey, rotatedState);
-    }
-    await this.assertStillLive(liveKey, [access.token, newRefreshToken]);
-
     return {
       accessToken: access.token,
       accessExpiresAt: access.expiresAt,
@@ -1269,20 +1224,63 @@ export class AuthCredential<TPayload extends object = object> {
   }
 
   /**
+   * Mark the old refresh row as rotated and pin the successor pair on it; it
+   * stays valid until grace expires (its `expiresAt` is unchanged; grace logic
+   * uses `rotatedAt`) and a within-grace re-presentation re-delivers EXACTLY
+   * this pair. Runs after the pair is persisted, so the new refresh is durable
+   * before the old enters grace. `false` when the row was marked already or is
+   * gone — the pair then belongs to nobody.
+   */
+  private async markRotated(
+    oldState: CredentialState & TPayload,
+    oldRefreshToken: string,
+    oldKey: string,
+    now: number,
+    pair: RefreshResult,
+  ): Promise<boolean> {
+    const rotatedState: CredentialState & TPayload = {
+      ...oldState,
+      rotatedAt: now,
+      successor: this.sealSuccessor(
+        {
+          accessToken: pair.accessToken,
+          accessExpiresAt: pair.accessExpiresAt,
+          refreshToken: pair.refreshToken!,
+          refreshExpiresAt: pair.refreshExpiresAt!,
+        },
+        oldRefreshToken,
+      ),
+    };
+    if (this.store.markRotated) return await this.store.markRotated(oldKey, rotatedState);
+    // A custom store without the conditional write (see `CredentialStore.markRotated`).
+    const liveKey = await this.store.update(oldKey, rotatedState);
+    return (await this.store.retrieve(liveKey)) !== null;
+  }
+
+  /**
    * Post-mint half of the revocation protocol (see {@link sweepUntilEmpty}): after
    * a refresh persisted new credentials, the refresh row it was minted from
    * must still exist. If a revocation deleted it meanwhile, the new
    * credentials belong to a revoked session — revoke them and refuse.
+   * (A rotation needs no such read when the store has `markRotated`: that
+   * writes only a row that still exists.)
    * Stateful stores only: a stateless refresh consumed (or keeps) a
    * self-contained token, and its revocation epoch already rejects a mint
    * stamped before the revocation.
    */
   private async assertStillLive(oldKey: string, minted: string[]): Promise<void> {
     if (!this.store.listForUser || (await this.store.retrieve(oldKey))) return;
-    // Best effort: a failed revoke still refuses (the tokens are never handed
-    // out); a leftover row is swept by the revocation's next pass.
-    await Promise.allSettled(minted.map((token) => this.revoke(token)));
+    await this.dropMinted(minted);
     throw new AuthError("INVALID_TOKEN");
+  }
+
+  /**
+   * Revoke credentials a refresh minted but will not hand out. Best effort: a
+   * row left by a failed revoke is unknown to any client, belongs to the same
+   * session and goes with it.
+   */
+  private async dropMinted(minted: string[]): Promise<void> {
+    await Promise.allSettled(minted.map((token) => this.revoke(token)));
   }
 
   /**

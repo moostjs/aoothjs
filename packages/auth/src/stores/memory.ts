@@ -54,8 +54,8 @@ export class CredentialStoreMemory<
 
   async consume(token: string): Promise<(CredentialState & TPayload) | null> {
     const state = await this.retrieve(token);
-    if (!state) return null;
-    await this.revoke(token);
+    if (!state || !this.states.delete(token)) return null;
+    this.indexRemove(state.userId, token);
     return state;
   }
 
@@ -73,6 +73,14 @@ export class CredentialStoreMemory<
     }
     this.states.set(token, { ...state });
     return token;
+  }
+
+  async markRotated(token: string, state: CredentialState & TPayload): Promise<boolean> {
+    // One synchronous step: nothing runs between the check and the write.
+    const existing = this.states.get(token);
+    if (!existing || existing.rotatedAt !== undefined) return false;
+    this.states.set(token, { ...state });
+    return true;
   }
 
   async revoke(token: string): Promise<void> {
