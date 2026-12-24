@@ -89,7 +89,9 @@ new AppAuth(
 
 ## The invitee picks a username
 
-By default the invited email is the login handle. With `inviteUsername: 'choose'` the accept phase first pauses on `InviteChooseUsernameForm` (replace it via `forms.inviteChooseUsername`), before the password step. The pick is normalised (Unicode NFKC, trimmed) and checked by the overridable `validateChosenUsername(ctx, username)` — by default at most 256 characters, no whitespace or control characters, and no `@` unless it is the invited address itself (a chosen name must not look like another user's email handle); a refusal re-pauses with `USERNAME_NOT_ALLOWED`. A taken username re-pauses with `CHOOSE_USERNAME_TAKEN` ("This username is taken"). The pick replaces the login handle; the invited email stays the correspondence address (`account.verifiedEmail`).
+By default the invited email is the login handle. With `inviteUsername: 'choose'` the accept phase first pauses on `InviteChooseUsernameForm` (replace it via `forms.inviteChooseUsername`), before the password step. The pick is normalised (Unicode NFKC, trimmed) and checked by the overridable `validateChosenUsername(ctx, username)` — by default at most 256 characters, no whitespace or control characters, and no `@` unless it is the invited address itself (a chosen name must not look like another user's email handle); a refusal re-pauses with `USERNAME_NOT_ALLOWED`. A taken username re-pauses with `CHOOSE_USERNAME_TAKEN` ("This username is taken"). The pick replaces the login handle; the invited email stays the correspondence address (`account.verifiedEmail`, recorded once the invite is accepted — not with `return-link`, where the click proves no inbox).
+
+- **DO** return the address from `prepareUser` for your `@aooth.user.email` column (`{ email: input.email }`) when invitees choose a username. Without it the address is no longer a handle of the account: the invitee can neither sign in nor recover with it, and inviting the same address again creates a second account.
 
 ## Re-invites {#re-invites}
 
