@@ -38,10 +38,10 @@ catalog:
   "@vitejs/plugin-vue": ^6
   "@vue/test-utils": ^2
   "@vueuse/core": ^14.2.1
-  "@wooksjs/event-core": ^0.8.16
-  "@wooksjs/event-http": ^0.8.16
-  "@wooksjs/event-wf": ^0.8.16
-  "@wooksjs/http-body": ^0.8.16
+  "@wooksjs/event-core": ^0.8.17
+  "@wooksjs/event-http": ^0.8.17
+  "@wooksjs/event-wf": ^0.8.17
+  "@wooksjs/http-body": ^0.8.17
   happy-dom: ^21.0.4
   moost: ^0.7.26
   reka-ui: ^2.9.2
@@ -56,7 +56,7 @@ catalog:
   vue-router: ^4
   vue-tsc: ^3.2.6
   vunor: ^0.6.0
-  wooks: ^0.8.16
+  wooks: ^0.8.17
 catalogMode: prefer
 onlyBuiltDependencies:
   - better-sqlite3
