@@ -137,14 +137,58 @@ describe.each(stores)("a consumed refresh token presented again — %s store", (
     expect(await auth.refresh(laptop.refreshToken!)).toEqual(pair);
   });
 
-  it("keeps no token past the grace window", async () => {
-    const { auth, clock } = await setup();
-    const kept = (auth as unknown as { consumedRefreshes: Map<string, unknown> }).consumedRefreshes;
-    for (let i = 0; i < 1100; i++) {
-      const { refreshToken } = await auth.issue(`user-${i}`);
-      await auth.refresh(refreshToken!);
-      clock.advance(GRACE / 100);
-    }
-    expect(kept.size).toBeLessThan(200);
+  it.each(["sliding", "always"] as const)(
+    "'%s', after a logout that knew the access token only: refused, the other sessions go on",
+    async (rotation) => {
+      const { auth, hooks, phone, laptop, pair } = await setup({ rotation });
+      await auth.revoke(pair.accessToken);
+      await expect(auth.refresh(laptop.refreshToken!)).rejects.toEqual(refusal("INVALID_TOKEN"));
+      expect(hooks.onRotationReuse).not.toHaveBeenCalled();
+      await auth.refresh(phone.refreshToken!);
+    },
+  );
+
+  it("a logout holds in a window longer than the access token lives", async () => {
+    const { auth, clock, laptop, pair } = await setup({ rotationGraceMs: 7_000_000 });
+    await auth.revoke(pair.accessToken);
+    clock.advance(3_600_000);
+    await expect(auth.refresh(laptop.refreshToken!)).rejects.toEqual(refusal("INVALID_TOKEN"));
   });
+
+  it("'always': a stale tab after a password change does not end the new session", async () => {
+    const { auth, clock, hooks, laptop } = await setup({ rotation: "always" });
+    clock.advance(1);
+    await auth.revokeAllForUser("alice");
+    const fresh = await auth.issue("alice");
+    clock.advance(1);
+    await expect(auth.refresh(laptop.refreshToken!)).rejects.toEqual(refusal("INVALID_TOKEN"));
+    expect(hooks.onRotationReuse).not.toHaveBeenCalled();
+    expect(await auth.validate(fresh.accessToken)).not.toBeNull();
+    await auth.refresh(fresh.refreshToken!);
+  });
+
+  it.each([
+    ["sliding", 0],
+    ["always", 1],
+  ] as const)(
+    "'%s': the pair leaves the memory with its window, on the next refresh",
+    async (rotation, records) => {
+      const { auth, clock, laptop, pair } = await setup({ rotation });
+      const { consumedRefreshes, graceWindows } = auth as unknown as {
+        consumedRefreshes: Map<string, { pair?: unknown }>;
+        graceWindows: Map<string, unknown>;
+      };
+      expect([...graceWindows.keys()]).toEqual([laptop.refreshToken]);
+      clock.advance(GRACE);
+      const last = await auth.refresh(pair.refreshToken!);
+      expect([...graceWindows.keys()]).toEqual([laptop.refreshToken, pair.refreshToken]);
+
+      clock.advance(1);
+      await auth.refresh(last.refreshToken!);
+      expect([...graceWindows.keys()]).toEqual([pair.refreshToken, last.refreshToken]);
+      // Under 'always' the reuse signal stays, without the live tokens.
+      expect(consumedRefreshes.size).toBe(2 + records);
+      expect(consumedRefreshes.get(laptop.refreshToken!)?.pair).toBeUndefined();
+    },
+  );
 });

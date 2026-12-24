@@ -137,12 +137,13 @@ refresh: {
 
 A stateless store (JWT, Encapsulated) cannot mark a token it already issued. The refresh token is single-use there: the refresh consumes it — its `jti` goes on the denylist — and then mints the new pair. The grace window is kept in the memory of the instance that did it:
 
-| The old token is presented again                           | `'sliding'`                                | `'always'`                                               |
-| ---------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------- |
-| to the same instance, within `rotationGraceMs`             | the same pair, while that pair is alive    | the same pair, while that pair is alive                  |
-| to the same instance, later (or with `rotationGraceMs: 0`) | `INVALID_TOKEN`; the user's sessions go on | `REFRESH_REUSE_DETECTED`; every session of the user ends |
-| to another instance, or after a restart                    | `INVALID_TOKEN`; the user's sessions go on | `INVALID_TOKEN`; the user's sessions go on               |
+| The old token is presented again                                                                  | `'sliding'`                                | `'always'`                                               |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------- |
+| to the same instance, within `rotationGraceMs`                                                    | the same pair, while that pair is alive    | the same pair, while that pair is alive                  |
+| to the same instance, later, with `rotationGraceMs: 0`, or once the pair's refresh token was used | `INVALID_TOKEN`; the user's sessions go on | `REFRESH_REUSE_DETECTED`; every session of the user ends |
+| to another instance, or after a restart                                                           | `INVALID_TOKEN`; the user's sessions go on | `INVALID_TOKEN`; the user's sessions go on               |
 
+- **A pair is alive** while neither of its two tokens was revoked and its access token has not expired. After a logout, a password change or `revokeAllForUser` the old token gets `INVALID_TOKEN`, under `'always'` too, and the window never lasts longer than the access token.
 - **One instance:** a second tab, a double click, server-side rendering next to the browser and a retry after a lost response all get the pair, as on a stateful store.
 - **Several instances:** only a request that reaches the instance that rotated does. Of two refreshes at the same moment on two instances one succeeds and the other gets `INVALID_TOKEN`, provided they share a denylist whose `add` [reports a token already listed](./stores#denyliststore-—-the-interface) (both shipped ones do). Route a client to one instance, or pick a stateful store, where the window holds across instances.
 - `'always'` ends every session because a stateless store cannot tell the user's sessions apart. `'sliding'` never does, so it does not detect a stolen token that was already redeemed; pick a stateful store for that.

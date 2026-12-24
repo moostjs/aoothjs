@@ -267,7 +267,8 @@ export interface RefreshConfig {
    *
    * A store without `listForUser` (JWT, Encapsulated) cannot keep the grace
    * window, so the instance that rotated the token does, in memory: it
-   * re-delivers the same pair within the window. After it, `'sliding'` refuses
+   * re-delivers the same pair within the window, while its access token is
+   * alive (a logout may have revoked no other token). After it, `'sliding'` refuses
    * the token with `INVALID_TOKEN` and leaves the user's sessions alone;
    * `'always'` treats it as reuse until the token expires. Another instance, or
    * the same one after a restart, answers `INVALID_TOKEN`.

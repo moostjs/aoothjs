@@ -118,13 +118,13 @@ Triggered by reuse **after grace**, by ANY reuse under strict `rotationGraceMs: 
 
 JWT and Encapsulated tokens are immutable once minted, so the store can't mark one rotated. `'sliding'` and `'always'` both consume it (`jti` on the denylist) and mint; the grace window lives in the memory of the instance that did it.
 
-| Old token presented again                        | `'sliding'`     | `'always'`                                    |
-| ------------------------------------------------ | --------------- | --------------------------------------------- |
-| same instance, within `rotationGraceMs`          | same pair       | same pair                                     |
-| same instance, later / window `0` / pair is dead | `INVALID_TOKEN` | `REFRESH_REUSE_DETECTED` + `revokeAllForUser` |
-| other instance, or after a restart               | `INVALID_TOKEN` | `INVALID_TOKEN`                               |
+| Old token presented again                                     | `'sliding'`     | `'always'`                                    |
+| ------------------------------------------------------------- | --------------- | --------------------------------------------- |
+| same instance, within `rotationGraceMs`                       | same pair       | same pair                                     |
+| same instance, later / window `0` / pair's refresh token used | `INVALID_TOKEN` | `REFRESH_REUSE_DETECTED` + `revokeAllForUser` |
+| other instance, or after a restart                            | `INVALID_TOKEN` | `INVALID_TOKEN`                               |
 
-`INVALID_TOKEN` leaves the user's other sessions alone. Same-moment refreshes on two instances: one wins, when the shared denylist's `add` resolves `false` for a listed token (both shipped ones do). Grace and theft detection across instances need a stateful store (Memory/Redis/AtscriptDb). A custom store without `listForUser` behaves like a stateless one here.
+A pair is alive while its access token is neither revoked nor expired and its refresh token is unused: after a logout / `revokeAllForUser` the old token gets `INVALID_TOKEN` (also `'always'`), and the window never outlasts the access token. `INVALID_TOKEN` leaves the user's other sessions alone. Same-moment refreshes on two instances: one wins, when the shared denylist's `add` resolves `false` for a listed token (both shipped ones do). Grace and theft detection across instances need a stateful store (Memory/Redis/AtscriptDb). A custom store without `listForUser` behaves like a stateless one here.
 
 ## Concurrency limits
 

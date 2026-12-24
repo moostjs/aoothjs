@@ -146,7 +146,7 @@ describe.each(stateless)("AuthCredential + %s store", (_, makeStore) => {
     const auth = new AuthCredential<MyClaims>({
       store,
       clock,
-      accessTtl: 1000,
+      accessTtl: 120_000,
       refresh: { ttl: 600_000, rotation: "sliding", rotationGraceMs: 60_000 },
     });
     const initial = await auth.issue("alice");

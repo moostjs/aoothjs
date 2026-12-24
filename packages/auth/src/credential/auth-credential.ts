@@ -167,16 +167,14 @@ class ValidateCache<S extends CredentialState> {
   }
 }
 
-/**
- * A refresh token this process consumed on a store that cannot mark it
- * rotated, and the pair it became (pending while that is being minted).
- */
+/** A refresh token this process consumed on a store that cannot mark it rotated. */
 interface ConsumedRefresh<TPayload extends object> {
   state: CredentialState & TPayload;
   rotatedAt: number;
-  pair: Promise<RefreshResult>;
-  /** The entry says nothing any more from then on. */
-  until: number;
+  /** The pair the token became, pending while it is being minted; gone with the window. */
+  pair?: Promise<RefreshResult>;
+  /** The pair is re-delivered before this time. */
+  windowEnd: number;
 }
 
 /** A stored credential and the store key it was found under. */
@@ -423,10 +421,12 @@ export class AuthCredential<TPayload extends object = object> {
   private readonly clock: Clock;
   /**
    * Refresh tokens this process consumed on a store that cannot mark a token
-   * rotated: their grace window and, under `'always'`, their reuse signal. An
-   * entry leaves after the grace window, under `'always'` when the token expires.
+   * rotated. An entry leaves with its grace window, under `'always'` (where it
+   * is the reuse signal, without the pair) when the token expires.
    */
   private readonly consumedRefreshes = new Map<string, ConsumedRefresh<TPayload>>();
+  /** The entries of `consumedRefreshes` that hold a minted pair, oldest first. */
+  private readonly graceWindows = new Map<string, ConsumedRefresh<TPayload>>();
   /** Map size at which `consumedRefreshes` next sweeps its expired entries. */
   private consumedSweepAt = MIN_SWEEP_SIZE;
   /** Opt-in validated-state cache (`validateCache`), keyed by store key. */
@@ -735,6 +735,7 @@ export class AuthCredential<TPayload extends object = object> {
   async refresh(refreshToken: string, opts?: RefreshCallOptions<TPayload>): Promise<RefreshResult> {
     const now = this.clock.now();
 
+    this.closeGraceWindows(now);
     const found = await this.find(refreshToken);
     const oldState = found?.state;
     if (!found || !oldState) {
@@ -836,43 +837,40 @@ export class AuthCredential<TPayload extends object = object> {
     const earlier = this.lookupConsumedRefresh(refreshToken);
     if (earlier) return await this.representConsumed(earlier, refreshToken, now);
     this.sweepConsumedRefreshes();
-    const entry: ConsumedRefresh<TPayload> = {
-      state: oldState,
-      rotatedAt: now,
-      pair: this.consumeAndMint(oldState, refreshToken, key, now, preserveExpiry),
-      until: Infinity,
-    };
+    const entry: ConsumedRefresh<TPayload> = { state: oldState, rotatedAt: now, windowEnd: 0 };
+    entry.pair = this.consumeAndMint(entry, refreshToken, key, preserveExpiry);
     this.consumedRefreshes.set(refreshToken, entry);
+    return { ...(await entry.pair) };
+  }
+
+  private async consumeAndMint(
+    entry: ConsumedRefresh<TPayload>,
+    refreshToken: string,
+    key: string,
+    preserveExpiry: boolean,
+  ): Promise<RefreshResult> {
+    const { state, rotatedAt } = entry;
     try {
-      const pair = await entry.pair;
-      entry.until =
-        this.rotationOf(oldState) === "always"
-          ? oldState.expiresAt
-          : now + this.graceMsOf(oldState) + 1;
-      return { ...pair };
+      if (!(await this.store.consume(key))) throw new AuthError("INVALID_TOKEN");
+      const pair = await this.mintRotatedPair(state, refreshToken, rotatedAt, preserveExpiry);
+      const graceMs = this.graceMsOf(state);
+      // Not past the access token's life: see `representConsumed`.
+      if (graceMs > 0) entry.windowEnd = Math.min(rotatedAt + graceMs + 1, pair.accessExpiresAt);
+      this.graceWindows.set(refreshToken, entry);
+      return pair;
     } catch (err) {
       this.consumedRefreshes.delete(refreshToken);
       throw err;
     }
   }
 
-  private async consumeAndMint(
-    oldState: CredentialState & TPayload,
-    refreshToken: string,
-    key: string,
-    now: number,
-    preserveExpiry: boolean,
-  ): Promise<RefreshResult> {
-    if (!(await this.store.consume(key))) throw new AuthError("INVALID_TOKEN");
-    return await this.mintRotatedPair(oldState, refreshToken, now, preserveExpiry);
-  }
-
   /**
    * A token this process consumed is presented again. Within the grace window,
    * while the pair it became is alive: that same pair, as
-   * {@link rotateWithGrace} answers. Otherwise `always` treats it as reuse;
-   * `sliding` only refuses it: a store that cannot list sessions would end all
-   * of the user's for one lost response.
+   * {@link rotateWithGrace} answers. A revoked access token means the session
+   * was ended (a logout may know no other token of it): refused. Otherwise
+   * `always` treats it as reuse; `sliding` only refuses it: a store that cannot
+   * list sessions would end all of the user's for one lost response.
    */
   private async representConsumed(
     consumed: ConsumedRefresh<TPayload>,
@@ -881,14 +879,12 @@ export class AuthCredential<TPayload extends object = object> {
   ): Promise<RefreshResult> {
     const { state, rotatedAt } = consumed;
     const pair = await consumed.pair;
-    const graceMs = this.graceMsOf(state);
-    if (
-      graceMs > 0 &&
-      now - rotatedAt <= graceMs &&
-      (await this.find(pair.refreshToken!)) !== null
-    ) {
-      this.reportGraceHit(state, rotatedAt);
-      return { ...pair };
+    if (pair && now < consumed.windowEnd) {
+      if ((await this.find(pair.accessToken)) === null) throw new AuthError("INVALID_TOKEN");
+      if ((await this.find(pair.refreshToken!)) !== null) {
+        this.reportGraceHit(state, rotatedAt);
+        return { ...pair };
+      }
     }
     if (this.rotationOf(state) !== "always") throw new AuthError("INVALID_TOKEN");
     this.consumedRefreshes.delete(refreshToken);
@@ -1439,12 +1435,22 @@ export class AuthCredential<TPayload extends object = object> {
     return { ...successor, accessToken, refreshToken };
   }
 
+  /** Drop the pairs whose grace window is over: they are live tokens. */
+  private closeGraceWindows(now: number): void {
+    for (const [token, entry] of this.graceWindows) {
+      if (entry.windowEnd > now) return;
+      this.graceWindows.delete(token);
+      entry.pair = undefined;
+      if (this.rotationOf(entry.state) !== "always") this.consumedRefreshes.delete(token);
+    }
+  }
+
   /** Amortized sweep of expired `consumedRefreshes` entries (each size doubling). */
   private sweepConsumedRefreshes(): void {
     if (this.consumedRefreshes.size < this.consumedSweepAt) return;
     const now = this.clock.now();
     for (const [token, entry] of this.consumedRefreshes) {
-      if (entry.until <= now) this.consumedRefreshes.delete(token);
+      if (entry.state.expiresAt <= now) this.consumedRefreshes.delete(token);
     }
     this.consumedSweepAt = Math.max(MIN_SWEEP_SIZE, this.consumedRefreshes.size * 2);
   }
@@ -1452,7 +1458,7 @@ export class AuthCredential<TPayload extends object = object> {
   private lookupConsumedRefresh(token: string): ConsumedRefresh<TPayload> | null {
     const entry = this.consumedRefreshes.get(token);
     if (!entry) return null;
-    if (entry.until <= this.clock.now()) {
+    if (entry.state.expiresAt <= this.clock.now()) {
       this.consumedRefreshes.delete(token);
       return null;
     }
