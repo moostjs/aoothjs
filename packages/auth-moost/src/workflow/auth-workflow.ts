@@ -68,7 +68,15 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { current, key, tryGetCurrent } from "@wooksjs/event-core";
 import { useCookies, useHeaders, useResponse, useUrlParams } from "@wooksjs/event-http";
 import { ArbacAction, ArbacResource, ArbacUserProviderToken, useArbac } from "@aooth/arbac-moost";
-import { Controller, Inherit, Param, useControllerContext, useLogger } from "moost";
+import {
+  Controller,
+  defineErrorInterceptor,
+  Inherit,
+  Intercept,
+  Param,
+  useControllerContext,
+  useLogger,
+} from "moost";
 
 import { requireSessionUserId, useAuth } from "../auth.composables";
 import { aoothHttpError, codedHttpError } from "../http-messages";
@@ -756,8 +764,22 @@ function pickDefined<T extends object, K extends keyof T>(
  */
 class RecoveryMethodUnavailableError extends Error {}
 
+/**
+ * A step that fails because the run's account was deleted meanwhile answers
+ * 410 `SIGN_IN_AGAIN`. A `NOT_FOUND` about anything else stays the error it is.
+ */
+const deletedAccountInterceptor = defineErrorInterceptor(async (error, reply) => {
+  if (!(error instanceof UserAuthError) || error.type !== "NOT_FOUND") return;
+  const { subject } = useWfState().ctx<AuthWfCtx>();
+  const workflow = useControllerContext<AuthWorkflow>().getController();
+  if (subject && !(await workflow["users"].findByIdentifier(subject))) {
+    reply(workflow["httpError"](410, "SIGN_IN_AGAIN"));
+  }
+});
+
 @Inherit()
 @Controller()
+@Intercept(deletedAccountInterceptor)
 export class AuthWorkflow {
   protected readonly opts: ResolvedAuthWorkflowOpts;
   protected readonly users: UserService;
@@ -2081,7 +2103,8 @@ export class AuthWorkflow {
         pub.messages = { PASSWORDS_DO_NOT_MATCH: mismatch };
       }
     }
-    if (ctx.admin) {
+    if (ctx.admin && !ctx.accept) {
+      // The issuer's role picker: not the invitee's business.
       const sub = pickDefined(ctx.admin, ["availableRoles"] as const);
       if (sub) pub.admin = sub;
     }
@@ -5791,10 +5814,11 @@ export class AuthWorkflow {
         return undefined;
       }
       if (outcome === "useDifferentMethod") {
-        if (ctx.mfa) {
-          ctx.mfa.ignoreDefault = true;
-          delete ctx.mfa.method;
-        }
+        // Recovery, signup, step-up to the verified address: there is no other
+        // method, so the code already sent stays the one to enter.
+        if (!ctx.mfa?.method) throw this.throwPublic(ctx, wf);
+        ctx.mfa.ignoreDefault = true;
+        delete ctx.mfa.method;
         this.clearPin(ctx);
         // Method-switching MUST clear the CURRENT-channel resend cooldown —
         // the next channel is a fresh send, not a re-send for the channel
