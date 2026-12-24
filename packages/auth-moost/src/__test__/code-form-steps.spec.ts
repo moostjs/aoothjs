@@ -199,7 +199,11 @@ it("adding a factor: a resent code still leads back to the code form", async () 
   const { accessToken } = await app.auth.issue(id, { ttl: 600_000 });
   const step = (body: object) =>
     app.post("/auth/add-mfa", body, { authorization: `Bearer ${accessToken}` });
-  const atAddress = await step({ wfid: "auth/add-mfa/flow" });
+  const opened = await step({ wfid: "auth/add-mfa/flow" });
+  const atAddress = await step({
+    wfs: opened.body.wfs,
+    input: { formData: { password: PASSWORD } },
+  });
   expect(formOf(atAddress)).toBe("EnrollAddressForm");
   const atCode = await step({
     wfs: atAddress.body.wfs,

@@ -113,8 +113,7 @@ export const invitePromoteToHandle: TWorkflowSchema<AuthWfCtx> = [
  * explicit-consent notice before the sms/email pincode dispatch (login is
  * mid-authentication, so its zero-click dispatch stays). Loop exits when
  * a challenge step flips `ctx.otp.verified`. Used by the standalone add/manage-
- * MFA flow, guarded by `ctx.addMfa.stepUpRequired` (set only when the user has
- * ≥1 confirmed method).
+ * MFA flow, guarded by `ctx.addMfa.stepUpRequired` and `stepUpMode`.
  *
  * The `while` also breaks on `ctx.aborted` so a cancel/exit on the challenge
  * form (the `manage-stepup-confirm` consent cancel, `pincode-check`'s `exit`

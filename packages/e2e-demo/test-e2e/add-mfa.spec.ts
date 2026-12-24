@@ -33,8 +33,9 @@ const ENROLL_EMAIL = "alice-2fa@test.example";
 //     code ("we will send a verification code to ma•••@x") — opening the manage
 //     dialog must never email/text the user as a side effect, and a Cancel on
 //     the notice consumes no code send.
-//   - a zero-MFA user skips step-up + menu and lands on the enrol picker (the
-//     first-time opt-in path), in `manage` mode (Cancel, never "Skip for now").
+//   - a zero-MFA user enters the password, then skips the menu and lands on the
+//     enrol picker (the first-time opt-in path), in `manage` mode (Cancel, never
+//     "Skip for now").
 //   - the menu offers add (un-enrolled) + change/remove (enrolled), OMITTING any
 //     handle-bound factor (locked — the demo locks an MFA email/phone that IS a
 //     login handle).
@@ -85,6 +86,14 @@ async function stepUpEmail(page: Page, request: APIRequestContext, email: string
   await waitForFormInput(page, "operation");
 }
 
+/** A user without a factor proves themselves with the password → lands on the enrol picker. */
+async function stepUpPassword(page: Page, password: string): Promise<void> {
+  await waitForFormInput(page, "password");
+  await fillField(page, "password", password);
+  await submitForm(page);
+  await waitForFormInput(page, "method");
+}
+
 /** Wait for the step-up dispatch-consent notice, then Continue past it. */
 async function passStepUpConsent(page: Page): Promise<void> {
   await page
@@ -114,15 +123,15 @@ test.describe("Manage-MFA workflow (WF-MANAGE-MFA / MME)", () => {
     await resetApp(request);
   });
 
-  test("MME-01: a zero-MFA user skips step-up → enrol picker in MANAGE mode (Cancel, not Skip) → factor added + default", async ({
+  test("MME-01: a zero-MFA user enters the password → enrol picker in MANAGE mode (Cancel, not Skip) → factor added + default", async ({
     page,
     request,
   }) => {
     await loginViaUi(page, USERS.alice);
 
     await page.goto(wfUrl(MANAGE_WF));
-    // No confirmed factor → no step-up, no menu: straight to the enrol picker.
-    await waitForFormInput(page, "method");
+    // No confirmed factor → the password first; no menu, straight to the enrol picker.
+    await stepUpPassword(page, USERS.alice.password);
     // MANAGE mode: never "Skip for now" (that's the login opt-in affordance).
     // The form's built-in `cancel` is HIDDEN (kept whitelisted); the demo, as a
     // consumer, renders its OWN Cancel via the host-cancel shell — so there is
@@ -318,7 +327,7 @@ test.describe("Manage-MFA workflow (WF-MANAGE-MFA / MME)", () => {
     await loginViaUi(page, USERS.alice);
 
     await page.goto(wfUrl(MANAGE_WF));
-    await waitForFormInput(page, "method");
+    await stepUpPassword(page, USERS.alice.password);
     await fillField(page, "method", "totp");
     await submitForm(page);
 
@@ -353,7 +362,7 @@ test.describe("Manage-MFA workflow (WF-MANAGE-MFA / MME)", () => {
     await loginViaUi(page, USERS.alice);
 
     await page.goto(wfUrl(MANAGE_WF));
-    await waitForFormInput(page, "method");
+    await stepUpPassword(page, USERS.alice.password);
     await fillField(page, "method", "email");
     await submitForm(page);
 

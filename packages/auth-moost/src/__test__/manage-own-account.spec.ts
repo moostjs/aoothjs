@@ -2,6 +2,7 @@ import { generateTotpCode, generateTotpSecret } from "@aooth/user";
 import { Controller, Inherit, Injectable } from "moost";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import type { AuthDeliveryPayload } from "../workflow/auth-workflow";
 import { type FlowResponse, FlowWorkflow, prepareFlowApp } from "./flow-utils";
 
 // The two flows a signed-in user runs on their own account — change password
@@ -141,5 +142,80 @@ describe("a run goes on for the person who started it only", () => {
     const res = await app.post(MANAGE, { wfs: menu.body.wfs, input }, bob);
     expect(res.status, bodyOf(res)).toBe(403);
     expect(await factors()).toEqual(["totp", "email"]);
+  });
+});
+
+// WHY: a session can be borrowed — a shared computer, a stolen token. Whoever
+// holds it must not get to add THEIR factor to an account that has none: it
+// would be the default at the next sign-in, and an email factor would take over
+// the address sign-in links and notices go to.
+describe("manage MFA of a user without a factor asks who is there first", () => {
+  const delivered: Array<{ kind: string; recipient: string; code?: string }> = [];
+
+  @Inherit()
+  @Injectable()
+  @Controller()
+  class OptionalMfaWorkflow extends FlowWorkflow {
+    protected override async deliver(payload: AuthDeliveryPayload): Promise<void> {
+      delivered.push(payload);
+    }
+  }
+
+  async function bootUser(account: { password?: boolean; verifiedEmail?: string }) {
+    delivered.length = 0;
+    const app = await prepareFlowApp({ workflowClass: OptionalMfaWorkflow });
+    const created = await app.users.createUser(
+      "alice",
+      account.password === false ? undefined : PASSWORD,
+    );
+    await app.users.activateAccount(created.id, { verifiedEmail: account.verifiedEmail });
+    const token = (await app.auth.issue(created.id, { ttl: 3_600_000 })).accessToken;
+    const post = (json: object) => app.post(MANAGE, json, { authorization: `Bearer ${token}` });
+    const opened = await post({ wfid: "auth/add-mfa/flow" });
+    const submit = (at: FlowResponse, input: object) => post({ wfs: at.body.wfs, input });
+    return { app, opened, submit, user: () => app.users.getUser(created.id) };
+  }
+  const code = () => ({ formData: { code: delivered.at(-1)!.code, rememberDevice: false } });
+
+  it("their password, then the enrolment — no menu", async () => {
+    const { opened, submit, user } = await bootUser({ verifiedEmail: "alice@example.test" });
+    expect(formOf(opened), bodyOf(opened)).toBe("PasswordReauthForm");
+    const wrong = await submit(opened, { formData: { password: "nope" } });
+    expect(wrong.body.inputRequired.context.errors).toEqual({ password: "Incorrect password" });
+    const picker = await submit(wrong, { formData: { password: PASSWORD } });
+    expect(formOf(picker), bodyOf(picker)).toBe("EnrollPickMethodForm");
+
+    const address = await submit(picker, { formData: { method: "email" } });
+    const atCode = await submit(address, { formData: { address: "new@example.test" } });
+    expect((await submit(atCode, code())).body.data).toEqual({ added: true, method: "email" });
+    expect((await user()).account.verifiedEmail).toBe("new@example.test");
+  });
+
+  it("without a password: a code to the address the account has proven", async () => {
+    const { opened, submit, user } = await bootUser({
+      password: false,
+      verifiedEmail: "alice@example.test",
+    });
+    expect(formOf(opened), bodyOf(opened)).toBe("StepUpConfirmForm");
+    expect(delivered).toEqual([]);
+    const atCode = await submit(opened, { formData: {} });
+    expect(delivered.map((d) => [d.kind, d.recipient])).toEqual([
+      ["mfa-pincode", "alice@example.test"],
+    ]);
+    const wrong = await submit(atCode, { formData: { code: "nope", rememberDevice: false } });
+    expect(formOf(wrong)).toBe("PincodeForm");
+    const picker = await submit(wrong, code());
+    expect(formOf(picker), bodyOf(picker)).toBe("EnrollPickMethodForm");
+    expect((await user()).mfa.methods).toEqual([]);
+  });
+
+  it("without either: nothing is added, the next sign-in offers it", async () => {
+    const { opened, user } = await bootUser({ password: false });
+    expect(opened.body).toMatchObject({
+      finished: true,
+      data: { added: false, reason: "sign-in-again" },
+      message: { level: "info", text: "Please sign in again." },
+    });
+    expect((await user()).mfa.methods).toEqual([]);
   });
 });

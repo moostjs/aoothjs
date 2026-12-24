@@ -54,6 +54,9 @@ async function addConfirmedSmsFactor(
   phone: string,
 ): Promise<void> {
   await page.goto(wfUrl(ADD_MFA_WF));
+  await waitForFormInput(page, "password");
+  await fillField(page, "password", USERS.alice.password);
+  await submitForm(page);
   await waitForFormInput(page, "method");
   await fillField(page, "method", "sms");
   await submitForm(page);

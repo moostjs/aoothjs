@@ -1753,7 +1753,8 @@ export class AuthWorkflow {
   /**
    * Pick the raw recipient + channel for pincode delivery. Default sources
    * the address from the user's enrolled MFA method (when `ctx.mfa.method` is
-   * set) or from `ctx.email` (recovery path). Loads the user to read the raw
+   * set; `account.verifiedEmail` for the manage-MFA step-up of a user without
+   * a factor or password) or from `ctx.email` (recovery path). Loads the user to read the raw
    * method `value` — the `ctx.mfa.enrolledMethods` summary carries only the
    * MASKED form, which is for display, never for delivery.
    *
@@ -1772,6 +1773,11 @@ export class AuthWorkflow {
       const summary = ctx.mfa.enrolledMethods?.find((mm) => mm.kind === channel);
       if (!ctx.subject) throw new HttpError(500, "Workflow state corrupted: missing subject");
       return this.users.getUser(ctx.subject).then((user) => {
+        if (ctx.addMfa?.stepUpMode === "email") {
+          const address = user.account.verifiedEmail;
+          if (!address) throw this.httpError(410, "SIGN_IN_AGAIN");
+          return { address, channel };
+        }
         const methodName = summary?.methodName ?? channel;
         const method = user.mfa.methods.find((m) => m.name === methodName && m.confirmed);
         if (!method) throw this.httpError(410, "SIGN_IN_AGAIN"); // removed elsewhere meanwhile
@@ -2949,12 +2955,12 @@ export class AuthWorkflow {
    * Sets `ctx.mfaPolicy.availableTransports` to the FULL policy set (so the
    * step-up's `load-enrolled-mfa-methods` can see the confirmed factors to
    * challenge) and tracks the un-enrolled `candidates` separately on
-   * `ctx.addMfa` for the menu's Add options. `stepUpRequired` is set when the
-   * user has ANY confirmed factor — gating both the step-up and the management
-   * menu; a zero-MFA user skips both and falls through to the first-time enrol
-   * picker (the opt-in path). `stepUpMode` picks the step-up method: `'mfa'`
-   * when a confirmed factor is still challengeable, else `'password'` (a
-   * password re-auth fallback for an orphaned factor). Puts the enrol forms in
+   * `ctx.addMfa` for the menu's Add options. The session alone changes nothing:
+   * it may be borrowed, and a factor added through it would be the account's
+   * next second factor (an email one also its `verifiedEmail`). `stepUpMode`
+   * picks how the user shows who they are ({@link manageStepUpMode}); a
+   * zero-MFA user (`firstFactor`) then skips the management menu and lands on
+   * the first-time enrol picker (the opt-in path). Puts the enrol forms in
    * `'manage'` mode (Cancel, not "Skip for now") and keeps the existing default.
    */
   @Step("init-add-mfa")
@@ -2969,25 +2975,23 @@ export class AuthWorkflow {
     const user = await this.users.getUser(username);
     const enrolledKinds = new Set(this.confirmedFactors(user).map((m) => m.kind));
     const candidates = this.unenrolledTransports(all, user);
-    // Step-up whenever the user has ANY confirmed factor — re-verify identity
-    // before letting them manage factors. HOW depends on what's challengeable:
-    // a factor whose kind the policy still allows can be MFA-challenged; if the
-    // ONLY confirmed factor(s) are of kinds the policy dropped (so nothing is
-    // challengeable), the `mfaStepUpLoop` would never flip `otp.verified`, so we
-    // fall back to a password re-auth. This closes the gap where a post-enrolment
-    // policy tightening would otherwise let an orphaned-factor user manage with
-    // NO re-verification.
-    const challengeable = [...enrolledKinds].filter((k) => all.includes(k));
     const hasFactors = enrolledKinds.size > 0;
+    const manageable = hasFactors || candidates.length > 0;
+    const stepUpMode = manageable ? this.manageStepUpMode(all, user) : undefined;
     // FULL transport set on the policy so the step-up's `load-enrolled-mfa-methods`
     // (which filters by `availableTransports`) sees the confirmed factors. The
     // un-enrolled `candidates` for the Add menu are tracked separately on `addMfa`.
     ctx.mfaPolicy = { mode: policy.mode, availableTransports: all, issuer: policy.issuer };
     ctx.addMfa = {
       candidates,
-      stepUpRequired: hasFactors,
-      stepUpMode: challengeable.length > 0 ? "mfa" : "password",
+      stepUpRequired: stepUpMode !== undefined,
+      ...(stepUpMode && { stepUpMode }),
+      ...(!hasFactors && { firstFactor: true }),
     };
+    if (manageable && !stepUpMode) {
+      ctx.addMfa.blocked = "sign-in-again";
+      ctx.aborted = true;
+    }
     // 'manage' mode drives the enrol forms' skip/cancel visibility (no "Skip for
     // now" — the user opened this on purpose — and a "Cancel" action instead).
     const m = (ctx.mfaEnroll ??= {});
@@ -2998,6 +3002,21 @@ export class AuthWorkflow {
     // as login-time forced enrolment.)
     if (user.mfa?.defaultMethod) m.keepExistingDefault = true;
     return undefined;
+  }
+
+  /**
+   * How the owner of a session shows who they are before a factor changes: a
+   * factor the policy still offers, else the account's password, else — an
+   * account that never had one — a code to the address it has proven.
+   * `undefined` when there is none of the three.
+   */
+  private manageStepUpMode(
+    offered: MfaTransport[],
+    user: UserCredentials,
+  ): "mfa" | "password" | "email" | undefined {
+    if (this.confirmedFactors(user).some((m) => offered.includes(m.kind))) return "mfa";
+    if (!user.password.isInitial) return "password";
+    return user.account.verifiedEmail ? "email" : undefined;
   }
 
   /** The transports of `all` the user has no confirmed factor of: the "Add" options of the manage menu. */
@@ -4700,10 +4719,13 @@ export class AuthWorkflow {
         data: { added: false, reason: addMfa.blocked },
         message: {
           level: "info",
-          text:
+          text: this.msg(
             addMfa.blocked === "last-required-factor"
-              ? this.msg("LAST_MFA_METHOD_NOT_REMOVABLE")
-              : this.msg("AOOTH_METHOD_NOT_CHANGEABLE"),
+              ? "LAST_MFA_METHOD_NOT_REMOVABLE"
+              : addMfa.blocked === "sign-in-again"
+                ? "SIGN_IN_AGAIN"
+                : "AOOTH_METHOD_NOT_CHANGEABLE",
+          ),
         },
       };
     } else if (candidates.length === 0 && !addMfa?.stepUpRequired) {
@@ -4808,9 +4830,9 @@ export class AuthWorkflow {
   }
 
   /**
-   * Manage-MFA password re-auth — the step-up FALLBACK when the user's only
-   * confirmed factor(s) are of kinds the policy no longer allows, so nothing is
-   * MFA-challengeable (`addMfa.stepUpMode === "password"`; see `init-add-mfa`).
+   * Manage-MFA password re-auth — the step-up when nothing is
+   * MFA-challengeable: the user has no factor yet, or only ones of kinds the
+   * policy no longer allows (`addMfa.stepUpMode === "password"`; see `init-add-mfa`).
    * Pauses on `PasswordReauthForm`, verifies the account password via
    * `UserService.reauthenticate` (a wrong one counts toward the lockout), and on success flips `ctx.otp.verified` — the
    * SAME step-up success signal `mfaStepUpLoop` sets — so `manage-stepup-done`
@@ -4878,8 +4900,8 @@ export class AuthWorkflow {
   /**
    * Manage-MFA menu — pauses on `ManageMfaForm` and routes the chosen
    * `operation` (`add:<t>` / `replace:<t>` / `remove:<t>`). Only reached when
-   * the user has ≥1 confirmed factor (a zero-MFA user goes straight to the enrol
-   * picker). Offers, and checks the choice against, the factors the account has
+   * the user has ≥1 confirmed factor (a zero-MFA user goes from the step-up to the
+   * enrol picker). Offers, and checks the choice against, the factors the account has
    * now, not those of the step-up. Re-checks the locked set + candidate
    * membership server-side, then
    * sets `ctx.addMfa.action`/`target` (and pre-seeds `mfaEnroll.method` for
@@ -5289,7 +5311,7 @@ export class AuthWorkflow {
    */
   private async requireFactorFirst(ctx: AuthWfCtx & { subject: string }): Promise<void> {
     // The other flows' forms: their link or code is the proof. (The manage
-    // flow's step-up sets `otp.verified`; without one the user had no factor.)
+    // flow's step-up sets `otp.verified`.)
     if (ctx.accept || ctx.postReset || ctx.signup) return;
     let user: UserCredentials;
     try {
@@ -5303,6 +5325,10 @@ export class AuthWorkflow {
       throw this.httpError(410, "PASSWORD_CHANGED_SIGN_IN_AGAIN");
     }
     if (!user.account.active) throw this.httpError(410, "SIGN_IN_AGAIN");
+    // A manage run that stepped up without a factor adds the FIRST one only.
+    if (ctx.addMfa?.firstFactor && this.hasCheckableFactor(user)) {
+      throw this.httpError(410, "SIGN_IN_AGAIN");
+    }
     if (ctx.otp?.verified || ctx.mfa?.pinnedProof) {
       if (ctx.mfa?.onlyDropped && (await this.offeredFactors(ctx, user, ctx.channel)).length > 0) {
         throw this.httpError(410, "SIGN_IN_AGAIN");
@@ -5450,6 +5476,11 @@ export class AuthWorkflow {
       if (mfa.onlyDropped && !mfa.pinnedProof) summary = available.length > 0 ? available : all;
       // A method picked before (the default, an older pause) may be off the list.
       if (mfa.method && !summary.some((m) => m.kind === mfa.method)) delete mfa.method;
+    }
+    const proven = ctx.addMfa?.stepUpMode === "email" && user.account.verifiedEmail;
+    if (proven) {
+      const masked = maskEmail(proven);
+      summary = [{ kind: "email", methodName: "email", masked, isDefault: true }];
     }
     // The step-up started with a factor that is gone since (removed elsewhere).
     if (ctx.addMfa && summary.length === 0) throw this.httpError(410, "SIGN_IN_AGAIN");
@@ -8533,21 +8564,22 @@ export class AuthWorkflow {
    *
    * Shape:
    * 1. `init-add-mfa` — bind subject, resolve the FULL transport set + the
-   *    un-enrolled `candidates`, mark `stepUpRequired` when the user already has
-   *    ≥1 confirmed factor, and put the enrol forms in `'manage'` mode.
+   *    un-enrolled `candidates`, pick the step-up (`stepUpRequired` / `stepUpMode`),
+   *    and put the enrol forms in `'manage'` mode.
    * 2. `prepare-locked-mfa-transports` — resolve which factors the consumer
    *    forbids changing (handle-bound email/phone).
    * 3. STEP-UP (only when `stepUpRequired`): re-verify identity before any
    *    change — `mfaStepUpLoop` challenges an EXISTING factor when one is still
    *    challengeable (`stepUpMode==='mfa'`), else `manage-password-reauth` falls
-   *    back to the account password (`stepUpMode==='password'`). The sms/email
+   *    back to the account password (`stepUpMode==='password'`), else the loop
+   *    sends a code to `account.verifiedEmail` (`stepUpMode==='email'`). The sms/email
    *    challenge collects explicit consent (`manage-stepup-confirm`) BEFORE
    *    dispatching its pincode — opening the dialog never sends a code as a
    *    side effect (see `resolveStepUpConfirmBeforeSend`). On success
    *    `manage-stepup-done` swaps off the encapsulated start onto the durable
    *    `store` strategy (server-anchored, replay-resistant; mirrors login's
    *    swap-after-credentials).
-   * 4. `manage-menu` (only when `stepUpRequired`) — pick add / change / remove +
+   * 4. `manage-menu` (not for a `firstFactor`) — pick add / change / remove +
    *    target; pre-seeds `mfaEnroll.method` for add/change. Un-offerable
    *    operations never render: locked transports drop their Change/Remove
    *    options, and the LAST factor under a `required` policy drops Remove
@@ -8555,8 +8587,8 @@ export class AuthWorkflow {
    *    if a blocked remove arrives anyway (no retryable dead-end form).
    * 5. Route: `confirm-remove-mfa` for remove; otherwise the REUSED enrol trio
    *    (`enroll-pick-method` → `enroll-address` / `enroll-totp-qr` →
-   *    `enroll-confirm`). A zero-MFA user skips step-up + menu and lands on the
-   *    enrol picker directly (the first-time opt-in path).
+   *    `enroll-confirm`). A zero-MFA user skips the menu and lands on the
+   *    enrol picker after the step-up (the first-time opt-in path).
    * 6. `finish-add-mfa` — added / changed / removed / cancelled / nothing terminal.
    *    The user KEEPS their session (no token re-issue).
    */
@@ -8570,11 +8602,13 @@ export class AuthWorkflow {
     // Step-up: re-verify an EXISTING factor before any change (no trusted-device
     // bypass). MFA challenge when a confirmed factor is still challengeable…
     {
-      condition: (ctx) => !!ctx.addMfa?.stepUpRequired && ctx.addMfa?.stepUpMode === "mfa",
+      condition: (ctx) =>
+        !!ctx.addMfa?.stepUpRequired &&
+        (ctx.addMfa.stepUpMode === "mfa" || ctx.addMfa.stepUpMode === "email"),
       steps: mfaStepUpLoop,
     },
-    // …else a password re-auth fallback (the only confirmed factor's kind is no
-    // longer in the policy, so nothing is MFA-challengeable). Same success
+    // …else a password re-auth (no factor yet, or the only confirmed factor's kind
+    // is no longer in the policy, so nothing is MFA-challengeable). Same success
     // signal (`otp.verified`); a cancel sets `aborted` (caught by the break).
     {
       id: "manage-password-reauth",
@@ -8605,7 +8639,11 @@ export class AuthWorkflow {
     // `ctx.aborted` on cancel.
     {
       id: "manage-menu",
-      condition: (ctx) => !ctx.aborted && !!ctx.addMfa?.stepUpRequired && !ctx.addMfa?.action,
+      condition: (ctx) =>
+        !ctx.aborted &&
+        !!ctx.addMfa?.stepUpRequired &&
+        !ctx.addMfa.firstFactor &&
+        !ctx.addMfa.action,
     },
     // Remove route.
     {

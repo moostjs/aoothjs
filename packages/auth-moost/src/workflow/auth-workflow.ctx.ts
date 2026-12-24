@@ -670,24 +670,27 @@ export interface AuthWfAddMfaState {
    */
   locked?: MfaTransport[];
   /**
-   * `true` when the user already has ≥1 confirmed method, so the manage flow
-   * must step-up (re-verify identity) BEFORE offering add/change/remove, and
-   * shows the management menu. The METHOD of step-up is `stepUpMode`. `false`
-   * (zero confirmed methods) skips both — the flow degrades to the first-time
-   * enrol picker (the opt-in path).
+   * The flow must step-up (re-verify identity) BEFORE it changes a factor or
+   * adds the first one. The METHOD of step-up is `stepUpMode`. `false` when
+   * there is nothing to manage or no way to step up (`blocked`).
    */
   stepUpRequired?: boolean;
+  /**
+   * The user has no confirmed method yet: the step-up leads to the first-time
+   * enrol picker, not to the management menu.
+   */
+  firstFactor?: boolean;
   /**
    * How the step-up is performed (set by `init-add-mfa` when `stepUpRequired`):
    * - `'mfa'` — the user has ≥1 confirmed factor whose kind is still in the
    *   policy's `availableTransports`, so `mfaStepUpLoop` challenges it.
-   * - `'password'` — every confirmed factor is of a kind the policy no longer
-   *   allows (none is challengeable), so `manage-password-reauth` re-verifies
-   *   via the account password instead. Fail-closed fallback that keeps "prove
-   *   identity before managing factors" intact even after a policy tightening
-   *   orphaned the only enrolled factor.
+   * - `'password'` — no factor can be challenged (the user has none, or only
+   *   ones of kinds the policy no longer allows), so `manage-password-reauth`
+   *   re-verifies via the account password instead.
+   * - `'email'` — nor does the account have a password (a federated sign-in,
+   *   say): `mfaStepUpLoop` sends a code to its `account.verifiedEmail`.
    */
-  stepUpMode?: "mfa" | "password";
+  stepUpMode?: "mfa" | "password" | "email";
   /**
    * Set once the step-up factor verifies AND the flow has swapped off the
    * encapsulated start onto the durable `store` strategy (server-anchored,
@@ -726,8 +729,11 @@ export interface AuthWfAddMfaState {
    * `finish-add-mfa` terminal with a reason-specific message instead of
    * pausing on a form whose only submit re-throws the same guard error
    * (a dead-end loop, since the manage forms hide their built-in cancel).
+   * `'sign-in-again'` is set by `init-add-mfa` for a user with no factor,
+   * password or proven address to step up with: the next sign-in offers the
+   * enrolment.
    */
-  blocked?: "last-required-factor" | "method-locked";
+  blocked?: "last-required-factor" | "method-locked" | "sign-in-again";
 }
 
 /**

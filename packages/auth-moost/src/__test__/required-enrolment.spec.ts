@@ -230,7 +230,8 @@ describe("a sign-in paused at the enrolment while the user confirms a factor els
     const { accessToken } = (await app.submit(res.body.wfs, { action: "skip" })).body.data;
     const step = (body: unknown) =>
       app.post("/auth/add-mfa", body, { authorization: `Bearer ${accessToken}` });
-    const open = await step({ wfid: "auth/add-mfa/flow" });
+    const { wfs } = (await step({ wfid: "auth/add-mfa/flow" })).body;
+    const open = await step({ wfs, input: { formData: { password: PASSWORD } } });
     expect(formOf(open)).toBe("EnrollAddressForm");
     await byUser(app, id);
     const late = await step({ wfs: open.body.wfs, input: address(OTHER) });

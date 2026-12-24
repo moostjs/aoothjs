@@ -86,11 +86,13 @@ it("sign-in with an app: the app is asked for", async () => {
 it("manage MFA offers the app to a user without one", async () => {
   const { app, id } = await boot();
   const { accessToken } = await app.auth.issue(id, { ttl: 600_000 });
-  const res = await app.post(
-    "/auth/add-mfa",
-    { wfid: "auth/add-mfa/flow" },
-    { authorization: `Bearer ${accessToken}` },
-  );
+  const step = (body: object) =>
+    app.post("/auth/add-mfa", body, { authorization: `Bearer ${accessToken}` });
+  const opened = await step({ wfid: "auth/add-mfa/flow" });
+  const res = await step({
+    wfs: opened.body.wfs,
+    input: { formData: { password: PASSWORD } },
+  });
   expect(formOf(res)).toBe("EnrollPickMethodForm");
   expect(shown(res)?.mfaEnroll?.availableTransports).toEqual(["email", "totp"]);
 });
