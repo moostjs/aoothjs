@@ -897,8 +897,8 @@ export interface AuthWfCtx {
   newPasswordRequired?: boolean;
   /**
    * Set by `create-password-form` once it stored a new password. In login.flow
-   * it gates the `revoke-sessions` step after the MFA loop (sessions opened
-   * with the old password end). Server-only flow control.
+   * it gates the `revoke-sessions` step that follows (sessions opened with the
+   * old password end), which clears it. Server-only flow control.
    */
   passwordChanged?: boolean;
   /**

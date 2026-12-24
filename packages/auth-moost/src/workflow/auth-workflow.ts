@@ -4425,7 +4425,7 @@ export class AuthWorkflow {
     }
     ctx.isPasswordInitial = false;
     ctx.isPasswordExpired = false;
-    // login.flow: gates the post-MFA `revoke-sessions`.
+    // login.flow: gates `revoke-sessions`.
     ctx.passwordChanged = true;
     delete ctx.passwordFormStamp;
     if (ctx.passwordStamp !== undefined) {
@@ -6560,6 +6560,8 @@ export class AuthWorkflow {
         : this.auth.revokeAllForUser(ctx.subject),
       this.users.revokeSeenDevices(ctx.subject),
     ]);
+    // Once per change. An invite keeps the flag (`runExpiresBy`); it revokes nothing.
+    delete ctx.passwordChanged;
     return undefined;
   }
 
@@ -8276,9 +8278,8 @@ export class AuthWorkflow {
     // proved a factor above passes through.
     ...mfaLoopSchema,
 
-    // Forced password change completed (password phase above) → end every
-    // session opened with the old password. Placed AFTER the MFA loop: the old
-    // password alone must not be able to sign the user out everywhere.
+    // The password phase above ends the old sessions itself; this item is for a
+    // run paused past that phase by a version that ended them here.
     { id: "revoke-sessions", condition: (ctx) => !!ctx.passwordChanged && !ctx.aborted },
 
     // Post-MFA device-trust

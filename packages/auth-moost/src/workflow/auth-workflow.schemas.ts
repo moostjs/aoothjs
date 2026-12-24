@@ -315,14 +315,21 @@ export const factorFirstSchema: TWorkflowSchema<AuthWfCtx> = [
 /**
  * Forced password change — used by login.flow + invite.start (NOT recovery — recovery's
  * gating differs: gated directly on `otp.verified`, NOT `newPasswordRequired`).
- * login.flow revokes the user's existing sessions after its MFA loop (gated on
- * `ctx.passwordChanged`), never here: the old password alone must not be
- * enough to sign the user out everywhere.
+ * At a login the user's existing sessions end with the change: a user who has a
+ * factor proved it before ({@link factorFirstSchema}). An invite or signup sets
+ * the account's first password — there are none.
  */
 export const passwordPhaseSchema: TWorkflowSchema<AuthWfCtx> = [
   {
     condition: (ctx) => !!ctx.newPasswordRequired,
-    steps: [{ id: "prepare-password-rules" }, { id: "create-password-form" }],
+    steps: [
+      { id: "prepare-password-rules" },
+      { id: "create-password-form" },
+      {
+        id: "revoke-sessions",
+        condition: (ctx) => !!ctx.passwordChanged && !ctx.accept && !ctx.signup,
+      },
+    ],
   },
 ];
 

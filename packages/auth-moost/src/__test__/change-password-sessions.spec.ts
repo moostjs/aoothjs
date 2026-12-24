@@ -270,6 +270,28 @@ describe("forced password change at login revokes the user's existing sessions",
 });
 
 describe("forced password change at login: ordering against MFA", () => {
+  // WHY: the password is new from that moment. Someone who leaves at a later
+  // form must not leave the sessions of the old one behind.
+  it("ends the old sessions with the change, not after the forms that follow it", async () => {
+    const app = await prepareFlowApp();
+    const userId = await app.seedUser("alice", OLD_PASSWORD);
+    const old = await issuePair(app, userId);
+    await app.users.update(userId, { password: { isInitial: true } } as never);
+    const atForm = await app.login("alice", OLD_PASSWORD);
+    await expectPairAlive(app, old, userId);
+    const enrol = await app.submit(atForm.body.wfs, {
+      formData: { newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD, consents: [] },
+    });
+    expect(enrol.body.inputRequired?.payload?.id).toBe("EnrollPickMethodForm");
+    await expectPairDead(app, old);
+
+    // A session opened since with the new password outlives the rest of the run.
+    const elsewhere = await issuePair(app, userId);
+    const done = await app.submit(enrol.body.wfs, { action: "skip" });
+    expect(done.body.finished).toBe(true);
+    await expectPairAlive(app, elsewhere, userId);
+  });
+
   it("does not revoke anything before the second factor is verified", async () => {
     const app = await prepareFlowApp();
     const userId = await app.seedUser("alice", OLD_PASSWORD);
