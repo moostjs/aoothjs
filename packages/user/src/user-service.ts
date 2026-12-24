@@ -556,9 +556,9 @@ export class UserService<T extends object = object> {
    * initial one (no link of this invite set a password yet) and its marker
    * equals `nonce` (a row without a marker matches any). Every state holding
    * the old marker — the emailed link included — then stops matching the
-   * account. Returns `false` (nothing written) when the invite was accepted,
-   * replaced, or its password was already set, so of two runs of one link only
-   * one sets the password. Drops trusted devices like `setPassword`. Throws
+   * account. Returns the `password.lastChanged` written, or `false` (nothing
+   * written) when the invite was accepted, replaced, or its password was
+   * already set, so of two runs of one link only one sets the password. Drops trusted devices like `setPassword`. Throws
    * `UserAuthError("NOT_FOUND")` when no row matches.
    */
   async claimInvitation(
@@ -566,7 +566,7 @@ export class UserService<T extends object = object> {
     nonce: string | undefined,
     next: string,
     newPassword: string,
-  ): Promise<boolean> {
+  ): Promise<number | false> {
     const password = await this.newPasswordData(await this.getUser(id), newPassword);
     let claimed = false;
     await this.store.withCas(id, (user) => {
@@ -580,7 +580,7 @@ export class UserService<T extends object = object> {
         },
       };
     });
-    return claimed;
+    return claimed && password.lastChanged;
   }
 
   /**

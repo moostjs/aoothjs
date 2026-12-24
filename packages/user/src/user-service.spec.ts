@@ -1210,7 +1210,9 @@ describe("UserService", () => {
         calls++;
         return writes(...args);
       };
-      expect(await svc.claimInvitation(id, "n-1", "n-claimed", PW)).toBe(true);
+      expect(await svc.claimInvitation(id, "n-1", "n-claimed", PW)).toBe(
+        (await svc.getUser(id)).password.lastChanged,
+      );
       expect(calls).toBe(1);
       const row = (await store.findById(id))!;
       expect(row.account.inviteNonce).toBe("n-claimed");
@@ -1237,14 +1239,18 @@ describe("UserService", () => {
 
     it("of two claims with the same marker only the first sets the password", async () => {
       const id = await pendingInvite("invitee@example.com");
-      expect(await svc.claimInvitation(id, "n-1", "n-claimed", PW)).toBe(true);
+      expect(await svc.claimInvitation(id, "n-1", "n-claimed", PW)).toBe(
+        (await svc.getUser(id)).password.lastChanged,
+      );
       expect(await svc.claimInvitation(id, "n-1", "n-claimed", "Other-Pass1")).toBe(false);
       expect(await svc.verifyPassword(id, PW)).toBe(true);
     });
 
     it("a row without a marker (issued before 0.2) is claimed by any run", async () => {
       const id = await pendingInvite("invitee@example.com", null);
-      expect(await svc.claimInvitation(id, undefined, "n-claimed", PW)).toBe(true);
+      expect(await svc.claimInvitation(id, undefined, "n-claimed", PW)).toBe(
+        (await svc.getUser(id)).password.lastChanged,
+      );
       expect((await store.findById(id))!.account.inviteNonce).toBe("n-claimed");
     });
 

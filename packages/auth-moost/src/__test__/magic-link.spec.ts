@@ -511,6 +511,34 @@ describe("magic-link sign-in", () => {
   });
 });
 
+// WHY: a link proves the inbox it was sent to. Once the account has another
+// one, whoever reads the old mailbox must not get in with it.
+describe("a link sent to an address the account no longer has", () => {
+  const NEW = "alice@new.test";
+
+  it("sign-in: refused, no session", async () => {
+    const app = await boot();
+    const userId = await seedAlice(app);
+    await requestSignInLink(app, EMAIL);
+    await app.users.setVerifiedEmail(userId, NEW);
+    const used = await use(app, app.emails[0].token);
+    expect(JSON.stringify(used.body)).toContain("invalid or has expired");
+    expect(used.body.data).toBeUndefined();
+    expect(await app.auth.listSessions(userId)).toEqual([]);
+  });
+
+  it("recovery: refused, the new address stays the proven one", async () => {
+    const app = await boot();
+    const userId = await seedAlice(app);
+    await requestRecovery(app, EMAIL);
+    await app.users.update(userId, { username: NEW });
+    await app.users.setVerifiedEmail(userId, NEW);
+    const used = await use(app, app.emails[0].token);
+    expect(JSON.stringify(used.body)).toContain("invalid or has expired");
+    expect((await app.users.getUser(userId)).account.verifiedEmail).toBe(NEW);
+  });
+});
+
 describe("the Quick Start walkthroughs (docs/guide/quick-start.md)", () => {
   // WHY: the guide's curl sequences must work exactly as written.
   it("password reset: start → email → open link → continue → new password", async () => {

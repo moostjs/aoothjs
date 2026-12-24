@@ -105,6 +105,19 @@ describe("an invite link stops working once its run has set the password", () =>
     expect(row.password.isInitial).toBe(false);
   });
 
+  it("a password reset by an operator before the run ends: no session", async () => {
+    // WHY: a reset throws out whoever holds the old password, an invitee too.
+    const app = await prepareFlowApp({ workflowOpts: { autoLoginOnInvite: true } });
+    const { emailed, id } = await invite(app, "op@x.test");
+    const after = await acceptPassword(app, emailed);
+    await new Promise((r) => setTimeout(r, 2)); // `lastChanged` moves on
+    await app.users.setPassword(id, OTHER_PASSWORD);
+    const done = await app.submit(after.body.wfs, { action: "skip" });
+    expect(done).toMatchObject({ status: 410, body: { code: "PASSWORD_CHANGED_SIGN_IN_AGAIN" } });
+    expect(await app.auth.listSessions(id)).toEqual([]);
+    expect(await app.users.verifyPassword(id, OTHER_PASSWORD)).toBe(true);
+  });
+
   it("a refused password re-pauses on the emailed link with nothing spent", async () => {
     // WHY: until a password is set the link belongs to its holder as issued —
     // a refused one must leave it usable (and the marker unmoved).

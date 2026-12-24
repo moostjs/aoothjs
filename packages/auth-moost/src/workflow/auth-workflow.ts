@@ -4288,7 +4288,7 @@ export class AuthWorkflow {
     if (!user?.account?.pendingInvitation) throw this.httpError(410, "INVITE_ALREADY_ACCEPTED");
     const ours = ctx.admin?.inviteNonce;
     const next = claimedInviteNonce(ours);
-    let claimed = false;
+    let claimed: number | false = false;
     try {
       claimed = await this.withStoreErrorTranslation(() =>
         this.users.claimInvitation(ctx.subject, ours, next, newPassword),
@@ -4300,11 +4300,12 @@ export class AuthWorkflow {
       }
       if (!(err instanceof UserAuthError)) throw err;
     }
-    if (!claimed) {
+    if (claimed === false) {
       await this.assertInviteStillOpen(ctx);
       // Still this run's marker on a pending row: its password was set already.
       throw this.httpError(410, "INVITE_LINK_USED");
     }
+    ctx.passwordStamp = claimed;
     (ctx.admin ??= {}).inviteNonce = next;
     const linkEnds = ctx.admin.linkExpiresAt;
     if (linkEnds !== undefined) ctx.expiresBy = linkEnds;
@@ -7559,7 +7560,8 @@ export class AuthWorkflow {
    * code; every other case sends to the account's proven inbox: `account.verifiedEmail`,
    * else a confirmed email MFA method — never an unproven address. The account
    * must be active; a sign-in link also needs it unlocked (a recovery link may
-   * go to a locked account — self-service unlock). Override to change the
+   * go to a locked account — self-service unlock). Asked again when the link is
+   * used: one sent to another address is refused. Override to change the
    * destination.
    */
   protected async magicLinkAddress(
@@ -7653,14 +7655,19 @@ export class AuthWorkflow {
    * A used sign-in link: the FIRST factor only. Re-checks the account
    * (active, not locked), binds `ctx.subject` and leaves the second factor to
    * the MFA loop, exactly as after a password. Refuses a link of another
-   * purpose, an expired one, and one sent for no account.
+   * purpose, an expired one, one sent for no account, and one sent to an
+   * address the account no longer has.
    */
   @Step("magic-link-verified")
   @Public()
   async magicLinkVerified(@WorkflowParam("context") ctx: AuthWfCtx): Promise<unknown> {
     const ml = this.usedMagicLink(ctx, "login");
     if (!ml) return undefined;
-    if (!ml.subject || (ml.browser && !this.sameMagicLinkBrowser(ml.browser))) {
+    if (
+      !ml.subject ||
+      (ml.browser && !this.sameMagicLinkBrowser(ml.browser)) ||
+      !(await this.isLinkAddressCurrent(ctx, ml))
+    ) {
       this.finishMagicLinkInvalid(ctx);
       return undefined;
     }
@@ -7686,24 +7693,16 @@ export class AuthWorkflow {
    * verified recovery code — `ctx.otp.verified` set, the inbox recorded as
    * the account's verified email, and the flow goes on to the new password.
    * Refuses a link of another purpose, an expired one, one sent for no
-   * account, and one whose account is no longer active.
+   * account, one whose account is no longer active, and one sent to an address
+   * the account no longer has.
    */
   @Step("recovery-link-verified")
   @Public()
   async recoveryLinkVerified(@WorkflowParam("context") ctx: AuthWfCtx): Promise<unknown> {
     const ml = this.usedMagicLink(ctx, "recovery");
     if (!ml) return undefined;
-    // Re-read at click time: an account deactivated or deleted since the send
-    // gets no reset.
-    let active = false;
-    if (ml.subject && ml.address) {
-      try {
-        active = (await this.users.getUser(ml.subject)).account.active;
-      } catch (err) {
-        if (!(err instanceof UserAuthError)) throw err;
-      }
-    }
-    if (!active || !ml.subject || !ml.address) {
+    // An account deactivated or deleted since the send gets no reset either.
+    if (!ml.subject || !ml.address || !(await this.isLinkAddressCurrent(ctx, ml))) {
       this.finishMagicLinkInvalid(ctx);
       return undefined;
     }
@@ -7714,6 +7713,14 @@ export class AuthWorkflow {
     otp.deliveredChannel = "email";
     await this.users.setVerifiedEmail(ml.subject, ml.address);
     return undefined;
+  }
+
+  /** Whether a link sent now would go to the inbox this one went to ({@link magicLinkAddress}). */
+  private async isLinkAddressCurrent(
+    ctx: AuthWfCtx,
+    ml: NonNullable<AuthWfCtx["magicLink"]>,
+  ): Promise<boolean> {
+    return ml.address !== undefined && (await this.magicLinkAddress(ctx, ml)) === ml.address;
   }
 
   /**
