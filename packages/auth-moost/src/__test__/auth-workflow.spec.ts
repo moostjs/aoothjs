@@ -146,12 +146,13 @@ function makeWorkflow(opts: Partial<AuthWorkflowOpts> = {}): TestableAuthWorkflo
 
 /** Like `makeWorkflow` but surfaces the same `users` + `auth` deps the workflow
  * holds, so a test can seed real rows/sessions into the stores the hooks read back. */
-function makeWorkflowWithDeps(): {
+function makeWorkflowWithDeps(withAuth?: AuthCredential): {
   wf: TestableAuthWorkflow;
   users: UserService;
   auth: AuthCredential;
 } {
-  const { users, auth, consentStore } = makeDeps();
+  const { users, auth: defaultAuth, consentStore } = makeDeps();
+  const auth = withAuth ?? defaultAuth;
   return { wf: new TestableAuthWorkflow({}, users, auth, consentStore), users, auth };
 }
 
@@ -490,7 +491,7 @@ describe("AuthWorkflow resolver defaults", () => {
     expect(r.rateLimit).toBeUndefined();
   });
 
-  it("loadActiveSessionsCount — reflects the store's access-kind session count", async () => {
+  it("loadActiveSessionsCount — reflects the user's session count", async () => {
     // WHY: a declared `concurrencyLimit` silently never tripped because the base
     // hardcoded `0`, making `ctx.session.activeSessions` always 0 (SESSION_CONCURRENCY.md).
     // Pin that the default now reports the store's REAL active-session count, so
@@ -506,12 +507,34 @@ describe("AuthWorkflow resolver defaults", () => {
     expect(await wf.exposeLoadActiveSessionsCount("bob")).toBe(1);
   });
 
+  it("loadActiveSessionsCount — a refreshed session counts once, a PAT not at all", async () => {
+    // WHY: the limit is on sessions. Counting access tokens locks out a user
+    // with ONE session that refreshed (its old access token is still valid).
+    const auth = new AuthCredential({
+      store: new CredentialStoreMemory(),
+      refresh: { ttl: 60_000 },
+    });
+    const { wf } = makeWorkflowWithDeps(auth);
+    const { refreshToken } = await auth.issue("alice");
+    await auth.refresh(refreshToken!);
+    await auth.issue("alice", { kind: "pat" });
+    expect(await wf.exposeLoadActiveSessionsCount("alice")).toBe(1);
+  });
+
+  it("logoutOtherSessions — ends sessions, keeps what the limit does not count (a PAT)", async () => {
+    const { wf, auth } = makeWorkflowWithDeps();
+    const session = await auth.issue("alice");
+    const pat = await auth.issue("alice", { kind: "pat" });
+    await wf.exposeLogoutOtherSessions("alice");
+    expect(await auth.validate(session.accessToken)).toBeNull();
+    expect(await auth.validate(pat.accessToken)).not.toBeNull();
+  });
+
   it("logoutOtherSessions — default revokes the user's sessions, scoped per-user", async () => {
     // WHY: the kickPrompt "log out other sessions" branch was a silent no-op, so a
     // user who hit the limit could never actually free a slot without a consumer
-    // override. Pin that the default revokes via `auth.revokeAllForUser` (mandatory
-    // on every store) and stays scoped to the target user — the kick must not nuke
-    // other users' sessions.
+    // override. Pin that the default revokes and stays scoped to the target user —
+    // the kick must not nuke other users' sessions.
     const { wf, auth } = makeWorkflowWithDeps();
     await auth.issue("alice");
     await auth.issue("alice");

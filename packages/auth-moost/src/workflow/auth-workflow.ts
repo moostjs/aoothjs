@@ -1146,25 +1146,32 @@ export class AuthWorkflow {
 
   /**
    * Implements the "log out other sessions" branch of `sessionPolicy.concurrencyLimit`.
-   * Default revokes every existing session via `auth.revokeAllForUser` — which is
-   * mandatory on every store (stateless ones use a per-user epoch sentinel), so the
-   * kick works without an override. Runs BEFORE `issue`, so the session about to be
-   * minted survives. Override to scope the revoke (e.g. keep the current device).
+   * Default ends every session {@link loadActiveSessionsCount} counts; a PAT, CLI or
+   * OAuth-client token is no session of the limit and stays. A stateless store cannot
+   * tell sessions apart, so there everything of the user is revoked. Runs BEFORE
+   * `issue`, so the session about to be minted survives. Override to scope the revoke
+   * (e.g. keep the current device).
    */
   protected async logoutOtherSessions(username: string): Promise<void> {
-    await this.auth.revokeAllForUser(username);
+    if (!this.auth.canEnumerateSessions) {
+      await this.auth.revokeAllForUser(username);
+      return;
+    }
+    for (const { sessionId } of await this.auth.listSessions(username)) {
+      await this.auth.revokeSession(username, sessionId);
+    }
   }
 
   /**
-   * Return the number of active (non-revoked, non-expired) sessions for the user,
-   * used by the concurrency-limit gate. Default delegates to `auth.listForUser`,
-   * which counts access-kind credentials and returns `[]` for stateless stores
-   * (no round-trip) — so the count is real when the store can enumerate and `0`
-   * (gate disabled) when it can't. Only consulted when `resolveSessionPolicy`
-   * declared a `concurrencyLimit`. Override for a custom session source.
+   * Return the number of the user's active sessions, used by the concurrency-limit
+   * gate. Default counts `auth.listSessions` — one per sign-in however often it was
+   * refreshed, tokens of another kind (PAT, CLI, OAuth client) left out — so the count
+   * is real when the store can enumerate and `0` (gate disabled) when it can't. Only
+   * consulted when `resolveSessionPolicy` declared a `concurrencyLimit`. Override for a
+   * custom session source.
    */
   protected async loadActiveSessionsCount(username: string): Promise<number> {
-    return (await this.auth.listForUser(username)).length;
+    return (await this.auth.listSessions(username)).length;
   }
 
   /**
