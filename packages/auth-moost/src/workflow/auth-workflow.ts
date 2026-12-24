@@ -2489,6 +2489,8 @@ export class AuthWorkflow {
     const spent = await store.hit(`${PIN_SPENT_PREFIX}${nonce}`, ttl);
     this.clearPin(ctx);
     if (spent > 1) return { code: this.msg("AOOTH_CODE_EXPIRED") };
+    // The wait holds back repeats of a code still in use; the caps on sends stay.
+    await store.reset?.(this.counterKeys(CODE_SEND_PREFIX, target).client);
     return null;
   }
 

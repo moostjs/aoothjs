@@ -19,6 +19,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
 });
 afterEach(() => {
+  stepUp = false;
   vi.useRealTimers();
 });
 
@@ -39,6 +40,8 @@ const minted: string[] = [];
 const afterLogins: string[] = [];
 /** L-2: an app `resolvePincodeTarget` that fails on rows it cannot find. */
 let throwingTarget = false;
+/** Every sign-in asks for another factor (risk step-up). */
+let stepUp = false;
 const PLACEHOLDER = "00000000-0000-4000-8000-000000000000";
 
 @Inherit()
@@ -60,6 +63,9 @@ class CodeWorkflow extends FlowWorkflow {
   protected override mintPin(ctx: { pinDigest?: string }, ...rest: [string, number?, number?]) {
     minted.push(super.mintPin(ctx, ...rest));
     return minted.at(-1)!;
+  }
+  protected override async resolveRiskStepUp() {
+    return stepUp ? { require: true, reason: "test" } : { require: false };
   }
   protected override afterLogin(ctx: AuthWfCtx): void {
     afterLogins.push(ctx.subject ?? "");
@@ -777,5 +783,50 @@ describe("a code that was not sent opens nothing", () => {
     expect(delivered).toHaveLength(sent);
     // the lucky guess
     expect(answer(await app.submit(held.body.wfs, codeInput(minted.at(-1)!)))).toBe("Invalid code");
+  });
+});
+
+// WHY: the resend wait holds back repeats of a code still in the inbox. Once
+// the code is used there is nothing to wait for, and the next form would ask
+// for a code that was never sent: a risk step-up seconds later, or a new
+// sign-in because the answer to the code got lost.
+describe("a used code ends the resend wait of its address", () => {
+  const seedEmail = async (app: PreparedFlowApp) => {
+    const id = await app.seedUser("alice", PASSWORD);
+    await app.users.addMfaMethod(id, { name: "email", value: "a@x.test", confirmed: true });
+  };
+  const notSent = (res: Res) => res.body.inputRequired?.context?.public?.pincode?.notSent;
+
+  it("the next sign-in is sent a code at once, up to the hourly cap", async () => {
+    const app = await boot("durable", "typed", {
+      workflowOpts: { mfa: { pincodeMaxSendsGlobal: 2 } },
+    });
+    await seedEmail(app);
+    const signIn = async () => {
+      const paused = await app.login("alice", PASSWORD);
+      const held = notSent(paused);
+      if (!held)
+        expect(answer(await app.submit(paused.body.wfs, codeInput(lastCode("mfa-pincode"))))).toBe(
+          "ok",
+        );
+      return held;
+    };
+    expect(await signIn()).toBeUndefined();
+    expect(await signIn()).toBeUndefined();
+    expect(await signIn()).toBe(true);
+    expect(delivered).toHaveLength(2);
+  });
+
+  it("a risk step-up is sent its own code", async () => {
+    stepUp = true;
+    const app = await boot("durable");
+    await seedEmail(app);
+    const first = await app.login("alice", PASSWORD);
+    const extra = await app.submit(first.body.wfs, codeInput(lastCode("mfa-pincode")));
+    expect(extra.body.inputRequired?.payload?.id).toBe("PincodeForm");
+    expect(notSent(extra)).toBeUndefined();
+    expect(delivered).toHaveLength(2);
+    const done = await app.submit(extra.body.wfs, codeInput(lastCode("mfa-pincode")));
+    expect(answer(done)).toBe("ok");
   });
 });
