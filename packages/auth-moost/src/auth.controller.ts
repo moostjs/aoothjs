@@ -149,14 +149,18 @@ export class AuthController {
   }
 
   // `@Public()` bypasses ARBAC — logout is a self-scoped primitive ("kill
-  // my own session"). Subclass + `@ArbacAction(...)` to gate it. The null
-  // check below is defence-in-depth: the auth guard still populates the
-  // AuthContext on a valid token, so a null here means no credential.
+  // my own session"). Subclass + `@ArbacAction(...)` to gate it. The auth guard
+  // still populates the AuthContext on a valid token, so a null below means no
+  // (valid) access token.
   @Post("logout")
   @Public()
   async logout(@Body() body: AuthLogoutBody | undefined): Promise<AuthOkResponse> {
     const auth = useAuth();
-    if (!auth.getAuthContext()) {
+    const signedIn = auth.getAuthContext() !== null;
+    // The access token may have expired: the refresh token the request carries
+    // then ends the session.
+    const refreshToken = resolveRefreshToken(auth.options, body);
+    if (!signedIn && !refreshToken) {
       throw aoothHttpError(401, "AOOTH_NOT_AUTHENTICATED");
     }
     // End THIS device's whole session — every token in the family (access +
@@ -167,7 +171,7 @@ export class AuthController {
     // token-level revokes below cannot reach the refresh credential on their
     // own. `revokeSession` closes that gap (and is a no-op on stateless stores,
     // where the token-level fallback remains the mechanism).
-    const sessionId = auth.getSessionId();
+    const sessionId = signedIn ? auth.getSessionId() : undefined;
     if (sessionId) {
       try {
         await this.auth.revokeSession(auth.getUserId(), sessionId);
@@ -179,7 +183,6 @@ export class AuthController {
     // and an explicit refresh token in the body. Harmless no-ops once the
     // family is already gone.
     const accessToken = auth.extractToken();
-    const refreshToken = resolveRefreshToken(auth.options, body);
     if (accessToken) {
       try {
         await this.auth.revoke(accessToken);
@@ -194,7 +197,9 @@ export class AuthController {
         /* swallow — see comment */
       }
     }
-    auth.clearCookies();
+    // Without a session, a token in the body says nothing about the cookies: a
+    // cross-site form must not be able to clear them.
+    if (signedIn || typeof body?.refreshToken !== "string") auth.clearCookies();
     return { ok: true };
   }
 

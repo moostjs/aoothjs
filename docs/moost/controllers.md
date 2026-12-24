@@ -63,7 +63,7 @@ Response: `{ "ok": true }`.
 
 Behaviour:
 
-1. If `useAuth().getAuthContext()` is null → `throw HttpError(401, "Not authenticated")` (`code: "AOOTH_NOT_AUTHENTICATED"`). (Defence-in-depth — the route is `@Public()` only so the handler is reachable.)
+1. Without a valid access token (`useAuth().getAuthContext()` is null) the request must carry a refresh token — in the body, or as the cookie where its path covers this route. That token is revoked and the answer is `{ "ok": true }` (a body token leaves the cookies alone). With neither → `401`, `code: "AOOTH_NOT_AUTHENTICATED"`.
 2. **Ends THIS device's whole session family.** Resolves the current `sessionId` from the auth context and best-effort calls `auth.revokeSession(userId, sessionId)` — revoking every token in the family (access + refresh + all rotations) on a store that can enumerate. This is what "log out" means when a session is a token family: the SPA can't read the httpOnly refresh cookie, and that cookie's narrow path keeps it off `/auth/logout`, so the token-level revokes below can't reach the refresh credential on their own.
 3. **Token-level fallback.** Pulls the access token via `useAuth().extractToken()` and a `refreshToken` from the body, and best-effort revokes each. This covers stateless stores (where `revokeSession` is a no-op) and is a harmless no-op once the family is already gone. Failures are silently swallowed (logout must not block on a denied revoke).
 4. Calls `useAuth().clearCookies()` to clear both `Set-Cookie` headers.
@@ -71,7 +71,7 @@ Behaviour:
 Net effect: a logged-out device disappears from `auth.listSessions(userId)` immediately on a stateful store — it doesn't linger for the refresh TTL — while the user's _other_ devices keep working.
 
 ::: warning Refresh cookie path is narrow on purpose
-The default `refreshCookie.path` is `/auth/refresh` (auto-derived to the controller's actual mount, see [Config Reference](./config)), so browsers won't send it to any other path. `/auth/logout` therefore can't read the refresh cookie — which is exactly why logout revokes the whole family by `sessionId` rather than relying on the cookie. A body `refreshToken` field is still accepted as a belt-and-suspenders fallback (and for stateless stores). If you widen the path (e.g. to `/`), you lose the CSRF-resistance benefit — the refresh cookie is then sent on every request.
+The default `refreshCookie.path` is `/auth/refresh` (auto-derived to the controller's actual mount, see [Config Reference](./config)), so browsers won't send it to any other path. `/auth/logout` therefore can't read the refresh cookie — which is exactly why logout revokes the whole family by `sessionId` rather than relying on the cookie. A body `refreshToken` field is still accepted as a belt-and-suspenders fallback (and for stateless stores). A cookie client whose access token has expired gets the `401`: send the logout through [`createAuthedFetch`](/auth/client), which refreshes once and repeats it, so the session ends on the server too. If you widen the path (e.g. to `/`), you lose the CSRF-resistance benefit — the refresh cookie is then sent on every request.
 :::
 
 ## `POST /auth/refresh`

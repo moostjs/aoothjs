@@ -45,6 +45,8 @@ Exact shapes: [docs api](https://aooth.moost.org/api/auth-moost#dtos).
 
 ## Subclassing `AuthController.triggerWf()`
 
+`/auth/logout` without a valid access token: a carried refresh token (body, or cookie when its path covers the route) is revoked → `{ ok: true }`; none → 401 `AOOTH_NOT_AUTHENTICATED`. Cookie clients send logout through `createAuthedFetch` (refreshes an expired access token once, then the whole session ends).
+
 To add app-specific workflows to the single trigger route, subclass `AuthController` and override `triggerWf()` with an extended allow-list. `@Inherit()` carries the parent's `@Get("status")` / `@Post("logout")` / `@Post("refresh")` metadata — without it those endpoints disappear when moost re-scans the subclass — and merges the parent's method metadata under a decorated override: the override below keeps `@Post("trigger")`, `@Public()` and the bundled `aooth.trigger` rate limit without re-declaring them; the constructor is inherited too.
 
 ```ts

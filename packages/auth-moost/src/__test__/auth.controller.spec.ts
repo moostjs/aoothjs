@@ -118,6 +118,35 @@ describe("AuthController", () => {
       expect(refreshed.status).toBe(401);
     });
 
+    it("with an expired access token, ends the session of the refresh token it carries", async () => {
+      // WHY: a client that logs out after a pause has no valid access token
+      // left. Its refresh token must not outlive the logout.
+      const app = await prepareControllerApp();
+      const byBody = await seedAndIssue(app, "alice", "Password123");
+      await app.auth.revoke(byBody.accessToken);
+      const out = await app.request("/auth/logout", {
+        method: "POST",
+        headers: { authorization: `Bearer ${byBody.accessToken}` },
+        json: { refreshToken: byBody.refreshToken },
+      });
+      expect([out.status, out.body]).toEqual([201, { ok: true }]);
+      expect(out.setCookies).toEqual([]); // a body token says nothing about the cookies
+      const refresh = (refreshToken: string) =>
+        app.request("/auth/refresh", { method: "POST", json: { refreshToken } });
+      expect((await refresh(byBody.refreshToken)).status).toBe(401);
+
+      // the refresh cookie, where its path covers /auth/logout
+      const byCookie = await seedAndIssue(app, "bob", "Password123");
+      const bye = await app.request("/auth/logout", {
+        method: "POST",
+        headers: { cookie: `aooth_refresh=${byCookie.refreshToken}` },
+        json: {},
+      });
+      expect(bye.status).toBe(201);
+      expect(bye.setCookies.some((c) => /aooth_refresh=;.*Max-Age=0/i.test(c))).toBe(true);
+      expect((await refresh(byCookie.refreshToken)).status).toBe(401);
+    });
+
     it("ends THIS device's whole session family even with no refresh token in the body", async () => {
       // The real SPA footgun: the httpOnly refresh cookie sits on a narrow path
       // and never reaches /auth/logout, and the client can't read it to echo in
