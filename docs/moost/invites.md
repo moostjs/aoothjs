@@ -43,6 +43,17 @@ protected override async resolveInvitePermission(): Promise<boolean> {
 
 An anonymous caller gets `401 AOOTH_NOT_AUTHENTICATED`, one without the permission `403 AOOTH_INVITE_NOT_ALLOWED`. The invitee's link needs neither.
 
+::: warning No session, no invite
+A start without a session is always a `401`, whatever the hook answers — so a seed script or a background job cannot issue invites. Create the user there with `UserService` instead: accounts it creates are inactive until you activate them.
+
+```ts
+const user = await users.createUser("ann@example.com", undefined, { tenantId: "t-1" });
+await users.activateAccount(user.id);
+```
+
+Without a password the user sets one through the recovery flow (the code goes to an address that is one of the account's handles). With a known password, pass it as the second argument.
+:::
+
 The phase pauses on `InviteForm` (email + roles; roles are validated against `getAvailableRoles()`), creates the pending user, then delivers the link.
 
 | Seam                                       | Receives                                                              | Use it to                                                                                                                                                                                                          |

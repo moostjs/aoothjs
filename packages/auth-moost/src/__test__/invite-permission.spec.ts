@@ -1,15 +1,22 @@
 import { Controller, Inherit, Injectable } from "moost";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { AuthWorkflow } from "../workflow/auth-workflow";
+import { type AuthDeliveryPayload, AuthWorkflow } from "../workflow/auth-workflow";
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
-import { FlowWorkflow, issueInvite, prepareFlowApp, type PrepareFlowOpts } from "./flow-utils";
+import {
+  FlowWorkflow,
+  issueInvite,
+  prepareFlowApp,
+  type PrepareFlowOpts,
+  setPasswordInput,
+} from "./flow-utils";
 
 // WHY: `auth/invite/start` is on the public trigger, for the invitee's link.
 // Its ARBAC marks protect nothing in an app without ARBAC: anyone could create
 // accounts, with any role, and have the app send the mail.
 
 let allowed: boolean | undefined;
+const codes: string[] = [];
 const asked: Array<string | undefined> = [];
 
 /** The bundled permission rule, or the app's own answer (`allowed`). */
@@ -17,6 +24,9 @@ const asked: Array<string | undefined> = [];
 @Injectable()
 @Controller()
 class InviteWorkflow extends FlowWorkflow {
+  protected override deliver(payload: AuthDeliveryPayload): void {
+    if ("code" in payload) codes.push(String(payload.code));
+  }
   protected override async resolveInvitePermission(ctx: AuthWfCtx): Promise<boolean> {
     if (allowed === undefined) {
       return AuthWorkflow.prototype["resolveInvitePermission"].call(this, ctx);
@@ -27,6 +37,7 @@ class InviteWorkflow extends FlowWorkflow {
 }
 
 beforeEach(() => {
+  codes.length = 0;
   allowed = undefined;
   asked.length = 0;
 });
@@ -76,5 +87,20 @@ describe("who may issue an invite in an app without ARBAC", () => {
     allowed = false;
     const opened = await app.submit(app.emails[0].token, {});
     expect(opened.body.inputRequired?.payload?.id).toBe("SetPasswordForm");
+  });
+
+  it("a user a script creates without an invite sets the password through recovery", async () => {
+    const { app } = await boot();
+    const user = await app.users.createUser("ann@example.test");
+    await app.users.activateAccount(user.id);
+    const start = await app.start("auth/recovery/flow");
+    const sent = await app.submit(start.body.wfs, { formData: { email: "ann@example.test" } });
+    const form = await app.submit(sent.body.wfs, {
+      formData: { code: codes[0], rememberDevice: false },
+    });
+    expect(form.body.inputRequired?.payload?.id, JSON.stringify(form.body)).toBe("SetPasswordForm");
+    await app.submit(form.body.wfs, setPasswordInput);
+    const { newPassword } = setPasswordInput.formData;
+    expect(await app.users.verifyPassword(user.id, newPassword)).toBe(true);
   });
 });

@@ -253,7 +253,11 @@ new AuthWorkflow(
 `UserService.login` also spends one password hash on every early exit, so response time does not tell an unknown, inactive or locked account from a wrong password. A small difference remains: a wrong password on a real account also writes the account's own failure counter (one store round trip), which an unknown handle does not have. Neither replaces a rate limit on the login route — see [Rate Limiting](./rate-limit).
 
 ::: warning Unknown handles can read "Account locked"
-Under the `'uniform'` default, "Account locked" is no proof that an account exists, nor that it is locked: failures under another spelling count for the handle too, and after `unlockAccount` a wrong password still reads "Account locked" until that counter's lock ends. The right password always signs in to an account that is not locked. Support tooling or tests must check the account itself, or set `lockoutDisclosure: 'reveal'`.
+Under the `'uniform'` default one handle's own failures read the same with and without an account, so "Account locked" alone does not say that the account is locked: failures under another spelling count for the handle too, and after `unlockAccount` a wrong password still reads "Account locked" until that counter's lock ends. The right password always signs in to an account that is not locked. Support tooling or tests must check the account itself, or set `lockoutDisclosure: 'reveal'`.
+:::
+
+::: warning A real lock belongs to the account
+The counter for unknown handles belongs to the spelling that was typed; a real lock holds for every handle of the account. A handle that reads "Account locked" on its first wrong password therefore does have an account — one locked through its other handle (username and email), through a spelling the database takes for the same, through wrong second-factor codes or by an admin. If that matters more to you than telling users about the lock, set `lockoutDisclosure: 'generic'`: every failure reads "Invalid credentials".
 :::
 
 Wrong passwords at sign-in, wrong TOTP codes (also in the manage-MFA step-up) and the password proof of a federated account link all count toward the same threshold, as does every call your own code makes to `UserService.login()` or `verifyMfa()`. An attempt is counted before it is checked, so parallel submits cannot get more guesses than the threshold allows; a right one is taken off the count again.
