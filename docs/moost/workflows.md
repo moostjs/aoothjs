@@ -420,14 +420,14 @@ An override of `loadEnrolledMfaMethods` that hides a confirmed factor does not o
 
 ### One MFA policy per user and flow {#mfa-policy-per-flow}
 
-`resolveMfaPolicy` is asked by several flows. `useWfState().schemaId` names the one that is running: `auth/login/flow`, `auth/add-mfa/flow` (manage MFA), `auth/invite/start`, `auth/signup/flow` or, with `autoLoginOnRecover`, `auth/recovery/flow`. So the sign-in can accept an authenticator app its owner already has without offering a new one to someone who has only entered a password, while manage MFA offers it to everybody:
+`resolveMfaPolicy` is asked by several flows. `normalizeWfId(useWfState().schemaId)` names the one that is running (the id itself begins with a `/`): `auth/login/flow`, `auth/add-mfa/flow` (manage MFA), `auth/invite/start`, `auth/signup/flow` or, with `autoLoginOnRecover`, `auth/recovery/flow`. So the sign-in can accept an authenticator app its owner already has without offering a new one to someone who has only entered a password, while manage MFA offers it to everybody:
 
 ```ts
-import { useWfState } from "@moostjs/event-wf";
+import { normalizeWfId, useWfState } from "@moostjs/event-wf";
 
 protected override async resolveMfaPolicy(ctx: AuthWfCtx) {
   const base = { mode: "required" as const, issuer: "My App" };
-  if (useWfState().schemaId === "auth/add-mfa/flow") {
+  if (normalizeWfId(useWfState().schemaId) === "auth/add-mfa/flow") {
     return { ...base, availableTransports: ["email" as const, "totp" as const] };
   }
   const user = ctx.subject ? await this.users.getUser(ctx.subject) : undefined;
@@ -883,7 +883,7 @@ Pass it on the public route of the `resumeOnly` example above: `@WfTrigger({ ...
 - **DON'T** use `renderEnvelope` for errors — refused requests and step errors go through the HTTP app's error-body hook.
 - **DON'T** count on `beforeResume` for a check that must still hold when the step runs: it judges the state as read before the token is consumed, so a concurrent resume in between goes unseen — repeat such a check in the step. Treat `state` as read-only.
 
-Exact semantics: the wooks outlets guide — [Transactions and envelopes](https://wooks.moost.org/wf/outlets#transactions-and-envelopes) and [Retrying a failed resume](https://wooks.moost.org/wf/outlets#retrying-a-failed-resume-restoreonerror).
+Exact semantics: the wooks outlets guide — [Transactions and envelopes](https://wooks.moost.org/wf/failures#one-transaction) and [Retrying a failed resume](https://wooks.moost.org/wf/failures#keep-the-token).
 
 ### `createAuthEmailOutlet(deps)`
 

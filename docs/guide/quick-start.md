@@ -515,7 +515,7 @@ curl -X POST http://localhost:3000/auth/refresh \
 # → { userId, accessToken, refreshToken, accessExpiresAt, refreshExpiresAt }
 ```
 
-With `refresh: { rotation: 'always' }` (the Quick Start setting) every call mints a NEW refresh and invalidates the previous one — replaying the old refresh raises `REFRESH_REUSE_DETECTED` and revokes all credentials for the user.
+With `refresh: { rotation: 'always' }` (the Quick Start setting) every call mints a NEW refresh and invalidates the previous one — replaying the old refresh raises `REFRESH_REUSE_DETECTED` and ends that session. The user's other sessions go on, unless you set [`reuseResponse`](/auth/refresh) to `'user'`.
 
 ### Magic-link login
 

@@ -1,5 +1,5 @@
 import { generateTotpCode, generateTotpSecret } from "@aooth/user";
-import { useWfState } from "@moostjs/event-wf";
+import { normalizeWfId, useWfState } from "@moostjs/event-wf";
 import { Controller, Inherit, Injectable } from "moost";
 import { beforeEach, expect, it } from "vite-plus/test";
 
@@ -25,7 +25,7 @@ class PerFlowWorkflow extends FlowWorkflow {
   }
   protected override async resolveMfaPolicy(ctx: AuthWfCtx) {
     const base = { mode: "required" as const, issuer: "My App" };
-    if (useWfState().schemaId === "auth/add-mfa/flow") {
+    if (normalizeWfId(useWfState().schemaId) === "auth/add-mfa/flow") {
       return { ...base, availableTransports: ["email" as const, "totp" as const] };
     }
     const user = ctx.subject ? await this.users.getUser(ctx.subject) : undefined;
