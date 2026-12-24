@@ -6,24 +6,24 @@ packages:
 
 catalog:
   "@atscript/core": ^0.2.54
-  "@atscript/db": ^0.1.244
-  "@atscript/db-client": ^0.1.244
-  "@atscript/db-mongo": ^0.1.244
-  "@atscript/db-sql-tools": ^0.1.244
-  "@atscript/db-sqlite": ^0.1.244
-  "@atscript/moost-db": ^0.1.244
-  "@atscript/moost-ui-presets": ^0.1.242
+  "@atscript/db": ^0.1.245
+  "@atscript/db-client": ^0.1.245
+  "@atscript/db-mongo": ^0.1.245
+  "@atscript/db-sql-tools": ^0.1.245
+  "@atscript/db-sqlite": ^0.1.245
+  "@atscript/moost-db": ^0.1.245
+  "@atscript/moost-ui-presets": ^0.1.243
   "@atscript/moost-validator": ^0.2.54
-  "@atscript/moost-wf": ^0.1.242
+  "@atscript/moost-wf": ^0.1.243
   "@atscript/typescript": ^0.2.54
-  "@atscript/ui": ^0.1.242
-  "@atscript/ui-fns": ^0.1.242
-  "@atscript/ui-styles": ^0.1.242
-  "@atscript/ui-table": ^0.1.242
-  "@atscript/vue-aooth": ^0.1.242
-  "@atscript/vue-form": ^0.1.242
-  "@atscript/vue-table": ^0.1.242
-  "@atscript/vue-wf": ^0.1.242
+  "@atscript/ui": ^0.1.243
+  "@atscript/ui-fns": ^0.1.243
+  "@atscript/ui-styles": ^0.1.243
+  "@atscript/ui-table": ^0.1.243
+  "@atscript/vue-aooth": ^0.1.243
+  "@atscript/vue-form": ^0.1.243
+  "@atscript/vue-table": ^0.1.243
+  "@atscript/vue-wf": ^0.1.243
   "@iconify/utils": ^3.1.0
   "@moostjs/event-http": ^0.7.27
   "@moostjs/event-wf": ^0.7.27
