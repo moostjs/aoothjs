@@ -16,6 +16,7 @@ const PEOPLE = [
     id: "ana",
     name: "Ana",
     role: "sales, North",
+    rule: "The role “sales”: own region only, no margin",
     code: `
 defineRole<User>().id("sales").use(
   allowTableRead("orders", {
@@ -36,6 +37,7 @@ defineRole<User>().id("sales").use(
     id: "ben",
     name: "Ben",
     role: "finance",
+    rule: "The role “finance”: every row and column",
     code: `
 defineRole().id("finance").use(
   allowTableRead("orders"),
@@ -54,8 +56,8 @@ defineRole().id("finance").use(
   <section class="slant">
     <div class="inner">
       <SectionHead
-        title="One table, two people."
-        line="The role decides which rows and which columns a request sees."
+        title="Choose what each role can see."
+        line="A role decides which rows and columns a user gets. Pick a person: the request stays the same, the answer changes."
         more="/moost/db-controllers"
         about="rows and columns by role"
       />
@@ -76,7 +78,7 @@ defineRole().id("finance").use(
         </fieldset>
         <template v-for="person in PEOPLE" :key="person.id">
           <div :class="['role', 'sheet', 'night', person.id]">
-            <p class="file">The role</p>
+            <p class="file">{{ person.rule }}</p>
             <MarkedCode :code="person.code" />
           </div>
           <div :class="['answer', person.id]">
@@ -112,11 +114,17 @@ defineRole().id("finance").use(
           </div>
         </template>
       </div>
+      <p class="note">A hidden row or column is answered as if it did not exist.</p>
     </div>
   </section>
 </template>
 
 <style scoped>
+.note {
+  margin: 20px 0 0;
+  color: var(--vp-c-text-2);
+  font-size: 15.5px;
+}
 .stage {
   display: grid;
   gap: 20px;

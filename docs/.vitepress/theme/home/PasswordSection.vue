@@ -19,8 +19,8 @@ const ANSWERS = [
   <section>
     <div class="inner">
       <SectionHead
-        title="One password rule, both sides."
-        line="It guides in the browser, and decides on the server."
+        title="Write a password rule once."
+        line="The form shows what is missing while the user types. The server checks again, and can lock the account after too many tries."
         more="/user/policy"
         about="password policies"
       />

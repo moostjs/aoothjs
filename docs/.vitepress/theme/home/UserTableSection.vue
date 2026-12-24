@@ -32,7 +32,7 @@ const SHIPPED = ["id", "username", "password", "roles", "mfa", "account", "trust
         <p class="legend"><i></i>comes with Aooth <i class="own"></i>yours</p>
       </div>
       <div class="sheet night">
-        <p class="file">user.as</p>
+        <p class="file">user.as, an Atscript model file</p>
         <MarkedCode :code="MODEL" />
       </div>
     </div>

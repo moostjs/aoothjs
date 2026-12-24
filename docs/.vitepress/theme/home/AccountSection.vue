@@ -9,7 +9,7 @@ const FLOWS = [
   ["Invite", ["email and roles", "link", "password"]],
   ["Forgot password", ["email", "code", "new password"]],
   ["Change password", ["current password", "new password"]],
-  ["Second factor", ["password", "QR code", "code"]],
+  ["Add second factor", ["password", "QR code", "code"]],
 ] as const;
 const OVERRIDE = `
 @Inherit()
@@ -30,8 +30,8 @@ class MyAuth extends AuthWorkflow {
   <section class="slant night">
     <div class="inner">
       <SectionHead
-        title="The whole account life."
-        line="Six workflows are ready. Most decisions are methods you override."
+        title="From sign-up to a forgotten password."
+        line="Six workflows for user accounts are ready. Most decisions, such as who needs a second factor, are methods you override."
         more="/moost/workflows"
         about="the workflows"
       />

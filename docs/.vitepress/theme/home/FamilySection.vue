@@ -3,18 +3,33 @@ import SectionHead from "./SectionHead.vue";
 
 const SITES = [
   ["Moost", "The TypeScript server framework", "moost-logo", "https://moost.org/"],
-  ["Atscript", "Types and validation from the model", "atscript-logo", "https://atscript.dev/"],
-  ["Atscript DB", "Tables, queries, sync and REST", "atscript-db-logo", "https://db.atscript.dev/"],
-  ["Atscript UI", "Forms, tables and workflows", "atscript-ui-logo", "https://ui.atscript.dev/"],
+  [
+    "Atscript",
+    "Types and validation from one model file",
+    "atscript-logo",
+    "https://atscript.dev/",
+  ],
+  [
+    "Atscript DB",
+    "Database tables and REST from the model",
+    "atscript-db-logo",
+    "https://db.atscript.dev/",
+  ],
+  [
+    "Atscript UI",
+    "Forms and tables from the model",
+    "atscript-ui-logo",
+    "https://ui.atscript.dev/",
+  ],
   [
     "Atscript Java",
-    "Records and endpoints for Spring Boot",
+    "The same models in Spring Boot",
     "atscript-java-logo",
     "https://java.atscript.dev/",
   ],
   [
     "Atscript OData",
-    "Typed apps on OData services",
+    "Typed models for OData services",
     "atscript-odata-logo",
     "https://odata.atscript.dev/",
   ],
@@ -24,7 +39,10 @@ const SITES = [
 <template>
   <section>
     <div class="inner">
-      <SectionHead title="More from the family." line="Aooth is its access layer." />
+      <SectionHead
+        title="Works well with Aooth."
+        line="Need a server framework, data models, tables or forms? These projects are made to fit together."
+      />
       <ul class="show">
         <li v-for="[name, text, logo, href] in SITES" :key="name">
           <img :src="`/${logo}.svg`" alt="" />

@@ -13,22 +13,22 @@ const { accessToken } = await ‹rows|authorize›({
   <section class="slant">
     <div class="inner">
       <SectionHead
-        title="Use providers. Be one."
-        line="Let people in with Google. Sign them in to your own CLI."
+        title="Google sign-in, and sign-in for your CLI."
+        line="Users can sign in with Google, GitHub or Apple. Your own CLI and apps can sign them in through your server."
       />
       <div class="sides show">
         <article>
-          <h3><a href="/moost/oauth">With a provider</a></h3>
+          <h3><a href="/moost/oauth">With Google, GitHub or Apple</a></h3>
           <div class="form">
             <p class="title">Sign in</p>
             <span v-for="name in ['Google', 'GitHub', 'Apple']" :key="name" class="provider"
               >Continue with {{ name }}</span
             >
-            <p class="after">Your second factor and consents still apply.</p>
+            <p class="after">Your second factor and the consents you ask for still apply.</p>
           </div>
         </article>
         <article>
-          <h3><a href="/moost/authorization-server">For your own apps</a></h3>
+          <h3><a href="/moost/authorization-server">For your own CLI and apps</a></h3>
           <div class="pair">
             <div class="sheet night">
               <p class="file">your-cli.ts</p>

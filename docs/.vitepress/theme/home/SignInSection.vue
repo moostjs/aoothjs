@@ -7,7 +7,7 @@ import SectionHead from "./SectionHead.vue";
     <div class="inner">
       <SectionHead
         title="Sign-in, ready to run."
-        line="Password, second factor, done. The forms come with it."
+        line="The forms and the server steps come with Aooth: password, second factor and password reset. You put them on your page."
         more="/moost/spa-components"
         about="the forms"
       />
@@ -41,7 +41,8 @@ import SectionHead from "./SectionHead.vue";
         </li>
       </ol>
       <p class="note">
-        Drawn by <a href="https://ui.atscript.dev/">Atscript UI</a>, in the look of your app.
+        <a href="https://ui.atscript.dev/">Atscript UI</a> shows these forms, in the look of your
+        app.
       </p>
     </div>
   </section>

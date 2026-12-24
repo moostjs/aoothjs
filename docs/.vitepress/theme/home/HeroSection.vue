@@ -10,8 +10,8 @@ import StartLinks from "./StartLinks.vue";
         <p class="name">Aooth</p>
         <h1>Access, down to the column.</h1>
         <p class="line">
-          <span>Sign-in, sessions and permissions</span>
-          <span>{{ " " }}for Moost apps, on your own user table.</span>
+          <span>Sign-in, sessions and permissions for Moost, the TypeScript server framework.</span>
+          <span>{{ " " }}Roles decide which rows and columns each user sees.</span>
         </p>
         <StartLinks also="GitHub" href="https://github.com/moostjs/aoothjs" />
       </div>
@@ -76,8 +76,9 @@ import StartLinks from "./StartLinks.vue";
   font-weight: 760;
   letter-spacing: -0.01em;
 }
-h1 {
+.hero h1 {
   max-width: 11em;
+  margin-inline: auto;
   font-size: clamp(34px, 9.6vw, 52px);
   font-weight: 820;
   line-height: 1.05;
@@ -182,6 +183,9 @@ svg {
     align-items: center;
     justify-items: start;
     text-align: left;
+  }
+  .hero h1 {
+    margin-inline: 0;
   }
   .start-links {
     justify-content: flex-start;

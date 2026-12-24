@@ -3,7 +3,7 @@ layout: home
 markdownStyles: false
 title: "Aooth: access, down to the column"
 titleTemplate: false
-description: Sign-in, sessions and permissions for Moost apps. Workflows for the whole account life, and roles that decide the rows and columns of each request.
+description: Sign-in, sessions and permissions for Moost apps. Six workflows for user accounts, and roles that decide which rows and columns each user sees.
 ---
 
 <script setup>

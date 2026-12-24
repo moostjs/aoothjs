@@ -3,7 +3,7 @@ import SectionHead from "./SectionHead.vue";
 
 /** A refresh token of the laptop, used three times (the defaults: 30 seconds of grace). */
 const TIMES = [
-  ["first use", "a new pair of tokens", "rotated"],
+  ["first use", "a new pair of tokens", "fine"],
   ["5 s later", "the same pair again, as for a second tab", "still fine"],
   ["35 s later", "REFRESH_REUSE_DETECTED", "session over"],
 ];
@@ -14,26 +14,32 @@ const TIMES = [
     <div class="inner">
       <SectionHead
         title="See every session. End any."
-        line="With sessions in Redis or your database, a late replay ends that one session."
+        line="With sessions in Redis or your database, you can list a user’s devices and sign one out. An old refresh token used too late also ends that one session."
         more="/auth/refresh"
         about="refresh tokens"
       />
       <div class="sides show">
-        <ol>
-          <li v-for="[when, answer, result] in TIMES" :key="when">
-            <h3>{{ when }}</h3>
-            <p>{{ answer }}</p>
-            <b>{{ result }}</b>
-          </li>
-        </ol>
-        <ul>
-          <li>
-            <span><b>Phone</b>stays signed in</span><em>active</em>
-          </li>
-          <li class="over">
-            <span><b>Laptop</b>has to sign in again</span><em>ended</em>
-          </li>
-        </ul>
+        <div>
+          <p class="caption">One refresh token of the laptop, used three times</p>
+          <ol>
+            <li v-for="[when, answer, result] in TIMES" :key="when">
+              <h3>{{ when }}</h3>
+              <p>{{ answer }}</p>
+              <b>{{ result }}</b>
+            </li>
+          </ol>
+        </div>
+        <div>
+          <p class="caption">The user’s sessions after that</p>
+          <ul>
+            <li>
+              <span><b>Phone</b>stays signed in</span><em>active</em>
+            </li>
+            <li class="over">
+              <span><b>Laptop</b>has to sign in again</span><em>ended</em>
+            </li>
+          </ul>
+        </div>
       </div>
     </div>
   </section>
@@ -83,6 +89,9 @@ p {
   color: var(--vp-c-text-2);
   font-size: 16px;
   overflow-wrap: anywhere;
+}
+.caption {
+  margin-bottom: 12px;
 }
 ol b {
   color: var(--tone);
