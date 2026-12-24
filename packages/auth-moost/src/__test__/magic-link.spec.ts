@@ -119,6 +119,33 @@ async function use(app: PreparedFlowApp, token: string, headers?: Record<string,
 
 const keysOf = (store: unknown) => [...(store as { store: Map<string, unknown> }).store.keys()];
 
+// WHY: the resend wait alone still lets anyone send an inbox sixty mails an hour.
+describe("links per account and hour are capped, like codes", () => {
+  it.each([
+    ["sign-in", requestSignInLink],
+    ["recovery", requestRecovery],
+  ])("%s", async (_label, request) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const app = await boot({ mfa: { pincodeMaxSendsGlobal: 3 } });
+      await seedAlice(app);
+      const answers: unknown[] = [];
+      for (let i = 0; i < 6; i++) {
+        answers.push((await request(app, EMAIL)).body);
+        vi.setSystemTime(Date.now() + 61_000); // past the resend wait
+      }
+      expect(app.emails).toHaveLength(3);
+      expect(answers).toEqual(Array(6).fill({ sent: true, outlet: "email" }));
+
+      vi.setSystemTime(Date.now() + 3_600_000);
+      await request(app, EMAIL);
+      expect(app.emails).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("sign-in link and the failed sign-in count", () => {
   // WHY: a link send proves nothing — it must neither count as a failure nor
   // reset the count (the lockout would otherwise lose track of guesses).

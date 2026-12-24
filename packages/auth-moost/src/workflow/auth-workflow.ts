@@ -7395,8 +7395,9 @@ export class AuthWorkflow {
    * `magic-link` outlet hands the token to the email outlet only. Known and
    * unknown identifiers take the same path and get the same answer; nothing is
    * sent for an unknown identifier, an account without a proven inbox, a
-   * sign-in the account may not start (inactive, locked), or a repeat within
-   * `mfa.pincodeResendTimeoutMs`. The click resumes here and moves on to the
+   * sign-in the account may not start (inactive, locked), a repeat within
+   * `mfa.pincodeResendTimeoutMs`, or more than `mfa.pincodeMaxSendsGlobal` per
+   * `mfa.pincodeFailureWindowMs`. The click resumes here and moves on to the
    * purpose's verify step.
    */
   @Step("magic-link-send")
@@ -7411,11 +7412,7 @@ export class AuthWorkflow {
     const address = await this.magicLinkAddress(ctx, ml);
     if (address) ml.address = address;
     const cooldownKey = sha256url(`${ml.purpose}|${ml.subject ?? ml.identifier ?? ""}`);
-    const sends = await this.opts.lockoutShadowStore.hit(
-      `${MAGIC_LINK_SEND_PREFIX}${cooldownKey}`,
-      this.opts.mfa.pincodeResendTimeoutMs,
-    );
-    const deliver = !!address && sends === 1;
+    const deliver = (await this.claimLinkSend(cooldownKey)) && !!address;
     delete ml.identifier;
     if (ml.purpose === "login" && ctx.alternateCredentials?.magicLinkSameBrowser) {
       // Bind the link to this browser (set for every request alike).
@@ -7441,6 +7438,15 @@ export class AuthWorkflow {
       }),
       expires: ml.expiresAt,
     };
+  }
+
+  /** Whether a link may go out: past the resend wait, and within the hourly cap codes have. */
+  private async claimLinkSend(key: string): Promise<boolean> {
+    const { lockoutShadowStore: store, mfa } = this.opts;
+    const waitKey = `${MAGIC_LINK_SEND_PREFIX}${key}`;
+    if ((await store.hit(waitKey, mfa.pincodeResendTimeoutMs)) > 1) return false;
+    const sends = await store.hit(`${waitKey}:sends`, mfa.pincodeFailureWindowMs);
+    return sends <= mfa.pincodeMaxSendsGlobal;
   }
 
   /**

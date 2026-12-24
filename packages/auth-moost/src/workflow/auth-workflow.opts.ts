@@ -130,8 +130,8 @@ export interface AuthWorkflowOpts {
     pincodeMaxFailuresGlobal?: number;
     /**
      * Codes sent per destination from all client IPs together within
-     * `pincodeFailureWindowMs`; past it a request mints a code and sends
-     * nothing (the resend wait itself is per client IP). Defaults to 10 — a
+     * `pincodeFailureWindowMs` (magic links: per account and purpose); past it
+     * a request sends nothing (the resend wait of codes is per client IP). Defaults to 10 — a
      * person needs a few codes an hour; this caps mail-bombing and SMS
      * pumping spread over many IPs at 10 messages per destination per hour.
      */
