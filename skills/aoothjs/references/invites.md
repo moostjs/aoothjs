@@ -1,6 +1,6 @@
 # Invites (`auth/invite/start`)
 
-Admin (role grants `auth.invite`, action `start`) creates a pending user + single-use link; invitee resumes the link anonymously, sets a password, account activates. Flow context: [workflows.md](workflows.md).
+A signed-in caller who may invite creates a pending user + single-use link — `resolveInvitePermission(ctx): boolean | Promise<boolean>`, asked at the start AND at the form submit; default = the ARBAC grant `auth.invite` / `start`, and WITHOUT ARBAC nobody: override it with the app's own rule. Anonymous → 401 `AOOTH_NOT_AUTHENTICATED`, not permitted → 403 `AOOTH_INVITE_NOT_ALLOWED`. The invitee resumes the link anonymously, sets a password, account activates. Flow context: [workflows.md](workflows.md).
 
 ## Quick start
 

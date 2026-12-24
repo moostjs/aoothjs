@@ -1,6 +1,6 @@
 # Invites
 
-The `auth/invite/start` workflow lets a signed-in user with the `auth.invite` privilege create a pending account and hand the invitee a single-use link; the invitee opens the link, sets a password (and, optionally, picks a username or enrols MFA) and the account becomes active. This page covers the issue phase, the delivery modes, re-invites and the accept phase. The step list is in [Workflows — Invite](./workflows#invite-auth-invite-start); signatures are in the [API reference](/api/auth-moost#authworkflow).
+The `auth/invite/start` workflow lets a signed-in user with the permission to invite create a pending account and hand the invitee a single-use link; the invitee opens the link, sets a password (and, optionally, picks a username or enrols MFA) and the account becomes active. This page covers the issue phase, the delivery modes, re-invites and the accept phase. The step list is in [Workflows — Invite](./workflows#invite-auth-invite-start); signatures are in the [API reference](/api/auth-moost#authworkflow).
 
 ```ts
 import { AuthWorkflow, type AuthWfCtx } from "@aooth/auth-moost";
@@ -33,7 +33,17 @@ POST /auth/trigger  { "wfs": "<wfs>", "input": { "formData": { "email": "ann@exa
 
 ## Issue phase
 
-The admin phase runs only for a caller whose role grants the `auth.invite` resource (action `start`). It pauses on `InviteForm` (email + roles; roles are validated against `getAvailableRoles()`), creates the pending user, then delivers the link.
+The admin phase runs only for a signed-in caller who may invite: `resolveInvitePermission(ctx)` answers that, when the flow starts and again when the form is submitted. By default it is the ARBAC grant of the `auth.invite` resource (action `start`). In an app without ARBAC nobody may invite until the subclass says who:
+
+```ts
+protected override async resolveInvitePermission(): Promise<boolean> {
+  return isAdmin(useAuth().getUserId()); // your own rule
+}
+```
+
+An anonymous caller gets `401 AOOTH_NOT_AUTHENTICATED`, one without the permission `403 AOOTH_INVITE_NOT_ALLOWED`. The invitee's link needs neither.
+
+The phase pauses on `InviteForm` (email + roles; roles are validated against `getAvailableRoles()`), creates the pending user, then delivers the link.
 
 | Seam                                       | Receives                                                              | Use it to                                                                                                                                                                                                          |
 | ------------------------------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -99,7 +109,7 @@ Inviting an email that is still pending is a **re-invite**: the default `duplica
 
 - **Roles** — the re-invite's roles (picked, plus any `inferAdminRoles` adds) replace the old ones. A re-invite with no roles keeps the old ones, unless its `prepareUser` result has a `roles` key (an extra like any other, below).
 - **Extras** — the re-invite's `prepareUser` result is written over the account: the keys it returns take their new values, keys it no longer returns keep their old values.
-- **Issuer and app context** — `account.invitedBy` becomes the re-inviting user and `account.inviteContext` this invite's app context. A re-invite without one (no session user, or `resolveInviteContext` returned nothing) removes the old one.
+- **Issuer and app context** — `account.invitedBy` becomes the re-inviting user and `account.inviteContext` this invite's app context. A re-invite without one (`resolveInviteContext` returned nothing) removes the old one.
 - **A used link starts over** — when the invitee already set a password through an earlier link but did not finish (say, they stopped at MFA enrolment), the account goes back to "never used" in the same write: a fresh random initial password, no MFA methods (and no default method), no trusted devices, and no `account.verifiedEmail` (the earlier holder may have proven an inbox of their own). A channel confirmed through an earlier link never became a login handle — that promotion waits for the acceptance. The earlier run answers `410 INVITE_REPLACED`. **Not reset**: the username (a pick under `inviteUsername: 'choose'` stays), consent records already stored, your own columns (say `backupCodes`) and whatever your `extra-step` wrote — reset those yourself if the earlier link may have set them.
 
 The update is one compare-and-set write that applies only while the invite is still pending (`UserService.refreshInvitation`): a re-invite that meets an account accepted in the meantime — even one accepted while the re-invite runs — answers `409` (`AOOTH_USER_ALREADY_EXISTS`), sends nothing and leaves the account exactly as accepted.

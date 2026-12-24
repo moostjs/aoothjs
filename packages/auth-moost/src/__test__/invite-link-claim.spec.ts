@@ -15,6 +15,7 @@ import {
   FlowWorkflow,
   INVITEE_PASSWORD,
   issueInvite,
+  issuerHeaders,
   prepareFlowApp,
   type PreparedFlowApp,
 } from "./flow-utils";
@@ -300,11 +301,10 @@ describe("a re-issue after the password was set starts the acceptance over", () 
     const app = await prepareFlowApp({ workflowOpts: { autoLoginOnInvite: false } });
     const { emailed, id } = await invite(app, "rs@x.test");
     await acceptPassword(app, emailed);
-    const start = await app.start("auth/invite/start");
-    const sent = await app.submit(start.body.wfs, {
-      action: "resend",
-      formData: { email: "rs@x.test" },
-    });
+    const issuer = await issuerHeaders(app);
+    const start = await app.start("auth/invite/start", issuer);
+    const resend = { action: "resend", formData: { email: "rs@x.test" } };
+    const sent = await app.submit(start.body.wfs, resend, issuer);
     expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
     expect((await app.users.getUser(id)).password.isInitial).toBe(true);
     const fresh = await app.submit(app.emails.at(-1)!.token);

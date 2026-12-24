@@ -7,6 +7,7 @@ import { createAuthEmailOutlet } from "../workflows/auth-email-outlet";
 import {
   FlowWorkflow,
   inLocale,
+  issuerHeaders,
   localizedHttpApp,
   prepareFlowApp,
   type PreparedFlowApp,
@@ -17,6 +18,7 @@ import {
 const inviteLinkUrl = (token: string) => `https://app.test/invite?wfs=${token}`;
 
 async function issueInvite(app: PreparedFlowApp, email: string, headers?: Record<string, string>) {
+  headers = { ...headers, ...(await issuerHeaders(app)) };
   const start = await app.start("auth/invite/start", headers);
   return app.submit(start.body.wfs, { formData: { email, roles: [] } }, headers);
 }

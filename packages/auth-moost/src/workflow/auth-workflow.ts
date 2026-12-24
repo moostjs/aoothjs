@@ -1006,19 +1006,52 @@ export class AuthWorkflow {
    * loaded …) throws: it is no grant.
    */
   protected async filterInvitableRolesByArbac(universe: string[]): Promise<string[]> {
-    let arbac: ReturnType<typeof useArbac>;
-    try {
-      arbac = useArbac();
-      const provider = await useControllerContext().instantiate(ArbacUserProviderToken);
-      // Not registered: DI yields the bare abstract class.
-      if (typeof provider.getUserId !== "function") return [...universe];
-    } catch {
-      return [...universe];
-    }
+    const arbac = await this.appArbac();
+    if (!arbac) return [...universe];
     const verdicts = await Promise.all(
       universe.map((role) => arbac.evaluate({ resource: "auth.invite", action: `assign:${role}` })),
     );
     return universe.filter((_, i) => verdicts[i].allowed);
+  }
+
+  /** `useArbac()`, or `undefined` in an app without ARBAC (no `ArbacUserProvider` registered). */
+  private async appArbac(): Promise<ReturnType<typeof useArbac> | undefined> {
+    try {
+      const arbac = useArbac();
+      const provider = await useControllerContext().instantiate(ArbacUserProviderToken);
+      // Not registered: DI yields the bare abstract class.
+      return typeof provider.getUserId === "function" ? arbac : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Whether the signed-in caller may issue invites — asked when the issue phase
+   * starts and again when the invite form is submitted (the flow is on the
+   * public trigger, for the invitee's link). Default: the ARBAC grant of the
+   * issue steps (resource `auth.invite`, action `start`); an app without ARBAC
+   * lets nobody, until it overrides this with a rule of its own:
+   *
+   * ```ts
+   * protected override async resolveInvitePermission(): Promise<boolean> {
+   *   return isAdmin(useAuth().getUserId());
+   * }
+   * ```
+   *
+   * An anonymous caller is refused before this is asked (401).
+   */
+  protected async resolveInvitePermission(_ctx: AuthWfCtx): Promise<boolean> {
+    const arbac = await this.appArbac();
+    return arbac !== undefined && (await arbac.evaluate()).allowed;
+  }
+
+  /** 401 for an anonymous caller, 403 for one who may not issue invites. */
+  private async requireInviter(ctx: AuthWfCtx): Promise<void> {
+    useAuth().getUserId();
+    if (!(await this.resolveInvitePermission(ctx))) {
+      throw aoothHttpError(403, "AOOTH_INVITE_NOT_ALLOWED");
+    }
   }
 
   /**
@@ -2903,6 +2936,7 @@ export class AuthWorkflow {
   @ArbacResource("auth.invite")
   @ArbacAction("start")
   async initInviteAdmin(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
+    await this.requireInviter(ctx);
     ctx.autoLogin = this.opts.autoLoginOnInvite;
     const startFormData = useWfState().input<{ formData?: Record<string, unknown> }>()?.formData;
     const app = await this.resolveInviteContext(ctx, startFormData);
@@ -3828,6 +3862,7 @@ export class AuthWorkflow {
   @ArbacResource("auth.invite")
   @ArbacAction("start")
   async adminForm(@WorkflowParam("context") ctx: AuthWfCtx): Promise<unknown> {
+    await this.requireInviter(ctx);
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.invite);
     const resend = wf.resolveAction() === "resend";
     const { email, roles, ...extra } = wf.resolveInput() as {

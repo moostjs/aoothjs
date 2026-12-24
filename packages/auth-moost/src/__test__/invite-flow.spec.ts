@@ -22,6 +22,7 @@ import {
   INVITEE_PASSWORD,
   InviteContextWorkflow,
   issueInvite,
+  issuerHeaders,
   prepareFlowApp,
   type PreparedFlowApp,
 } from "./flow-utils";
@@ -93,12 +94,8 @@ describe("A1: invite issue seam (F32/F102)", () => {
       workflowClass: Tenanted,
       workflowOpts: { forms: { invite: ExtendedInviteForm } },
     });
-    const start = await app.start("auth/invite/start", undefined, {
-      formData: { tenantId: "t-1" },
-    });
-    const res = await app.submit(start.body.wfs, {
-      formData: { email: "a@x.test", roles: [], displayName: "Ann" },
-    });
+    const extra = { displayName: "Ann" };
+    const res = await issueInvite(app, "a@x.test", extra, undefined, { tenantId: "t-1" });
     expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
     const expected = { app: { tenantId: "t-1" }, form: { displayName: "Ann" } };
     expect(seen.dup).toMatchObject(expected);
@@ -621,14 +618,17 @@ describe("the pending invite's app context (`pending.app`)", () => {
     expect(await storedInvite(app, "r@x.test")).toEqual(reused);
   });
 
-  it("a re-invite without app context (or issuer) drops the old one", async () => {
-    const { app, first } = await bootHousehold();
+  it("a re-invite without app context drops the old one", async () => {
+    const { app, ids, first } = await bootHousehold();
     await issueInvite(app, "d@x.test", {}, first, { householdId: "h-1" });
-    const res = await issueInvite(app, "d@x.test");
+    const res = await issueInvite(app, "d@x.test", {}, first);
     expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
-    expect(await storedInvite(app, "d@x.test")).toEqual({ pendingInvitation: true });
-    await issueInvite(app, "d@x.test");
-    expect(InviteContextWorkflow.checks[2]?.pending).toEqual({});
+    expect(await storedInvite(app, "d@x.test")).toEqual({
+      pendingInvitation: true,
+      invitedBy: ids.first,
+    });
+    await issueInvite(app, "d@x.test", {}, first);
+    expect(InviteContextWorkflow.checks[2]?.pending).toEqual({ invitedBy: ids.first });
   });
 
   // WHY: the context is JSON text on the row, so a hand-edited value may not
@@ -1141,7 +1141,7 @@ describe("an invite link opened but not yet accepted keeps the link's 7 days", (
     vi.setSystemTime(issuedAt + DAY);
     await openLink(app, token);
     vi.setSystemTime(issuedAt + 2 * DAY);
-    const sent = await resendInvite(app, "w@x.test", {});
+    const sent = await resendInvite(app, "w@x.test", await issuerHeaders(app));
     expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
     const fresh = app.emails[1].token;
     expect(fresh).not.toBe(token);

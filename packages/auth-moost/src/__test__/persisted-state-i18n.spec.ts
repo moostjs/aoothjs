@@ -8,7 +8,13 @@ import { ConsentStore } from "../consent.store";
 import { withoutPublicProjection } from "../workflow/public-projection";
 import { AuthWorkflow } from "../workflow/auth-workflow";
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
-import { inLocale, localizedHttpApp, type PreparedFlowApp, prepareFlowApp } from "./flow-utils";
+import {
+  inLocale,
+  issueInvite,
+  localizedHttpApp,
+  type PreparedFlowApp,
+  prepareFlowApp,
+} from "./flow-utils";
 import { FAST_SCRYPT } from "./fast-scrypt";
 
 // Texts are translated when a response is rendered, never into persisted
@@ -53,8 +59,7 @@ describe("persisted workflow state stays untranslated", () => {
   it("invite accept: opened in German, finished without a header → English confirmation", async () => {
     setTranslator({ en: {}, de: DE });
     const app = await prepareFlowApp({ httpApp: localizedHttpApp });
-    const start = await app.start("auth/invite/start");
-    await app.submit(start.body.wfs, { formData: { email: "new@x.test", roles: [] } });
+    await issueInvite(app, "new@x.test");
     const opened = await app.submit(app.emails[0].token, {}, de);
     expect(opened.body.inputRequired.payload.id).toBe("SetPasswordForm");
     expect(opened.body.inputRequired.context.public.password).toMatchObject({
@@ -78,8 +83,7 @@ describe("persisted workflow state stays untranslated", () => {
   it("…and in German when the finishing request is German", async () => {
     setTranslator({ en: {}, de: DE });
     const app = await prepareFlowApp({ httpApp: localizedHttpApp });
-    const start = await app.start("auth/invite/start");
-    await app.submit(start.body.wfs, { formData: { email: "new@x.test", roles: [] } });
+    await issueInvite(app, "new@x.test");
     const opened = await app.submit(app.emails[0].token, {});
     let res = await app.submit(
       opened.body.wfs,

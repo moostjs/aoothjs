@@ -173,8 +173,13 @@ class FlowTriggerProvider extends WfTriggerProvider {
 @Injectable()
 @Controller()
 export class FlowWorkflow extends AuthWorkflow {
+  /** Whether the app has ARBAC: it decides who may invite. Without it, any signed-in user. */
+  static arbac = false;
   constructor(users: UserService, auth: AuthCredential, consentStore: ConsentStore) {
     super(activeOpts, users, auth, consentStore);
+  }
+  protected override async resolveInvitePermission(ctx: AuthWfCtx): Promise<boolean> {
+    return FlowWorkflow.arbac ? super.resolveInvitePermission(ctx) : true;
   }
 }
 
@@ -302,6 +307,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
     extraControllers,
     ...authOptions
   } = opts;
+  FlowWorkflow.arbac = arbacOpts !== undefined;
 
   const moost = new Moost();
   const http = moost.adapter(new MoostHttp(createHttpApp(httpApp, new Wooks())));
@@ -419,6 +425,13 @@ export const setPasswordInput = {
 /** Password the invite helpers set when an invitee accepts. */
 export const INVITEE_PASSWORD = "Str0ng!Passw0rd";
 
+/** A signed-in issuer (`issuer`, created on first use). */
+export async function issuerHeaders(app: PreparedFlowApp): Promise<Record<string, string>> {
+  const known = await app.users.findByHandle("issuer");
+  const id = known?.id ?? (await app.seedUser("issuer", "Password123!"));
+  return { authorization: `Bearer ${(await app.auth.issue(id)).accessToken}` };
+}
+
 /**
  * Run the admin phase of `auth/invite/start` for `email` (`start`: the start
  * input's `formData`, the invite's app context); returns the response.
@@ -430,6 +443,7 @@ export async function issueInvite(
   headers?: Record<string, string>,
   start?: Record<string, unknown>,
 ): Promise<FlowResponse> {
+  headers ??= await issuerHeaders(app);
   const started = await app.start("auth/invite/start", headers, start && { formData: start });
   expect(started.status, JSON.stringify(started.body)).toBe(201);
   return app.submit(started.body.wfs, { formData: { email, roles: [], ...extra } }, headers);

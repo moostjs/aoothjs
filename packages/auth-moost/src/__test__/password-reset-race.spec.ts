@@ -2,6 +2,7 @@ import { UserService, UserStoreMemory } from "@aooth/user";
 import { Controller, Inherit, Injectable } from "moost";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { FAST_SCRYPT } from "./fast-scrypt";
 import { FlowWorkflow, prepareFlowApp, type PreparedFlowApp } from "./flow-utils";
 
 // WHY: a reset is how an owner throws out someone who knows the old password.
@@ -88,7 +89,7 @@ describe("a password reset while a request with the old password is under way", 
         return super.checkPolicies(...args);
       }
     }
-    const users = new SlowUsers(new UserStoreMemory());
+    const users = new SlowUsers(new UserStoreMemory(), { password: FAST_SCRYPT });
     const { id } = await users.createUser("alice", OLD);
     await users.activateAccount(id);
     onHash = async () => {

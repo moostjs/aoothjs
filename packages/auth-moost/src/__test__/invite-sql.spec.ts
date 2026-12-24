@@ -155,12 +155,12 @@ describe("the pending invite's app context on a SQL user store", () => {
     expect(JSON.parse((await rawAccount("c@x.test")).inviteContext as string)).toEqual(context);
 
     await invite(app, "c@x.test");
-    expect(InviteContextWorkflow.checks[1]?.pending).toEqual({ app: context });
+    expect(InviteContextWorkflow.checks[1]?.pending).toMatchObject({ app: context });
     expect((await rawAccount("c@x.test")).inviteContext).toBeNull();
     expect((await app.users.findByHandle("c@x.test"))?.account).not.toHaveProperty("inviteContext");
 
     await invite(app, "c@x.test", context);
-    expect(InviteContextWorkflow.checks[2]?.pending).toEqual({});
+    expect(InviteContextWorkflow.checks[2]?.pending).not.toHaveProperty("app");
     const opened = await app.submit(app.emails[2].token);
     await completeAccept(app, opened.body.wfs);
     const account = (await app.users.findByHandle("c@x.test"))!.account;

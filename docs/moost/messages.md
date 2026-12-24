@@ -172,6 +172,7 @@ Every 4xx `HttpError` aooth raises carries a `code` and, where the text names a 
 | `AOOTH_HTTP_MESSAGES`      | `AOOTH_AUTH_REQUIRED`               | 401    | — (guarded route, no credential)                                                                                                  |
 |                            | `AOOTH_CREDENTIAL_INVALID`          | 401    | — (guarded route, invalid credential)                                                                                             |
 |                            | `AOOTH_NOT_AUTHENTICATED`           | 401    | — (`useAuth().getUserId()`, `AuthController`)                                                                                     |
+|                            | `AOOTH_INVITE_NOT_ALLOWED`          | 403    | — (`auth/invite/start` by a caller `resolveInvitePermission` refuses)                                                             |
 |                            | `AOOTH_SESSION_REQUIRED`            | 403    | — (change password, manage MFA, link / unlink with a non-session token; a change-password or manage-MFA run another user started) |
 |                            | `NO_CURRENT_SESSION`                | 401    |                                                                                                                                   |
 |                            | `MISSING_REFRESH_TOKEN`             | 401    |                                                                                                                                   |

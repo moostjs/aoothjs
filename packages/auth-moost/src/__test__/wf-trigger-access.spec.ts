@@ -14,7 +14,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { AuthController } from "../auth.controller";
 import { Public } from "../auth.decorator";
 import { WfTrigger } from "../wf-trigger/decorator";
-import { completeAccept, prepareFlowApp, type PreparedFlowApp } from "./flow-utils";
+import { completeAccept, issuerHeaders, prepareFlowApp, type PreparedFlowApp } from "./flow-utils";
 
 // The wooks trigger judges `allow` / `resumeOnly` / `startOnly` / `block` on the
 // REGISTERED flow a request resolves to; aooth keeps its own refusal contract
@@ -50,12 +50,11 @@ describe("@WfTrigger resumeOnly", () => {
   }
 
   async function issue(app: PreparedFlowApp, email: string): Promise<string> {
-    const start = await app.post("/auth/admin", { wfid: "auth/invite/start" });
+    const issuer = await issuerHeaders(app);
+    const start = await app.post("/auth/admin", { wfid: "auth/invite/start" }, issuer);
     expect(start.status).toBe(201);
-    const sent = await app.post("/auth/admin", {
-      wfs: start.body.wfs,
-      input: { formData: { email, roles: [] } },
-    });
+    const form = { wfs: start.body.wfs, input: { formData: { email, roles: [] } } };
+    const sent = await app.post("/auth/admin", form, issuer);
     expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
     return app.emails[0].token;
   }
