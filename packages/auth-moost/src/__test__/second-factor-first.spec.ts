@@ -512,3 +512,34 @@ describe("recovery with autoLoginOnRecover", () => {
     expect(await app.auth.listSessions(id)).toHaveLength(1);
   });
 });
+
+describe("a risk step-up outranks a remembered device", () => {
+  it("asks for a factor although the trust cookie is valid, and keeps the device trusted", async () => {
+    // WHY: the cookie stood in for the factor again on the extra round, so the
+    // sign-in the resolver wanted proof for went through without any.
+    const app = await boot();
+    await seedTotpUser(app);
+    const signIn = async (cookie?: string) => {
+      const headers = cookie ? { cookie } : undefined;
+      const started = await app.start("auth/login/flow", headers);
+      const input = { formData: { username: EMAIL, password: PASSWORD } };
+      return { res: await app.submit(started.body.wfs, input, headers), headers };
+    };
+    const first = await signIn();
+    const code = totp();
+    code.formData.rememberDevice = true;
+    const remembered = await app.submit(first.res.body.wfs, code);
+    const cookie = remembered.setCookies.find((c) => c.startsWith("aooth_trusted_device="));
+    const trusted = cookie!.split(";")[0];
+    expect(formOf((await signIn(trusted)).res)).toBeUndefined();
+
+    risk = true;
+    const { res, headers } = await signIn(trusted);
+    expect(formOf(res), JSON.stringify(res.body).slice(0, 300)).toBe("MfaCodeForm");
+    const done = await app.submit(res.body.wfs, totp(), headers);
+    expect(done.body.finished, JSON.stringify(done.body).slice(0, 300)).toBe(true);
+
+    risk = false;
+    expect(formOf((await signIn(trusted)).res)).toBeUndefined();
+  });
+});

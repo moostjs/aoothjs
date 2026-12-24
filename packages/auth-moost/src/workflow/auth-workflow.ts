@@ -5227,12 +5227,13 @@ export class AuthWorkflow {
    * that goes on to a forced password change or channel enrolment never skips:
    * remembering a device replaces the second factor for signing in, not for
    * changing the account's credentials (the manage-MFA step-up ignores it too).
-   * Nor does it replace a required factor the user has yet to enrol.
+   * Nor does it replace a required factor the user has yet to enrol, or answer
+   * the extra round of a risk step-up, which asks for a factor shown now.
    */
   @Step("check-trusted-device")
   @Public()
   async checkTrustedDevice(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
-    if (!ctx.subject) return undefined;
+    if (!ctx.subject || ctx.session?.riskStepUpReason !== undefined) return undefined;
     const cookieValue = useCookies(current()).getCookie(this.opts.deviceTrust.cookieName);
     const trust = (ctx.trust ??= {});
     if (!cookieValue || changesCredentials(ctx) || (await this.enrolmentDue(ctx, ctx.subject))) {
@@ -6159,8 +6160,8 @@ export class AuthWorkflow {
   /**
    * Risk step-up: evaluate whether to require another MFA round. Default
    * `resolveRiskStepUp` returns `{require: false}`. When `require: true`,
-   * clear `ctx.otp.verified` to re-arm the loop. A run demands at most one
-   * extra round.
+   * clear `ctx.otp.verified` to re-arm the loop; a trusted device does not
+   * answer that round. A run demands at most one extra round.
    */
   @Step("risk-step-up")
   @Public()
