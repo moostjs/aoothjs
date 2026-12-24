@@ -3004,6 +3004,18 @@ export class AuthWorkflow {
     return all.filter((t) => !enrolled.has(t));
   }
 
+  /**
+   * Change password and manage MFA act on the account of the signed-in person:
+   * a run started by someone else (another sign-in in the same browser, a state
+   * token that got around) does not go on — 403 `AOOTH_SESSION_REQUIRED`. Called
+   * from the flow body, which runs on the start and on every resume, before any step.
+   */
+  private assertOwnRun(ctx: AuthWfCtx): void {
+    if (ctx.subject !== undefined && ctx.subject !== requireSessionUserId()) {
+      throw aoothHttpError(403, "AOOTH_SESSION_REQUIRED");
+    }
+  }
+
   // ── Authentication entry (2) ──
 
   @Step("credentials")
@@ -8391,7 +8403,9 @@ export class AuthWorkflow {
    * the other flows); the FLOW itself is NOT public — `init-change-password` is
    * arbac-gated (`auth:change-password`) and binds `ctx.subject` from the
    * session, so an unauthenticated / unauthorized caller is rejected at the
-   * first step. Customers forbid the feature (e.g. SSO-only orgs) by denying
+   * first step, and the body lets only that user's session resume the run
+   * ({@link assertOwnRun}). Customers forbid the feature (e.g. SSO-only orgs) by
+   * denying
    * the `change-password` action — there is no on/off opts flag.
    *
    * NOT in `DEFAULT_AUTH_WORKFLOWS` — it must be reached via a GUARDED trigger
@@ -8418,14 +8432,17 @@ export class AuthWorkflow {
     { id: "revoke-sessions", condition: (ctx) => !!ctx.changePassword?.revokeOtherSessions },
     { id: "finish-change-password" },
   ])
-  changePasswordFlow(): void {}
+  changePasswordFlow(@WorkflowParam("context") ctx: AuthWfCtx): void {
+    this.assertOwnRun(ctx);
+  }
 
   /**
    * add-mfa.flow — authenticated self-service "Manage two-factor
    * authentication" (add / change / remove). Same gating model as
    * change-password: NOT `@Public()` — `init-add-mfa` is arbac-gated
    * (`auth.add-mfa` / `self`) and binds `ctx.subject` from the session, so an
-   * unauthenticated / unauthorized caller is rejected at the first step. NOT in
+   * unauthenticated / unauthorized caller is rejected at the first step, and only
+   * that user's session resumes the run ({@link assertOwnRun}). NOT in
    * `DEFAULT_AUTH_WORKFLOWS` — reached only via the GUARDED trigger route
    * (`AuthController.addMfa`), never the public `/auth/trigger`.
    *
@@ -8523,7 +8540,9 @@ export class AuthWorkflow {
     },
     { id: "finish-add-mfa" }, // always runs — added / changed / removed / cancelled terminal
   ])
-  addMfaFlow(): void {}
+  addMfaFlow(@WorkflowParam("context") ctx: AuthWfCtx): void {
+    this.assertOwnRun(ctx);
+  }
 
   /**
    * signup.flow — verify-first self-signup. `@Public()` on the body (anonymous).

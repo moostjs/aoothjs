@@ -24,6 +24,14 @@ class RequiredMfaWorkflow extends FlowWorkflow {
 const PASSWORD = "Password123!";
 const TOTP = generateTotpSecret();
 const MANAGE = "/auth/add-mfa";
+const CHANGE = "/auth/change-password";
+const NEW_PASSWORD = {
+  formData: {
+    currentPassword: PASSWORD,
+    newPassword: "Another123!",
+    confirmPassword: "Another123!",
+  },
+};
 
 const formOf = (res: FlowResponse) => res.body.inputRequired?.payload?.id;
 const bodyOf = (res: FlowResponse) => JSON.stringify(res.body).slice(0, 400);
@@ -96,5 +104,42 @@ describe("manage MFA under a required policy: the last factor stays", () => {
     const adding = await submit(again, { operation: "add:email" });
     expect(formOf(adding), bodyOf(adding)).toBe("EnrollAddressForm");
     expect(await factors()).toEqual(["totp"]);
+  });
+});
+
+describe("a run goes on for the person who started it only", () => {
+  const flows = {
+    "change password": { path: CHANGE, wfid: "auth/change-password/flow", input: NEW_PASSWORD },
+    "manage MFA": {
+      path: MANAGE,
+      wfid: "auth/add-mfa/flow",
+      input: { formData: { code: "000000", rememberDevice: false } },
+    },
+  };
+  for (const [name, { path, wfid, input }] of Object.entries(flows)) {
+    it(`${name}: another user, or a token of the same user that is no session, gets 403`, async () => {
+      const { app, id, alice, bearer } = await boot();
+      const bob = await app.seedUser("bob", PASSWORD);
+      const opened = await app.post(path, { wfid }, alice);
+      for (const other of [await bearer(bob), await bearer(id, "pat")]) {
+        const res = await app.post(path, { wfs: opened.body.wfs, input }, other);
+        expect(res.status, bodyOf(res)).toBe(403);
+        expect(res.body.code).toBe("AOOTH_SESSION_REQUIRED");
+      }
+      expect(await app.users.verifyPassword(id, PASSWORD)).toBe(true);
+      // The same person goes on, also from a session of their own that is newer.
+      const own = await app.post(path, { wfs: opened.body.wfs, input }, await bearer(id));
+      expect(own.status, bodyOf(own)).toBeLessThan(300);
+    });
+  }
+
+  it("manage MFA past the step-up: another user changes nothing", async () => {
+    const { app, bearer, factors, openMenu } = await boot();
+    const bob = await bearer(await app.seedUser("bob", PASSWORD));
+    const menu = await openMenu();
+    const input = { formData: { operation: "remove:email" } };
+    const res = await app.post(MANAGE, { wfs: menu.body.wfs, input }, bob);
+    expect(res.status, bodyOf(res)).toBe(403);
+    expect(await factors()).toEqual(["totp", "email"]);
   });
 });
