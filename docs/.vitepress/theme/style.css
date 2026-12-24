@@ -73,11 +73,6 @@
   --vp-c-bg-soft: #0e1e2e;
 }
 
-/* Hide default VitePress hero — we render our own from HomeLayout. */
-.VPHome .VPHero {
-  display: none;
-}
-
 /* Attach last section flush to footer. */
 .VPHome {
   margin-bottom: 0 !important;
@@ -117,4 +112,12 @@ h4 {
 
 .VPNavBarTitle .logo {
   height: 24px;
+}
+
+/* Room for the whole top bar where it is tight: a small tablet, and the first width with a sidebar. */
+@media (min-width: 768px) and (max-width: 899px), (min-width: 960px) and (max-width: 1099px) {
+  .VPNavBar .VPNavBarMenuLink,
+  .VPNavBar .VPNavBarMenuGroup .button {
+    padding: 0 8px;
+  }
 }

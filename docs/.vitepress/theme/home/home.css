@@ -1,0 +1,252 @@
+/* What the sections of the home page share. */
+.landing {
+  /* The blue and the pink of the logo, dark enough for text. */
+  --vp-c-brand-1: #0b7196;
+  --pink: #c21d7f;
+  --band: #e4f5fb;
+  --line: rgba(11, 113, 150, 0.22);
+  --vp-c-text-1: #0b2233;
+  --vp-c-text-2: #40596b;
+
+  overflow: clip;
+  color: var(--vp-c-text-1);
+}
+.dark .landing {
+  --vp-c-brand-1: #6dd0ed;
+  --pink: #ff79c0;
+  --band: #10293d;
+  --line: rgba(109, 208, 237, 0.24);
+  --vp-c-text-1: #f1f8fc;
+  --vp-c-text-2: #aac3d3;
+}
+.landing section {
+  position: relative;
+  padding: 54px 24px;
+}
+.landing .inner {
+  max-width: 1200px;
+  margin: 0 auto;
+}
+/* No edge between two plain sections: one padding less than where a band begins. */
+.landing section:not(.slant) + section:not(.slant) {
+  padding-top: 24px;
+}
+.landing .slant {
+  isolation: isolate;
+  /* The heading starts on the left, where the slant is 40px down. */
+  padding-top: 78px;
+}
+.landing .slant::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--band);
+  clip-path: polygon(0 40px, 100% 0, 100% 100%, 0 calc(100% - 40px));
+}
+@media (min-width: 640px) {
+  .landing section {
+    padding: 60px 40px;
+  }
+  .landing .slant {
+    padding-top: 92px;
+  }
+}
+.landing :is(h1, h2, h3) {
+  margin: 0;
+  font-family: var(--font-display);
+  font-stretch: 110%;
+  text-wrap: balance;
+}
+.landing h2 {
+  font-size: 28px;
+  font-weight: 780;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+@media (min-width: 640px) {
+  .landing h2 {
+    font-size: 34px;
+  }
+}
+/* What a section shows, below its head. */
+.landing .show {
+  margin-top: 32px;
+}
+.landing .links a {
+  color: var(--vp-c-brand-1);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 4px;
+}
+.landing .links a::after {
+  content: " →";
+  content: " →" / "";
+}
+.landing .links a:hover {
+  text-decoration-color: currentColor;
+}
+.landing :is(a, button):focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+/* Text on the left, what it is about on the right. */
+.landing .split {
+  display: grid;
+  gap: 36px;
+}
+.landing .split > * {
+  min-width: 0;
+}
+.landing .split .links {
+  margin-top: 4px;
+}
+@media (min-width: 1080px) {
+  .landing .split {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    align-items: center;
+    gap: 56px;
+  }
+}
+
+/* Dark in both modes, with the code in it. */
+.landing .night {
+  --vp-c-brand-1: #6dd0ed;
+  --vp-c-brand-soft: rgba(109, 208, 237, 0.16);
+  --pink: #ff79c0;
+  --line: rgba(109, 208, 237, 0.24);
+  --vp-c-text-1: #fff;
+  --vp-c-text-2: #b9d0de;
+  --vp-c-bg: #0a1f30;
+  --vp-c-bg-soft: #123048;
+  --vp-c-divider: #24465e;
+
+  color: var(--vp-c-text-1);
+}
+
+/* Code */
+.landing pre {
+  margin: 0;
+  padding: 16px 0;
+  overflow-x: auto;
+}
+.landing pre code {
+  display: block;
+  width: fit-content;
+  min-width: 100%;
+  padding: 0 18px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+@media (max-width: 1159px) {
+  .landing pre code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 639px) {
+  .landing pre code {
+    font-size: 12px;
+  }
+}
+/* A dark sheet for code, with the name of what is on it. */
+.landing .sheet {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--vp-c-bg);
+}
+.landing .sheet > .file {
+  margin: 0;
+  padding: 12px 18px 0;
+  color: var(--vp-c-text-2);
+  font-family: var(--vp-font-family-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+/* The parts of a query and of what comes out of it: one colour each, on a dark ground. */
+.landing .part {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--part) 17%, transparent);
+  color: var(--part);
+  font-weight: 600;
+  box-decoration-break: clone;
+}
+.landing .part.rows {
+  --part: #6dd0ed;
+}
+.landing .part.columns {
+  --part: #ff8fca;
+}
+/* A word in the colour of the annotations, without a ground. */
+.landing .part.anno {
+  --part: #6dd0ed;
+
+  background: none;
+}
+.landing .part.own {
+  --part: #ff8fca;
+}
+
+/* A form of Aooth, as Atscript UI draws it. */
+.landing .form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--vp-c-bg);
+  box-shadow: 0 24px 44px -30px rgba(6, 42, 62, 0.6);
+}
+.landing .form p {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.5;
+}
+.landing .form .title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 760;
+  line-height: 1.25;
+}
+.landing .form .label {
+  margin-bottom: 5px;
+  font-size: 14.5px;
+  font-weight: 650;
+}
+.landing .form .label::after {
+  content: " *";
+  color: var(--pink);
+}
+.landing .form .input {
+  height: 42px;
+  padding: 0 13px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 16px;
+  line-height: 40px;
+  white-space: nowrap;
+}
+.landing .form .button {
+  align-self: flex-end;
+  padding: 9px 20px;
+  border-radius: 8px;
+  background: #0b7196;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.landing .form .action {
+  color: var(--vp-c-brand-1);
+  font-size: 14.5px;
+  font-weight: 600;
+}

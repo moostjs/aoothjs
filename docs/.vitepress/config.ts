@@ -1,6 +1,9 @@
 import llmstxtPlugin from "vitepress-plugin-llmstxt";
 import { defineConfig } from "vitepress";
 
+const DESCRIPTION =
+  "Authentication and authorization for the Moost and Atscript ecosystem — sessions, tokens, MFA, RBAC, ABAC, all from typed models.";
+
 const guideSidebar = [
   {
     text: "Getting Started",
@@ -126,12 +129,17 @@ export default defineConfig({
   transformHead: ({ pageData }) => {
     if (pageData.isNotFound) return [];
     const path = pageData.relativePath.replace(/(^|\/)index\.md$/, "$1").replace(/\.md$/, "");
-    return [["link", { rel: "canonical", href: `https://aooth.moost.org/${path}` }]];
+    const url = `https://aooth.moost.org/${path}`;
+    return [
+      ["link", { rel: "canonical", href: url }],
+      ["meta", { property: "og:url", content: url }],
+      ["meta", { property: "og:title", content: pageData.title || "Aooth" }],
+      ["meta", { property: "og:description", content: pageData.description || DESCRIPTION }],
+    ];
   },
 
   title: "Aooth",
-  description:
-    "Authentication and authorization for the Moost and Atscript ecosystem — sessions, tokens, MFA, RBAC, ABAC, all from typed models.",
+  description: DESCRIPTION,
   lang: "en-US",
   lastUpdated: true,
   cleanUrls: true,
@@ -149,15 +157,7 @@ export default defineConfig({
     ["link", { rel: "alternate icon", href: "/favicon.svg" }],
     ["meta", { name: "theme-color", content: "#25afdb" }],
     ["meta", { property: "og:type", content: "website" }],
-    ["meta", { property: "og:title", content: "Aooth" }],
-    [
-      "meta",
-      {
-        property: "og:description",
-        content:
-          "Authentication and authorization for the Moost and Atscript ecosystem — sessions, tokens, MFA, RBAC, ABAC, all from typed models.",
-      },
-    ],
+    ["meta", { property: "og:site_name", content: "Aooth" }],
   ],
 
   markdown: {
@@ -184,6 +184,7 @@ export default defineConfig({
           { text: "Atscript", link: "https://atscript.dev" },
           { text: "Atscript DB", link: "https://db.atscript.dev" },
           { text: "Atscript UI", link: "https://ui.atscript.dev" },
+          { text: "Atscript for Java", link: "https://java.atscript.dev" },
           { text: "Atscript OData", link: "https://odata.atscript.dev" },
           { text: "Moost", link: "https://moost.org" },
         ],
