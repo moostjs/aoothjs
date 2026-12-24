@@ -39,6 +39,7 @@ import { AtscriptArbacUserProvider } from "@aooth/arbac-moost/atscript";
 import {
   AuthController,
   authGuardInterceptor,
+  type AuthWfCtx,
   AuthWorkflow,
   ConsentStore,
   createAuthEmailOutlet,
@@ -87,8 +88,12 @@ class MyAuth extends AuthWorkflow {
       /* map payload → your sender, routed by payload.kind + payload.channel */
     });
   }
-  protected override resolveMfaPolicy(ctx) {
-    return { required: true, transports: ["email", "totp"] };
+  protected override resolveMfaPolicy(ctx: AuthWfCtx) {
+    return {
+      mode: "required" as const,
+      availableTransports: ["email" as const, "totp" as const],
+      issuer: this.opts.totpIssuer,
+    };
   }
 }
 
@@ -187,7 +192,7 @@ The wiring above produces these routes:
 | `POST` | `/auth/trigger`                | `AuthController` | `@Public()` — single entry point for `auth/login/flow` / `auth/invite/start` / `auth/recovery/flow`.        |
 | `GET`  | `/auth/invite/post-redemption` | `AuthController` | `@Public()` — idempotent "already accepted" envelope for re-clicked invite links.                           |
 
-The `AuthWorkflow` itself does **not** expose new HTTP routes — its public `@Workflow` schemas (login / invite / recovery / signup) are driven through `/auth/trigger`; the guarded `change-password` flow runs via its own `POST /auth/change-password` route. The body `{ wfs?, input: { action?, formData? } }` and the `WfFinished` envelope are the entire wire protocol.
+The `AuthWorkflow` itself does **not** expose new HTTP routes — its public `@Workflow` schemas (login / invite / recovery / signup) are driven through `/auth/trigger`; the guarded `change-password` and `add-mfa` flows run via their own `POST /auth/change-password` and `POST /auth/add-mfa` routes. The body `{ wfs?, input: { action?, formData? } }` and the `WfFinished` envelope are the entire wire protocol.
 
 ## DI tokens you can override
 

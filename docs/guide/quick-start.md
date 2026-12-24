@@ -227,7 +227,7 @@ class MeController {
 
 ### 7a. The workflow
 
-There is **one** workflow class — `AuthWorkflow` — declaring five `@Workflow` schemas (`auth/login/flow`, `auth/invite/start`, `auth/recovery/flow`, `auth/signup/flow`, and the guarded `auth/change-password/flow`). If the default opts suit you, register it directly:
+There is **one** workflow class — `AuthWorkflow` — declaring six `@Workflow` schemas (`auth/login/flow`, `auth/invite/start`, `auth/recovery/flow`, `auth/signup/flow`, and the guarded `auth/change-password/flow` and `auth/add-mfa/flow`). If the default opts suit you, register it directly:
 
 ```ts
 app.registerControllers(AuthController, AuthWorkflow);
@@ -245,7 +245,11 @@ class AppAuth extends AuthWorkflow {
     super({ totpIssuer: 'AcmeCorp' }, users, auth, consents)
   }
   protected override resolveMfaPolicy(_ctx: AuthWfCtx) {
-    return { mode: 'optional' as const, availableTransports: ['email', 'totp'] as const }
+    return {
+      mode: 'optional' as const,
+      availableTransports: ['email' as const, 'totp' as const],
+      issuer: this.opts.totpIssuer,
+    }
   }
   protected override async deliver(payload: AuthDeliveryPayload) {
     // forward to your EmailSender / SmsSender, routed by payload.kind + payload.channel

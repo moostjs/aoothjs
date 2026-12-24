@@ -27,7 +27,11 @@ new AuthWorkflow({ mfa: { enabled: true } }, ...) // no such field
 // ✅ right — policy on a resolver
 class MyAuth extends AuthWorkflow {
   protected override resolveMfaPolicy(ctx: AuthWfCtx) {
-    return { required: this.tenantRequiresMfa(ctx.subject), transports: ["email", "totp"] };
+    return {
+      mode: this.tenantRequiresMfa(ctx.subject) ? ("required" as const) : ("optional" as const),
+      availableTransports: ["email" as const, "totp" as const],
+      issuer: this.opts.totpIssuer,
+    };
   }
 }
 ```
