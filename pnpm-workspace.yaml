@@ -6,12 +6,12 @@ packages:
 
 catalog:
   "@atscript/core": ^0.2.54
-  "@atscript/db": ^0.1.245
-  "@atscript/db-client": ^0.1.245
-  "@atscript/db-mongo": ^0.1.245
-  "@atscript/db-sql-tools": ^0.1.245
-  "@atscript/db-sqlite": ^0.1.245
-  "@atscript/moost-db": ^0.1.245
+  "@atscript/db": ^0.1.246
+  "@atscript/db-client": ^0.1.246
+  "@atscript/db-mongo": ^0.1.246
+  "@atscript/db-sql-tools": ^0.1.246
+  "@atscript/db-sqlite": ^0.1.246
+  "@atscript/moost-db": ^0.1.246
   "@atscript/moost-ui-presets": ^0.1.243
   "@atscript/moost-validator": ^0.2.54
   "@atscript/moost-wf": ^0.1.243
@@ -25,9 +25,9 @@ catalog:
   "@atscript/vue-table": ^0.1.243
   "@atscript/vue-wf": ^0.1.243
   "@iconify/utils": ^3.1.0
-  "@moostjs/event-http": ^0.7.27
-  "@moostjs/event-wf": ^0.7.27
-  "@moostjs/vite": ^0.7.27
+  "@moostjs/event-http": ^0.7.28
+  "@moostjs/event-wf": ^0.7.28
+  "@moostjs/vite": ^0.7.28
   "@swc/core": ^1.15.18
   "@tanstack/vue-virtual": ^3.13.23
   "@tsdown/css": ^0.21.4
@@ -44,7 +44,7 @@ catalog:
   "@wooksjs/event-wf": ^0.8.17
   "@wooksjs/http-body": ^0.8.17
   happy-dom: ^21.0.4
-  moost: ^0.7.27
+  moost: ^0.7.28
   reka-ui: ^2.9.2
   sirv: ^3.0.2
   typescript: ^5
