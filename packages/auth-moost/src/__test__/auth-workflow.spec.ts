@@ -598,6 +598,15 @@ describe("AuthWorkflow resolver defaults", () => {
     expect(wf.exposeRecoveryUrl("alice@example.com", alt)).toBe(
       "/recover?username=alice%40example.com",
     );
+    // A recovery page with a query or a fragment of its own keeps both.
+    const urls = {
+      "/recover?tenant=a": "/recover?tenant=a&username=bob",
+      "/app#/recover": "/app?username=bob#/recover",
+      "https://x.test/r?a=1#top": "https://x.test/r?a=1&username=bob#top",
+    };
+    for (const [recoveryUrl, expected] of Object.entries(urls)) {
+      expect(wf.exposeRecoveryUrl("bob", { ...alt, recoveryUrl })).toBe(expected);
+    }
     // Empty / undefined username — URL is still well-formed (recovery page
     // handles the empty pre-fill).
     expect(wf.exposeRecoveryUrl(undefined, alt)).toBe("/recover?username=");

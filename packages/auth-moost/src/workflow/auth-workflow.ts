@@ -1634,13 +1634,16 @@ export class AuthWorkflow {
   /**
    * Resolve the recovery URL targeted by the `forgotPassword` alt-action on
    * login's credentials form. Receives whatever the user typed into the
-   * username field so the recovery page can pre-fill it.
+   * username field so the recovery page can pre-fill it, as `username` in the
+   * URL's query (a query or `#fragment` the URL already has is kept).
    *
    * Sync return type only — the caller (`credentials` @Step alt-action
    * handler) uses the URL inline.
    */
   protected resolveRecoveryUrl(username: string | undefined, alt: AuthWfAltCredsPolicy): string {
-    return `${alt.recoveryUrl}?username=${encodeURIComponent(username ?? "")}`;
+    const [, page, fragment] = /^([^#]*)(.*)$/s.exec(alt.recoveryUrl)!;
+    const separator = page.includes("?") ? "&" : "?";
+    return `${page}${separator}username=${encodeURIComponent(username ?? "")}${fragment}`;
   }
 
   /**
