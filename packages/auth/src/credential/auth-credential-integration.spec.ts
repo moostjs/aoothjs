@@ -115,6 +115,7 @@ describe.each(stateless)("AuthCredential + %s store", (_, makeStore) => {
     const refreshed = await auth.refresh(initial.refreshToken!);
     expect(refreshed.refreshToken).not.toBe(initial.refreshToken);
 
+    clock.advance(30_001); // past the default grace window
     await expect(auth.refresh(initial.refreshToken!)).rejects.toMatchObject({
       type: "REFRESH_REUSE_DETECTED",
     });
@@ -139,30 +140,26 @@ describe.each(stateless)("AuthCredential + %s store", (_, makeStore) => {
     expect(a.accessToken).not.toBe(b.accessToken);
   });
 
-  it("rotation 'sliding' is single-use on stateless: the expiry slides, a replay is a reuse", async () => {
-    // Documented behavior: stateless stores cannot mark a token in place, so
-    // there is no grace window — a second presentation in this process is theft
-    // (user-wide, as single sessions can't be targeted), exactly as 'always'.
+  it("rotation 'sliding': the expiry slides, a replay gets the same pair, then nothing", async () => {
     const clock = new FakeClock();
     const { store } = makeStore(clock);
     const auth = new AuthCredential<MyClaims>({
       store,
       clock,
-      accessTtl: 1000,
+      accessTtl: 120_000,
       refresh: { ttl: 600_000, rotation: "sliding", rotationGraceMs: 60_000 },
     });
     const initial = await auth.issue("alice");
     clock.advance(10);
     const first = await auth.refresh(initial.refreshToken!);
     expect(first.refreshExpiresAt).toBe(initial.refreshExpiresAt! + 10);
-    clock.advance(10);
-
+    clock.advance(60_000);
+    expect(await auth.refresh(initial.refreshToken!)).toEqual(first);
+    clock.advance(1);
     await expect(auth.refresh(initial.refreshToken!)).rejects.toMatchObject({
-      type: "REFRESH_REUSE_DETECTED",
-    });
-    await expect(auth.refresh(first.refreshToken!)).rejects.toMatchObject({
       type: "INVALID_TOKEN",
     });
+    await auth.refresh(first.refreshToken!);
   });
 
   it("denylist hit returns null on validate (without store revoke)", async () => {

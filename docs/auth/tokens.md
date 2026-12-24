@@ -155,11 +155,13 @@ Stateless stores cannot delete the token (the client holds it), so revocation wo
 
 JWT is a stateless store, so the rotation interaction matters:
 
-| `rotation`  | Works on JWT?                              | Requires denylist? |
-| ----------- | ------------------------------------------ | ------------------ |
-| `'none'`    | yes                                        | no                 |
-| `'always'`  | yes, single-use — see [Refresh](./refresh) | yes                |
-| `'sliding'` | yes, single-use — see [Refresh](./refresh) | yes                |
+| `rotation`  | Works on JWT?                                    | Requires denylist? |
+| ----------- | ------------------------------------------------ | ------------------ |
+| `'none'`    | yes                                              | no                 |
+| `'always'`  | yes, single-use with a per-instance grace window | yes                |
+| `'sliding'` | yes, single-use with a per-instance grace window | yes                |
+
+The instance that rotated a refresh token answers it with the same pair for `rotationGraceMs`, so a second tab or a retry is fine; another instance refuses it with `INVALID_TOKEN`. See [Refresh — stateless stores](./refresh#stateless-stores-the-window-is-per-instance).
 
 Without a `denylist`, `'always'` and `'sliding'` throw `STATELESS_OPERATION_UNSUPPORTED` on the first call to `consume`. With a denylist, they work as documented but the epoch map remains in-memory.
 

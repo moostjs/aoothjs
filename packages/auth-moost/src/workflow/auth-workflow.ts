@@ -103,6 +103,7 @@ import type {
   AuthWfPublicState,
   AuthWfRecoveryDeliveryMode,
   AuthzReauthPolicy,
+  ConcurrencyLimitOptions,
   ConsentDescriptorLike,
   MfaSummary,
   MfaTransport,
@@ -1202,7 +1203,7 @@ export class AuthWorkflow {
 
   /**
    * Implements the "log out other sessions" branch of `sessionPolicy.concurrencyLimit`.
-   * Default ends every session {@link loadActiveSessionsCount} counts; a PAT, CLI or
+   * Default ends every session that is still usable; a PAT, CLI or
    * OAuth-client token is no session of the limit and stays. A stateless store cannot
    * tell sessions apart, so there everything of the user is revoked. Runs BEFORE
    * `issue`, so the session about to be minted survives. Override to scope the revoke
@@ -1219,15 +1220,21 @@ export class AuthWorkflow {
   }
 
   /**
-   * Return the number of the user's active sessions, used by the concurrency-limit
-   * gate. Default counts `auth.listSessions` — one per sign-in however often it was
-   * refreshed, tokens of another kind (PAT, CLI, OAuth client) left out — so the count
-   * is real when the store can enumerate and `0` (gate disabled) when it can't. Only
-   * consulted when `resolveSessionPolicy` declared a `concurrencyLimit`. Override for a
-   * custom session source.
+   * Return the number of the user's sessions the concurrency limit counts: one per
+   * sign-in however often it was refreshed, tokens of another kind (PAT, CLI, OAuth
+   * client) left out. For `onLimit: 'reject'` those with a live access token — a
+   * device that can only still refresh must not lock the user out; for
+   * `'kickPrompt'` every session still usable. `0` (gate disabled) on a store that
+   * cannot enumerate. Only consulted when `resolveSessionPolicy` declared a
+   * `concurrencyLimit`. Override for a custom session source.
    */
-  protected async loadActiveSessionsCount(username: string): Promise<number> {
-    return (await this.auth.listSessions(username)).length;
+  protected async loadActiveSessionsCount(
+    username: string,
+    onLimit: ConcurrencyLimitOptions["onLimit"] = "reject",
+  ): Promise<number> {
+    if (onLimit === "kickPrompt") return (await this.auth.listSessions(username)).length;
+    const tokens = await this.auth.listForUser(username);
+    return new Set(tokens.filter((t) => t.kind === "session").map((t) => t.sessionId)).size;
   }
 
   /**
@@ -6533,7 +6540,10 @@ export class AuthWorkflow {
   @Public()
   async loadActiveSessions(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     if (!ctx.subject) return undefined;
-    const n = await this.loadActiveSessionsCount(ctx.subject);
+    const n = await this.loadActiveSessionsCount(
+      ctx.subject,
+      ctx.sessionPolicy?.concurrencyLimit?.onLimit,
+    );
     (ctx.session ??= {}).activeSessions = n;
     return undefined;
   }
@@ -6553,7 +6563,7 @@ export class AuthWorkflow {
     if (!cfg) return undefined;
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.concurrencyLimit);
     if (cfg.onLimit === "reject") {
-      if (ctx.subject && (await this.loadActiveSessionsCount(ctx.subject)) < cfg.max) {
+      if (ctx.subject && (await this.loadActiveSessionsCount(ctx.subject, cfg.onLimit)) < cfg.max) {
         return undefined;
       }
       throw this.throwPublic(ctx, wf, { formMessage: this.msg("SESSION_LIMIT_REACHED") });

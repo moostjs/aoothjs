@@ -98,8 +98,8 @@ describe("stateless store (JWT)", () => {
   it("mints one pair from concurrent refreshes with the same token", async () => {
     const auth = bootJwt();
     const { refreshToken } = await auth.issue("u1");
-    const results = await Promise.allSettled([1, 2, 3].map(() => auth.refresh(refreshToken!)));
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const results = await Promise.all([1, 2, 3].map(() => auth.refresh(refreshToken!)));
+    expect(new Set(results.map((r) => r.refreshToken)).size).toBe(1);
   });
 
   it("refuses a token another instance consumed after this one read it", async () => {

@@ -119,7 +119,8 @@ class TestableAuthWorkflow extends AuthWorkflow {
   public exposeDeliver = (payload: AuthDeliveryPayload) => this.deliver(payload);
   public exposeSendSecurityAlert = (ctx: AuthWfCtx, reason: string, c?: Record<string, unknown>) =>
     this.sendSecurityAlert(ctx, reason, c);
-  public exposeLoadActiveSessionsCount = (u: string) => this.loadActiveSessionsCount(u);
+  public exposeLoadActiveSessionsCount = (u: string, onLimit?: "reject" | "kickPrompt") =>
+    this.loadActiveSessionsCount(u, onLimit);
   public exposeLogoutOtherSessions = (u: string) => this.logoutOtherSessions(u);
   // `opts` is `protected readonly` — surfaced for the construction tests.
   public exposeOpts = () => this.opts;
@@ -520,6 +521,20 @@ describe("AuthWorkflow resolver defaults", () => {
     await auth.refresh(refreshToken!);
     await auth.issue("alice", { kind: "pat" });
     expect(await wf.exposeLoadActiveSessionsCount("alice")).toBe(1);
+  });
+
+  it("loadActiveSessionsCount — a session that can only refresh counts for 'kickPrompt' alone", async () => {
+    // WHY: 'reject' has no way out for the user, so a lost device must not lock
+    // them out for the whole refresh lifetime; the kick ends that session too.
+    const auth = new AuthCredential({
+      store: new CredentialStoreMemory(),
+      refresh: { ttl: 60_000 },
+    });
+    const { wf } = makeWorkflowWithDeps(auth);
+    const { accessToken } = await auth.issue("alice");
+    await auth.revoke(accessToken);
+    expect(await wf.exposeLoadActiveSessionsCount("alice", "reject")).toBe(0);
+    expect(await wf.exposeLoadActiveSessionsCount("alice", "kickPrompt")).toBe(1);
   });
 
   it("logoutOtherSessions — ends sessions, keeps what the limit does not count (a PAT)", async () => {

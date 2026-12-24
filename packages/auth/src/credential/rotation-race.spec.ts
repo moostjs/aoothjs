@@ -13,7 +13,7 @@ import { CredentialStoreJwt } from "../stores/jwt";
 import { CredentialStoreMemory } from "../stores/memory";
 import type { CredentialStore } from "../stores/store";
 import { AuthCredential } from "./auth-credential";
-import type { IssueResult, RefreshConfig } from "./types";
+import type { RefreshConfig } from "./types";
 
 // Several refreshes with ONE refresh token at the same moment. All of them read
 // the row before any has marked it rotated, so the mark itself has to pick the
@@ -218,43 +218,32 @@ const stateless: Array<[string, () => CredentialStore]> = [
   ],
 ];
 
-describe.each(stateless)("stateless single-use refresh — %s", (_name, make) => {
+describe.each(stateless)("refreshes with one token at the same moment — %s", (_name, make) => {
   it.each(["sliding", "always"] as const)(
-    "'%s': of two refreshes at the same moment one is refused, in one process and across two",
+    "'%s': one process gives both the same pair, of two processes one is refused",
     async (rotation) => {
       const store = make();
       const instance = () =>
         new AuthCredential({ store, accessTtl: 60_000, refresh: { ...refreshConfig, rotation } });
       const [a, b] = [instance(), instance()];
-      for (const other of [a, b]) {
-        const { refreshToken } = await a.issue("alice");
-        const results = await Promise.allSettled([
-          a.refresh(refreshToken!),
-          other.refresh(refreshToken!),
-        ]);
-        const won = results.filter(
-          (r): r is PromiseFulfilledResult<IssueResult & { userId: string }> =>
-            r.status === "fulfilled",
-        );
-        expect(won).toHaveLength(1);
-        expect(await b.validate(won[0].value.accessToken)).not.toBeNull();
-      }
-    },
-  );
 
-  it.each(["sliding", "always"] as const)(
-    "'%s': a later replay in the same process is a reuse",
-    async (rotation) => {
-      const auth = new AuthCredential({
-        store: make(),
-        accessTtl: 60_000,
-        refresh: { ...refreshConfig, rotation },
-      });
-      const { refreshToken } = await auth.issue("alice");
-      await auth.refresh(refreshToken!);
-      await expect(auth.refresh(refreshToken!)).rejects.toMatchObject({
-        type: "REFRESH_REUSE_DETECTED",
-      });
+      const tabs = await a.issue("alice");
+      const [first, second] = await Promise.all([
+        a.refresh(tabs.refreshToken!),
+        a.refresh(tabs.refreshToken!),
+      ]);
+      expect(second).toEqual(first);
+      expect(await b.validate(first.accessToken)).not.toBeNull();
+
+      const { refreshToken } = await a.issue("alice");
+      const results = await Promise.allSettled([
+        a.refresh(refreshToken!),
+        b.refresh(refreshToken!),
+      ]);
+      const [won] = results.filter((r) => r.status === "fulfilled");
+      const [lost] = results.filter((r) => r.status === "rejected");
+      expect(await b.validate(won.value.accessToken)).not.toBeNull();
+      expect(lost.reason).toMatchObject({ type: "INVALID_TOKEN" });
     },
   );
 });

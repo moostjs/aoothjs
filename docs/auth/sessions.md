@@ -23,7 +23,7 @@ const sessions = await auth.listSessions("alice");
 
 ## What a session is
 
-`issue()` mints a random opaque `sessionId` once and stamps it on both the access and refresh credentials. `refresh()` copies it forward onto every rotated pair, so logging in once and refreshing N times stays **one** session — not N. The `sessionId` never leaks token material; it is safe to put in a URL or a UI.
+`issue()` mints a `sessionId` once — a UUIDv7: random, with the sign-in time in it — and stamps it on both the access and refresh credentials. `refresh()` copies it forward onto every rotated pair, so logging in once and refreshing N times stays **one** session — not N. The `sessionId` carries no token material; it is safe to put in a URL or a UI.
 
 A credential stored without a `sessionId` falls back to the token's SHA‑256 fingerprint, so it still lists as a singleton session. The same fallback drives [`AuthContext.sessionId`](./credentials#the-credentialid-fingerprint), so "this device" matching is consistent for every token.
 
@@ -35,15 +35,17 @@ listSessions(userId: string, opts?: { enrich?: SessionEnricher; kind?: string | 
 
 Collapses every credential of the user into **one `SessionInfo` row per family** (access + refresh + rotations deduped by `sessionId`; a family left with nothing but rotated-out refresh tokens is over and not listed), newest first by `lastSeenAt ?? createdAt`:
 
-| Field        | Meaning                                                                 |
-| ------------ | ----------------------------------------------------------------------- |
-| `sessionId`  | Stable id of the family.                                                |
-| `createdAt`  | `issuedAt` of the session's origin credential.                          |
-| `expiresAt`  | Expiry of the live refresh token (or the access token if no refresh).   |
-| `lastSeenAt` | Newest activity time across the family; absent unless tracked (below).  |
-| `metadata`   | The `CredentialMetadata` captured at login (ip / userAgent / …).        |
-| `current`    | Set by the caller, not the store — see [auth-moost](../moost/sessions). |
-| `kind`       | The [credential kind](./credentials), absent for an ordinary session.   |
+| Field        | Meaning                                                                       |
+| ------------ | ----------------------------------------------------------------------------- |
+| `sessionId`  | Stable id of the family.                                                      |
+| `createdAt`  | When the session signed in; refreshes and expired credentials do not move it. |
+| `expiresAt`  | Expiry of the live refresh token (or the access token if no refresh).         |
+| `lastSeenAt` | Newest activity time across the family; absent unless tracked (below).        |
+| `metadata`   | The `CredentialMetadata` captured at login (ip / userAgent / …).              |
+| `current`    | Set by the caller, not the store — see [auth-moost](../moost/sessions).       |
+| `kind`       | The [credential kind](./credentials), absent for an ordinary session.         |
+
+`createdAt` is read from the `sessionId`. If you pass a `sessionId` of your own to `issue()`, use a UUIDv7 minted at the sign-in. With any other id `createdAt` is the `issuedAt` of the oldest credential still stored, and under `'sliding'` rotation that moves forward as the first ones expire.
 
 By default only a person's own interactive sign-ins are listed. Tokens of another kind — a PAT, a CLI session, an OAuth client's token (`"oauth-client"` or its policy's kind) — are listed with `kind`: one kind, an array, or `"*"` for all.
 

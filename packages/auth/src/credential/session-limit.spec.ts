@@ -33,13 +33,21 @@ describe("maxConcurrent counts sessions", () => {
     });
   });
 
-  it("a session whose access token expired still holds its place while it can refresh", async () => {
-    const { auth, clock } = setup({ maxConcurrent: 1 });
-    await auth.issue("alice");
-    clock.advance(2 * HOUR);
-    await expect(auth.issue("alice")).rejects.toMatchObject({ type: "MAX_CONCURRENT_REACHED" });
-    clock.advance(24 * HOUR);
-    await auth.issue("alice");
+  it("a session that can only still refresh: 'reject' lets it pass, 'evict-oldest' ends it", async () => {
+    const lost = setup({ maxConcurrent: 1 });
+    await lost.auth.issue("alice");
+    await expect(lost.auth.issue("alice")).rejects.toMatchObject({
+      type: "MAX_CONCURRENT_REACHED",
+    });
+    lost.clock.advance(2 * HOUR);
+    await lost.auth.issue("alice");
+    expect(await lost.sessionIds()).toHaveLength(2);
+
+    const kicked = setup({ maxConcurrent: 1, onLimit: "evict-oldest" });
+    await kicked.auth.issue("alice");
+    kicked.clock.advance(2 * HOUR);
+    await kicked.auth.issue("alice", { sessionId: "new" });
+    expect(await kicked.sessionIds()).toEqual(["new"]);
   });
 
   it("a credential of another kind takes no place and is never refused or evicted", async () => {
@@ -115,5 +123,50 @@ describe("'evict-oldest' ends the whole session", () => {
     clock.advance(1);
     await auth.issue("alice", { sessionId: "s3" });
     expect((await sessionIds()).toSorted()).toEqual(["s2", "s3"]);
+  });
+
+  it("still the first one after its sign-in credentials expired", async () => {
+    // `first` refreshes late: its oldest stored row is younger than `second`'s.
+    const { auth, clock, sessionIds } = setup({ maxConcurrent: 2, onLimit: "evict-oldest" });
+    const first = await auth.issue("alice");
+    clock.advance(20 * HOUR);
+    const second = await auth.issue("alice");
+    clock.advance(3 * HOUR);
+    await auth.refresh(first.refreshToken!);
+    clock.advance(2 * HOUR);
+    const third = await auth.issue("alice");
+    const kept = await Promise.all(
+      [second, third].map(async (r) => (await auth.refresh(r.refreshToken!)).accessToken),
+    );
+    const ids = await Promise.all(kept.map(async (t) => (await auth.validate(t))!.sessionId!));
+    expect((await sessionIds()).toSorted()).toEqual(ids.toSorted());
+  });
+});
+
+describe("createdAt of a session", () => {
+  const createdAt = async (auth: AuthCredential) => (await auth.listSessions("alice"))[0].createdAt;
+
+  it("stays the sign-in time however long a sliding session goes on", async () => {
+    const { auth, clock } = setup({});
+    const signedInAt = clock.now();
+    let { refreshToken } = await auth.issue("alice");
+    for (let i = 0; i < 5; i++) {
+      clock.advance(20 * HOUR);
+      ({ refreshToken } = await auth.refresh(refreshToken!));
+      expect(await createdAt(auth)).toBe(signedInAt);
+    }
+  });
+
+  it("an id of the app's own without a usable time: the oldest stored credential", async () => {
+    // A UUIDv4, and a UUIDv7 of a time after the sign-in.
+    for (const sessionId of [
+      "00000000-0000-4000-8000-000000000000",
+      "ffffffff-ffff-7000-8000-000000000000",
+    ]) {
+      const { auth, clock } = setup({});
+      const signedInAt = clock.now();
+      await auth.issue("alice", { sessionId });
+      expect(await createdAt(auth)).toBe(signedInAt);
+    }
   });
 });

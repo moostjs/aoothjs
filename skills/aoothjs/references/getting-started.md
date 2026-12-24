@@ -169,9 +169,9 @@ its inputs/outputs without a runtime cost.
 | `CredentialStoreRedis`        | yes            | yes (SET)   | `SREM`/`DEL`                     | low-latency revocation across pods                              |
 | `CredentialStoreAtscriptDb`   | yes            | yes (table) | row delete                       | single source of truth = your DB                                |
 
-On stateless stores a refresh token is single-use under both `'always'` and `'sliding'` —
-JWT can't mark a token rotated, so there is no grace window. Set `'always'` for a fixed
-session lifetime.
+On stateless stores the refresh grace window is kept per instance: a second tab or a retry
+gets the same pair only from the instance that rotated the token, else `INVALID_TOKEN`.
+Several instances without sticky routing → use a stateful store.
 
 ```ts
 // JWT with HS256 + denylist

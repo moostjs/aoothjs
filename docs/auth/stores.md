@@ -454,7 +454,7 @@ Implement `CredentialStore<TPayload>`. Match these invariants:
 3. **`revoke`** removes the row (or denylists the `jti` for stateless) such that `retrieve` immediately returns `null`.
 4. **`revokeAllForUser`** must remove every credential — both `'access'` and `'refresh'` kinds. Stateless implementations can use the epoch-gate pattern.
 5. **TTL is real**. Expired entries return `null` from `retrieve` even if the row hasn't been GC'd yet.
-6. **`listForUser`** is optional. If you support it, return every live credential, including refresh.
+6. **`listForUser`** is optional. If you support it, return every live credential, including refresh. Without it there is no session list and no `maxConcurrent`, and rotation works [as on a stateless store](./refresh#stateless-stores-the-window-is-per-instance).
 7. **`update`** returns the (possibly-new) token. Document whether you mutate in place or re-issue.
 8. **`persistAs`** (optional) stores a row under the given key instead of minting one. Implement it if your store should support [`tokens.hashAtRest`](./credentials#tokens-at-rest-tokens-hashatrest).
 9. **`markRotated`** (optional in the type, required for safe refresh tokens) writes the given state only if the row exists and has no `rotatedAt` yet, checked and written by the backend in one step; returns whether it wrote. Without it rotation uses the unconditional `update`: two refreshes with one token at the same moment then each start a chain of their own, and reuse detection never sees it.

@@ -306,7 +306,7 @@ The persisted envelope stores hold. `sessionId` / `lastSeenAt` back the [Session
 // (and the envelope keys) must not be reused as payload field names.
 type IssueOptions<TPayload extends object = object> = TPayload & {
   metadata?: CredentialMetadata;
-  sessionId?: string; // omit → issue() mints a random opaque one
+  sessionId?: string; // omit → issue() mints a UUIDv7; bring your own as one too
   ttl?: number; // per-mint access TTL (ms, > 0) — overrides accessTtl; excl. with expiresAt
   expiresAt?: number; // absolute access expiry instant (ms) — overrides ttl + accessTtl
   kind?: string; // semantic credential kind ("cli-session" / "pat") → metadata.credentialKind
@@ -385,7 +385,7 @@ The pluggable storage contract. Stateless stores throw `STATELESS_OPERATION_UNSU
 interface SessionInfo {
   sessionId: string;
   userId: string;
-  createdAt: number; // origin credential's issuedAt
+  createdAt: number; // when the session signed in
   lastSeenAt?: number; // newest activity; falls back to createdAt
   expiresAt: number; // live refresh token's expiry (or access)
   current?: boolean; // set by the caller, not the store

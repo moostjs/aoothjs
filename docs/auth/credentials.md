@@ -114,12 +114,12 @@ The instance-level `accessTtl` can be overridden per mint: `issue()` accepts `tt
 
 ### `maxConcurrent` and `onLimit`
 
-`maxConcurrent` is an integer cap on the **sessions** a user has at once. A session counts once however often it was refreshed, and as long as it can be used or refreshed. Credentials of another `kind` (PAT, CLI session, OAuth client token) take no place. Stateful stores only: stateless stores cannot enumerate, so `maxConcurrent` is silently a no-op on JWT / Encapsulated stores.
+`maxConcurrent` is an integer cap on the **sessions** a user has at once. A session counts once however often it was refreshed. Credentials of another `kind` (PAT, CLI session, OAuth client token) take no place. Stateful stores only: stateless stores cannot enumerate, so `maxConcurrent` is silently a no-op on JWT / Encapsulated stores.
 
-| `onLimit`            | Behavior                                                                                                                                                                |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `'reject'` (default) | Throws `AuthError('MAX_CONCURRENT_REACHED')` with `details: { userId, limit, active }`.                                                                                 |
-| `'evict-oldest'`     | Ends the sessions that signed in first, access and refresh tokens alike, until there is room for the new one, then proceeds with the new `issue()`. No error is thrown. |
+| `onLimit`            | Behavior                                                                                                                                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'reject'` (default) | Counts the sessions with a live access token (one that can only still refresh takes no place). Throws `AuthError('MAX_CONCURRENT_REACHED')` with `details: { userId, limit, active }`.                                          |
+| `'evict-oldest'`     | Counts every session still usable, by access or refresh token. Ends those that signed in first, access and refresh tokens alike, until there is room for the new one, then proceeds with the new `issue()`. No error is thrown. |
 
 Sign-ins at the same moment can exceed the limit — see [Refresh & Rotation](./refresh#maxconcurrent-a-limit-on-sessions).
 
@@ -238,10 +238,10 @@ refresh(refreshToken: string): Promise<IssueResult>;
 | `refresh.rotation`    | What happens on success                                                                                                                                                                   |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `'none'`              | New access token issued. Old refresh stays valid until its own TTL.                                                                                                                       |
-| `'always'`            | New access + new refresh issued with a **fixed** family ceiling; old refresh grace-tolerant on stateful stores (consumed on stateless). Reuse after grace → `REFRESH_REUSE_DETECTED`.     |
+| `'always'`            | New access + new refresh issued with a **fixed** family ceiling; old refresh grace-tolerant, as under `'sliding'`. Reuse after grace → `REFRESH_REUSE_DETECTED`.                          |
 | `'sliding'` (default) | First call marks `rotatedAt` + pins the successor pair. Within `rotationGraceMs` (default 30s) re-presenting the old refresh re-delivers the same pair; after → `REFRESH_REUSE_DETECTED`. |
 
-See [Refresh & Rotation](./refresh) for the grace-window semantics (idempotent re-delivery, supersession, strict `rotationGraceMs: 0`).
+See [Refresh & Rotation](./refresh) for the grace-window semantics (idempotent re-delivery, supersession, strict `rotationGraceMs: 0`) and for [what differs on stateless stores](./refresh#stateless-stores-the-window-is-per-instance).
 
 **Errors**
 

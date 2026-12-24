@@ -1546,16 +1546,9 @@ test.describe("LoginWorkflow / variant=geo-risk (P2)", () => {
   // `ctx.notice.email` chain → henry's confirmed email-MFA address) and
   // `{ require: true }` clears `otp.verified` to re-arm the loop.
   //
-  // ORDERING NOTE: re-arming cannot out-rank a VALID trust cookie —
-  // `check-trusted-device` sits inside the same while-loop gated only on
-  // `!otp.verified && deviceTrust.enabled && skipsMfa`, so the next
-  // iteration re-verifies the still-valid cookie and re-sets `otp.verified`
-  // (with `riskStepUpEvaluated` already true the loop then exits). The
-  // login therefore completes WITHOUT a second MFA challenge; the alert
-  // email is the geo-anomaly signal that does fire. A consumer who wants
-  // geo to out-rank device trust must also suppress the skip (e.g. return
-  // `skipsMfa: false` from `resolveDeviceTrust` on anomaly).
-  test("WF-LOGIN-041: Paris login mints trust cookie; Tokyo re-login fires exactly one impossible-travel alert", async ({
+  // While the step-up reason stands, `check-trusted-device` does not skip the
+  // factor: the remembered browser is asked for a code again.
+  test("WF-LOGIN-041: Paris login mints trust cookie; Tokyo re-login asks for a code again and fires exactly one impossible-travel alert", async ({
     page,
     context,
     request,
@@ -1599,14 +1592,18 @@ test.describe("LoginWorkflow / variant=geo-risk (P2)", () => {
     await fillField(page, "password", USERS.henry.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
-    // The still-valid trust cookie re-skips MFA (see ORDERING NOTE) — the
-    // login completes without a second PincodeForm pause…
+    // The trust cookie is still valid, but the step-up asks for the factor.
+    await waitForFormInput(page, "code");
+    const stepUp = await waitForEmail(
+      request,
+      (e) => e.kind === "login.pincode" && e.recipient === "henry@acme.test" && e.code !== otp.code,
+    );
+    await fillField(page, "code", stepUp.code as string);
+    await page.getByRole("button", { name: "Verify", exact: true }).click();
     await expect(page.getByText("Workflow finished")).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('[name="code"]')).toHaveCount(0);
 
-    // …but the geo anomaly was detected and alerted: exactly one
-    // `securityAlert` event to henry with the impossible-travel reason +
-    // the distance/cities template context.
+    // The geo anomaly was alerted: exactly one `securityAlert` event to henry
+    // with the impossible-travel reason + the distance/cities template context.
     const alert = await waitForEmail(
       request,
       (e) => e.kind === "securityAlert" && e.recipient === "henry@acme.test",
