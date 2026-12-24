@@ -33,6 +33,8 @@ let deliverySource: "typed" | "registered" = "typed";
 const delivered: AuthDeliveryPayload[] = [];
 /** `deliverSkipped` calls — anonymous send requests that sent nothing. */
 const skipped: AuthDeliverySkip[] = [];
+/** Every code minted, sent or not. */
+const minted: string[] = [];
 /** Subjects `afterLogin` fired for. */
 const afterLogins: string[] = [];
 /** L-2: an app `resolvePincodeTarget` that fails on rows it cannot find. */
@@ -54,6 +56,10 @@ class CodeWorkflow extends FlowWorkflow {
   }
   protected override async deliverSkipped(skip: AuthDeliverySkip): Promise<void> {
     skipped.push(skip);
+  }
+  protected override mintPin(ctx: { pinDigest?: string }, ...rest: [string, number?, number?]) {
+    minted.push(super.mintPin(ctx, ...rest));
+    return minted.at(-1)!;
   }
   protected override afterLogin(ctx: AuthWfCtx): void {
     afterLogins.push(ctx.subject ?? "");
@@ -755,5 +761,21 @@ describe("counters kept in the database of an `around` transaction", () => {
     expect(answer(await app.submit(wfs, codeInput(code)))).toBe(
       "Too many invalid attempts. Please request a new code.",
     );
+  });
+});
+
+// WHY: inside the resend wait a new run shows the code form and sends nothing.
+// A code nobody received must not be there to be guessed either.
+describe("a code that was not sent opens nothing", () => {
+  it.each(Object.keys(flowDefs))("%s", async (flow) => {
+    const app = await boot("durable");
+    await flowDefs[flow].seed(app);
+    await flowDefs[flow].run(app);
+    const sent = delivered.length;
+    const held = await flowDefs[flow].run(app); // the same address, still inside the wait
+    expect(held.body.inputRequired.context.public.pincode.notSent).toBe(true);
+    expect(delivered).toHaveLength(sent);
+    // the lucky guess
+    expect(answer(await app.submit(held.body.wfs, codeInput(minted.at(-1)!)))).toBe("Invalid code");
   });
 });

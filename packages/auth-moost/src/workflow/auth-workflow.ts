@@ -2241,6 +2241,15 @@ export class AuthWorkflow {
     return code;
   }
 
+  /**
+   * After {@link mintPin}, for a code that is not sent ({@link claimCodeSend}):
+   * no code matches it, so one nobody received cannot be guessed. The form and
+   * the answers stay those of a code that was sent.
+   */
+  private withholdPin(ctx: PinState): void {
+    ctx.pinDigest = randomBytes(32).toString("base64url");
+  }
+
   /** Drop the code in flight (its nonce stays spent or counted server-side). */
   protected clearPin(ctx: PinState): void {
     delete ctx.pinNonce;
@@ -2296,8 +2305,9 @@ export class AuthWorkflow {
    * (`mfa.pincodeResendTimeoutMs`) and a slot of the target's send cap from
    * all IPs (`mfa.pincodeMaxSendsGlobal` per `pincodeFailureWindowMs`).
    * Returns whether the code may go out: `false` inside the wait or past the
-   * cap — the caller mints a code all the same and sends nothing, for known
-   * and unknown destinations alike, and the code form says so (`notSent`).
+   * cap — the caller mints a code all the same, one nothing matches
+   * ({@link withholdPin}), and sends nothing, for known and unknown
+   * destinations alike, and the code form says so (`notSent`).
    */
   protected async claimCodeSend(target: string, account?: string): Promise<boolean> {
     if (account !== undefined) {
@@ -2529,6 +2539,7 @@ export class AuthWorkflow {
     const code = this.mintPin(ctx, this.pinFor(ctx, address));
     this.armPincodeForm(ctx, deliver); // `sendEnrollPincode` adds the `sentTo`
     if (deliver) await this.sendEnrollPincode(ctx, address, code);
+    else this.withholdPin(ctx);
   }
 
   /**
@@ -5126,6 +5137,8 @@ export class AuthWorkflow {
         code,
         expiresInMs: this.opts.mfa.pincodeTtlMs,
       });
+    } else {
+      this.withholdPin(ctx);
     }
     this.armPincodeForm(ctx, deliver, this.maskAddress(address, channel));
   }
@@ -5613,6 +5626,7 @@ export class AuthWorkflow {
       ctx.mfa?.method ? ctx.subject : undefined,
     );
     const code = this.mintPin(ctx, binding);
+    if (!deliver) this.withholdPin(ctx);
     // Branched on `kind` discriminator. `recovery-pincode` carries
     // `target.channel` — email by default, SMS when `resolveRecoveryChannel`
     // routes it (the address is the typed identifier either way). Signup is
@@ -8000,6 +8014,8 @@ export class AuthWorkflow {
         code,
         expiresInMs: this.opts.mfa.pincodeTtlMs,
       });
+    } else {
+      this.withholdPin(pending);
     }
     delete pending.notSent;
     delete pending.sentTo;
