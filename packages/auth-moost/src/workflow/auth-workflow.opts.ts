@@ -214,7 +214,10 @@ export interface AuthWorkflowOpts {
     changePassword?: TAtscriptAnnotatedType;
 
     // Invite accept
-    /** Username picker shown at invite accept when `inviteUsername: 'choose'`. */
+    /**
+     * Username picker shown at invite accept when `inviteUsername: 'choose'`, and
+     * at signup when the username picked there was taken meanwhile.
+     */
     inviteChooseUsername?: TAtscriptAnnotatedType;
 
     // Federated needs-link proof-of-control (interactive completion)

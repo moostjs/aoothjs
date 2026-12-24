@@ -61,6 +61,8 @@ class AppAuth extends AuthWorkflow {
 
 **`inviteUsername: 'choose'` → return the address from `prepareUser` for the `@aooth.user.email` column**: the pick replaces the handle, so otherwise the invited email no longer signs in / recovers, and a re-invite of it creates a second account.
 
+**Inviting people without an email** → `forms.invite` = own form (NOT `extends InviteForm`) whose `email` is a plain `string` carrying the USERNAME (`@expect.pattern` without `@` — `validateChosenUsername` does not run here), plus `roles?` and the data-carrying `resend` action if used; `inviteDelivery: 'return-link'` + `inviteLinkUrl`. All invite hooks get the username in `email` → never write it to the email column. No `account.verifiedEmail`; no password recovery by email. Form: [docs](https://aooth.moost.org/moost/invites#invites-without-email).
+
 ## Key imports
 
 ```ts

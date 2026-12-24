@@ -122,7 +122,7 @@ Every `protected` member below is an override seam — change behavior by subcla
 | `resolveFinalize`                                                                | new-device notice ([recognition](#device-recognition)-gated) + post-login redirect mode | both off                                                                | login                                                                                            |
 | `resolveRiskStepUp`                                                              | require an extra MFA round (risk-based)                                                 | `require: false`                                                        | login                                                                                            |
 | `resolveAlternateCredentials`                                                    | which login alt-actions show (forgotPassword / signup / magicLink / SSO list)           | forgot-password on                                                      | login                                                                                            |
-| `resolveSignupPolicy`                                                            | self-signup on/off + collectUsername                                                    | `allowSignup: false`                                                    | signup                                                                                           |
+| `resolveSignupPolicy`                                                            | self-signup on/off; [`collectUsername`](#signup-username)                               | `allowSignup: false`, `collectUsername: false`                          | signup                                                                                           |
 | `resolveChangePasswordPolicy`                                                    | revokeOtherSessions + optional rate-limit                                               | revoke on                                                               | change-password                                                                                  |
 | `resolveAccept`                                                                  | invite accept-tail (redirect / confirmation)                                            | redirect to `loginUrl`                                                  | invite                                                                                           |
 | `resolveAdminForm`                                                               | invite admin form (collectRoles)                                                        | `collectRoles: true`                                                    | invite                                                                                           |
@@ -565,13 +565,34 @@ The authenticated "Manage two-factor authentication" flow — the profile-mainte
 
 ### Self-signup (`auth/signup/flow`)
 
-Open self-registration for anonymous users — the reciprocal of login (signup is typically the _initial_ flow). Shape = recovery's email→OTP front + invite's create→set-password→activate tail, so it reuses those steps wholesale. The pauses: **`SignupForm`** (email — and the "I already have an account" action that cross-links to login) → **`PincodeForm`** (the emailed OTP) → **`SetPasswordForm`** (password chosen _after_ verification) → finish (auto-login, tokens issued). Where `resolveMfaPolicy` answers `required`, the finish redirects to `loginUrl` instead (reason `fresh-login-required`), and the first sign-in enrolls the factor.
+Open self-registration for anonymous users — the reciprocal of login (signup is typically the _initial_ flow). Shape = recovery's email→OTP front + invite's create→set-password→activate tail, so it reuses those steps wholesale. The pauses: **`SignupForm`** (email, with `collectUsername` a username too — and the "I already have an account" action that cross-links to login) → **`PincodeForm`** (the emailed OTP) → **`SetPasswordForm`** (password chosen _after_ verification) → finish (auto-login, tokens issued). Where `resolveMfaPolicy` answers `required`, the finish redirects to `loginUrl` instead (reason `fresh-login-required`), and the first sign-in enrolls the factor.
 
 **Verify-first, so the password is never held in workflow state across the OTP wait** — the account row is created only after the email is proven, and the password is set on the shared `SetPasswordForm` afterward.
 
 **Anti-enumeration by construction.** Every submitted email gets the _same_ OTP pause — account existence is resolved only at `signup-create-user`, _after_ proof-of-ownership. A new email creates the user (inactive → password set → activated) and auto-logs-in; an already-registered email finishes with a redirect to `loginUrl` (reason `already-registered`) and **never** issues tokens. A signup abandoned before its password is continued by signing up again with the same email: the same account (marked `account.pendingSignup` until the password is set), with fresh `prepareUser` extras. An inactive account that did not come from such a signup — admin-created, invited, deactivated — counts as registered. An attacker on the wire sees identical behavior either way.
 
 **Off by default.** `resolveSignupPolicy(ctx)` returns `allowSignup: false` (invite-only is the safe default); a deployment opts into open self-serve by overriding it to `true` (and flips the login form's `signup` alt-action on via `resolveAlternateCredentials`). Required app columns (e.g. a NOT-NULL `tenantId`) come from the **same `prepareUser` hook invite uses** — an override distinguishes signup by the absence of `invitedBy` + empty `roles`. `signup-extra-step` is the post-creation extension seam (seed app rows, welcome email, etc.). It IS in `DEFAULT_AUTH_WORKFLOWS`, so it runs via the public `/auth/trigger`.
+
+#### A username of their own {#signup-username}
+
+By default the email is the username. With `collectUsername: true` the flow opens on `SignupUsernameForm` — `SignupForm` with a required username field — and the account is created under that name:
+
+```ts
+protected override resolveSignupPolicy() {
+  return { allowSignup: true, collectUsername: true };
+}
+
+protected override prepareUser(input: { email?: string; username?: string }) {
+  return { email: input.email }; // your `@aooth.user.email` column
+}
+```
+
+- **Return the email from `prepareUser`** for your `@aooth.user.email` column. Otherwise the address is no handle of the account: the user can neither sign in nor recover with it, and signing up again with it creates a second account. `prepareUser` also gets the picked `username`.
+- The name is normalised (Unicode NFKC, trimmed) and checked by `validateChosenUsername(ctx, username)`, as for [invites](./invites#the-invitee-picks-a-username): `USERNAME_NOT_ALLOWED` or, when it is another account's username, `CHOOSE_USERNAME_TAKEN` on the `username` field.
+- Typing the email itself as the username means `username := email`. It is never answered as taken, so the form does not tell whether the address has an account. What an anonymous visitor can learn is whether a **username** is taken. A name that another account has as a different handle is refused only after the emailed code.
+- A name taken between the form and the account's creation pauses once more, after the code, on `InviteChooseUsernameForm` (`forms.inviteChooseUsername`) and asks only for another username. The same happens for a name held by an unfinished signup of another email, or in use as another handle.
+- Continuing an abandoned signup gives the account the username picked this time.
+- Your own `forms.signup` is used as it is, so it needs a `username` field; the step requires a value even when the field is optional. `SignupUsernameForm` can be extended.
 
 ### One-time codes {#one-time-codes}
 

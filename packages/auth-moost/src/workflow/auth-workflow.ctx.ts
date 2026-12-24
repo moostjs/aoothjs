@@ -750,6 +750,10 @@ export interface AuthWfSignupState {
   collectUsername?: boolean;
   /** Set by `signup-form` once a valid email (+ optional username) is submitted — gates the OTP loop. */
   submitted?: boolean;
+  /** `collectUsername`: the picked username, normalised. Unset when it is the email itself. */
+  username?: string;
+  /** Set while `signup-create-user` asks for another username: the picked one was taken meanwhile. */
+  usernameTaken?: boolean;
 }
 
 /**

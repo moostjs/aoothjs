@@ -110,9 +110,47 @@ new AppAuth(
 
 ## The invitee picks a username
 
-By default the invited email is the login handle. With `inviteUsername: 'choose'` the accept phase first pauses on `InviteChooseUsernameForm` (replace it via `forms.inviteChooseUsername`), before the password step. The pick is normalised (Unicode NFKC, trimmed) and checked by the overridable `validateChosenUsername(ctx, username)` — by default at most 256 characters, no whitespace or control characters, and no `@` unless it is the invited address itself (a chosen name must not look like another user's email handle); a refusal re-pauses with `USERNAME_NOT_ALLOWED`. A taken username re-pauses with `CHOOSE_USERNAME_TAKEN` ("This username is taken"). The pick replaces the login handle; the invited email stays the correspondence address (`account.verifiedEmail`, recorded once the invite is accepted — not with `return-link`, where the click proves no inbox).
+By default the invited email is the login handle. With `inviteUsername: 'choose'` the accept phase first pauses on `InviteChooseUsernameForm` (replace it via `forms.inviteChooseUsername`), before the password step. The pick is normalised (Unicode NFKC, trimmed) and checked by the overridable `validateChosenUsername(ctx, username)` — by default at most 256 characters, no whitespace or control characters, no `@` unless it is the invited address itself, and no phone number with a country code such as `+4915112345` (a chosen name must not look like another user's email or phone handle); a refusal re-pauses with `USERNAME_NOT_ALLOWED`. A taken username re-pauses with `CHOOSE_USERNAME_TAKEN` ("This username is taken"). The pick replaces the login handle; the invited email stays the correspondence address (`account.verifiedEmail`, recorded once the invite is accepted — not with `return-link`, where the click proves no inbox).
 
 - **DO** return the address from `prepareUser` for your `@aooth.user.email` column (`{ email: input.email }`) when invitees choose a username. Without it the address is no longer a handle of the account: the invitee can neither sign in nor recover with it, and inviting the same address again creates a second account.
+
+## Inviting people without an email address {#invites-without-email}
+
+The `email` field of the invite form is only the login handle of the new account. To invite someone who has no email address, replace `forms.invite` with a form whose `email` is a plain string that carries the **username**, and hand the link over yourself with `inviteDelivery: 'return-link'`:
+
+```as
+@meta.label 'Invite a colleague'
+@wf.context.pass 'public'
+export interface UsernameInviteForm {
+    @meta.label 'Username'
+    @meta.required
+    @expect.pattern '^[a-z0-9._-]{3,32}$', '', 'Use 3 to 32 small letters, digits, dots, dashes or underscores'
+    email: string
+
+    @ui.form.type 'multiselect'
+    @ui.form.fn.options '(_, _data, context) => Array.isArray(context.public?.admin?.availableRoles) ? context.public.admin.availableRoles.map(r => ({ key: r, label: r })) : []'
+    @meta.label 'Roles'
+    roles?: string[]
+
+    @wf.action.withData 'resend'
+    @ui.form.fn.hidden '() => true'
+    resend?: ui.action
+}
+```
+
+```ts
+{
+  forms: { invite: UsernameInviteForm },
+  inviteDelivery: "return-link",
+  inviteLinkUrl: (token, { userId }) =>
+    `${env.FRONTEND_URL}/invite?wfs=${token}${userId ? `&uid=${userId}` : ""}`,
+}
+```
+
+- Every invite hook gets the username in `email`: `prepareUser`, `inferAdminRoles`, `duplicateInviteCheck`. **DON'T** write it to your email column.
+- The form is the only check of the name (`validateChosenUsername` applies to `inviteUsername: 'choose'`): put the allowed characters in its `@expect.pattern`, without `@`.
+- Accepting such a link records no `account.verifiedEmail`.
+- The account has no address, so the user cannot recover a forgotten password by email: an administrator sets a new one.
 
 ## Re-invites {#re-invites}
 

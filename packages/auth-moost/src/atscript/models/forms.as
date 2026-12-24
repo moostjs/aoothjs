@@ -195,13 +195,16 @@ export interface EmailIdentifierForm {
 /**
  * Self-signup identifier form — the entry pause of `auth/signup/flow`.
  *
- * Intentionally email-only: the flow is verify-first, so the user proves
- * email ownership via OTP BEFORE the account is created, and the password is
- * set afterwards on the shared `SetPasswordForm` (so no plaintext password is
- * ever held in workflow state across the OTP wait). `username` defaults to the
- * email; consumers who want a distinct username — or richer profile capture —
- * override this form via `setupAuthWorkflows({ forms: { signup: MyForm } })`
- * and read the extra fields in a `signup-form` / `signup-extra-step` override.
+ * No password here: the flow is verify-first, so the user proves email
+ * ownership via OTP BEFORE the account is created, and the password is set
+ * afterwards on the shared `SetPasswordForm` (so no plaintext password is ever
+ * held in workflow state across the OTP wait).
+ *
+ * The email becomes the username; with `collectUsername: true` in
+ * `resolveSignupPolicy` the pause shows `SignupUsernameForm` instead. For
+ * richer profile capture, override this form via
+ * `setupAuthWorkflows({ forms: { signup: MyForm } })` and read the extra fields
+ * in a `signup-form` / `signup-extra-step` override.
  */
 @meta.label 'Create your account'
 @meta.description 'Enter your email to get started — we will send you a verification code.'
@@ -223,6 +226,23 @@ export interface SignupForm {
     @ui.form.attr 'align', 'center'
     @ui.form.pushDown
     backToLogin?: ui.action
+}
+
+/**
+ * `SignupForm` with a username of the user's own — shown in its place when
+ * `resolveSignupPolicy` returns `collectUsername: true`.
+ */
+@meta.label 'Create your account'
+@meta.description 'Enter your email and pick a username — we will send you a verification code.'
+@wf.context.pass 'public'
+export interface SignupUsernameForm extends SignupForm {
+    @ui.form.order 15
+    @ui.form.type 'text'
+    @meta.label 'Username'
+    @ui.form.autocomplete 'username'
+    @meta.required
+    @expect.maxLength 256
+    username: string
 }
 
 /**
@@ -368,9 +388,10 @@ export interface InviteForm {
 }
 
 /**
- * Invite accept — the invitee picks their own username (shown only when
- * `AuthWorkflowOpts.inviteUsername` is `'choose'`). Runs before the
- * password step; the invited email stays the correspondence address.
+ * Username pick. Invite accept, when `AuthWorkflowOpts.inviteUsername` is
+ * `'choose'`: before the password step; the invited email stays the
+ * correspondence address. Self-signup with `collectUsername: true`: only when
+ * the name from `SignupUsernameForm` was taken before the account was created.
  */
 @meta.label 'Choose your username'
 @meta.description 'You will use it to sign in.'

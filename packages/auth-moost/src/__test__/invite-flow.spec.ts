@@ -14,7 +14,7 @@ import { AuthWorkflow } from "../workflow/auth-workflow";
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
 import { peekInvite } from "../workflow/invite-peek";
 import { createAuthEmailOutlet } from "../workflows/auth-email-outlet";
-import { ExtendedInviteForm } from "./fixtures/invite-ext.as";
+import { ExtendedInviteForm, UsernameInviteForm } from "./fixtures/invite-ext.as";
 import {
   completeAccept,
   type FlowResponse,
@@ -152,6 +152,46 @@ describe("A1: inviteDelivery (F34)", () => {
     const user = await app.users.getUser(userId);
     expect(user.account.pendingInvitation).toBe(false);
     expect(user.account.verifiedEmail).toBeUndefined();
+  });
+
+  it("'return-link' invites someone without an email address, by username", async () => {
+    // WHY: the documented recipe — the invite form's `email` is a plain string.
+    const prepared: unknown[] = [];
+    @Inherit()
+    @Injectable()
+    @Controller()
+    class ByUsername extends FlowWorkflow {
+      protected override prepareUser(input: { email?: string }) {
+        prepared.push(input.email);
+        return {};
+      }
+    }
+    const app = await prepareFlowApp({
+      workflowClass: ByUsername,
+      workflowOpts: {
+        forms: { invite: UsernameInviteForm },
+        inviteDelivery: "return-link",
+        inviteLinkUrl,
+        autoLoginOnInvite: false,
+      },
+    });
+    const refused = await issueInvite(app, "Not A Name");
+    expect(refused.body.inputRequired.context.errors).toHaveProperty("email");
+    await issueInvite(app, "carol");
+    const headers = await issuerHeaders(app);
+    const started = await app.start("auth/invite/start", headers);
+    const resent = await app.submit(
+      started.body.wfs,
+      { action: "resend", formData: { email: "carol" } },
+      headers,
+    );
+    const token = new URL(resent.body.data.inviteLink).searchParams.get("wfs")!;
+    await completeAccept(app, (await openLink(app, token)).body.wfs);
+    const user = await app.users.findByHandle("carol");
+    expect(user?.account.active).toBe(true);
+    expect(user?.account.verifiedEmail).toBeUndefined();
+    expect(prepared).toEqual(["carol"]);
+    expect(await app.users.verifyPassword(user!.id, INVITEE_PASSWORD)).toBe(true);
   });
 
   it("the default email delivery still records verifiedEmail on accept", async () => {

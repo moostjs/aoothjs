@@ -152,6 +152,7 @@ import {
   Select2faForm,
   SetPasswordForm,
   SignupForm,
+  SignupUsernameForm,
   StepUpConfirmForm,
   TermsBumpForm,
 } from "../atscript/models/forms.as";
@@ -1112,6 +1113,12 @@ export class AuthWorkflow {
      * not opened it yet) and without an `email`.
      */
     emailVerified?: boolean;
+    /**
+     * Signup with `collectUsername` only: the username the account is created
+     * under; unset when that is the email. Return the email for your email
+     * column then (`{ email }`) — else it is no handle of the account.
+     */
+    username?: string;
     roles: string[];
     invitedBy?: string;
     /** Invite only: the app context from {@link resolveInviteContext}. */
@@ -1563,8 +1570,10 @@ export class AuthWorkflow {
    * `resolveAlternateCredentials().signup`); a deployment that wants open
    * self-serve overrides this to `true` (and flips the login form's `signup`
    * alt-action on via `resolveAlternateCredentials`). `collectUsername: false`
-   * means `username := email`; override + replace `opts.forms.signup` to
-   * collect a distinct username. There is intentionally no rate-limit field
+   * means `username := email`; `true` shows `SignupUsernameForm`, which asks for one
+   * (checked by {@link validateChosenUsername}) — a custom `opts.forms.signup`
+   * needs a `username` field then, and {@link prepareUser} must return the
+   * email for your email column. There is intentionally no rate-limit field
    * here yet — override the `signup-form` step (or front it with a captcha /
    * IP gate) for abuse control; the OTP resend cooldown already bounds repeat
    * sends per run.
@@ -4227,11 +4236,13 @@ export class AuthWorkflow {
   }
 
   /**
-   * Username policy for `inviteUsername: 'choose'`, applied to the normalised
-   * (NFKC, trimmed) pick. Return a message code to refuse it. Default: at most
-   * 256 characters, no whitespace or control characters, and no `@` unless it
-   * is the invited address itself — a chosen name must not look like someone
-   * else's email handle (sign-in resolves `username` before email columns).
+   * Username policy for `inviteUsername: 'choose'` and a signup with
+   * `collectUsername`, applied to the normalised (NFKC, trimmed) pick. Return a
+   * message code to refuse it. Default: at most 256 characters, no whitespace
+   * or control characters, no `@` unless it is the invited (typed) address
+   * itself, and no phone number with a country code (`+49…`) — a chosen name
+   * must not look like someone else's email or phone handle (sign-in resolves
+   * `username` before those columns).
    */
   protected validateChosenUsername(ctx: AuthWfCtx, username: string): AoothMessageCode | undefined {
     if (username.length === 0 || username.length > 256) return "USERNAME_NOT_ALLOWED";
@@ -4240,6 +4251,7 @@ export class AuthWorkflow {
     if (username.includes("@") && username.toLowerCase() !== ctx.email?.toLowerCase()) {
       return "USERNAME_NOT_ALLOWED";
     }
+    if (/^\+[\d().-]+$/.test(username)) return "USERNAME_NOT_ALLOWED";
     return undefined;
   }
 
@@ -7337,16 +7349,26 @@ export class AuthWorkflow {
   }
 
   /**
-   * Collect the signup email (verify-first — no account exists yet). First
-   * entry pauses on `SignupForm`; on submit, stashes `ctx.email` and flips
+   * Collect the signup email (verify-first — no account exists yet), and with
+   * `collectUsername` a username. First entry pauses on `SignupForm` (or
+   * `SignupUsernameForm`); on
+   * submit, stashes `ctx.email` (+ `ctx.signup.username`) and flips
    * `ctx.signup.submitted` to open the OTP loop. `backToLogin` aborts to the
-   * login page. The bundled form is email-only (`username := email`); a custom
-   * `opts.forms.signup` + an override here can collect more.
+   * login page. A custom `opts.forms.signup` + an override here can collect
+   * more.
+   *
+   * A taken username is refused here, before the email is proven — so nothing
+   * about the typed email's account may show: the email itself as the username
+   * is not looked up, and `signup-create-user` answers, after the code, for a
+   * name held by a signup that stopped before its password (that account may be
+   * this email's) and for one that is another handle of an account.
    */
   @Step("signup-form")
   @Public()
   async signupForm(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
-    const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.signup);
+    const own = this.opts.forms.signup;
+    const form = ctx.signup?.collectUsername && own === SignupForm ? SignupUsernameForm : own;
+    const wf = this.useAtscriptWfPublic(ctx, form);
     if (wf.resolveAction() === "backToLogin") {
       // "I already have an account" — a deliberate cross-link to sign-in (NOT a
       // cancel), since signup is typically the initial flow. `goto-login`
@@ -7362,11 +7384,54 @@ export class AuthWorkflow {
     }
     const input = wf.resolveInput() as { email: string };
     ctx.email = input.email;
-    (ctx.signup ??= {}).submitted = true;
+    const signup = (ctx.signup ??= {});
+    if (signup.collectUsername) {
+      this.takeSignupUsername(ctx, wf, input.email);
+      const name = signup.username;
+      const holder = name && (await this.users.findByHandle(name));
+      const byUsername = holder && holder.username.toLowerCase() === name.toLowerCase();
+      if (byUsername && !this.isUnfinishedSignup(holder)) {
+        throw this.throwPublic(ctx, wf, {
+          errors: { username: this.msg("CHOOSE_USERNAME_TAKEN") },
+        });
+      }
+    }
+    signup.submitted = true;
     // Move off the cheap encapsulated start onto the durable store strategy so
     // the OTP + password-set pauses survive restarts (mirrors recovery's `request`).
     swapStrategy("store");
     return undefined;
+  }
+
+  /**
+   * Read the username submitted on `wf`'s form into `ctx.signup.username`
+   * (unset when it is `email` itself: `username := email`), refusing a missing
+   * or disallowed one on the field.
+   */
+  private takeSignupUsername(
+    ctx: AuthWfCtx,
+    wf: ReturnType<typeof useAtscriptWf>,
+    email: string,
+  ): void {
+    const signup = (ctx.signup ??= {});
+    const input = wf.resolveInput() as { username?: string };
+    const username = normalizeUsername(input.username ?? "");
+    if (username.toLowerCase() === normalizeUsername(email).toLowerCase()) {
+      delete signup.username;
+      return;
+    }
+    const refused = username
+      ? this.validateChosenUsername(ctx, username)
+      : "AOOTH_ADDRESS_REQUIRED"; // "This field is required"
+    if (refused) throw this.throwPublic(ctx, wf, { errors: { username: this.msg(refused) } });
+    signup.username = username;
+  }
+
+  /** The pause that asks a signup for another username: the picked one was taken meanwhile. */
+  private askOtherSignupUsername(ctx: AuthWfCtx): unknown {
+    (ctx.signup ??= {}).usernameTaken = true;
+    const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.inviteChooseUsername);
+    return this.throwPublic(ctx, wf, { errors: { username: this.msg("CHOOSE_USERNAME_TAKEN") } });
   }
 
   /**
@@ -7379,7 +7444,10 @@ export class AuthWorkflow {
    * arms the shared password-set phase (`newPasswordRequired`); the reused
    * `activate-user` step flips it active AFTER the password is set. A signup
    * abandoned before its password ({@link isAbandonedSignup}) is continued on
-   * the same account, with fresh `prepareUser` extras.
+   * the same account, with fresh `prepareUser` extras and, with
+   * `collectUsername`, the username picked now. A picked username taken since
+   * the form pauses this step on `forms.inviteChooseUsername` until a free one
+   * is submitted.
    */
   @Step("signup-create-user")
   @Public()
@@ -7392,21 +7460,53 @@ export class AuthWorkflow {
       this.finishSignupAlreadyRegistered();
       return undefined;
     }
+    const signup = (ctx.signup ??= {});
+    if (signup.usernameTaken) {
+      const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.inviteChooseUsername);
+      this.takeSignupUsername(ctx, wf, email);
+      delete signup.usernameTaken;
+    }
+    const { username } = signup;
+    const usernameTaken = async (): Promise<boolean> => {
+      const holder = username && (await this.users.findByHandle(username));
+      return !!holder && holder.id !== existing?.id;
+    };
+    if (await usernameTaken()) throw this.askOtherSignupUsername(ctx);
+    // A write that lost the picked username to a concurrent one — a conflict on
+    // any other column is not solved by another name.
+    const lostUsername = async (err: unknown): Promise<boolean> =>
+      err instanceof UserAuthError && err.type === "ALREADY_EXISTS" && (await usernameTaken());
     // Reuse the invite `prepareUser` hook to source app-required columns
     // (e.g. a NOT-NULL `tenantId`). Signup is distinguishable inside an
     // override by the absence of `invitedBy` + empty `roles`.
-    const extras = (await this.prepareUser({ email, roles: [], emailVerified: true })) ?? {};
+    const extras =
+      (await this.prepareUser({
+        email,
+        roles: [],
+        emailVerified: true,
+        ...(username && { username }),
+      })) ?? {};
     if (resumed) {
-      if (Object.keys(extras).length > 0) await this.users.update(existing.id, extras);
+      const patch = {
+        ...(signup.collectUsername && { username: username ?? email }),
+        ...extras,
+      };
+      try {
+        if (Object.keys(patch).length > 0) await this.users.update(existing.id, patch);
+      } catch (err) {
+        if (await lostUsername(err)) throw this.askOtherSignupUsername(ctx);
+        throw err;
+      }
       return this.armSignupPassword(ctx, existing.id);
     }
     let created: UserCredentials;
     try {
-      // username := email (bundled form is email-only); no password yet — the
-      // shared SetPasswordForm collects it next, so nothing plaintext is held
-      // in wf-state across the OTP wait.
-      created = await this.users.createUser(email, undefined, extras);
+      // username := email unless one was picked; no password yet — the shared
+      // SetPasswordForm collects it next, so nothing plaintext is held in
+      // wf-state across the OTP wait.
+      created = await this.users.createUser(username ?? email, undefined, extras);
     } catch (err) {
+      if (await lostUsername(err)) throw this.askOtherSignupUsername(ctx);
       // Race: a concurrent signup created the row between findByHandle and here.
       if (err instanceof UserAuthError && err.type === "ALREADY_EXISTS") {
         this.finishSignupAlreadyRegistered();
@@ -7428,13 +7528,13 @@ export class AuthWorkflow {
    * deactivated never matches.
    */
   private isAbandonedSignup(user: UserCredentials, email: string): boolean {
+    return this.isUnfinishedSignup(user) && this.users.storedHandle(user, email) !== undefined;
+  }
+
+  /** Whether `user` is a signup, of any email, that has not set its password yet. */
+  private isUnfinishedSignup(user: UserCredentials): boolean {
     const { pendingSignup, active, locked } = user.account;
-    return (
-      pendingSignup === true &&
-      !active &&
-      !locked &&
-      this.users.storedHandle(user, email) !== undefined
-    );
+    return pendingSignup === true && !active && !locked;
   }
 
   /** Continue a signup run on the account `id`: its password comes next. */
@@ -8817,7 +8917,7 @@ export class AuthWorkflow {
   @WorkflowSchema<AuthWfCtx>([
     { id: "init-signup" }, // resolve policy → ctx.signup; ctx.autoLogin=true; gate allowSignup
     { break: (ctx) => !ctx.signup?.allowSignup }, // disabled → init-signup emitted the terminal
-    { id: "signup-form" }, // collect email → ctx.email + ctx.signup.submitted
+    { id: "signup-form" }, // collect email (+ username) → ctx.email + ctx.signup.submitted
     { break: (ctx) => !ctx.signup?.submitted || !!ctx.aborted }, // backToLogin aborted
 
     // Email-ownership OTP — reuse the shared pincode pair. `ctx.mfa.method` is
@@ -8832,6 +8932,7 @@ export class AuthWorkflow {
 
     // Email proven → create the (inactive) account. Existence check is HERE,
     // not earlier, so the wire path is identical for new vs taken emails.
+    // Pauses for another username when the picked one was taken meanwhile.
     { id: "signup-create-user", condition: (ctx) => !!ctx.otp?.verified && !ctx.subject },
     { break: (ctx) => !ctx.subject }, // taken-email path finished without a subject
 
