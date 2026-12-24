@@ -1,0 +1,100 @@
+import { generateTotpCode, generateTotpSecret } from "@aooth/user";
+import { Controller, Inherit, Injectable } from "moost";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { type FlowResponse, FlowWorkflow, prepareFlowApp } from "./flow-utils";
+
+// The two flows a signed-in user runs on their own account — change password
+// and manage MFA — pause between requests, while the account changes in another
+// window or another person signs in at the browser.
+
+@Inherit()
+@Injectable()
+@Controller()
+class RequiredMfaWorkflow extends FlowWorkflow {
+  protected override resolveMfaPolicy() {
+    return {
+      mode: "required" as const,
+      availableTransports: ["email" as const, "sms" as const, "totp" as const],
+      issuer: "Test",
+    };
+  }
+}
+
+const PASSWORD = "Password123!";
+const TOTP = generateTotpSecret();
+const MANAGE = "/auth/add-mfa";
+
+const formOf = (res: FlowResponse) => res.body.inputRequired?.payload?.id;
+const bodyOf = (res: FlowResponse) => JSON.stringify(res.body).slice(0, 400);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+async function boot() {
+  const app = await prepareFlowApp({ workflowClass: RequiredMfaWorkflow });
+  const id = await app.seedUser("alice", PASSWORD);
+  await app.users.addMfaMethod(id, { name: "totp", value: TOTP, confirmed: true });
+  await app.users.addMfaMethod(id, { name: "email", value: "a@example.test", confirmed: true });
+  await app.users.setDefaultMfaMethod(id, "totp");
+  const bearer = async (userId: string, kind?: string) => ({
+    authorization: `Bearer ${(await app.auth.issue(userId, { kind, ttl: 3_600_000 })).accessToken}`,
+  });
+  const alice = await bearer(id);
+  const factors = async () => (await app.users.getUser(id)).mfa.methods.map((m) => m.name);
+  /** A manage-MFA window past its step-up, on the menu. */
+  const openMenu = async () => {
+    const opened = await app.post(MANAGE, { wfid: "auth/add-mfa/flow" }, alice);
+    vi.setSystemTime(Date.now() + 60_000); // a TOTP code counts once
+    const input = { formData: { code: generateTotpCode(TOTP), rememberDevice: false } };
+    const menu = await app.post(MANAGE, { wfs: opened.body.wfs, input }, alice);
+    expect(formOf(menu), bodyOf(menu)).toBe("ManageMfaForm");
+    return menu;
+  };
+  const submit = (at: FlowResponse, formData: object) =>
+    app.post(MANAGE, { wfs: at.body.wfs, input: { formData } }, alice);
+  return { app, id, alice, bearer, factors, openMenu, submit };
+}
+
+describe("manage MFA under a required policy: the last factor stays", () => {
+  it("two windows on the confirmation, one after the other: the second removes nothing", async () => {
+    const { factors, openMenu, submit } = await boot();
+    const one = await submit(await openMenu(), { operation: "remove:email" });
+    const two = await submit(await openMenu(), { operation: "remove:totp" });
+    expect(formOf(two), bodyOf(two)).toBe("RemoveMfaConfirmForm");
+
+    expect((await submit(one, {})).body.data).toMatchObject({ removed: true, method: "email" });
+    expect((await submit(two, {})).body.data).toEqual({
+      added: false,
+      reason: "last-required-factor",
+    });
+    expect(await factors()).toEqual(["totp"]);
+  });
+
+  it("two windows confirming at the same moment: one removes, one is refused", async () => {
+    const { factors, openMenu, submit } = await boot();
+    const one = await submit(await openMenu(), { operation: "remove:email" });
+    const two = await submit(await openMenu(), { operation: "remove:totp" });
+    const done = await Promise.all([submit(one, {}), submit(two, {})]);
+    expect(done.filter((res) => res.body.data?.removed)).toHaveLength(1);
+    expect(done.filter((res) => res.body.data?.reason === "last-required-factor")).toHaveLength(1);
+    expect(await factors()).toHaveLength(1);
+  });
+
+  it("the menu offers what the account has now", async () => {
+    const { app, id, factors, openMenu, submit } = await boot();
+    const menu = await openMenu();
+    await app.users.removeMfaMethod(id, "email");
+    const again = await submit(menu, { operation: "remove:totp" });
+    expect(formOf(again), bodyOf(again)).toBe("ManageMfaForm");
+    expect(JSON.stringify(again.body)).toContain("at least one two-factor method");
+    // The removed factor can be added again.
+    const adding = await submit(again, { operation: "add:email" });
+    expect(formOf(adding), bodyOf(adding)).toBe("EnrollAddressForm");
+    expect(await factors()).toEqual(["totp"]);
+  });
+});

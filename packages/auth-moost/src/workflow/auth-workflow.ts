@@ -36,7 +36,6 @@ import {
   maskEmail,
   maskPhone,
   type MfaMethod,
-  type MfaMethodInfo,
   PASSWORD_POLICY_MESSAGES,
   pickDefinedProfile,
   SEEN_DEVICES_DEFAULT_CAP,
@@ -2966,14 +2965,8 @@ export class AuthWorkflow {
     const policy = policyResult instanceof Promise ? await policyResult : policyResult;
     const all = policy.availableTransports;
     const user = await this.users.getUser(username);
-    const enrolledKinds = new Set(
-      this.users
-        .getAvailableMfaMethods(user.mfa)
-        .map((m) => this.mfaKindOf(m.name))
-        .filter((k): k is MfaTransport => k !== null),
-    );
-    // Un-enrolled transports = the "Add" options on the manage menu.
-    const candidates = all.filter((t) => !enrolledKinds.has(t));
+    const enrolledKinds = new Set(this.confirmedFactors(user).map((m) => m.kind));
+    const candidates = this.unenrolledTransports(all, user);
     // Step-up whenever the user has ANY confirmed factor — re-verify identity
     // before letting them manage factors. HOW depends on what's challengeable:
     // a factor whose kind the policy still allows can be MFA-challenged; if the
@@ -3003,6 +2996,12 @@ export class AuthWorkflow {
     // as login-time forced enrolment.)
     if (user.mfa?.defaultMethod) m.keepExistingDefault = true;
     return undefined;
+  }
+
+  /** The transports of `all` the user has no confirmed factor of: the "Add" options of the manage menu. */
+  private unenrolledTransports(all: MfaTransport[], user: UserCredentials): MfaTransport[] {
+    const enrolled = new Set(this.confirmedFactors(user).map((m) => m.kind));
+    return all.filter((t) => !enrolled.has(t));
   }
 
   // ── Authentication entry (2) ──
@@ -4791,21 +4790,40 @@ export class AuthWorkflow {
 
   /**
    * The keep-at-least-one rule: removing the user's LAST confirmed factor under
-   * a `required` policy can never succeed. The single source for the predicate
-   * `manage-menu` mirrors into `addMfa.removeBlocked` (to drop the Remove option)
-   * AND `confirm-remove-mfa` re-checks before its pause (defence in depth) — so
-   * a policy change (e.g. "keep at least two", or a backup-codes exception)
-   * lands in one place, not two copies that can drift.
+   * a `required` policy can never succeed. Judged on the account as it is now —
+   * another window may have removed a factor since this run's step-up. The
+   * single source for the predicate `manage-menu` mirrors into
+   * `addMfa.removeBlocked` (to drop the Remove option) AND `confirm-remove-mfa`
+   * checks before its pause and again in the write that removes — so a policy
+   * change (e.g. "keep at least two", or a backup-codes exception) lands in one
+   * place, not in copies that can drift.
    */
-  private isLastRequiredFactor(ctx: AuthWfCtx): boolean {
-    return (ctx.mfa?.enrolledMethods?.length ?? 0) <= 1 && ctx.mfaPolicy?.mode === "required";
+  private isLastRequiredFactor(ctx: AuthWfCtx, user: UserCredentials): boolean {
+    return ctx.mfaPolicy?.mode === "required" && this.policyFactors(ctx, user).length <= 1;
+  }
+
+  /** The user's confirmed MFA methods, as the forms list them. */
+  private confirmedFactors(user: UserCredentials): MfaSummary[] {
+    return this.users.getAvailableMfaMethods(user.mfa).flatMap((m) => {
+      const kind = this.mfaKindOf(m.name);
+      return kind ? [{ kind, methodName: m.name, masked: m.masked, isDefault: m.isDefault }] : [];
+    });
+  }
+
+  /** {@link confirmedFactors} of the transports the policy allows. */
+  private policyFactors(ctx: AuthWfCtx, user: UserCredentials): MfaSummary[] {
+    return this.confirmedFactors(user).filter((m) =>
+      ctx.mfaPolicy?.availableTransports.includes(m.kind),
+    );
   }
 
   /**
    * Manage-MFA menu — pauses on `ManageMfaForm` and routes the chosen
    * `operation` (`add:<t>` / `replace:<t>` / `remove:<t>`). Only reached when
    * the user has ≥1 confirmed factor (a zero-MFA user goes straight to the enrol
-   * picker). Re-checks the locked set + candidate membership server-side, then
+   * picker). Offers, and checks the choice against, the factors the account has
+   * now, not those of the step-up. Re-checks the locked set + candidate
+   * membership server-side, then
    * sets `ctx.addMfa.action`/`target` (and pre-seeds `mfaEnroll.method` for
    * add/change). `cancel`, or nothing actionable, aborts to the finish terminal.
    */
@@ -4815,9 +4833,12 @@ export class AuthWorkflow {
   async manageMenu(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     this.requireSubject(ctx);
     const addMfa = (ctx.addMfa ??= {});
-    const enrolled = ctx.mfa?.enrolledMethods ?? [];
+    const user = await this.users.getUser(ctx.subject);
+    const enrolled = this.policyFactors(ctx, user);
+    (ctx.mfa ??= {}).enrolledMethods = enrolled;
     const locked = new Set(addMfa.locked ?? []);
-    const candidates = addMfa.candidates ?? [];
+    const candidates = this.unenrolledTransports(ctx.mfaPolicy?.availableTransports ?? [], user);
+    addMfa.candidates = candidates;
     const changeable = enrolled.filter((e) => !locked.has(e.kind));
     // Nothing to add and nothing changeable → benign finish (avoids a radio
     // form with zero options that could never be submitted).
@@ -4829,7 +4850,7 @@ export class AuthWorkflow {
     // succeed (`confirm-remove-mfa`'s keep-at-least-one guard) — compute the
     // flag BEFORE the pause so `ManageMfaForm` omits the Remove option (and
     // explains why) instead of offering a dead-end.
-    if (this.isLastRequiredFactor(ctx)) {
+    if (this.isLastRequiredFactor(ctx, user)) {
       addMfa.removeBlocked = true;
     } else {
       delete addMfa.removeBlocked;
@@ -4895,7 +4916,9 @@ export class AuthWorkflow {
    * Manage-MFA remove confirmation. Pauses on `RemoveMfaConfirmForm`; the
    * 'Remove' submit performs the removal, 'Cancel' aborts. Re-checks the locked
    * set and the keep-at-least-one rule (LAST confirmed factor under a
-   * `required` policy) BEFORE the pause — and an un-removable state aborts to
+   * `required` policy) BEFORE the pause, the latter also in the write that
+   * removes the factor, so of two windows removing the last two factors at the
+   * same moment one is refused — and an un-removable state aborts to
    * the `finish-add-mfa` terminal (reason on `addMfa.blocked`) instead of
    * pausing: `manage-menu` filters these operations out, so arriving here
    * blocked means a stale/crafted route, and a retryable form whose only
@@ -4910,13 +4933,14 @@ export class AuthWorkflow {
     const username = ctx.subject;
     const addMfa = (ctx.addMfa ??= {});
     const target = addMfa.target as MfaTransport;
-    const enrolled = ctx.mfa?.enrolledMethods ?? [];
     if ((addMfa.locked ?? []).includes(target)) {
       addMfa.blocked = "method-locked";
       ctx.aborted = true;
       return undefined;
     }
-    if (this.isLastRequiredFactor(ctx)) {
+    const user = await this.users.getUser(username);
+    let last = this.isLastRequiredFactor(ctx, user);
+    if (last) {
       addMfa.blocked = "last-required-factor";
       ctx.aborted = true;
       return undefined;
@@ -4927,8 +4951,19 @@ export class AuthWorkflow {
       return undefined;
     }
     wf.resolveInput(); // pauses on first arrival; the 'Remove' submit resumes here
-    const methodName = enrolled.find((e) => e.kind === target)?.methodName ?? target;
-    await this.withStoreErrorTranslation(() => this.users.removeMfaMethod(username, methodName));
+    const methodName =
+      this.policyFactors(ctx, user).find((e) => e.kind === target)?.methodName ?? target;
+    await this.withStoreErrorTranslation(() =>
+      this.users.removeMfaMethod(username, methodName, (now) => {
+        last = this.isLastRequiredFactor(ctx, now);
+        return last;
+      }),
+    );
+    if (last) {
+      addMfa.blocked = "last-required-factor";
+      ctx.aborted = true;
+      return undefined;
+    }
     addMfa.removed = target;
     return undefined;
   }
@@ -5343,19 +5378,8 @@ export class AuthWorkflow {
     if (rounds > MAX_MFA_ROUNDS) throw new HttpError(500, "The MFA loop makes no progress");
     const user = await this.users.getUserSnapshot(ctx.subject, current());
     const mfa = (ctx.mfa ??= {});
-    const methods = this.users.getAvailableMfaMethods(user.mfa);
-    const all: MfaSummary[] = methods
-      .filter((m: MfaMethodInfo) => this.mfaKindOf(m.name) !== null)
-      .map((m: MfaMethodInfo) => {
-        const kind = this.mfaKindOf(m.name) as "sms" | "email" | "totp";
-        return {
-          kind,
-          methodName: m.name,
-          masked: m.masked,
-          isDefault: m.isDefault,
-        };
-      });
-    const available = all.filter((m) => ctx.mfaPolicy?.availableTransports.includes(m.kind));
+    const all = this.confirmedFactors(user);
+    const available = this.policyFactors(ctx, user);
     let summary = available;
     if (!ctx.addMfa) {
       const offered = new Set((await this.offeredFactors(ctx, user)).map((m) => m.name));

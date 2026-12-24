@@ -351,10 +351,12 @@ Returns only transferable policies, meaning those built by `definePasswordPolicy
 ```ts
 addMfaMethod(id: string, method: MfaMethod): Promise<void>
 confirmMfaMethod(id: string, name: string): Promise<void>
-removeMfaMethod(id: string, name: string): Promise<void>
+removeMfaMethod(id: string, name: string, unless?: (user: UserCredentials) => boolean): Promise<void>
 ```
 
 `addMfaMethod` upserts by `name`. Removing the current `defaultMethod` clears it.
+
+`unless` keeps a rule such as "at least one factor stays" under parallel removals: it is asked with the record the write is based on, and nothing is removed when it answers `true`. It can be asked more than once (the write retries on a concurrent change), so keep it free of side effects other than noting its last answer.
 
 ### `verifyMfa`
 

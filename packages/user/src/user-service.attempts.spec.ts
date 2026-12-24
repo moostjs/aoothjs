@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { UserAuthError } from "./errors";
 import { generateTotpCode, generateTotpSecret } from "./mfa/totp";
 import { UserStoreMemory } from "./store/memory";
+import type { UserCredentials } from "./types";
 import { UserService } from "./user-service";
 
 const FAST_SCRYPT = { scryptN: 1024, scryptR: 1, scryptP: 1, keyLength: 32 };
@@ -222,6 +223,16 @@ describe("concurrent writes to the arrays of a user row", () => {
     await svc.setDefaultMfaMethod(id, "sms");
     await svc.removeMfaMethod(id, "sms");
     expect((await svc.getUser(id)).mfa).toMatchObject({ methods: [], defaultMethod: "" });
+  });
+
+  it("removeMfaMethod with `unless` keeps the last method under parallel removals", async () => {
+    await svc.addMfaMethod(id, email);
+    const last = (user: UserCredentials) => user.mfa.methods.length <= 1;
+    await Promise.all([
+      svc.removeMfaMethod(id, "sms", last),
+      svc.removeMfaMethod(id, "email", last),
+    ]);
+    expect(await names()).toHaveLength(1);
   });
 
   it("setDefaultMfaMethod never points at a method removed meanwhile", async () => {

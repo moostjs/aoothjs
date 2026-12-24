@@ -797,15 +797,29 @@ export class UserService<T extends object = object> {
     });
   }
 
-  async removeMfaMethod(id: string, name: string): Promise<void> {
-    await this.store.withCas(id, (user) => ({
-      set: {
-        mfa: {
-          methods: user.mfa.methods.filter((m) => m.name !== name),
-          ...(user.mfa.defaultMethod === name && { defaultMethod: "" }),
-        },
-      },
-    }));
+  /**
+   * Remove the MFA method `name`; one that was the default clears the default.
+   * With `unless`, nothing is removed when it answers `true` for the record the
+   * write is based on — the record cannot change between that check and the
+   * removal, so a rule like "keep at least one" holds under parallel removals.
+   */
+  async removeMfaMethod(
+    id: string,
+    name: string,
+    unless?: (user: UserCredentials) => boolean,
+  ): Promise<void> {
+    await this.store.withCas(id, (user) =>
+      unless?.(user)
+        ? null
+        : {
+            set: {
+              mfa: {
+                methods: user.mfa.methods.filter((m) => m.name !== name),
+                ...(user.mfa.defaultMethod === name && { defaultMethod: "" }),
+              },
+            },
+          },
+    );
   }
 
   async setDefaultMfaMethod(id: string, name: string): Promise<void> {

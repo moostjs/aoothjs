@@ -17,6 +17,7 @@ import type {
   AuthWfAltCredsPolicy,
   AuthWfCtx,
   AuthzReauthPolicy,
+  MfaSummary,
   MfaTransport,
 } from "../workflow/auth-workflow.ctx";
 import type { AuthDeliveryPayload } from "../workflow/auth-workflow";
@@ -2145,12 +2146,20 @@ describe("Manage-MFA remove-last-factor dead-end (removeBlocked + abort-to-finis
     { kind: "totp" as const, methodName: "totp", masked: "", isDefault: false },
   ];
 
+  /** A user with these confirmed factors; returns the id. */
+  const seedFactors = async (users: UserService, factors: MfaSummary[]) => {
+    const { id } = await users.createUser("with-factors", "pw");
+    for (const { methodName } of factors) {
+      await users.addMfaMethod(id, { name: methodName, value: "a@x.co", confirmed: true });
+    }
+    return id;
+  };
+
   it("manage-menu computes removeBlocked for the last factor under a required policy", async () => {
-    const { wf } = makeStubFormWorkflow();
+    const { wf, users } = makeStubFormWorkflow();
     wf.stubAction = "cancel"; // bail right after the flag is computed
     const ctx: AuthWfCtx = {
-      subject: "u1",
-      mfa: { enrolledMethods: oneEmail },
+      subject: await seedFactors(users, oneEmail),
       mfaPolicy: { mode: "required", availableTransports: ["email", "totp"], issuer: "x" },
       addMfa: { candidates: ["totp"] },
     };
@@ -2161,32 +2170,31 @@ describe("Manage-MFA remove-last-factor dead-end (removeBlocked + abort-to-finis
   });
 
   it("manage-menu leaves removeBlocked unset under optional policy or with >1 factors", async () => {
-    const { wf } = makeStubFormWorkflow();
+    const { wf, users } = makeStubFormWorkflow();
     wf.stubAction = "cancel";
     const optional: AuthWfCtx = {
-      subject: "u1",
-      mfa: { enrolledMethods: oneEmail },
+      subject: await seedFactors(users, oneEmail),
       mfaPolicy: { mode: "optional", availableTransports: ["email", "totp"], issuer: "x" },
       addMfa: { candidates: ["totp"], removeBlocked: true }, // stale flag must be dropped
     };
     await wf.manageMenu(optional);
     expect(optional.addMfa?.removeBlocked).toBeUndefined();
+    const other = makeStubFormWorkflow();
+    other.wf.stubAction = "cancel";
     const twoFactors: AuthWfCtx = {
-      subject: "u1",
-      mfa: { enrolledMethods: emailPlusTotp },
+      subject: await seedFactors(other.users, emailPlusTotp),
       mfaPolicy: { mode: "required", availableTransports: ["email", "totp", "sms"], issuer: "x" },
       addMfa: { candidates: ["sms"] },
     };
-    await wf.manageMenu(twoFactors);
+    await other.wf.manageMenu(twoFactors);
     expect(twoFactors.addMfa?.removeBlocked).toBeUndefined();
   });
 
   it("manage-menu rejects a crafted remove of the blocked factor (option was filtered)", async () => {
-    const { wf } = makeStubFormWorkflow();
+    const { wf, users } = makeStubFormWorkflow();
     wf.stubInput = { operation: "remove:email" };
     const ctx: AuthWfCtx = {
-      subject: "u1",
-      mfa: { enrolledMethods: oneEmail },
+      subject: await seedFactors(users, oneEmail),
       mfaPolicy: { mode: "required", availableTransports: ["email", "totp"], issuer: "x" },
       addMfa: { candidates: ["totp"] },
     };
