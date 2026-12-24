@@ -66,6 +66,21 @@ function lazyCredentialId(ctx: { credentialId: string }, token: string): void {
   });
 }
 
+/** A session id: a UUIDv7 — random, with the sign-in time in its first 48 bits. */
+function newSessionId(now: number): string {
+  const ms = Math.floor(now).toString(16).padStart(12, "0");
+  return `${ms.slice(0, 8)}-${ms.slice(8)}-7${randomUUID().slice(15)}`;
+}
+
+/** The time a UUIDv7 carries; `undefined` for any other id. */
+function timeOfSessionId(sessionId: string): number | undefined {
+  return UUID_V7.test(sessionId)
+    ? Number.parseInt(sessionId.slice(0, 8) + sessionId.slice(9, 13), 16)
+    : undefined;
+}
+
+const UUID_V7 = /^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
+
 /** Smallest map size an amortized expiry sweep runs at. */
 const MIN_SWEEP_SIZE = 1024;
 
@@ -557,7 +572,7 @@ export class AuthCredential<TPayload extends object = object> {
     // Mint the session id once and stamp it on BOTH the access and refresh
     // tokens (and, via the rotation copies below, every future rotation), so a
     // single login is one stable, opaque session for its whole lifetime.
-    const sessionId = providedSessionId ?? randomUUID();
+    const sessionId = providedSessionId ?? newSessionId(now);
     if (credentialKindOf(effectiveMetadata) === "session") {
       await this.enforceConcurrencyLimit(userId, sessionId);
     }
@@ -1105,6 +1120,11 @@ export class AuthCredential<TPayload extends object = object> {
         // login-time metadata (copied forward on rotation).
         if (!metadata && e.metadata) metadata = e.metadata;
       }
+      // The rows of a sliding session expire one after the other, the sign-in's
+      // among them: its time is in the session id. Not later than the oldest row
+      // — such an id was not made at the sign-in (an app's own UUIDv7).
+      const signedInAt = timeOfSessionId(sessionId);
+      if (signedInAt !== undefined && signedInAt < createdAt) createdAt = signedInAt;
       // Only rotated-out rows left: the current tokens were revoked one by one.
       const expiresAt = refreshExpiresAt ?? accessExpiresAt;
       if (expiresAt === undefined) continue;

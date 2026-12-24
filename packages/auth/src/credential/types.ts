@@ -150,7 +150,8 @@ export interface CredentialState {
    * once by `issue()` and copied forward onto every rotation (access + refresh),
    * so a single login = one `sessionId` for its whole lifetime. The keystone for
    * grouping access/refresh/rotations into one row in {@link SessionInfo} and for
-   * per-session revoke. Opaque + random; never derived from token material.
+   * per-session revoke. A UUIDv7 unless the caller supplied one: random, with the
+   * sign-in time in it; never derived from token material.
    */
   sessionId?: string;
   /**
@@ -171,7 +172,11 @@ export interface SessionInfo {
   /** Stable across rotation; see {@link CredentialState.sessionId}. */
   sessionId: string;
   userId: string;
-  /** `issuedAt` of the session's origin credential. */
+  /**
+   * When the session signed in, read from its session id. An app-supplied id
+   * that is no UUIDv7 carries no time: then `issuedAt` of the oldest credential
+   * still stored, which moves forward as those of a sliding session expire.
+   */
   createdAt: number;
   /** Newest activity time across the family; falls back to `createdAt` when untracked. */
   lastSeenAt?: number;
