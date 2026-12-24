@@ -3083,6 +3083,7 @@ export class AuthWorkflow {
       // pauses survive restarts. Pre-validation stays encapsulated (no server row),
       // so an idle login form can't 410-GONE. Sticky for the rest of the run.
       swapStrategy("store");
+      await this.clearShadowLockout(input.username);
       await this.bindSignedInUser(ctx, result.user);
       // `prepare-semantic-flags` keeps this decision.
       ctx.isFirstLogin = result.firstLogin;
@@ -3137,9 +3138,12 @@ export class AuthWorkflow {
 
   /**
    * Whether a failed password sign-in answers "Account locked" — see
-   * `AuthWorkflowOpts.lockoutDisclosure`. Under `'uniform'` an unknown or
-   * inactive handle keeps a shadow failure counter in `lockoutShadowStore`
-   * that mirrors a real account exactly: every failure counts, a lock starts
+   * `AuthWorkflowOpts.lockoutDisclosure`. Under `'uniform'` every handle, one
+   * of a real account too, keeps a shadow failure counter in
+   * `lockoutShadowStore`, and "locked" is the answer while either lock holds:
+   * the counter folds case and outer space, the user store may not, so a
+   * counter for unknown handles alone would tell them apart. It mirrors a real
+   * account exactly: every failure counts, a lock starts
    * when `failures >= threshold` and none is active, the tripping attempt
    * still reads "Invalid credentials", the count starts over with the lock
    * (a real account's restarts when its timed lock lapses — nothing counts
@@ -3155,22 +3159,39 @@ export class AuthWorkflow {
   ): Promise<boolean> {
     const mode = this.opts.lockoutDisclosure;
     if (mode === "generic") return false;
-    if (err.type === "LOCKED") return true;
-    if (mode !== "uniform" || (err.type !== "NOT_FOUND" && err.type !== "INACTIVE")) return false;
+    const locked = err.type === "LOCKED";
+    if (mode !== "uniform") return locked;
+    return (await this.countShadowFailure(ctx, handle)) || locked;
+  }
+
+  /** The store keys of a handle's shadow failure count and shadow lock. */
+  private shadowKeys(handle: string): { fail: string; lock: string } {
+    const id = sha256url(handle.trim().toLowerCase());
+    return { fail: `shadow-fail:${id}`, lock: `${SHADOW_LOCK_PREFIX}${id}` };
+  }
+
+  /** The right password, or a reset that unlocks, ends a handle's shadow count and lock ({@link failedLoginReadsLocked}). */
+  private async clearShadowLockout(handle: string): Promise<void> {
+    if (this.opts.lockoutDisclosure !== "uniform") return;
+    const { fail, lock } = this.shadowKeys(handle);
+    const store = this.opts.lockoutShadowStore;
+    await Promise.all([store.reset?.(fail), store.reset?.(lock)]);
+  }
+
+  /** Count a failure in the handle's shadow counter; whether its shadow lock held already. */
+  private async countShadowFailure(ctx: AuthWfCtx, handle: string): Promise<boolean> {
     const { threshold, duration } = {
       ...this.users.getConfig().lockout,
       ...this.lockoutOverride(ctx),
     };
     if (threshold <= 0) return false;
     const store = this.opts.lockoutShadowStore;
-    const id = sha256url(handle.trim().toLowerCase());
-    const lockKey = `${SHADOW_LOCK_PREFIX}${id}`;
+    const { fail: failKey, lock: lockKey } = this.shadowKeys(handle);
     if (store.get && (await store.get(lockKey)) > 0) {
       // A permanent lock never lapses while someone keeps trying.
       if (duration <= 0) await store.expire?.(lockKey, SHADOW_TTL_MS);
       return true;
     }
-    const failKey = `shadow-fail:${id}`;
     const failures = await store.hit(failKey, SHADOW_TTL_MS);
     // A fresh counter already got the full TTL from `hit`; later ones slide.
     if (failures > 1) await store.expire?.(failKey, SHADOW_TTL_MS);
@@ -6509,6 +6530,7 @@ export class AuthWorkflow {
   async unlockAccount(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     if (!ctx.subject) return undefined;
     await this.users.unlockAccount(ctx.subject);
+    if (ctx.email) await this.clearShadowLockout(ctx.email);
     return undefined;
   }
 

@@ -95,7 +95,7 @@ export interface AuthWorkflowOpts {
    */
   lockoutDisclosure?: "uniform" | "generic" | "reveal";
   /**
-   * Counter store for the `'uniform'` shadow lockout of unknown handles and
+   * Counter store for the `'uniform'` shadow lockout of typed handles and
    * for the magic-link send cooldown (one link per account and purpose per
    * `mfa.pincodeResendTimeoutMs`). Default: one process-wide in-memory store —
    * pass a shared store (e.g. `RateLimitStoreRedis`) when several instances

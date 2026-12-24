@@ -175,3 +175,44 @@ describe(
     });
   },
 );
+
+// WHY: the shadow counter folds case and outer space, the user store may not.
+// Failures under a spelling only the shadow counter takes for the handle must
+// not tell a real account ("invalid": its own count is untouched) from nobody
+// ("locked").
+describe("lockoutDisclosure 'uniform' — other spellings of the handle", { timeout: 60_000 }, () => {
+  const THRESHOLD = 3;
+  const boot = async () => {
+    const app = await prepareFlowApp({
+      userConfig: { lockout: { threshold: THRESHOLD, duration: 60_000 } },
+      workflowOpts: { lockoutShadowStore: new RateLimitStoreMemory() },
+    });
+    await app.seedUser("alice", "Password123!");
+    const failWith = async (handle: string) =>
+      (await app.login(handle, "wrong-password")).body.inputRequired.context.errors.__form;
+    return { app, failWith };
+  };
+
+  it.each([
+    ["alice", " alice"],
+    ["alice", "ALICE"],
+    ["ghost", " ghost"],
+    ["ghost", "GHOST"],
+  ])("%s, after as many failures as lock it on '%s'", async (handle, spelling) => {
+    const { failWith } = await boot();
+    const read: string[] = [];
+    for (let i = 0; i < THRESHOLD; i++) read.push(await failWith(spelling));
+    read.push(await failWith(handle));
+    expect(read).toEqual([INVALID, INVALID, INVALID, LOCKED]);
+  });
+
+  it("the right password still signs in, and the shadow count starts over with it", async () => {
+    const { app, failWith } = await boot();
+    for (let i = 0; i < THRESHOLD; i++) await failWith(" alice");
+    expect(await failWith("alice")).toBe(LOCKED);
+    const signedIn = await app.login("alice", "Password123!");
+    expect(signedIn.body.inputRequired?.payload?.id).toBe("EnrollPickMethodForm");
+    // not locked, and an earlier failure is not held against a user who signs in
+    expect(await failWith("alice")).toBe(INVALID);
+  });
+});
