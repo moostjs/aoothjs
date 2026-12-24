@@ -554,6 +554,11 @@ export class AsArbacDbController<
     return checkArbacWrite(ctx, requireRequestScopes());
   }
 
+  /** Not for a time series: its rows cannot be read back, so {@link guardWrite} decides alone. */
+  protected override usesCheckWrite(): boolean {
+    return super.usesCheckWrite() && !this.table.timeSeries;
+  }
+
   /** `this.table` as the write guards see it (the generic `T` defeats structural matching). */
   private get guardedTable(): ArbacWriteTable & NestedWriteTable {
     return this.table as unknown as ArbacWriteTable & NestedWriteTable;

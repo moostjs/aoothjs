@@ -364,6 +364,10 @@ A binding (or `ref`) to a dictionary served by an `AsArbacJsonValueHelpControlle
 
 Every field an expression reads (`sum(price*qty)`), every `first(field)` / `last(field)` field and every `$rowOrder` key goes through the same field gates as aggregates and `$sort`. A field the scope hides answers `400 Unknown field "x"`, and a group-level expression cannot reach a hidden column through an alias. `$rowOrder` is also a control: `controls: { $rowOrder: false }` answers 403 when a query uses it (whitelists: see the [`ControlGate` table](#control-gates)).
 
+#### Time series {#time-series}
+
+A table with `@db.mongo.timeseries` is insert-only, and a written row cannot be read back. Its inserts are therefore checked before the write only, on every adapter: a submitted row outside the scope's `check` is a 403, and so is a row the check cannot be decided from. That is a check with a [relational predicate](#relational-filter-predicates-some-none) or a `$regex`, or one on a field whose missing value the database fills in. An optional field left out counts as `null`. Let `check` compare fields every row carries, or pin them with `set`. `useArbacDbScope().writeOptions(table)` follows the same rule.
+
 #### Insert ignore (`POST /?$onConflict=ignore`)
 
 Ignore mode is an insert like any other: it needs the insert grant, `prepareRequest` sees it as `ctx.onConflict`, and the [insert rule](#write-pipeline) applies to every submitted row, conflicting or not. Conflicting rows are skipped by the database and never reach the post-write check, so this mode closes the residual: a `check` that cannot be decided before the write is refused with 403. In a handler of your own, pass the mode to `useArbacDbScope().writeOptions(table, { onConflict: "ignore" })`.

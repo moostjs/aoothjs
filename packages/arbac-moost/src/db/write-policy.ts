@@ -125,6 +125,8 @@ export interface ArbacWriteTable {
    * path outside it is refused (403) before the write. Absent → not checked.
    */
   readonly flatMap?: ReadonlyMap<string, unknown>;
+  /** Set for a time series: its inserted rows cannot be read back, so they are decided up front. */
+  readonly timeSeries?: unknown;
 }
 
 /**
@@ -327,9 +329,11 @@ export async function guardArbacWrite(
     // never answers 409 where the same fresh row answers 403 (no existence
     // probe). What cannot be decided in memory is left to the post-write
     // check — except in ignore mode, which skips conflicting rows and so
-    // hides them from it: fail closed.
+    // hides them from it, and for a time series, whose rows cannot be read
+    // back: fail closed.
     const verdict = insertRowsVerdict(written.rows, eff.check);
-    if (verdict === false || (verdict === undefined && ignoreConflicts)) {
+    const unchecked = ignoreConflicts || table.timeSeries !== undefined;
+    if (verdict === false || (verdict === undefined && unchecked)) {
       throw arbacHttpError(403, "ARBAC_ROW_OUT_OF_SCOPE");
     }
   }

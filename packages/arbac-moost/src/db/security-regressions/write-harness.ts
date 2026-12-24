@@ -27,6 +27,7 @@ import {
   WfDocRow,
   WfGroup,
   WfMember,
+  WfReading,
   WfShelf,
 } from "./fixtures/write-fixtures.as";
 import { boot, send } from "./relations-harness";
@@ -54,6 +55,7 @@ const TABLES: Record<string, unknown> = {
   WfBook,
   WfGroup,
   WfMember,
+  WfReading,
 };
 const VIEWS = [WfDocRow, WfBookRow];
 
@@ -113,6 +115,7 @@ const TABLE_CONTROLLERS = [
   controller(WfAuthor, "authors"),
   controller(WfBook, "books"),
   controller(WfGroup, "groups"),
+  controller(WfReading, "readings"),
 ];
 const VIEW_CONTROLLERS = [controller(WfDocRow, "doc-rows"), controller(WfBookRow, "book-rows")];
 

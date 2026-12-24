@@ -1,11 +1,12 @@
 import { AnnotationSpec, defineConfig } from "@atscript/core";
 import dbPlugin from "@atscript/db/plugin";
+import mongoPlugin from "@atscript/db-mongo/plugin";
 import ts from "@atscript/typescript";
 import arbacPlugin from "./src/plugin";
 
 export default defineConfig({
   rootDir: "src",
-  plugins: [ts(), dbPlugin(), arbacPlugin()],
+  plugins: [ts(), dbPlugin(), mongoPlugin(), arbacPlugin()],
   format: "dts",
   unknownAnnotation: "warn",
   // Stand-ins for atscript-ui's `@ui.valueHelp` (a dictionary binding) and the keys naming its

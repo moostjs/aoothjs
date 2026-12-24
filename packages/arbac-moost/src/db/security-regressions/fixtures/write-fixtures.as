@@ -195,3 +195,17 @@ export interface WfMember {
     @db.rel.FK
     groupId: WfGroup.id
 }
+
+// A time series: insert-only, and a written row cannot be read back. `id` is an ordinary field.
+@db.table 'wf_readings'
+@db.mongo.timeseries 'minute'
+export interface WfReading {
+    at: mongo.timeseries.time
+
+    @db.mongo.timeseries.key
+    site: string
+
+    id: number
+    value: number
+    note?: string
+}

@@ -183,7 +183,8 @@ export async function useArbacDbScope<T = unknown>(): Promise<ArbacDbScopeHelper
         assertNestedWritesAllowed(rows.rows, scopes, table, rows.action);
         await guardArbacWrite(rows, scopes, table, table, opts?.onConflict === "ignore");
       },
-      check: (ctx) => checkArbacWrite(ctx, scopes),
+      // A time series refuses a post-write check; its guard decides alone.
+      ...(table.timeSeries ? {} : { check: (ctx) => checkArbacWrite(ctx, scopes) }),
     }),
     removeOptions: <Row extends object>(table: ArbacGuardedTable): TDeleteOptions<Row> => ({
       isFieldVisible: visibleOn(table),
