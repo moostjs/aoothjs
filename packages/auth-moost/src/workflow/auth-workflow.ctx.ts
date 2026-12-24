@@ -282,7 +282,7 @@ export interface AuthWfMagicLinkState {
   purpose: "recovery" | "login";
   /** The account the identifier resolved to — unset for an unknown identifier. */
   subject?: string;
-  /** The typed identifier, normalised — kept only until the send (the cooldown key of an unknown one). */
+  /** The typed identifier, normalised (also the cooldown key of an unknown one). */
   identifier?: string;
   /** Where the link went (an inbox the account proved) — unset when nothing was sent. */
   address?: string;

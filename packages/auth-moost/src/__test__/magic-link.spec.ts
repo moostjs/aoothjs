@@ -27,6 +27,8 @@ let sameBrowser = false;
 let sourceCalls = 0;
 /** `deliverSkipped` calls — link requests that sent nothing. */
 const skipped: AuthDeliverySkip[] = [];
+/** An app that sends a link to what was typed. */
+let typedAddress = false;
 /** Test seam: `deliverSkipped` throws after recording (an app queue that is down). */
 let skipThrows = false;
 
@@ -52,6 +54,11 @@ class MagicWorkflow extends FlowWorkflow {
     const base = super.resolveMfaPolicy(ctx) as NonNullable<AuthWfCtx["mfaPolicy"]>;
     return { ...base, mode: mfaMode };
   }
+  protected override async magicLinkAddress(
+    ...args: Parameters<FlowWorkflow["magicLinkAddress"]>
+  ): Promise<string | undefined> {
+    return typedAddress ? args[1].identifier : super.magicLinkAddress(...args);
+  }
   protected override deliverSkipped(skip: AuthDeliverySkip): void {
     skipped.push(skip);
     if (skipThrows) throw new Error("queue down");
@@ -72,6 +79,7 @@ async function boot(
 ): Promise<PreparedFlowApp> {
   recoveryMode = "magicLink";
   tamperPurpose = undefined;
+  typedAddress = false;
   mfaMode = "disabled";
   sameBrowser = false;
   skipped.length = 0;
@@ -525,6 +533,17 @@ describe("a link sent to an address the account no longer has", () => {
     expect(JSON.stringify(used.body)).toContain("invalid or has expired");
     expect(used.body.data).toBeUndefined();
     expect(await app.auth.listSessions(userId)).toEqual([]);
+  });
+
+  it("a magicLinkAddress() of the app that reads the typed identifier gets it at the use too", async () => {
+    const app = await boot();
+    typedAddress = true;
+    const userId = await app.seedUser(EMAIL, PASSWORD);
+    await app.users.setVerifiedEmail(userId, NEW);
+    await requestSignInLink(app, EMAIL);
+    expect(app.emails[0].target).toBe(EMAIL);
+    const used = await use(app, app.emails[0].token);
+    expect(used.body.data?.userId, JSON.stringify(used.body)).toBe(userId);
   });
 
   it("recovery: refused, the new address stays the proven one", async () => {

@@ -7517,7 +7517,6 @@ export class AuthWorkflow {
     if (address) ml.address = address;
     const cooldownKey = sha256url(`${ml.purpose}|${ml.subject ?? ml.identifier ?? ""}`);
     const deliver = (await this.claimLinkSend(cooldownKey)) && !!address;
-    delete ml.identifier;
     if (ml.purpose === "login" && ctx.alternateCredentials?.magicLinkSameBrowser) {
       // Bind the link to this browser (set for every request alike).
       ml.browser = this.bindMagicLinkBrowser();
