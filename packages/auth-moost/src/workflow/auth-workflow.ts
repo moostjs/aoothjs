@@ -1098,6 +1098,9 @@ export class AuthWorkflow {
    * `createUser` time (the `create-user` step), and a first-time federated
    * login applies it from `sso-callback` (post-create `users.update`). Default:
    * `{}`. Override to populate e.g. a required `tenantId` from request context.
+   * Signup and invite write the email to the `emailField` column of the
+   * `UserService` config themselves, unless the result has that key; `null`
+   * keeps it empty.
    *
    * `email` is optional: a federated profile can carry no email, so overrides
    * must tolerate `email === undefined`. Such a profile can also carry an
@@ -1115,8 +1118,7 @@ export class AuthWorkflow {
     emailVerified?: boolean;
     /**
      * Signup with `collectUsername` only: the username the account is created
-     * under; unset when that is the email. Return the email for your email
-     * column then (`{ email }`) — else it is no handle of the account.
+     * under; unset when that is the email.
      */
     username?: string;
     roles: string[];
@@ -1127,6 +1129,19 @@ export class AuthWorkflow {
     form?: Record<string, unknown>;
   }): Promise<Record<string, unknown>> | Record<string, unknown> {
     return {};
+  }
+
+  /**
+   * `extras` with the invited or signed-up `email` in the email handle column
+   * (`emailField` of the `UserService` config) when {@link prepareUser} left it
+   * out — else the address is no handle of an account with a username of its
+   * own. `null` there keeps the column empty; an invite by username
+   * has no address to write.
+   */
+  private withEmailField(extras: Record<string, unknown>, email: string): Record<string, unknown> {
+    const field = this.users.emailField;
+    if (!field || extras[field] !== undefined || !EMAIL_SHAPE.test(email)) return extras;
+    return { ...extras, [field]: email };
   }
 
   /**
@@ -1572,8 +1587,7 @@ export class AuthWorkflow {
    * alt-action on via `resolveAlternateCredentials`). `collectUsername: false`
    * means `username := email`; `true` shows `SignupUsernameForm`, which asks for one
    * (checked by {@link validateChosenUsername}) — a custom `opts.forms.signup`
-   * needs a `username` field then, and {@link prepareUser} must return the
-   * email for your email column. There is intentionally no rate-limit field
+   * needs a `username` field then. There is intentionally no rate-limit field
    * here yet — override the `signup-form` step (or front it with a captcha /
    * IP gate) for abuse control; the OTP resend cooldown already bounds repeat
    * sends per run.
@@ -4027,7 +4041,7 @@ export class AuthWorkflow {
     };
     // A falsy result means "no extras" — never a reason to skip creating the user.
     const extras = (await this.prepareUser(preparedInput)) ?? {};
-    (ctx.admin ??= {}).userExtras = extras;
+    (ctx.admin ??= {}).userExtras = this.withEmailField(extras, ctx.email);
     return undefined;
   }
 
@@ -7472,53 +7486,52 @@ export class AuthWorkflow {
       return !!holder && holder.id !== existing?.id;
     };
     if (await usernameTaken()) throw this.askOtherSignupUsername(ctx);
-    // A write that lost the picked username to a concurrent one — a conflict on
-    // any other column is not solved by another name.
+    // A write that lost the picked username to a concurrent one, or to a store
+    // that reserves names of its own and says so — a conflict on any other
+    // column is not solved by another name.
     const lostUsername = async (err: unknown): Promise<boolean> =>
-      err instanceof UserAuthError && err.type === "ALREADY_EXISTS" && (await usernameTaken());
+      err instanceof UserAuthError &&
+      err.type === "ALREADY_EXISTS" &&
+      ((!!username && err.details?.field === "username") || (await usernameTaken()));
     // Reuse the invite `prepareUser` hook to source app-required columns
     // (e.g. a NOT-NULL `tenantId`). Signup is distinguishable inside an
     // override by the absence of `invitedBy` + empty `roles`.
-    const extras =
-      (await this.prepareUser({
-        email,
-        roles: [],
-        emailVerified: true,
-        ...(username && { username }),
-      })) ?? {};
-    if (resumed) {
-      const patch = {
-        ...(signup.collectUsername && { username: username ?? email }),
-        ...extras,
-      };
-      try {
-        if (Object.keys(patch).length > 0) await this.users.update(existing.id, patch);
-      } catch (err) {
-        if (await lostUsername(err)) throw this.askOtherSignupUsername(ctx);
-        throw err;
-      }
-      return this.armSignupPassword(ctx, existing.id);
-    }
-    let created: UserCredentials;
+    const prepared = await this.prepareUser({
+      email,
+      roles: [],
+      emailVerified: true,
+      ...(username && { username }),
+    });
+    const extras = this.withEmailField(prepared ?? {}, email);
+    let id: string;
     try {
-      // username := email unless one was picked; no password yet — the shared
-      // SetPasswordForm collects it next, so nothing plaintext is held in
-      // wf-state across the OTP wait.
-      created = await this.users.createUser(username ?? email, undefined, extras);
+      if (resumed) {
+        id = existing.id;
+        const patch = {
+          ...(signup.collectUsername && { username: username ?? email }),
+          ...extras,
+        };
+        if (Object.keys(patch).length > 0) await this.users.update(id, patch);
+      } else {
+        // username := email unless one was picked; no password yet — the shared
+        // SetPasswordForm collects it next, so nothing plaintext is held in
+        // wf-state across the OTP wait.
+        id = (await this.users.createUser(username ?? email, undefined, extras)).id;
+      }
     } catch (err) {
       if (await lostUsername(err)) throw this.askOtherSignupUsername(ctx);
-      // Race: a concurrent signup created the row between findByHandle and here.
+      // Race: a concurrent signup took the email since `findByHandle` above.
       if (err instanceof UserAuthError && err.type === "ALREADY_EXISTS") {
         this.finishSignupAlreadyRegistered();
         return undefined;
       }
       throw err;
     }
-    // Until the password is set, signing up again with this email continues here.
-    await this.users.update(created.id, {
-      account: { pendingSignup: true },
-    } as Partial<UserCredentials>);
-    return this.armSignupPassword(ctx, created.id);
+    if (!resumed) {
+      // Until the password is set, signing up again with this email continues here.
+      await this.users.update(id, { account: { pendingSignup: true } } as Partial<UserCredentials>);
+    }
+    return this.armSignupPassword(ctx, id);
   }
 
   /**

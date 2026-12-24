@@ -112,7 +112,7 @@ new AppAuth(
 
 By default the invited email is the login handle. With `inviteUsername: 'choose'` the accept phase first pauses on `InviteChooseUsernameForm` (replace it via `forms.inviteChooseUsername`), before the password step. The pick is normalised (Unicode NFKC, trimmed) and checked by the overridable `validateChosenUsername(ctx, username)` — by default at most 256 characters, no whitespace or control characters, no `@` unless it is the invited address itself, and no phone number with a country code such as `+4915112345` (a chosen name must not look like another user's email or phone handle); a refusal re-pauses with `USERNAME_NOT_ALLOWED`. A taken username re-pauses with `CHOOSE_USERNAME_TAKEN` ("This username is taken"). The pick replaces the login handle; the invited email stays the correspondence address (`account.verifiedEmail`, recorded once the invite is accepted — not with `return-link`, where the click proves no inbox).
 
-- **DO** return the address from `prepareUser` for your `@aooth.user.email` column (`{ email: input.email }`) when invitees choose a username. Without it the address is no longer a handle of the account: the invitee can neither sign in nor recover with it, and inviting the same address again creates a second account.
+- **DO** set `emailField` in the [`UserService` config](/user/service) when invitees choose a username: the workflow then writes the invited address to that `@aooth.user.email` column, unless your `prepareUser` returns the column itself (`null` keeps it empty). Without it, return the address from `prepareUser` (`{ email: input.email }`), else it is no longer a handle of the account: the invitee can neither sign in nor recover with it, and inviting the same address again creates a second account.
 
 ## Inviting people without an email address {#invites-without-email}
 
@@ -147,7 +147,7 @@ export interface UsernameInviteForm {
 }
 ```
 
-- Every invite hook gets the username in `email`: `prepareUser`, `inferAdminRoles`, `duplicateInviteCheck`. **DON'T** write it to your email column.
+- Every invite hook gets the username in `email`: `prepareUser`, `inferAdminRoles`, `duplicateInviteCheck`. **DON'T** write it to your email column (with `emailField` set, the workflow writes only a value that is an email address).
 - The form is the only check of the name (`validateChosenUsername` applies to `inviteUsername: 'choose'`): put the allowed characters in its `@expect.pattern`, without `@`.
 - Accepting such a link records no `account.verifiedEmail`.
 - The account has no address, so the user cannot recover a forgotten password by email: an administrator sets a new one.

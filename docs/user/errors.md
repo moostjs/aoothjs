@@ -93,7 +93,7 @@ No `details` payload. Triggered everywhere an identity lookup is required and th
 throw new UserAuthError("ALREADY_EXISTS", "User already exists");
 ```
 
-No `details`. Custom stores must throw this themselves on a unique-handle conflict — duplicate `username` **or** any configured secondary handle field (`UserStoreMemory.create` and the atscript-db adapter both do). See [Credentials Model](/user/credentials) for how handle fields are declared.
+The bundled stores give no `details`. A store that also refuses usernames for a reason of its own (reserved names) adds `{ field: "username" }`: a [signup with a username](/moost/workflows#signup-username) then asks for another one. Custom stores must throw this themselves on a unique-handle conflict — duplicate `username` **or** any configured secondary handle field (`UserStoreMemory.create` and the atscript-db adapter both do). See [Credentials Model](/user/credentials) for how handle fields are declared.
 
 ### `INACTIVE`
 

@@ -586,15 +586,14 @@ protected override resolveSignupPolicy() {
   return { allowSignup: true, collectUsername: true };
 }
 
-protected override prepareUser(input: { email?: string; username?: string }) {
-  return { email: input.email }; // your `@aooth.user.email` column
-}
+// where you create the UserService: the column of the proven address
+new UserService(store, { emailField: getAoothUserHandleSpec(MyUser).emailField });
 ```
 
-- **Return the email from `prepareUser`** for your `@aooth.user.email` column. Otherwise the address is no handle of the account: the user can neither sign in nor recover with it, and signing up again with it creates a second account. `prepareUser` also gets the picked `username`.
+- **Set `emailField`** in the [`UserService` config](/user/service) to your `@aooth.user.email` column: the workflow writes the proven address there, unless `prepareUser` returns that column itself (`null` keeps it empty). Without `emailField`, return it from `prepareUser` (`{ email: input.email }`). Otherwise the address is no handle of the account: the user can neither sign in nor recover with it, and signing up again with it creates a second account. `prepareUser` also gets the picked `username`.
 - The name is normalised (Unicode NFKC, trimmed) and checked by `validateChosenUsername(ctx, username)`, as for [invites](./invites#the-invitee-picks-a-username): `USERNAME_NOT_ALLOWED` or, when it is another account's username, `CHOOSE_USERNAME_TAKEN` on the `username` field.
 - Typing the email itself as the username means `username := email`. It is never answered as taken, so the form does not tell whether the address has an account. What an anonymous visitor can learn is whether a **username** is taken. A name that another account has as a different handle is refused only after the emailed code.
-- A name taken between the form and the account's creation pauses once more, after the code, on `InviteChooseUsernameForm` (`forms.inviteChooseUsername`) and asks only for another username. The same happens for a name held by an unfinished signup of another email, or in use as another handle.
+- A name taken between the form and the account's creation pauses once more, after the code, on `InviteChooseUsernameForm` (`forms.inviteChooseUsername`) and asks only for another username. The same happens for a name held by an unfinished signup of another email, or in use as another handle, and when your user store refuses a name of its own accord: throw `new UserAuthError("ALREADY_EXISTS", message, { field: "username" })` from `create` or `update`. `ALREADY_EXISTS` without that field, for a name no account has, ends the signup as already registered.
 - Continuing an abandoned signup gives the account the username picked this time.
 - Your own `forms.signup` is used as it is, so it needs a `username` field; the step requires a value even when the field is optional. `SignupUsernameForm` can be extended.
 

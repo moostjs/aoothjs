@@ -155,8 +155,9 @@ export interface UserServiceConfig {
   /**
    * Name of the consumer's `@aooth.user.email`-annotated column (resolved at
    * boot by `getAoothUserHandleSpec` in arbac-moost and threaded here as
-   * plain config). When set, `getCorrespondenceEmail` prefers that column's
-   * value over `account.verifiedEmail` and the confirmed email MFA method.
+   * plain config). When set, the signup and invite workflows write the email
+   * there, and `getCorrespondenceEmail` falls back to its value when there is
+   * neither an `account.verifiedEmail` nor a confirmed email MFA method.
    */
   emailField?: string;
 }

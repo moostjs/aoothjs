@@ -156,6 +156,11 @@ export class UserService<T extends object = object> {
     });
   }
 
+  /** The email handle column of the users table (`config.emailField`), when configured. */
+  get emailField(): string | undefined {
+    return this.config.emailField;
+  }
+
   /**
    * Subscribe to user writes made through this service (or its store): the
    * listener gets the written user's id once the write settles (`undefined`

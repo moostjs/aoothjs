@@ -44,20 +44,20 @@ user.id; // ← base field, the token subject
 
 `UserServiceConfig` is a plain object. All fields are optional.
 
-| Field                    | Type                  | Default    | Effect                                                                                                        |
-| ------------------------ | --------------------- | ---------- | ------------------------------------------------------------------------------------------------------------- |
-| `password.pepper`        | `string`              | `""`       | Static prefix prepended to every password before scrypt. Store in env / secret manager — **never in the DB**. |
-| `password.historyLength` | `number`              | `0`        | Number of previous hashes to keep in `password.history[]`. `0` disables history checks.                       |
-| `password.scryptN`       | `number`              | `16384`    | scrypt cost parameter (CPU/memory).                                                                           |
-| `password.scryptR`       | `number`              | `8`        | scrypt block size.                                                                                            |
-| `password.scryptP`       | `number`              | `5`        | scrypt parallelization; `1` when `scryptN` or `scryptR` is set ([cost tuning](./password#cost-tuning)).       |
-| `password.keyLength`     | `number`              | `64`       | Derived key length in bytes.                                                                                  |
-| `password.policies`      | `PasswordPolicyDef[]` | `[]`       | Password rules enforced by `changePassword`/`setPassword`. See [Policies](./policy).                          |
-| `lockout.threshold`      | `number`              | see below  | Failed-login attempts before auto-locking. `0` disables lockout.                                              |
-| `lockout.duration`       | `number`              | see below  | Lock duration in ms. `0` ⇒ permanent.                                                                         |
-| `deviceTrust.secret`     | `string`              | —          | HMAC key for trusted-device tokens. Required to call any `*TrustedDevice` method.                             |
-| `emailField`             | `string`              | —          | Name of the consumer-declared `@aooth.user.email` column — level 1 of `getCorrespondenceEmail`'s chain.       |
-| `clock`                  | `() => number`        | `Date.now` | Time source. Override in tests for deterministic lockout/expiry.                                              |
+| Field                    | Type                  | Default    | Effect                                                                                                                                                                              |
+| ------------------------ | --------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `password.pepper`        | `string`              | `""`       | Static prefix prepended to every password before scrypt. Store in env / secret manager — **never in the DB**.                                                                       |
+| `password.historyLength` | `number`              | `0`        | Number of previous hashes to keep in `password.history[]`. `0` disables history checks.                                                                                             |
+| `password.scryptN`       | `number`              | `16384`    | scrypt cost parameter (CPU/memory).                                                                                                                                                 |
+| `password.scryptR`       | `number`              | `8`        | scrypt block size.                                                                                                                                                                  |
+| `password.scryptP`       | `number`              | `5`        | scrypt parallelization; `1` when `scryptN` or `scryptR` is set ([cost tuning](./password#cost-tuning)).                                                                             |
+| `password.keyLength`     | `number`              | `64`       | Derived key length in bytes.                                                                                                                                                        |
+| `password.policies`      | `PasswordPolicyDef[]` | `[]`       | Password rules enforced by `changePassword`/`setPassword`. See [Policies](./policy).                                                                                                |
+| `lockout.threshold`      | `number`              | see below  | Failed-login attempts before auto-locking. `0` disables lockout.                                                                                                                    |
+| `lockout.duration`       | `number`              | see below  | Lock duration in ms. `0` ⇒ permanent.                                                                                                                                               |
+| `deviceTrust.secret`     | `string`              | —          | HMAC key for trusted-device tokens. Required to call any `*TrustedDevice` method.                                                                                                   |
+| `emailField`             | `string`              | —          | Name of your `@aooth.user.email` column. The signup and invite workflows write the email there; last link of `getCorrespondenceEmail`'s chain. Also readable as `users.emailField`. |
+| `clock`                  | `() => number`        | `Date.now` | Time source. Override in tests for deterministic lockout/expiry.                                                                                                                    |
 
 **Lockout defaults.** Without a `lockout` object, accounts lock after 10 failed sign-ins for 15 minutes (`{ threshold: 10, duration: 900_000 }`). A `lockout` object you pass is used as given, each missing field defaulting to `0`: `{ threshold: 5 }` locks permanently, and `{ threshold: 0 }` turns lockout off. Wrong passwords and wrong TOTP codes count toward the same threshold. The count is reset by a completed sign-in (the password alone only when no second factor is due), a correct TOTP code, `unlockAccount`, and when a timed lock lapses: the first failure after a lapsed lock counts as the first of a new `threshold`, so one wrong password never locks the account again. A permanent lock never lapses.
 

@@ -70,10 +70,9 @@ export function createAooth({ tables, env }: AppAuthOptions): AppAuth {
   });
 
   const userService = new UserService<DemoUser>(userStore, {
-    // Canonical correspondence column for `getCorrespondenceEmail` — the same
-    // `@aooth.user.email`-annotated field the store uses for handle lookups.
-    // Resolution order: this column → `account.verifiedEmail` (written by the
-    // invite accept tail) → confirmed email-MFA method.
+    // The `@aooth.user.email` column the store uses for handle lookups: signup
+    // and invites write the email there, and `getCorrespondenceEmail` falls
+    // back to it.
     emailField: handles.emailField,
     password: {
       historyLength: 5,

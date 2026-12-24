@@ -35,7 +35,7 @@ class UsernameSignupWorkflow extends FlowWorkflow {
   protected override resolveSignupPolicy() {
     return { allowSignup: true, collectUsername };
   }
-  protected override prepareUser(input: { email?: string }) {
+  protected override prepareUser(input: { email?: string }): Record<string, unknown> {
     prepared.push(input);
     return { email: input.email };
   }
@@ -272,7 +272,74 @@ describe("a conflict on another column than the username", () => {
   });
 });
 
+describe("the email column of an account with a username of its own", () => {
+  // WHY: an app that forgets the email in `prepareUser` would lose the address:
+  // no sign-in with it, and a second signup makes a second account.
+  const bootWith = async (extras: Record<string, unknown> | undefined) => {
+    @Inherit()
+    @Injectable()
+    @Controller()
+    class Prepared extends UsernameSignupWorkflow {
+      protected override prepareUser() {
+        return extras as Record<string, unknown>;
+      }
+    }
+    const app = await prepareFlowApp({
+      workflowClass: Prepared,
+      workflowOpts: {},
+      userConfig: { emailField: "email" },
+      userStore: new UserStoreMemory(undefined, { handleFields: ["email"] }),
+    });
+    await finish(app, await proveEmail(app, "carol"));
+    return (await app.users.findByHandle("carol")) as unknown as { email?: unknown };
+  };
+
+  it("is filled by the workflow when `prepareUser` leaves it out", async () => {
+    expect((await bootWith(undefined)).email).toBe(EMAIL);
+    expect((await bootWith({ email: undefined })).email).toBe(EMAIL);
+  });
+
+  it("keeps what `prepareUser` returned, `null` included", async () => {
+    expect((await bootWith({ email: "own@example.test" })).email).toBe("own@example.test");
+    expect((await bootWith({ email: null })).email).toBeNull();
+  });
+});
+
+describe("a store that reserves names of its own", () => {
+  for (const names of [true, false]) {
+    it(`refusing one ${names ? "as the username: another is asked for" : "without a field: ends at sign-in"}`, async () => {
+      const app = await boot();
+      const createUser = app.users.createUser.bind(app.users);
+      vi.spyOn(app.users, "createUser").mockImplementation(async (...args) => {
+        if (args[0] === "lobby") {
+          const details = names ? { field: "username" } : undefined;
+          throw new UserAuthError("ALREADY_EXISTS", "Reserved", details);
+        }
+        return createUser(...args);
+      });
+      const res = await proveEmail(app, "lobby");
+      if (!names) {
+        expect(res.body.next.action.reason).toBe("already-registered");
+        return;
+      }
+      expect(formOf(res)).toBe("InviteChooseUsernameForm");
+      expect(errorsOf(res)).toEqual(TAKEN);
+      await finish(app, await app.submit(res.body.wfs, { formData: { username: "carol" } }));
+      expect((await app.users.findByHandle(EMAIL))?.username).toBe("carol");
+    });
+  }
+});
+
 describe("a signup abandoned before its password", () => {
+  it("whose write conflicts on another column ends at sign-in", async () => {
+    const app = await boot();
+    await proveEmail(app, "carol");
+    const atCode = await submitForm(app, { email: EMAIL, username: "carla" });
+    vi.spyOn(app.users, "update").mockRejectedValueOnce(new UserAuthError("ALREADY_EXISTS"));
+    const res = await enterCode(app, atCode);
+    expect(res.body.next.action.reason).toBe("already-registered");
+  });
+
   for (const next of ["carol", "carla", EMAIL]) {
     it(`first as "carol", is continued as "${next}": same account`, async () => {
       const app = await boot();

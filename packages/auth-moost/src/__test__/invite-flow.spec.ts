@@ -174,6 +174,7 @@ describe("A1: inviteDelivery (F34)", () => {
         inviteLinkUrl,
         autoLoginOnInvite: false,
       },
+      userConfig: { emailField: "email" },
     });
     const refused = await issueInvite(app, "Not A Name");
     expect(refused.body.inputRequired.context.errors).toHaveProperty("email");
@@ -191,6 +192,8 @@ describe("A1: inviteDelivery (F34)", () => {
     expect(user?.account.active).toBe(true);
     expect(user?.account.verifiedEmail).toBeUndefined();
     expect(prepared).toEqual(["carol"]);
+    // a username is never written into the email column
+    expect(user).not.toHaveProperty("email");
     expect(await app.users.verifyPassword(user!.id, INVITEE_PASSWORD)).toBe(true);
   });
 
@@ -222,6 +225,19 @@ describe("A1: invitee chooses the username (F31)", () => {
     expect(user?.account.active).toBe(true);
     expect(user?.account.verifiedEmail).toBe("c@x.test");
     expect(await app.users.findByHandle("c@x.test")).toBeNull();
+  });
+
+  it("the invited email stays a handle: written to the configured email column", async () => {
+    const app = await prepareFlowApp({
+      workflowOpts: { inviteUsername: "choose", autoLoginOnInvite: false },
+      userConfig: { emailField: "email" },
+      userStore: new UserStoreMemory(undefined, { handleFields: ["email"] }),
+    });
+    await issueInvite(app, "c@x.test");
+    const pick = await openLink(app, app.emails[0].token);
+    const pw = await openLink(app, pick.body.wfs, { formData: { username: "carol" } });
+    await completeAccept(app, pw.body.wfs);
+    expect((await app.users.findByHandle("c@x.test"))?.username).toBe("carol");
   });
 
   it("normalises the pick and refuses names that look like another handle", async () => {
