@@ -109,7 +109,7 @@ No side effects, bypasses lockout → NEVER behind a route (unlimited guesses fo
 
 A signed-in user enters the password again (delete account, change email …). Shares the failed count + lock with `login`: wrong → `INVALID_CREDENTIALS` (`details.lockEnds` when it locked), locked / inactive → `LOCKED` / `INACTIVE` unchecked; right → counts nothing, no `lastLogin`. The bundled manage-MFA password step uses it.
 
-### `changePassword(id, current, new, repeat?, lockoutOverride?) → Promise<void>`
+### `changePassword(id, current, new, repeat?, lockoutOverride?) → Promise<number>` (the `password.lastChanged` written)
 
 1. `repeat !== undefined && new !== repeat` → `PASSWORDS_MISMATCH`.
 2. `current` is checked with `reauthenticate` → `INACTIVE` / `LOCKED` / `INVALID_CREDENTIALS` (counted).
@@ -117,7 +117,7 @@ A signed-in user enters the password again (delete account, change email …). S
 4. Parallel `Promise.all` verifies `new` against `current.hash` + every `password.history[]` entry — any match throws `PASSWORD_IN_HISTORY`.
 5. Persist new hash + rotate history (length capped at `historyLength`; `0` keeps history empty) AND empty `trustedDevices` in the same write (every remembered device asks for MFA again; `seenDevices` untouched).
 
-### `setPassword(id, new, expectedLastChanged?) → Promise<void>`
+### `setPassword(id, new, expectedLastChanged?) → Promise<number>` (the `password.lastChanged` written)
 
 Admin-style. `expectedLastChanged` (the `password.lastChanged` read before, `0` = none) → CAS over that password only, else `INVALID_CREDENTIALS`, the newer one stays. Same policy + history checks, no current-password verification; also empties `trustedDevices`. Neither `setPassword` nor `changePassword` touches sessions → an admin reset / hand-built change MUST follow with `auth.revokeAllForUser(id)` or old-password sessions stay valid (bundled change-password, recovery + forced change at login already revoke).
 

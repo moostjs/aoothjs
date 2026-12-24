@@ -95,6 +95,34 @@ describe("a password reset while a request with the old password is under way", 
     expect(await app.auth.listSessions(id)).toEqual([]);
   });
 
+  // WHY: the run stands on the password it wrote, not on the one it finds next.
+  it.each(["setPassword", "changePassword"] as const)(
+    "a reset right after the write of %s ends the run",
+    async (method) => {
+      const { app, id, reset } = await boot();
+      const { accessToken } = await app.auth.issue(id);
+      if (method === "setPassword") {
+        await app.users.update(id, { password: { isInitial: true } } as never);
+      }
+      const { wfs } = method === "setPassword" ? (await app.login("alice", OLD)).body : {};
+      const users = app.users as unknown as Record<string, (...args: unknown[]) => unknown>;
+      const write = users[method].bind(app.users);
+      users[method] = async (...args) => {
+        const out = await write(...args);
+        await runMeanwhile();
+        return out;
+      };
+      meanwhile = reset;
+      const res = wfs ? await app.submit(wfs, forced) : await change(app, accessToken);
+      // A sign-in finishes with the message, a password change answers 410.
+      expect(JSON.stringify(res.body)).toContain(
+        "Your password was changed. Please sign in again.",
+      );
+      expect(await app.auth.listSessions(id)).toEqual([]);
+      expect(await app.users.verifyPassword(id, RESET)).toBe(true);
+    },
+  );
+
   it("changePassword does not write over a password set since it checked the current one", async () => {
     let onHash: (() => Promise<void>) | undefined;
     class SlowUsers extends UserService {

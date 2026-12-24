@@ -443,7 +443,8 @@ export class UserService<T extends object = object> {
    * {@link reauthenticate}. Applies the password policies and history, and
    * drops every trusted device (remembered MFA skip) in the same write. That
    * write lands only on the password that was verified: one set meanwhile (a
-   * recovery) stays, and this throws `INVALID_CREDENTIALS`.
+   * recovery) stays, and this throws `INVALID_CREDENTIALS`. Returns the
+   * `password.lastChanged` it wrote.
    */
   async changePassword(
     id: string,
@@ -451,13 +452,14 @@ export class UserService<T extends object = object> {
     newPassword: string,
     repeatPassword?: string,
     lockoutOverride?: Partial<LockoutConfig>,
-  ): Promise<void> {
+  ): Promise<number> {
     if (repeatPassword !== undefined && newPassword !== repeatPassword) {
       throw new UserAuthError("PASSWORDS_MISMATCH");
     }
     const user = await this.reauthenticate(id, currentPassword, lockoutOverride);
     const password = await this.newPasswordData(user, newPassword);
     await this.replacePassword(id, user.password.lastChanged ?? 0, password);
+    return password.lastChanged;
   }
 
   /**
@@ -466,9 +468,13 @@ export class UserService<T extends object = object> {
    * trusted device (remembered MFA skip) in the same write. With
    * `expectedLastChanged` (the `password.lastChanged` the caller read, `0` for
    * none) it replaces that password only: one set meanwhile stays, and this
-   * throws `INVALID_CREDENTIALS`.
+   * throws `INVALID_CREDENTIALS`. Returns the `password.lastChanged` it wrote.
    */
-  async setPassword(id: string, newPassword: string, expectedLastChanged?: number): Promise<void> {
+  async setPassword(
+    id: string,
+    newPassword: string,
+    expectedLastChanged?: number,
+  ): Promise<number> {
     const user = await this.getUser(id);
     const password = await this.newPasswordData(user, newPassword);
     if (expectedLastChanged === undefined) {
@@ -476,6 +482,7 @@ export class UserService<T extends object = object> {
     } else {
       await this.replacePassword(id, expectedLastChanged, password);
     }
+    return password.lastChanged;
   }
 
   /** Write `password` over the one last changed at `expected`, or throw `INVALID_CREDENTIALS`. */

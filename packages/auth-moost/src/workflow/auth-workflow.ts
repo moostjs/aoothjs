@@ -4485,7 +4485,9 @@ export class AuthWorkflow {
     } else {
       try {
         // Over the password this form was opened on: a reset landing meanwhile stays.
-        await this.users.setPassword(ctx.subject, input.newPassword, ctx.passwordFormStamp);
+        const { subject, passwordFormStamp } = ctx;
+        const written = await this.users.setPassword(subject, input.newPassword, passwordFormStamp);
+        if (ctx.passwordStamp !== undefined) ctx.passwordStamp = written;
       } catch (err) {
         if (err instanceof UserAuthError) {
           if (err.type === "INVALID_CREDENTIALS") {
@@ -4502,10 +4504,6 @@ export class AuthWorkflow {
     // login.flow: gates `revoke-sessions`.
     ctx.passwordChanged = true;
     delete ctx.passwordFormStamp;
-    if (ctx.passwordStamp !== undefined) {
-      const { password } = await this.users.getUser(ctx.subject);
-      ctx.passwordStamp = password.lastChanged ?? 0;
-    }
     // Clear the forced-change flag now that the user has set a fresh
     // password — without this, downstream forms keep seeing the gate as
     // active. Notably `PincodeForm.rememberDevice` is hidden while
@@ -4592,7 +4590,8 @@ export class AuthWorkflow {
     }
     this.refuseShortPassword(ctx, wf, input.newPassword);
     try {
-      await this.users.changePassword(
+      // The new session (`finish-change-password`) stands on this password.
+      ctx.passwordStamp = await this.users.changePassword(
         ctx.subject,
         input.currentPassword,
         input.newPassword,
@@ -4610,8 +4609,6 @@ export class AuthWorkflow {
       throw err;
     }
     delete ctx.passwordFormStamp;
-    // The new session (`finish-change-password`) stands on this password.
-    ctx.passwordStamp = (await this.users.getUser(ctx.subject)).password.lastChanged ?? 0;
     return undefined;
   }
 
