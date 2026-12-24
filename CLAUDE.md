@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**aoothjs** is a TypeScript authentication + authorization monorepo (pre-release, all packages on `0.0.1-alpha.*`) for the moost / atscript ecosystem. The `@aooth/*` packages cover the full auth stack: user credentials, RBAC engine + builder, sessions/tokens, MFA primitives, and Moost framework integration. An internal `e2e-demo` package exercises the full stack against a real SQLite-backed atscript DB.
+**aoothjs** is a TypeScript authentication + authorization monorepo (all packages share one version) for the moost / atscript ecosystem. The `@aooth/*` packages cover the full auth stack: user credentials, RBAC engine + builder, sessions/tokens, MFA primitives, and Moost framework integration. An internal `e2e-demo` package exercises the full stack against a real SQLite-backed atscript DB.
 
 ## Commands
 
@@ -56,7 +56,7 @@ pnpm run gen:atscript         # asc — regenerate .as.d.ts from .as models
 > **Every request 404s instead (GET → SPA HTML 200, POST → connect's `Cannot POST …`, even `/__test/*` and `/auth/*`)? Check WHO owns :3001 before debugging anything** — `lsof -nP -iTCP:3001 -sTCP:LISTEN`. A sibling project's dev server squatting the port is the usual cause: vite silently bumps this demo to 3002+, the boot log still prints `running at http://localhost:3001` (it echoes `buildApp`'s `port` option, not vite's actual port), and every probe/Playwright request hits the foreign SPA — which looks exactly like "moost router matches nothing". Don't kill the other server; boot on an explicit free port and point the suite at it (all three env/flags matter — `PORT` feeds `buildApp`'s self-URL, which the OAuth/OIDC specs' redirect URIs are built from, so OAuth legs bounce to the squatter if it stays 3001):
 >
 > ```bash
-> DEMO_MODE=test SEED=true PORT=3011 pnpm exec vite --port 3011 --strictPort
+> DEMO_MODE=test SEED=true PORT=3011 pnpm exec vp dev --port 3011 --strictPort
 > BASE_URL=http://localhost:3011 pnpm run test:e2e
 > ```
 

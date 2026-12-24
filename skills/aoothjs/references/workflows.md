@@ -32,7 +32,11 @@ class MyAuth extends AuthWorkflow {
     super({ totpIssuer: "MyApp", loginUrl: "/sign-in" }, users, auth, consents);
   }
   protected override resolveMfaPolicy(_ctx: AuthWfCtx) {
-    return { mode: "required" as const, availableTransports: ["email", "totp"] as const };
+    return {
+      mode: "required" as const,
+      availableTransports: ["email" as const, "totp" as const],
+      issuer: this.opts.totpIssuer,
+    };
   }
   protected override async deliver(payload: AuthDeliveryPayload) {
     if (payload.channel === "email") await email.send(/* … */);

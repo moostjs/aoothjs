@@ -183,14 +183,16 @@ See [`packages/e2e-demo/src/app.ts`](https://github.com/moostjs/aoothjs/blob/mai
 
 The wiring above produces these routes:
 
-| Method | Path                           | Source           | Notes                                                                                                       |
-| ------ | ------------------------------ | ---------------- | ----------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/me`                          | `MeController`   | Protected by both guards. Requires a token and an ARBAC grant for `(resource=MeController, action=whoami)`. |
-| `GET`  | `/auth/status`                 | `AuthController` | `@Public()` — runs anonymously, 401 if no context.                                                          |
-| `POST` | `/auth/logout`                 | `AuthController` | `@Public()` — clears cookies, best-effort revokes both tokens.                                              |
-| `POST` | `/auth/refresh`                | `AuthController` | `@Public()` — exchanges refresh for new access+refresh.                                                     |
-| `POST` | `/auth/trigger`                | `AuthController` | `@Public()` — single entry point for `auth/login/flow` / `auth/invite/start` / `auth/recovery/flow`.        |
-| `GET`  | `/auth/invite/post-redemption` | `AuthController` | `@Public()` — idempotent "already accepted" envelope for re-clicked invite links.                           |
+| Method | Path                           | Source           | Notes                                                                                                                     |
+| ------ | ------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/me`                          | `MeController`   | Protected by both guards. Requires a token and an ARBAC grant for `(resource=MeController, action=whoami)`.               |
+| `GET`  | `/auth/status`                 | `AuthController` | `@Public()` — runs anonymously, 401 if no context.                                                                        |
+| `POST` | `/auth/logout`                 | `AuthController` | `@Public()` — clears cookies, best-effort revokes both tokens.                                                            |
+| `POST` | `/auth/refresh`                | `AuthController` | `@Public()` — exchanges refresh for new access+refresh.                                                                   |
+| `POST` | `/auth/trigger`                | `AuthController` | `@Public()` — single entry point for `auth/login/flow` / `auth/invite/start` / `auth/recovery/flow` / `auth/signup/flow`. |
+| `POST` | `/auth/change-password`        | `AuthController` | Signed-in users — runs `auth/change-password/flow`.                                                                       |
+| `POST` | `/auth/add-mfa`                | `AuthController` | Signed-in users — runs `auth/add-mfa/flow` (manage second factors).                                                       |
+| `GET`  | `/auth/invite/post-redemption` | `AuthController` | `@Public()` — idempotent "already accepted" envelope for re-clicked invite links.                                         |
 
 The `AuthWorkflow` itself does **not** expose new HTTP routes — its public `@Workflow` schemas (login / invite / recovery / signup) are driven through `/auth/trigger`; the guarded `change-password` and `add-mfa` flows run via their own `POST /auth/change-password` and `POST /auth/add-mfa` routes. The body `{ wfs?, input: { action?, formData? } }` and the `WfFinished` envelope are the entire wire protocol.
 
