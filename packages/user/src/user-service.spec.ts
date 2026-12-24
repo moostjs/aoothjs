@@ -983,6 +983,17 @@ describe("UserService", () => {
       await svc.setPassword(alice.id, "newpass");
       expect(await svc.verifyPassword(alice.id, "newpass")).toBe(true);
     });
+
+    it("replaces only the password last changed at expectedLastChanged", async () => {
+      const { id } = await svc.createUser("alice", "oldpass");
+      const { lastChanged } = (await svc.getUser(id)).password;
+      now += 1000;
+      await svc.setPassword(id, "owners", lastChanged ?? 0);
+      await expect(svc.setPassword(id, "late", lastChanged ?? 0)).rejects.toMatchObject({
+        type: "INVALID_CREDENTIALS",
+      });
+      expect(await svc.verifyPassword(id, "owners")).toBe(true);
+    });
   });
 
   describe("account management", () => {

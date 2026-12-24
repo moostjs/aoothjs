@@ -117,9 +117,9 @@ A signed-in user enters the password again (delete account, change email …). S
 4. Parallel `Promise.all` verifies `new` against `current.hash` + every `password.history[]` entry — any match throws `PASSWORD_IN_HISTORY`.
 5. Persist new hash + rotate history (length capped at `historyLength`; `0` keeps history empty) AND empty `trustedDevices` in the same write (every remembered device asks for MFA again; `seenDevices` untouched).
 
-### `setPassword(id, new) → Promise<void>`
+### `setPassword(id, new, expectedLastChanged?) → Promise<void>`
 
-Admin-style. Same policy + history checks, no current-password verification; also empties `trustedDevices`. Neither `setPassword` nor `changePassword` touches sessions → an admin reset / hand-built change MUST follow with `auth.revokeAllForUser(id)` or old-password sessions stay valid (bundled change-password, recovery + forced change at login already revoke).
+Admin-style. `expectedLastChanged` (the `password.lastChanged` read before, `0` = none) → CAS over that password only, else `INVALID_CREDENTIALS`, the newer one stays. Same policy + history checks, no current-password verification; also empties `trustedDevices`. Neither `setPassword` nor `changePassword` touches sessions → an admin reset / hand-built change MUST follow with `auth.revokeAllForUser(id)` or old-password sessions stay valid (bundled change-password, recovery + forced change at login already revoke).
 
 ## Account lifecycle
 

@@ -50,6 +50,7 @@ async function boot() {
   return { app, id, reset };
 }
 
+const forced = { formData: { newPassword: MINE, confirmPassword: MINE, consents: [] } };
 const GONE = { status: 410, body: { code: "PASSWORD_CHANGED_SIGN_IN_AGAIN" } };
 
 async function change(app: PreparedFlowApp, accessToken: string) {
@@ -77,6 +78,21 @@ describe("a password reset while a request with the old password is under way", 
     expect(await change(app, accessToken)).toMatchObject(GONE);
     expect(await app.auth.listSessions(id)).toEqual([]);
     expect(await app.users.verifyPassword(id, RESET)).toBe(true);
+  });
+
+  it("a forced change does not write over a reset that lands while it hashes", async () => {
+    const { app, id, reset } = await boot();
+    await app.users.update(id, { password: { isInitial: true } } as never);
+    const { wfs } = (await app.login("alice", OLD)).body;
+    const check = app.users.checkPolicies.bind(app.users);
+    app.users.checkPolicies = async (...args) => {
+      await runMeanwhile();
+      return check(...args);
+    };
+    meanwhile = reset;
+    expect(await app.submit(wfs, forced)).toMatchObject(GONE);
+    expect(await app.users.verifyPassword(id, RESET)).toBe(true);
+    expect(await app.auth.listSessions(id)).toEqual([]);
   });
 
   it("changePassword does not write over a password set since it checked the current one", async () => {

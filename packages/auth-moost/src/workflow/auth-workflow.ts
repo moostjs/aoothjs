@@ -4484,9 +4484,13 @@ export class AuthWorkflow {
       await this.claimInvite(ctx, wf, user, input.newPassword);
     } else {
       try {
-        await this.users.setPassword(ctx.subject, input.newPassword);
+        // Over the password this form was opened on: a reset landing meanwhile stays.
+        await this.users.setPassword(ctx.subject, input.newPassword, ctx.passwordFormStamp);
       } catch (err) {
         if (err instanceof UserAuthError) {
+          if (err.type === "INVALID_CREDENTIALS") {
+            throw this.httpError(410, "PASSWORD_CHANGED_SIGN_IN_AGAIN");
+          }
           throw this.throwPublic(ctx, wf, { errors: { newPassword: userAuthErrorText(err) } });
         }
         throw err;

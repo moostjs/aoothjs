@@ -457,23 +457,39 @@ export class UserService<T extends object = object> {
     }
     const user = await this.reauthenticate(id, currentPassword, lockoutOverride);
     const password = await this.newPasswordData(user, newPassword);
-    let written = false;
-    await this.store.withCas(id, (now) => {
-      written = now.password.lastChanged === user.password.lastChanged;
-      return written ? { set: passwordPatch(now, password) } : null;
-    });
-    if (!written) throw new UserAuthError("INVALID_CREDENTIALS");
+    await this.replacePassword(id, user.password.lastChanged ?? 0, password);
   }
 
   /**
    * Set a new password without the current one (recovery, a forced change, an
    * admin reset). Applies the password policies and history, and drops every
-   * trusted device (remembered MFA skip) in the same write.
+   * trusted device (remembered MFA skip) in the same write. With
+   * `expectedLastChanged` (the `password.lastChanged` the caller read, `0` for
+   * none) it replaces that password only: one set meanwhile stays, and this
+   * throws `INVALID_CREDENTIALS`.
    */
-  async setPassword(id: string, newPassword: string): Promise<void> {
+  async setPassword(id: string, newPassword: string, expectedLastChanged?: number): Promise<void> {
     const user = await this.getUser(id);
     const password = await this.newPasswordData(user, newPassword);
-    await this.store.update(id, { set: passwordPatch(user, password) });
+    if (expectedLastChanged === undefined) {
+      await this.store.update(id, { set: passwordPatch(user, password) });
+    } else {
+      await this.replacePassword(id, expectedLastChanged, password);
+    }
+  }
+
+  /** Write `password` over the one last changed at `expected`, or throw `INVALID_CREDENTIALS`. */
+  private async replacePassword(
+    id: string,
+    expected: number,
+    password: PasswordData,
+  ): Promise<void> {
+    let written = false;
+    await this.store.withCas(id, (now) => {
+      written = (now.password.lastChanged ?? 0) === expected;
+      return written ? { set: passwordPatch(now, password) } : null;
+    });
+    if (!written) throw new UserAuthError("INVALID_CREDENTIALS");
   }
 
   /**
