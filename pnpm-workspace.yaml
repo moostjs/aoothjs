@@ -24,9 +24,9 @@ catalog:
   "@atscript/vue-table": ^0.1.240
   "@atscript/vue-wf": ^0.1.240
   "@iconify/utils": ^3.1.0
-  "@moostjs/event-http": ^0.7.26
-  "@moostjs/event-wf": ^0.7.26
-  "@moostjs/vite": ^0.7.26
+  "@moostjs/event-http": ^0.7.27
+  "@moostjs/event-wf": ^0.7.27
+  "@moostjs/vite": ^0.7.27
   "@swc/core": ^1.15.18
   "@tanstack/vue-virtual": ^3.13.23
   "@tsdown/css": ^0.21.4
@@ -43,7 +43,7 @@ catalog:
   "@wooksjs/event-wf": ^0.8.17
   "@wooksjs/http-body": ^0.8.17
   happy-dom: ^21.0.4
-  moost: ^0.7.26
+  moost: ^0.7.27
   reka-ui: ^2.9.2
   sirv: ^3.0.2
   typescript: ^5
