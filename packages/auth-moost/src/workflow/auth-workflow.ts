@@ -2310,7 +2310,7 @@ export class AuthWorkflow {
    * no code matches it, so one nobody received cannot be guessed. The form and
    * the answers stay those of a code that was sent.
    */
-  private withholdPin(ctx: PinState): void {
+  protected withholdPin(ctx: PinState): void {
     ctx.pinDigest = randomBytes(32).toString("base64url");
   }
 

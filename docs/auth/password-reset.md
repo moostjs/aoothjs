@@ -6,12 +6,12 @@ There are four steps, and each maps to a primitive in this package or in `@aooth
 
 ## The four-step recipe
 
-| Step            | Primitive                                                                                | Package                       |
-| --------------- | ---------------------------------------------------------------------------------------- | ----------------------------- |
-| 1. Token        | `generateMagicLinkToken()`                                                               | `@aooth/auth`                 |
-| 2. Storage      | `CredentialStore.persist(state, ttl)` + `consume(token)`                                 | `@aooth/auth`                 |
-| 3. Delivery     | `EmailSender.send({ kind: 'recovery.magicLink', ... })`                                  | `@aooth/auth` (interface)     |
-| 4. Verification | `store.consume(token)` → `users.changePassword` → `auth.revokeAllForUser` → `auth.issue` | `@aooth/auth` + `@aooth/user` |
+| Step            | Primitive                                                                             | Package                       |
+| --------------- | ------------------------------------------------------------------------------------- | ----------------------------- |
+| 1. Token        | `generateMagicLinkToken()`                                                            | `@aooth/auth`                 |
+| 2. Storage      | `CredentialStore.persist(state, ttl)` + `consume(token)`                              | `@aooth/auth`                 |
+| 3. Delivery     | `EmailSender.send({ kind: 'recovery.magicLink', ... })`                               | `@aooth/auth` (interface)     |
+| 4. Verification | `store.consume(token)` → `users.setPassword` → `auth.revokeAllForUser` → `auth.issue` | `@aooth/auth` + `@aooth/user` |
 
 ### Step 1 — generate the token
 
@@ -83,7 +83,7 @@ if (!state || state.kind !== "magic.recovery") {
   throw new HttpError(401, "invalid or expired link");
 }
 
-await users.changePassword(state.userId, newPassword);
+await users.setPassword(state.userId, newPassword);
 await auth.revokeAllForUser(state.userId); // log out everywhere
 const { accessToken } = await auth.issue(state.userId, {/* claims */}); // auto-login
 ```
@@ -103,7 +103,7 @@ import {
 
 declare const users: {
   findUserIdByEmail(email: string): Promise<string | null>;
-  changePassword(userId: string, newPassword: string): Promise<void>;
+  setPassword(userId: string, newPassword: string): Promise<unknown>;
 };
 declare const emailSender: EmailSender;
 declare const table: import("@aooth/auth/atscript-db").AuthCredentialTable;
@@ -143,7 +143,7 @@ async function finishRecovery(token: string, newPassword: string) {
     throw new HttpError(401, "invalid or expired link");
   }
 
-  await users.changePassword(state.userId, newPassword);
+  await users.setPassword(state.userId, newPassword);
   await auth.revokeAllForUser(state.userId);
   const { accessToken } = await auth.issue(state.userId, {
     roles: ["user"], // typed payload field, flat
@@ -160,7 +160,7 @@ That's the entire recovery flow — about 40 lines on top of the primitives.
 The order matters. If you `issue` first then `revokeAllForUser`, you've just revoked the credential you wanted the user to log in with. The correct order:
 
 1. `consume(token)` — kill the magic link.
-2. `changePassword(userId)` — update the credential.
+2. `setPassword(userId, newPassword)` — update the credential.
 3. `revokeAllForUser(userId)` — bump the per-user revocation epoch (or delete every row). Every previously-issued access and refresh token is dead.
 4. `issue(userId, …)` — issue a fresh credential. Its `iatMs` is `>=` the epoch, so it survives the gate.
 
@@ -205,7 +205,7 @@ If you're using moost, the unified [`AuthWorkflow`](../moost/workflows)'s `recov
 - A multi-step `WfFinished` envelope (countdown auto-redirect, magic-link **or** OTP delivery).
 - `recoveryStateTtlMs` bounding each recovery step from when it is shown (retries on a step keep its window); per-request policy via `resolveXxx(ctx)` getters.
 - No account-existence oracle: an identifier no code can go to gets the same answer as an existing account (below).
-- Post-reset session revocation + `autoLoginOnRecover` (auto-login vs fresh-login redirect; an account with a second factor always signs in afresh).
+- Post-reset session revocation + `autoLoginOnRecover` (auto-login vs fresh-login redirect; an account with a second factor, one that must still enrol one, or a locked one signs in afresh).
 
 ### No enumeration
 
@@ -227,4 +227,4 @@ If your needs match the workflow's shape, use it. If they don't, the primitives 
 - [Refresh](./refresh#why-matters) — the same-ms `>=` epoch gate.
 - [Delivery](./delivery) — `EmailSender` contract for the recovery email.
 - [Moost — Workflows](../moost/workflows) — `AuthWorkflow`'s recovery flow shipped on top of these primitives.
-- [User — Password Hashing](../user/password) — `changePassword` and policy validation.
+- [User — Password Hashing](../user/password) — `setPassword` and policy validation.

@@ -223,7 +223,7 @@ async function finishRecovery(token: string, newPassword: string) {
   }
 
   // Validate + persist the new password
-  await users.changePassword(state.userId, newPassword);
+  await users.setPassword(state.userId, newPassword);
 
   // Log out every other device
   await auth.revokeAllForUser(state.userId);

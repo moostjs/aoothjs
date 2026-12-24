@@ -181,14 +181,14 @@ Every `protected` member below is an override seam — change behavior by subcla
 
 Six `after*` seams fire **once** at the single completion point of each flow — the place to provision a tenant, send a welcome email, push analytics, or sync an external directory. Each is `protected`, defaults to a **no-op**, receives the live `AuthWfCtx` (`ctx.subject` set; read `ctx.isFirstLogin`, `ctx.oauth`, `ctx.accept`, … for context), and is **`async`-capable**. They are **awaited and a throw propagates** — a failing hook aborts the run (the login hooks fire _before_ the session/code is delivered, so a throw fails the login atomically, with no half-issued session); wrap your own body in `try/catch` for best-effort behaviour.
 
-| Hook                           | Fires when                                                                                                       | Also fires `afterLogin`?                |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `afterLogin(ctx)`              | an authenticated **session** is established — interactive, federated (SSO), or invite/signup/recovery auto-login | —                                       |
-| `afterInvitationAccepted(ctx)` | an invitee finished accepting (account activated), auto-login **or** fresh-login                                 | only on the auto-login path             |
-| `afterSignup(ctx)`             | a self-signup account was created + activated                                                                    | yes (signup auto-logins)                |
-| `afterPasswordReset(ctx)`      | a recovery reset completed — **even if** an `admin-only` lock survived                                           | only on the auto-login path             |
-| `afterPasswordChanged(ctx)`    | an authenticated user changed their own password (change-password)                                               | no — it's a rotation, not a login       |
-| `afterMfaChanged(ctx)`         | a factor was added / changed / removed (add-mfa) — **not** on cancel/no-change                                   | no — the session is kept, not re-issued |
+| Hook                           | Fires when                                                                                                       | Also fires `afterLogin`?                                     |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `afterLogin(ctx)`              | an authenticated **session** is established — interactive, federated (SSO), or invite/signup/recovery auto-login | —                                                            |
+| `afterInvitationAccepted(ctx)` | an invitee finished accepting (account activated), auto-login **or** fresh-login                                 | only on the auto-login path                                  |
+| `afterSignup(ctx)`             | a self-signup account was created + activated                                                                    | yes, unless a required second factor is still to be enrolled |
+| `afterPasswordReset(ctx)`      | a recovery reset completed — **even if** an `admin-only` lock survived                                           | only on the auto-login path                                  |
+| `afterPasswordChanged(ctx)`    | an authenticated user changed their own password (change-password)                                               | no — it's a rotation, not a login                            |
+| `afterMfaChanged(ctx)`         | a factor was added / changed / removed (add-mfa) — **not** on cancel/no-change                                   | no — the session is kept, not re-issued                      |
 
 **`afterLogin` is the login funnel.** It fires at the one `record-login` step every login flow routes through, right after `account.lastLogin` is stamped (and the failed sign-in count reset) and before the terminal that issues the session (`issue`) or auth code (`mint-authz-code`). Because the funnel — not the delivery terminals — owns the stamp + hook, a login can't reach delivery without firing `afterLogin` exactly once, regardless of credential type (password / SSO / passwordless). It does **not** fire for finalize paths that establish no session: the invite/recovery _fresh-login_ redirect (the user signs in separately afterwards), nor for change-password's token rotation, nor for an invite, recovery or signup auto-login whose account is no longer active by then (that run finishes without a session). Stamp-at-authenticated: an authorization-server login the user later **denies** at the consent screen still counts (they proved identity at the AS).
 
@@ -900,7 +900,7 @@ The `wfs` URL / body / cookie token is the single resume handle for a paused run
 
 - **`wf.requireInput` retries** — the URL `wfs=…` stays live; the user fixes input and resubmits.
 - **Browser refresh / bookmark / revisit** — the URL's `wfs=…` resumes at the current pause.
-- **Multi-tab** — concurrent submissions on one token serialize; the loser gets the form re-render under the same handle.
+- **Multi-tab** — of two submissions on one token at the same moment one goes on; the other answers `410 WF_EXPIRED`.
 
 A run gets a new token:
 
