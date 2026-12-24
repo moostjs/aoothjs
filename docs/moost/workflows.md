@@ -895,7 +895,17 @@ The `wfs` URL / body / cookie token is the single resume handle for a paused run
 - **Browser refresh / bookmark / revisit** — the URL's `wfs=…` resumes at the current pause.
 - **Multi-tab** — concurrent submissions on one token serialize; the loser gets the form re-render under the same handle.
 
-The token mints fresh only at three boundaries: (1) **workflow start** (no incoming token); (2) **workflow finish** (no token persisted — a later `POST /auth/trigger` with the dead token returns `410 Gone`); (3) **workflow-id change** (replaying a `auth/login/flow` token against `auth/recovery/flow`).
+A run gets a new token:
+
+- at its **start**, and when it moves from the client-held start state to the `store` strategy (after the identifier or the password);
+- when a link takes over: an invite or magic link carries a token of its own;
+- **after every accepted secret** — a one-time code, an authenticator code, a password entered again, a new password. The answer to that request carries the new token; the old one answers `410`, `code: "WF_EXPIRED"`.
+
+The last rule protects the person who types the code. Someone can start a recovery for another person's address and send them the page with its `wfs`; the code that person types opens the rest of the run in their own browser only, not for whoever kept the token. A run that has finished persists no token: a later request with it answers `410` too.
+
+- **DO** read `wfs` from every response (`<AsWfForm>` does; with `persist-token="session"` a reload goes on with the latest one). A page that reloads with an earlier token from its URL gets the `410` and starts over.
+- **DO** call `renewStateToken()` (from `@moostjs/event-wf`) in a step of your own that checks a secret.
+- With the default client-held `store` strategy an old token cannot be ended. It still holds the state from **before** the secret, so its holder is asked for the code again, and that code is used up.
 
 ::: warning Use `delete ctx.field`, not `ctx.field = undefined`
 The state persistence layer JSON-schema-validates the serialized ctx and rejects `undefined` (allowed: string / number / boolean / null / array / object). To clear an optional ctx field at the end of a step body, `delete ctx.field` (or assign `false` / `null` if a forward step reads presence).

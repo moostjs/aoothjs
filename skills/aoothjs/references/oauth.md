@@ -60,6 +60,8 @@ app.registerControllers(OAuthController); // + AuthController, your AuthWorkflow
 | 12  | **Library default finishes login with a `redirect` envelope** (session + trusted-device cookie ride the finish-envelope `cookies` map / Set-Cookie). The trusted-device cookie MUST be on the envelope, NOT `useResponse().setCookie` — the wf-outlet ignores response-context cookies on a redirect finish. A cookieless SPA opts out: override `resolveRedirect` to return `undefined` when `ctx.oauth` is set so the finish carries `data.accessToken`.                                                                                                                                                                                                    |
 | 13  | **`oauthCsrfCookieAttrs` takes `maxAgeSec`** (seconds) and emits a unit-explicit `maxAge: "<n>s"` — spread its result into `setCookie` as is (a bare-number `maxAge` is read as seconds by wooks). **`AsSsoProviders` `icon`** is a CSS class applied verbatim from server context → invisible to the static extractor → must be safelisted + the icon collection installed (consumer-owned).                                                                                                                                                                                                                                                                 |
 
+**needs-link is bound to the callback's browser:** `prove-control` needs the `aooth_oauth` cookie the callback came with (10 min) on every request; otherwise nothing is linked and the run ends in `finishOAuth` (`?error=oauth`).
+
 ## Key imports
 
 ```ts

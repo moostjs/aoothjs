@@ -224,7 +224,11 @@ describe("the count is reset when the sign-in completes — whatever completes i
       { cookie: `${OAUTH_CSRF_COOKIE}=seed` },
     );
     expect(atProof.body.inputRequired, JSON.stringify(atProof.body).slice(0, 300)).toBeDefined();
-    const atCode = await app.submit(atProof.body.wfs, { formData: { password: PASSWORD } });
+    const atCode = await app.submit(
+      atProof.body.wfs,
+      { formData: { password: PASSWORD } },
+      { cookie: `${OAUTH_CSRF_COOKIE}=seed` },
+    );
     // The password proof keeps the count: a second factor is still due.
     expect(await count(app, id)).toBe(2);
     const done = await app.submit(atCode.body.wfs, {

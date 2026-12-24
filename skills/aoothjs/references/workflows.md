@@ -101,6 +101,7 @@ app.registerControllers(AuthController, MyAuth);
 - **Start:** body `{ wfid: "auth/login/flow", input?: { action?, formData? } }` (no token). Wfid must be in the route's `allow` (`DEFAULT_AUTH_WORKFLOWS` on `/auth/trigger`). The start `input.formData` also reaches `resolveInviteContext` for `auth/invite/start`.
 - **Resume:** body `{ wfs: "<token>", input: { action?, formData? } }`. Form values under `input.formData`; alt-actions under `input.action`. The token's workflow is checked against the route's `allow` too: foreign `wfs` → 403, not consumed (e.g. a login `wfs` on `/auth/change-password`).
 - Response: `WfFinished` envelope (paused form / finished / aborted).
+- **`wfs` changes after every accepted secret** (one-time / TOTP code, password re-entry, new password): the answer carries the new one, the old answers 410 `WF_EXPIRED` — whoever started a run and sent its page to a victim does not get what the victim's code opens. Always send the latest response's `wfs`; a wrong code keeps it. Own step that checks a secret → `renewStateToken()` (`@moostjs/event-wf`). Client-held (default) `store`: old token = state before the secret, whose code is spent.
 
 ## WfTriggerProvider — state + outlets
 

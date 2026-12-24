@@ -25,6 +25,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** The browser the provider sent back. */
+const SSO_COOKIE = { cookie: `${OAUTH_CSRF_COOKIE}=seed` };
 const PASSWORD = "Password123!";
 const NEW_PASSWORD = "NewPassword456!";
 
@@ -156,7 +158,7 @@ const federatedCallback = (app: PreparedFlowApp) =>
   app.post(
     "/auth/trigger",
     { wfid: "auth/login/flow", input: { formData: { state: "s", code: "c" } } },
-    { cookie: `${OAUTH_CSRF_COOKIE}=seed` },
+    SSO_COOKIE,
   );
 
 function expectFinished(res: Awaited<ReturnType<PreparedFlowApp["login"]>>): void {
@@ -232,7 +234,9 @@ describe("isFirstLogin", () => {
 
     const atProof = await federatedCallback(app);
     expect(atProof.body.inputRequired, JSON.stringify(atProof.body).slice(0, 300)).toBeDefined();
-    expectFinished(await app.submit(atProof.body.wfs, { formData: { password: PASSWORD } }));
+    expectFinished(
+      await app.submit(atProof.body.wfs, { formData: { password: PASSWORD } }, SSO_COOKIE),
+    );
     expect(firstLogins).toEqual([true]);
     expect(extraSteps.n).toBe(1);
     expect(notices()).toBe(0);
@@ -338,7 +342,9 @@ describe("a password sign-in is recorded when it completes", () => {
     seams.federatedCandidate = id;
     stamps.n = 0;
     const atProof = await federatedCallback(app);
-    expectFinished(await app.submit(atProof.body.wfs, { formData: { password: PASSWORD } }));
+    expectFinished(
+      await app.submit(atProof.body.wfs, { formData: { password: PASSWORD } }, SSO_COOKIE),
+    );
     expect(stamps.n).toBe(1);
   });
 });

@@ -628,6 +628,8 @@ export interface AuthWfPendingLinkState {
   sent?: boolean;
   /** OTP mode only — epoch ms before which a `resend` is refused (same per-pincode cooldown the MFA loop uses). Armed on every dispatch. */
   resendAllowedAt?: number;
+  /** Hash of the sign-in cookie of the browser the provider sent back; the proof is refused in any other. */
+  browser?: string;
   /** Masked candidate identifier shown on the prove-control form ("an account for a***@x.com exists"). Safe to expose. */
   hint?: string;
   /** OTP mode only — masked delivery target for the "code sent to …" copy. Safe to expose. */

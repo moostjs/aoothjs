@@ -4140,7 +4140,7 @@ export class AuthWorkflow {
    * account's link marker to one only this run holds
    * ({@link claimedInviteNonce}) in ONE compare-and-set write; of two runs of
    * one link only one sets the password. The run then continues under a fresh
-   * state token ({@link renewStateToken}): a durable emailed token is never
+   * state token ({@link acceptProof}): a durable emailed token is never
    * written again (410 `WF_EXPIRED`), and every copy of the link's state —
    * encapsulated, restored — answers 410 `INVITE_LINK_USED`. Every later pause
    * expires with the link at the latest (`ctx.expiresBy`).
@@ -4176,9 +4176,19 @@ export class AuthWorkflow {
     (ctx.admin ??= {}).inviteNonce = next;
     const linkEnds = ctx.admin.linkExpiresAt;
     if (linkEnds !== undefined) ctx.expiresBy = linkEnds;
-    // The run moves to a fresh state token only the password submit's response
-    // carries: the emailed one (consumed by this request) is never written
-    // again, so it answers 410 `WF_EXPIRED` from here on.
+    this.acceptProof();
+  }
+
+  /**
+   * Called by every step that accepted a secret (a code, a password): the run
+   * goes on under a new state token only the answer to THIS request carries,
+   * and the old one answers 410 `WF_EXPIRED`. Whoever started the run, or got
+   * its link, kept the old token — a victim typing a code into a run an
+   * attacker started must not open the rest of it to the attacker. Client-held
+   * (encapsulated) state has no token to end: the old one still holds the state
+   * from before the secret, which is counted or used up on the server.
+   */
+  private acceptProof(): void {
     renewStateToken();
   }
 
@@ -4348,6 +4358,7 @@ export class AuthWorkflow {
         }
         throw err;
       }
+      this.acceptProof();
     }
     ctx.isPasswordInitial = false;
     ctx.isPasswordExpired = false;
@@ -4797,6 +4808,7 @@ export class AuthWorkflow {
       if (err.type !== "LOCKED") throw userAuthErrorToHttp(err);
       throw this.throwPublic(ctx, wf, { formMessage: this.msg("AOOTH_ACCOUNT_LOCKED") });
     }
+    this.acceptProof();
     (ctx.otp ??= {}).verified = true;
     return undefined;
   }
@@ -5113,6 +5125,7 @@ export class AuthWorkflow {
       this.enrollTarget(ctx, recipient),
     );
     if (pinErr) throw this.throwPublic(ctx, pincodeWf, { errors: pinErr });
+    this.acceptProof();
     // The address the code went to — the stored row may be another run's by now.
     await this.withStoreErrorTranslation(() =>
       this.users.addMfaMethod(ctx.subject, {
@@ -5685,6 +5698,7 @@ export class AuthWorkflow {
       otp.deliveredTo = account.address;
       otp.deliveredChannel = account.channel;
     }
+    this.acceptProof();
     otp.verified = true;
     // Verified pin DELIVERED to an email address — the user just proved that
     // inbox; record it as the correspondence address. One uniform rule for
@@ -5725,6 +5739,7 @@ export class AuthWorkflow {
       await this.withStoreErrorTranslation(() =>
         this.users.verifyMfa(ctx.subject, input.code, undefined, this.lockoutOverride(ctx)),
       );
+      this.acceptProof();
       (ctx.otp ??= {}).verified = true;
       this.rearmRiskStepUp(ctx);
       if (ctx.deviceTrust?.enabled && ctx.deviceTrust?.optIn) {
@@ -6026,6 +6041,7 @@ export class AuthWorkflow {
       );
       if (pinErr) throw this.throwPublic(ctx, wf, { errors: pinErr });
     }
+    this.acceptProof();
     await this.confirmEnrolledFactor(ctx);
     return undefined;
   }
@@ -7666,7 +7682,10 @@ export class AuthWorkflow {
     // `ctx.subject` stays UNSET so the `{ break: !ctx.subject }` gate keeps the
     // unproven user out of the issue tail until proof succeeds.
     if (outcome.kind === "needs-link") {
-      return this.stashPendingLink(ctx, profile, outcome.candidateUserId, redirect);
+      await this.stashPendingLink(ctx, profile, outcome.candidateUserId, redirect);
+      // The proof counts only in the browser that brought the identity.
+      if (ctx.pendingLink) ctx.pendingLink.browser = sha256url(payload.random);
+      return undefined;
     }
 
     // outcome ∈ { linked, created, auto-linked } → carries `userId`.
@@ -7925,6 +7944,15 @@ export class AuthWorkflow {
     const pending = ctx.pendingLink;
     // Schema gates entry on `pendingLink && !subject`; defensive no-op otherwise.
     if (!pending || ctx.subject) return undefined;
+    // An owner sent to someone else's run would link that person's identity to
+    // their own account: only the browser that made the callback goes on.
+    if (pending.browser !== undefined) {
+      const seed = useCookies(current()).getCookie(OAUTH_CSRF_COOKIE) ?? "";
+      if (!safeEqual(sha256url(seed), pending.browser)) {
+        delete ctx.pendingLink;
+        return this.finishOAuth(ctx, "csrf");
+      }
+    }
     const { federated } = await this.oauthRuntime();
     // The candidate is re-fetched on every (re-)entry across the proof pause, so
     // it can vanish mid-flow (admin deletes the account while the user lingers on
@@ -8026,6 +8054,8 @@ export class AuthWorkflow {
         throw this.throwPublic(ctx, wf, { errors: { password: this.msg("INVALID_PASSWORD") } });
       }
     }
+
+    this.acceptProof();
 
     // ── Account-state gate — BEFORE linking / setting subject (mirror the
     // sso-callback success gate; essential for the OTP path since verifyPin,

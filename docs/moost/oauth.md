@@ -82,6 +82,8 @@ The field self-hides when the list is empty, and stays **optional** so a passwor
 
 When `resolveUser` returns **`needs-link`** (a verified federated email matches an EXISTING local account, under the default `require-interactive-link` policy), `sso-callback` does **not** issue. It stashes the candidate (`ctx.pendingLink`) WITHOUT setting `ctx.subject`, and the `prove-control` step pauses to prove control of the matched account before linking:
 
+The proof counts only in the browser the provider sent back: `prove-control` compares the `aooth_oauth` cookie of the callback (10 minutes) on every request. In another browser, or once that cookie is gone, nothing is linked and the run ends in the generic failure redirect; the user starts the provider sign-in again.
+
 - **password mode** — the account has a real password → `ProveControlForm` re-collects it (the username is bound server-side from the candidate; the user never types it).
 - **OTP fallback** — the account is passwordless → `ProveControlOtpForm` collects a code delivered to the account's **OWN confirmed email/SMS channel, NEVER the provider-supplied email** (the attacker controls the provider account, so a code there would be circular). A `resend` action re-sends to the same channel, gated by the standard pincode cooldown.
 - **cancel** abandons the link (no account created, no session) with a generic terminal; a wrong proof re-pauses with a generic inline error.

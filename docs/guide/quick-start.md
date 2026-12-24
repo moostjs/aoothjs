@@ -383,7 +383,7 @@ curl -X POST http://localhost:3000/auth/trigger -c cookies.txt \
 ```
 
 ::: tip `wfid` starts, `wfs` resumes
-On **start** there is no token — the body carries `wfid` (the workflow id). On every later step the body carries the `wfs` token instead; the engine resumes the in-flight run. The `wfs` value stays the same across `wf.requireInput` re-renders, refresh, bookmark, and multi-tab — it only changes when the run finishes or a different workflow starts. See [Workflows — state tokens](../moost/workflows#workflow-state-tokens-wfs).
+On **start** there is no token — the body carries `wfid` (the workflow id). On every later step the body carries the `wfs` token instead; the engine resumes the in-flight run. The `wfs` value stays the same across `wf.requireInput` re-renders, refresh, bookmark, and multi-tab — it changes when a step accepts a code or a password (the old one then answers `410`), so always send the `wfs` of the latest response. See [Workflows — state tokens](../moost/workflows#workflow-state-tokens-wfs).
 :::
 
 On success the envelope's `type` is `"data"`, the response sets the `aooth_session` + `aooth_refresh` httpOnly cookies (saved to `cookies.txt` above), and `data` carries `userId`, `accessExpiresAt` and `refreshExpiresAt` — **no token material**. Tokens appear in JSON bodies only when you set `exposeTokensInBody: true` on the guard (for CLI / mobile clients — see [Config](../moost/config#authoptions)).
