@@ -42,7 +42,7 @@ const auth = new AuthCredential({
 | `'always'`            | **fixed** ceiling        | Valid for `rotationGraceMs`, then dead | Reuse _after grace_ → `REFRESH_REUSE_DETECTED` + family revoke | Rotation with an absolute session cap   |
 | `'sliding'` (default) | **slides** (`now + ttl`) | Valid for `rotationGraceMs`, then dead | Reuse _after grace_ → `REFRESH_REUSE_DETECTED` + family revoke | Browsers with parallel tabs / retries   |
 
-`'always'` and `'sliding'` differ only in **expiry**: `'sliding'` is a rolling session (each refresh pushes the expiry to `now + ttl`); `'always'` keeps the family's original expiry as a fixed ceiling, so the session has an absolute maximum lifetime regardless of activity. Both rotate the token on every refresh and **both are grace-tolerant** on stateful stores (a benign re-presentation of the just-rotated token within `rotationGraceMs` idempotently re-delivers the same successor pair instead of being mistaken for theft — see [the grace window](#the-grace-window-and-concurrency)). On stateless stores neither can keep the old token valid, so both fall back to single-use semantics with a process-local reuse signal.
+`'always'` and `'sliding'` differ only in **expiry**: `'sliding'` is a rolling session (each refresh pushes the expiry to `now + ttl`); `'always'` keeps the family's original expiry as a fixed ceiling, so the session has an absolute maximum lifetime regardless of activity. Both rotate the token on every refresh and **both are grace-tolerant** on stateful stores (a benign re-presentation of the just-rotated token within `rotationGraceMs` idempotently re-delivers the same successor pair instead of being mistaken for theft — see [the grace window](#the-grace-window-and-concurrency)). On stateless stores the window is kept by the instance that rotated the token — see [stateless stores](#stateless-stores-the-window-is-per-instance).
 
 ### `'none'` — no rotation
 
@@ -114,7 +114,7 @@ The default. The first `refresh()` marks the old token's `rotatedAt` and pins th
 
 **Revocation wins over an in-flight refresh.** On a stateful store, a refresh checks the refresh row it started from after persisting the new pair; if a logout, session revocation or password change deleted it meanwhile, the new pair is revoked and the refresh fails with `INVALID_TOKEN` (see [Sessions — revoking sessions](./sessions#revoking-sessions)).
 
-**Strict mode** — an explicit `rotationGraceMs: 0` disables the window entirely: every re-presentation of a rotated token is treated as theft.
+**Strict mode** — an explicit `rotationGraceMs: 0` disables the window entirely: every re-presentation of a rotated token is treated as one after the window.
 
 **At rest** — the pinned successor pair is a working access + refresh token sitting on the old row. With [`tokens.hashAtRest`](./credentials#tokens-at-rest-tokens-hashatrest) it is stored encrypted with a key derived from the old refresh token, so only a client that still holds that token can read it back; a database read alone yields nothing usable.
 
@@ -133,25 +133,19 @@ refresh: {
 
 **Choose when** — browsers are involved. Default for a reason.
 
-::: warning Stateless stores can't offer the grace window
-A stateless store (JWT, Encapsulated) cannot mark a token it already issued, so there is no grace window: with `'sliding'` and `'always'` alike the refresh token is **single-use**. The refresh consumes it — its `jti` goes on the denylist — and then mints the new pair. Of several refreshes at the same moment one succeeds and the others get `INVALID_TOKEN`, also across instances that share a denylist whose `add` [reports a token already listed](./stores#denyliststore-—-the-interface) (both shipped ones do).
+#### Stateless stores: the window is per instance
 
-The reuse signal is **process-local**: a later replay in the same process is a reuse — `REFRESH_REUSE_DETECTED`, and since single sessions can't be targeted there, every session of the user is revoked — while a replay that lands on a different instance just returns `INVALID_TOKEN`. A lost refresh response therefore costs the user a sign-in; pick a stateful store where that matters.
+A stateless store (JWT, Encapsulated) cannot mark a token it already issued. The refresh token is single-use there: the refresh consumes it — its `jti` goes on the denylist — and then mints the new pair. The grace window is kept in the memory of the instance that did it:
 
-If you're running stateless, set `rotation: 'always'` for a fixed session lifetime; `'sliding'` differs only in that each refresh extends the expiry.
+| The old token is presented again                           | `'sliding'`                                | `'always'`                                               |
+| ---------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------- |
+| to the same instance, within `rotationGraceMs`             | the same pair, while that pair is alive    | the same pair, while that pair is alive                  |
+| to the same instance, later (or with `rotationGraceMs: 0`) | `INVALID_TOKEN`; the user's sessions go on | `REFRESH_REUSE_DETECTED`; every session of the user ends |
+| to another instance, or after a restart                    | `INVALID_TOKEN`; the user's sessions go on | `INVALID_TOKEN`; the user's sessions go on               |
 
-```ts
-const auth = new AuthCredential({
-  store: new CredentialStoreJwt({ /* ... */, denylist }),
-  accessTtl: 5 * 60 * 1000,
-  refresh: {
-    ttl: 7 * 24 * 3600 * 1000,
-    rotation: 'always',
-  },
-});
-```
-
-:::
+- **One instance:** a second tab, a double click, server-side rendering next to the browser and a retry after a lost response all get the pair, as on a stateful store.
+- **Several instances:** only a request that reaches the instance that rotated does. Of two refreshes at the same moment on two instances one succeeds and the other gets `INVALID_TOKEN`, provided they share a denylist whose `add` [reports a token already listed](./stores#denyliststore-—-the-interface) (both shipped ones do). Route a client to one instance, or pick a stateful store, where the window holds across instances.
+- `'always'` ends every session because a stateless store cannot tell the user's sessions apart. `'sliding'` never does, so it does not detect a stolen token that was already redeemed; pick a stateful store for that.
 
 ## What rotation carries forward
 
@@ -161,7 +155,7 @@ With `trackLastSeen: 'refresh'`, each `refresh()` also stamps `lastSeenAt` on th
 
 ## Reuse detection
 
-When the orchestrator detects a refresh-token reuse (a presentation after the grace window, or — on stateless stores — a replay of a single-use token), three things happen, in order:
+When the orchestrator detects a refresh-token reuse (a presentation after the grace window, or of a token whose successor was itself rotated or revoked; on stateless stores [under `'always'` only](#stateless-stores-the-window-is-per-instance)), three things happen, in order:
 
 1. `onRotationReuse(state)` is called (if configured) — `state` is the offending `CredentialState` (the _original_, not the rotation).
 2. The compromised credentials are revoked per `reuseResponse`:

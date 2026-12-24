@@ -114,7 +114,7 @@ A rotated refresh token was re-presented outside the tolerated grace window. The
 - Re-presentation more than `rotationGraceMs` after the rotation.
 - Any re-presentation under strict mode (`rotationGraceMs: 0`).
 - Re-presentation of a **superseded** token — its successor has itself rotated or been revoked — even inside the window. (A within-grace hit on a live successor is NOT this error: it idempotently re-delivers the successor pair — see [the grace window](./refresh#the-grace-window-and-concurrency).)
-- On stateless stores: any same-process replay of a consumed refresh token (no store-backed window is possible there).
+- On stateless stores the same three, but under `'always'` only and only on the instance that rotated the token; elsewhere the replay is an `INVALID_TOKEN` (see [stateless stores](./refresh#stateless-stores-the-window-is-per-instance)).
 
 **Side effects that fire _before_ the throw**
 

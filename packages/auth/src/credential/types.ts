@@ -260,25 +260,26 @@ export interface RefreshConfig {
    * itself rotated (or revoked), the old token is dead regardless of the
    * window (superseded ⇒ the strict theft path).
    *
-   * Note: the grace window needs a stateful store (one with `listForUser`).
-   * Stateless stores (JWT, Encapsulated) cannot mutate an issued token in place;
-   * after the first rotation the old refresh becomes unusable, so on those
-   * stores both `'sliding'` and `'always'` fall back to single-use semantics
-   * with a process-local reuse signal (no cross-instance grace).
+   * A store without `listForUser` (JWT, Encapsulated) cannot keep the grace
+   * window, so the instance that rotated the token does, in memory: it
+   * re-delivers the same pair within the window. After it, `'sliding'` refuses
+   * the token with `INVALID_TOKEN` and leaves the user's sessions alone;
+   * `'always'` treats it as reuse until the token expires. Another instance, or
+   * the same one after a restart, answers `INVALID_TOKEN`.
    */
   rotation?: "none" | "always" | "sliding";
   /**
    * Grace window for sliding/always rotation, in milliseconds. Defaults to
    * 30_000. Size it to survive a rolling-deploy drain + client retry (30–60 s);
    * it stays meaningless for offline token theft. An explicit `0` is strict
-   * mode: every re-presentation of a rotated token is treated as theft.
+   * mode: no pair is ever re-delivered.
    * Overridden per family by a per-mint `graceMs`
    * ({@link CredentialMetadata.rotationGraceMs}).
    */
   rotationGraceMs?: number;
   /**
-   * Revocation scope when refresh-token reuse is detected (replay after grace,
-   * or — on stateless stores — replay of a single-use token). Defaults to
+   * Revocation scope when refresh-token reuse is detected (see
+   * {@link rotation} for when that is on a stateless store). Defaults to
    * `'session'`: revoke only the compromised token family
    * ({@link AuthCredential.revokeSession}), the OAuth-best-practice response.
    * `'user'` revokes every session for the user

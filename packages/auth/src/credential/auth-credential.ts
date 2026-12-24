@@ -152,6 +152,18 @@ class ValidateCache<S extends CredentialState> {
   }
 }
 
+/**
+ * A refresh token this process consumed on a store that cannot mark it
+ * rotated, and the pair it became (pending while that is being minted).
+ */
+interface ConsumedRefresh<TPayload extends object> {
+  state: CredentialState & TPayload;
+  rotatedAt: number;
+  pair: Promise<RefreshResult>;
+  /** The entry says nothing any more from then on. */
+  until: number;
+}
+
 /** A stored credential and the store key it was found under. */
 interface Found<TPayload extends object> {
   key: string;
@@ -391,17 +403,11 @@ export class AuthCredential<TPayload extends object = object> {
   private readonly trackLastSeen: "refresh" | "validate" | false;
   private readonly clock: Clock;
   /**
-   * Recently-consumed refresh tokens, keyed by the raw refresh token string.
-   * Lets `'always'` rotation detect reuse: stateful stores forget the token
-   * after `consume`, and stateless (JWT) stores hide it behind a denylist hit
-   * on `retrieve`. Without this map the orchestrator can no longer distinguish
-   * "fake token" from "previously valid token replayed". Pruned lazily on
-   * access; bounded by refresh TTL.
+   * Refresh tokens this process consumed on a store that cannot mark a token
+   * rotated: their grace window and, under `'always'`, their reuse signal. An
+   * entry leaves after the grace window, under `'always'` when the token expires.
    */
-  private readonly consumedRefreshes = new Map<
-    string,
-    { userId: string; iat: number; exp: number; sessionId?: string }
-  >();
+  private readonly consumedRefreshes = new Map<string, ConsumedRefresh<TPayload>>();
   /** Map size at which `consumedRefreshes` next sweeps its expired entries. */
   private consumedSweepAt = MIN_SWEEP_SIZE;
   /** Opt-in validated-state cache (`validateCache`), keyed by store key. */
@@ -713,14 +719,12 @@ export class AuthCredential<TPayload extends object = object> {
     const found = await this.find(refreshToken);
     const oldState = found?.state;
     if (!found || !oldState) {
-      // Stateful stores drop the consumed token; JWT stores hide it behind a
-      // denylist hit on retrieve. The consumed-refreshes map preserves the
-      // reuse signal across both so 'always' rotation can fire theft response.
+      // A single-use token is gone from the store (or denylisted) once redeemed;
+      // this process may still know what became of it.
       const consumed = this.lookupConsumedRefresh(refreshToken);
-      if (consumed) {
-        await this.fireRefreshReuseTheftResponse(consumed, refreshToken);
-      }
-      throw new AuthError("INVALID_TOKEN");
+      if (!consumed) throw new AuthError("INVALID_TOKEN");
+      await opts?.guard?.(consumed.state);
+      return await this.representConsumed(consumed, refreshToken, now);
     }
     if (oldState.kind !== "refresh") {
       throw new AuthError("INVALID_TOKEN", "Token is not a refresh credential");
@@ -730,15 +734,7 @@ export class AuthCredential<TPayload extends object = object> {
     // reuse response, so a rejected caller leaves the family untouched.
     await opts?.guard?.(oldState);
 
-    // The family's mint-time stamp wins over the instance config (per-mint
-    // families are stamped `"always"` — their ceiling must never slide).
-    // Without either, only per-mint families can exist in the store, so the
-    // no-config fallback is the same fixed-ceiling semantics — there is no
-    // instance ttl to slide by anyway.
-    const rotation =
-      oldState.metadata?.refreshRotation ??
-      (this.refreshConfig ? (this.refreshConfig.rotation ?? "sliding") : "always");
-
+    const rotation = this.rotationOf(oldState);
     switch (rotation) {
       case "none":
         // Issue new access only; keep the refresh token in place.
@@ -747,8 +743,8 @@ export class AuthCredential<TPayload extends object = object> {
       case "sliding": {
         // Fixed ceiling (`always`) keeps the family's expiry, `sliding` moves it.
         const preserveExpiry = rotation === "always";
-        // A stateless store cannot mark an issued token, so there is no grace
-        // window to keep in it: the refresh token is single-use.
+        // A stateless store cannot mark an issued token: the token is
+        // single-use there, with a grace window of this process only.
         return this.store.listForUser
           ? await this.rotateWithGrace(oldState, refreshToken, found.key, now, preserveExpiry)
           : await this.rotateSingleUse(oldState, refreshToken, found.key, now, preserveExpiry);
@@ -780,10 +776,33 @@ export class AuthCredential<TPayload extends object = object> {
   }
 
   /**
-   * Rotation on a stateless store, for `sliding` and `always`: consume the old
-   * token, then mint. The reuse signal is process-local — a replay in this
-   * process fires the theft response, one that lands on another instance is
-   * refused by the denylist as an unknown token.
+   * The rotation of a credential's family. Its mint-time stamp wins over the
+   * instance config (per-mint families are stamped `"always"` — their ceiling
+   * must never slide). Without either, only per-mint families can exist in the
+   * store, so the no-config fallback is the same fixed-ceiling semantics —
+   * there is no instance ttl to slide by anyway.
+   */
+  private rotationOf(state: CredentialState): "none" | "always" | "sliding" {
+    return (
+      state.metadata?.refreshRotation ??
+      (this.refreshConfig ? (this.refreshConfig.rotation ?? "sliding") : "always")
+    );
+  }
+
+  /** The family's grace window: its mint-time stamp, else the instance's, else the default. */
+  private graceMsOf(state: CredentialState): number {
+    return (
+      state.metadata?.rotationGraceMs ??
+      this.refreshConfig?.rotationGraceMs ??
+      DEFAULT_ROTATION_GRACE_MS
+    );
+  }
+
+  /**
+   * Rotation on a store that cannot mark a token rotated, for `sliding` and
+   * `always`: consume the old token, then mint. What it became is kept in this
+   * process ({@link representConsumed}); another instance only finds the token
+   * consumed and refuses it.
    */
   private async rotateSingleUse(
     oldState: CredentialState & TPayload,
@@ -792,25 +811,86 @@ export class AuthCredential<TPayload extends object = object> {
     now: number,
     preserveExpiry: boolean,
   ): Promise<RefreshResult> {
-    // Recorded BEFORE the await: of concurrent refreshes with one token only one
-    // goes on in this process. Across instances the denylist decides (`consume`).
-    if (this.consumedRefreshes.has(refreshToken)) throw new AuthError("INVALID_TOKEN");
+    // Recorded BEFORE the first await: of concurrent refreshes with one token
+    // only one goes on in this process, the others wait for its pair. Across
+    // instances the denylist decides (`consume`).
+    const earlier = this.lookupConsumedRefresh(refreshToken);
+    if (earlier) return await this.representConsumed(earlier, refreshToken, now);
     this.sweepConsumedRefreshes();
-    this.consumedRefreshes.set(refreshToken, {
-      userId: oldState.userId,
-      iat: oldState.issuedAt,
-      exp: oldState.expiresAt,
-      ...(oldState.sessionId != null && { sessionId: oldState.sessionId }),
-    });
-    let consumed: CredentialState | null;
+    const entry: ConsumedRefresh<TPayload> = {
+      state: oldState,
+      rotatedAt: now,
+      pair: this.consumeAndMint(oldState, refreshToken, key, now, preserveExpiry),
+      until: Infinity,
+    };
+    this.consumedRefreshes.set(refreshToken, entry);
     try {
-      consumed = await this.store.consume(key);
+      const pair = await entry.pair;
+      entry.until =
+        this.rotationOf(oldState) === "always"
+          ? oldState.expiresAt
+          : now + this.graceMsOf(oldState) + 1;
+      return { ...pair };
     } catch (err) {
       this.consumedRefreshes.delete(refreshToken);
       throw err;
     }
-    if (!consumed) throw new AuthError("INVALID_TOKEN");
+  }
+
+  private async consumeAndMint(
+    oldState: CredentialState & TPayload,
+    refreshToken: string,
+    key: string,
+    now: number,
+    preserveExpiry: boolean,
+  ): Promise<RefreshResult> {
+    if (!(await this.store.consume(key))) throw new AuthError("INVALID_TOKEN");
     return await this.mintRotatedPair(oldState, refreshToken, now, preserveExpiry);
+  }
+
+  /**
+   * A token this process consumed is presented again. Within the grace window,
+   * while the pair it became is alive: that same pair, as
+   * {@link rotateWithGrace} answers. Otherwise `always` treats it as reuse;
+   * `sliding` only refuses it: a store that cannot list sessions would end all
+   * of the user's for one lost response.
+   */
+  private async representConsumed(
+    consumed: ConsumedRefresh<TPayload>,
+    refreshToken: string,
+    now: number,
+  ): Promise<RefreshResult> {
+    const { state, rotatedAt } = consumed;
+    const pair = await consumed.pair;
+    const graceMs = this.graceMsOf(state);
+    if (
+      graceMs > 0 &&
+      now - rotatedAt <= graceMs &&
+      (await this.find(pair.refreshToken!)) !== null
+    ) {
+      this.reportGraceHit(state, rotatedAt);
+      return { ...pair };
+    }
+    if (this.rotationOf(state) !== "always") throw new AuthError("INVALID_TOKEN");
+    this.consumedRefreshes.delete(refreshToken);
+    return await this.respondToRefreshReuse({
+      userId: state.userId,
+      sessionId: state.sessionId,
+      issuedAt: state.issuedAt,
+      expiresAt: state.expiresAt,
+      rotatedAt,
+    });
+  }
+
+  private reportGraceHit(state: CredentialState, rotatedAt: number): void {
+    this.refreshConfig?.onRotationGraceHit?.({
+      userId: state.userId,
+      issuedAt: state.issuedAt,
+      expiresAt: state.expiresAt,
+      kind: "refresh",
+      rotatedAt,
+      ...(state.sessionId != null && { sessionId: state.sessionId }),
+    });
   }
 
   /**
@@ -837,10 +917,7 @@ export class AuthCredential<TPayload extends object = object> {
     now: number,
     preserveExpiry: boolean,
   ): Promise<RefreshResult> {
-    const graceMs =
-      oldState.metadata?.rotationGraceMs ??
-      this.refreshConfig?.rotationGraceMs ??
-      DEFAULT_ROTATION_GRACE_MS;
+    const graceMs = this.graceMsOf(oldState);
 
     // First rotation: nothing to validate against the grace window yet.
     if (typeof oldState.rotatedAt !== "number") {
@@ -900,14 +977,7 @@ export class AuthCredential<TPayload extends object = object> {
     // Grace hit: idempotent re-delivery of the successor pair. A re-delivery
     // is not user activity — nothing is minted, no state changes, the sliding
     // window does not extend and `lastSeenAt` is not stamped.
-    this.refreshConfig?.onRotationGraceHit?.({
-      userId: oldState.userId,
-      issuedAt: oldState.issuedAt,
-      expiresAt: oldState.expiresAt,
-      kind: "refresh",
-      rotatedAt: oldState.rotatedAt,
-      ...(oldState.sessionId != null && { sessionId: oldState.sessionId }),
-    });
+    this.reportGraceHit(oldState, oldState.rotatedAt);
     return {
       accessToken: successor.accessToken,
       accessExpiresAt: successor.accessExpiresAt,
@@ -1342,34 +1412,19 @@ export class AuthCredential<TPayload extends object = object> {
     if (this.consumedRefreshes.size < this.consumedSweepAt) return;
     const now = this.clock.now();
     for (const [token, entry] of this.consumedRefreshes) {
-      if (entry.exp <= now) this.consumedRefreshes.delete(token);
+      if (entry.until <= now) this.consumedRefreshes.delete(token);
     }
     this.consumedSweepAt = Math.max(MIN_SWEEP_SIZE, this.consumedRefreshes.size * 2);
   }
 
-  private lookupConsumedRefresh(
-    token: string,
-  ): { userId: string; iat: number; exp: number; sessionId?: string } | null {
+  private lookupConsumedRefresh(token: string): ConsumedRefresh<TPayload> | null {
     const entry = this.consumedRefreshes.get(token);
     if (!entry) return null;
-    if (entry.exp <= this.clock.now()) {
+    if (entry.until <= this.clock.now()) {
       this.consumedRefreshes.delete(token);
       return null;
     }
     return entry;
-  }
-
-  private async fireRefreshReuseTheftResponse(
-    consumed: { userId: string; iat: number; exp: number; sessionId?: string },
-    refreshToken: string,
-  ): Promise<void> {
-    this.consumedRefreshes.delete(refreshToken);
-    await this.respondToRefreshReuse({
-      userId: consumed.userId,
-      sessionId: consumed.sessionId,
-      issuedAt: consumed.iat,
-      expiresAt: consumed.exp,
-    });
   }
 
   /**

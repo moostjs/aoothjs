@@ -238,10 +238,10 @@ refresh(refreshToken: string): Promise<IssueResult>;
 | `refresh.rotation`    | What happens on success                                                                                                                                                                   |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `'none'`              | New access token issued. Old refresh stays valid until its own TTL.                                                                                                                       |
-| `'always'`            | New access + new refresh issued with a **fixed** family ceiling; old refresh grace-tolerant on stateful stores (consumed on stateless). Reuse after grace → `REFRESH_REUSE_DETECTED`.     |
+| `'always'`            | New access + new refresh issued with a **fixed** family ceiling; old refresh grace-tolerant, as under `'sliding'`. Reuse after grace → `REFRESH_REUSE_DETECTED`.                          |
 | `'sliding'` (default) | First call marks `rotatedAt` + pins the successor pair. Within `rotationGraceMs` (default 30s) re-presenting the old refresh re-delivers the same pair; after → `REFRESH_REUSE_DETECTED`. |
 
-See [Refresh & Rotation](./refresh) for the grace-window semantics (idempotent re-delivery, supersession, strict `rotationGraceMs: 0`).
+See [Refresh & Rotation](./refresh) for the grace-window semantics (idempotent re-delivery, supersession, strict `rotationGraceMs: 0`) and for [what differs on stateless stores](./refresh#stateless-stores-the-window-is-per-instance).
 
 **Errors**
 

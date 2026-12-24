@@ -47,7 +47,7 @@ Use when refresh tokens are stored in a secure server-side bag (Moost session co
 
 ### `'always'`
 
-Rotate every refresh, but keep a **fixed session ceiling**: each rotated refresh inherits the family's original `expiresAt`, so the session has an absolute maximum lifetime regardless of activity. On a **stateful** store it shares the same grace window as `'sliding'` (a benign re-presentation within `rotationGraceMs` re-delivers the same successor pair, not theft). On a **stateless** store the old token can't be kept valid, so it falls back to single-use (`consume`) with a process-local reuse signal.
+Rotate every refresh, but keep a **fixed session ceiling**: each rotated refresh inherits the family's original `expiresAt`, so the session has an absolute maximum lifetime regardless of activity. On a **stateful** store it shares the same grace window as `'sliding'` (a benign re-presentation within `rotationGraceMs` re-delivers the same successor pair, not theft). On a **stateless** store the window is per instance — see [Stateless degradation](#stateless-degradation).
 
 ```
 issue        →  A1 + R1          (R1 expires at the family ceiling)
@@ -106,27 +106,25 @@ await auth.issue("u1", { ttl: 60 * 60_000, refresh: { ttl: 60 * 24 * 3600_000 } 
 
 ## Refresh reuse detection
 
-Triggered by reuse **after grace**, by ANY reuse under strict `rotationGraceMs: 0`, or by reuse of a **superseded** token (its successor already rotated/revoked — grace rule 3) on stateful `'always'` / `'sliding'`; on stateless, by replay of a consumed token. Sequence:
+Triggered by reuse **after grace**, by ANY reuse under strict `rotationGraceMs: 0`, or by reuse of a **superseded** token (its successor already rotated/revoked — grace rule 3). On stateless stores only under `'always'` and only on the instance that rotated the token; otherwise the replay is a plain `INVALID_TOKEN`. Sequence:
 
 1. `refreshConfig.onRotationReuse?.(state)` — synchronous hook for audit-log / alert.
 2. Revoke per `reuseResponse`: `'session'` (default) → `revokeSession(userId, sessionId)` (the compromised family only); `'user'` → `revokeAllForUser(userId)`. Falls back to `revokeAllForUser` when `sessionId` is absent or `null`, or the store can't enumerate (stateless).
-3. On a stateless store, `consumedRefreshes.delete(token)`.
-4. `throw new AuthError('REFRESH_REUSE_DETECTED', undefined, { userId, sessionId?, rotatedAt? })`.
+3. `throw new AuthError('REFRESH_REUSE_DETECTED', undefined, { userId, sessionId?, rotatedAt? })`.
 
 `'session'` (the default) revokes both `kind: 'access'` and `kind: 'refresh'` of the **compromised family** — the legitimate user and attacker share it, so both are ended while the user's other devices keep working. `'user'` widens that to every session. The default is the OAuth-best-practice token-family revocation.
 
 ## Stateless degradation
 
-JWT and Encapsulated tokens are immutable once minted, so a rotated token can't be marked and there is no grace window. `'sliding'` and `'always'` both make the refresh token single-use; they differ only in expiry.
+JWT and Encapsulated tokens are immutable once minted, so the store can't mark one rotated. `'sliding'` and `'always'` both consume it (`jti` on the denylist) and mint; the grace window lives in the memory of the instance that did it.
 
-```
-t=0   issue       →  A1 + R1                     (JWT)
-t=100 refresh R1  →  store.consume(R1): R1.jti on the denylist; A2 + R2
-t=200 refresh R1  →  same process: REFRESH_REUSE_DETECTED → revokeAllForUser
-                     other instance: INVALID_TOKEN
-```
+| Old token presented again                        | `'sliding'`     | `'always'`                                    |
+| ------------------------------------------------ | --------------- | --------------------------------------------- |
+| same instance, within `rotationGraceMs`          | same pair       | same pair                                     |
+| same instance, later / window `0` / pair is dead | `INVALID_TOKEN` | `REFRESH_REUSE_DETECTED` + `revokeAllForUser` |
+| other instance, or after a restart               | `INVALID_TOKEN` | `INVALID_TOKEN`                               |
 
-The reuse signal (`consumedRefreshes`) is **process-local**. Same-moment refreshes: one wins, the others get `INVALID_TOKEN` — across instances too, when the shared denylist's `add` resolves `false` for a listed token (both shipped ones do). Grace + cross-instance theft detection need a stateful store (Memory/Redis/AtscriptDb).
+`INVALID_TOKEN` leaves the user's other sessions alone. Same-moment refreshes on two instances: one wins, when the shared denylist's `add` resolves `false` for a listed token (both shipped ones do). Grace and theft detection across instances need a stateful store (Memory/Redis/AtscriptDb). A custom store without `listForUser` behaves like a stateless one here.
 
 ## Concurrency limits
 
