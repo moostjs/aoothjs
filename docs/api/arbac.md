@@ -227,7 +227,7 @@ The union / conjunction rules of a DB scope (`ArbacDbScope` in `@aooth/arbac-moo
 function effectiveScope<S extends TDbScope>(scopes: readonly S[]): TEffectiveDbScope<S>;
 ```
 
-The additive union of a scope list (one scope per allowing rule), memoized per scopes array; facets compute lazily. `filter` / `check` (`check ?? filter`, `{}` = none) union via `mergeScopeFilters`, `projection` via `unionProjections`, `controls` via `unionControlsPolicy`, `allowedFields` / `nestedWrites` as set unions, `set` as an overlay (later wins), `checkRefs` as the entries EVERY scope enables, `withScopes(name)` as the declared `with.<name>` list. An empty list is the identity of every union — decide denial first with `normalizeScopes`.
+The additive union of a scope list (one scope per allowing rule), memoized per scopes array; facets compute lazily. `filter` / `check` (`check ?? filter`, `{}` = none) union via `mergeScopeFilters`, `projection` via `unionProjections`, `controls` via `unionControlsPolicy`, `allowedFields` / `nestedWrites` as set unions (a relation a scope lists in `nestedWrites` counts as an entry of its `allowedFields`, unless an entry names a part of it), `set` as an overlay (later wins), `checkRefs` as the entries EVERY scope enables, `withScopes(name)` as the declared `with.<name>` list. An empty list is the identity of every union — decide denial first with `normalizeScopes`.
 
 ### `conjoinScopes`
 
@@ -239,7 +239,7 @@ function conjoinScopes<S extends TDbScope>(
 ): S;
 ```
 
-Restrict-only conjunction of two scope lists into one composite scope (credential attenuation): each side unioned, then conjoined facet by facet — `$and` filters / checks, path-wise projection ∩ (no common field → the first side's projection plus a match-nothing filter), deny-wins controls, intersected `allowedFields` / `nestedWrites`, `set` with the first side winning, `checkRefs` either side enforces, recursive `with`. A custom (non-built-in) key is combined by its `opts.fields` rule at every level; a custom key present with no rule throws `ScopeFieldConfigError` — it is never dropped. See [Custom scope fields](/arbac/scopes#custom-scope-fields).
+Restrict-only conjunction of two scope lists into one composite scope (credential attenuation): each side unioned, then conjoined facet by facet — `$and` filters / checks, path-wise projection ∩ (no common field → the first side's projection plus a match-nothing filter), deny-wins controls, intersected `allowedFields` / `nestedWrites` (a relation the common `allowedFields` leaves out is dropped from `nestedWrites`), `set` with the first side winning, `checkRefs` either side enforces, recursive `with`. A custom (non-built-in) key is combined by its `opts.fields` rule at every level; a custom key present with no rule throws `ScopeFieldConfigError` — it is never dropped. See [Custom scope fields](/arbac/scopes#custom-scope-fields).
 
 ### `applyScopeFieldFilters`
 

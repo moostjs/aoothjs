@@ -1,11 +1,12 @@
 import { effectiveScope, intersectEnabled, stableKey } from "@aooth/arbac";
 import type { TScopeFilter } from "@aooth/arbac";
-import { getPath } from "@atscript/db";
+import { getPath, isPlainObject } from "@atscript/db";
 import type { TDbWriteGuardContext } from "@atscript/db";
 import { HttpError } from "@moostjs/event-http";
 
 import type { ArbacDbScope } from "./as-arbac-db-controller";
-import { getOrCreate, isPatchAction, isScalar } from "./helpers";
+import { getOrCreate, isPatchAction, isScalar, navFieldsOf } from "./helpers";
+import { replacePostImage } from "./write-check";
 import { evaluateTypeRead } from "./relation-policy";
 import { arbacHttpError } from "../messages";
 
@@ -109,6 +110,24 @@ export function conjoinCheckRefs(
   return [...all].map((fk) => fk.fields[0]).toSorted();
 }
 
+/**
+ * The to-one relations `row` carries an object for, each with the foreign key
+ * that object sets on an insert / replace (its key becomes the row's).
+ */
+export function nestedForeignKeys(
+  row: unknown,
+  table: RefTableSource & { navFields?: ReadonlySet<string> },
+): Array<[relation: string, fk: RefForeignKey]> {
+  const out: Array<[string, RefForeignKey]> = [];
+  if (!isPlainObject(row)) return out;
+  for (const rel of navFieldsOf(table)) {
+    if (!isPlainObject(row[rel])) continue;
+    const fk = table.foreignKeyOf?.(rel);
+    if (fk) out.push([rel, fk]);
+  }
+  return out;
+}
+
 /** A row value at `path`: a literal dotted key first, else the nested path. */
 function readPath(row: Record<string, unknown>, path: string): unknown {
   return path in row ? row[path] : getPath(row, path);
@@ -118,16 +137,19 @@ function outOfScope(fk: RefForeignKey): HttpError {
   return arbacHttpError(403, "ARBAC_REFERENCE_OUT_OF_SCOPE", { fields: fk.fields.join(", ") });
 }
 
-/** A patch row touches `fk` in part only — its tuple is completed from the pre-image. */
-function needsPreImage(row: Record<string, unknown>, fk: RefForeignKey): boolean {
-  const touched = fk.fields.filter((f) => readPath(row, f) !== undefined).length;
-  return touched > 0 && touched < fk.fields.length;
+/** `ctx.rows[i]` sets `fk` in part only — its tuple is completed from the pre-image. */
+function needsPreImage(ctx: TDbWriteGuardContext, i: number, fk: RefForeignKey): boolean {
+  const missing = fk.fields.filter((f) => readPath(ctx.rows[i], f) === undefined);
+  if (missing.length === 0 || missing.length === fk.fields.length) return false;
+  // A replace leaves only the fields it keeps as stored; any other it resets.
+  return isPatchAction(ctx.action) || missing.some((f) => ctx.keptFields(i).includes(f));
 }
 
 /**
  * The distinct FK tuples the write SETS: insert / replace rows carry them in
- * full; an update patch only when it touches the FK (a composite FK touched
- * in part is completed from the pre-image). A null / absent part → no
+ * full; an update patch only when it touches the FK (a composite FK set in
+ * part — by a patch, or a replace keeping the rest — is completed from the
+ * pre-image). A null / absent part → no
  * reference, skipped. A plain object / array value (an operator shape) →
  * 403 (fail closed); scalars and class instances (a Mongo `ObjectId`, a
  * `Date`) are FK values.
@@ -142,7 +164,12 @@ function referencedTuples(
   for (let i = 0; i < ctx.rows.length; i++) {
     const row = ctx.rows[i];
     if (isPatch && !fk.fields.some((f) => readPath(row, f) !== undefined)) continue;
-    const source = pre[i] ? { ...pre[i], ...row } : row;
+    const stored = needsPreImage(ctx, i, fk) ? pre[i] : undefined;
+    const source = !stored
+      ? row
+      : isPatch
+        ? { ...stored, ...row }
+        : replacePostImage(stored, row, ctx.keptFields(i));
     const tuple = fk.fields.map((f) => readPath(source, f));
     if (tuple.some((v) => v === null || v === undefined)) continue;
     if (!tuple.every(isScalar)) throw outOfScope(fk);
@@ -203,20 +230,22 @@ async function assertTargetRefs(type: object, refs: TargetRefs[]): Promise<void>
  * sets must reference rows the caller can read on the target table (its own
  * `query` grant there) — one count per target table — else 403
  * `Referenced row "<field>" is outside your scope`. No registered ARBAC
- * controller on the target, or no read grant there → 403 as well.
+ * controller on the target, or no read grant there → 403 as well; so is a key
+ * of `unknown` (set by a nested to-one object, not known before the write).
  */
 export async function assertRefsInScope(
   ctx: TDbWriteGuardContext,
   scopes: readonly ArbacDbScope[],
   table: RefTableSource,
+  unknown?: ReadonlySet<string>,
 ): Promise<void> {
   const fks = enforcedRefs(scopes, table);
   if (fks.length === 0) return;
-  // A patch touching a composite FK in part is completed from the pre-images.
-  const pre =
-    isPatchAction(ctx.action) && ctx.rows.some((row) => fks.some((fk) => needsPreImage(row, fk)))
-      ? await ctx.currentAll()
-      : [];
+  for (const fk of fks) if (fk.fields.some((f) => unknown?.has(f))) throw outOfScope(fk);
+  // A composite FK set in part is completed from the pre-images.
+  const pre = ctx.rows.some((_row, i) => fks.some((fk) => needsPreImage(ctx, i, fk)))
+    ? await ctx.currentAll()
+    : [];
   const byType = new Map<object, TargetRefs[]>();
   for (const fk of fks) {
     const tuples = referencedTuples(ctx, fk, pre);

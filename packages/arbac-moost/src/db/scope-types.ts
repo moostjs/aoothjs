@@ -1,5 +1,6 @@
 import type { ControlGate, TProjection } from "@aooth/arbac";
 import type { NavPropsOf, OwnPropsOf } from "@atscript/typescript/utils";
+import type { NavTarget } from "@uniqu/core";
 
 // Public re-export. `WithOf` recurses `with.<rel>` into the joined model with it
 // (to-many → element, optional / nullable to-one → without `undefined` / `null`).
@@ -32,6 +33,26 @@ export type OwnFieldKey<T> = keyof OwnPropsOf<T> extends never
 export type NavRelationKey<T> = keyof NavPropsOf<T> extends never
   ? string
   : (keyof NavPropsOf<T> & string) | (string & {});
+
+/**
+ * Relation paths from `T`: a relation, or one behind it (`books.editor`), three
+ * levels deep, with the same escape for any other string.
+ */
+export type NavRelationPath<T> = keyof NavPropsOf<T> extends never
+  ? string
+  : KnownRelationPath<T> | (string & {});
+
+type KnownRelationPath<T, Depth extends readonly 0[] = []> = keyof NavPropsOf<T> extends never
+  ? never
+  : string extends keyof NavPropsOf<T>
+    ? never
+    : {
+        [K in keyof NavPropsOf<T> & string]:
+          | K
+          | (Depth["length"] extends 2
+              ? never
+              : `${K}.${KnownRelationPath<NavTarget<NavPropsOf<T>[K]>, [...Depth, 0]>}`);
+      }[keyof NavPropsOf<T> & string];
 
 /**
  * Typed projection keyed by own-field paths (with dotted-path escape).

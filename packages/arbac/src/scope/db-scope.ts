@@ -15,6 +15,7 @@ export interface TDbScope {
   controls?: object;
   allowedFields?: readonly string[];
   set?: object;
+  /** Relations a payload may write through, each by its path (`books`, `books.editor`). */
   nestedWrites?: readonly string[];
   checkRefs?: true | readonly string[];
   with?: object;
@@ -114,7 +115,9 @@ export interface TEffectiveDbScope<S extends TDbScope = TDbScope> {
   readonly controls: Record<string, ControlGate>;
   /**
    * Union of the `allowedFields` whitelists; `undefined` when no scope
-   * carries one (field-unrestricted writes).
+   * carries one (field-unrestricted writes). A relation a scope lists in
+   * `nestedWrites` is on its whitelist without being named there; naming a
+   * part of it (`author.name`) narrows it to that part.
    */
   readonly allowedFields: ReadonlySet<string> | undefined;
   /** The `set` overlays, later scopes winning; `undefined` when none sets one. */
@@ -184,6 +187,10 @@ class EffectiveDbScope<S extends TDbScope> implements TEffectiveDbScope<S> {
         if (!Array.isArray(s.allowedFields)) continue;
         out ??= new Set();
         for (const f of s.allowedFields) out.add(f);
+        const named = new Set(s.allowedFields.map((f: string) => f.split(".", 1)[0]));
+        for (const rel of s.nestedWrites ?? []) {
+          if (!rel.includes(".") && !named.has(rel)) out.add(rel);
+        }
       }
       return out;
     });
@@ -361,7 +368,8 @@ export interface TConjoinScopesOptions<S extends TDbScope> {
  *   first side's projection plus a match-nothing filter, never `{}`);
  * - `controls` — {@link intersectControlsPolicy} (deny wins);
  * - `allowedFields` — intersection (a side without a whitelist is unrestricted);
- * - `nestedWrites` — intersection (a side without the key allows none);
+ * - `nestedWrites` — intersection (a side without the key allows none), minus
+ *   the relations no common `allowedFields` entry is left of;
  * - `set` — combined, the FIRST side winning a key conflict;
  * - `checkRefs` — enforced when EITHER side enforces it;
  * - `with` — per relation, recursively; a relation declared by ONE side only
@@ -391,7 +399,10 @@ export function conjoinScopes<S extends TDbScope>(
   );
   const controls = intersectControlsPolicy(ea.controls, eb.controls);
   const allowedFields = intersectAllowedFields(ea.allowedFields, eb.allowedFields);
-  const nestedWrites = [...ea.nestedWrites].filter((rel) => eb.nestedWrites.has(rel)).toSorted();
+  const heads = allowedFields && new Set(allowedFields.map((f) => f.split(".", 1)[0]));
+  const nestedWrites = [...ea.nestedWrites]
+    .filter((rel) => eb.nestedWrites.has(rel) && (!heads || heads.has(rel.split(".", 1)[0])))
+    .toSorted();
   const set = ea.set || eb.set ? { ...eb.set, ...ea.set } : undefined;
   const checkRefs = (opts.checkRefs ?? unionRefNames)(a, b);
   const withMap = conjoinWith(ea, eb, opts.fields);

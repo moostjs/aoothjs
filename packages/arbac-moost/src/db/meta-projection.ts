@@ -39,8 +39,8 @@ import type { MetaVisibility, VisibilityTableSource } from "./visibility";
 
 /**
  * Exact-or-ancestor membership in the write whitelist: `credit.credentials.user`
- * matches a `credit.credentials` grant. A path through a nav relation is
- * writable only when the relation is opted into nested writes
+ * matches a `credit.credentials` grant. A path through nav relations is
+ * writable only when each of them is opted into nested writes
  * ({@link MetaVisibility.nestedWrites}); a field a write never carries never
  * is — a `@db.column.derived` / `@db.compute` / `@db.compute.host` field, a
  * writable view's own field (a join column): its payload value is dropped —
@@ -54,11 +54,23 @@ function isPathWritable(path: string, vis: MetaVisibility): boolean {
   if (readOnly.size > 0 && hasSelfOrAncestor(readOnly, path)) return false;
   if (vis.lifecycleLocked && hasSelfOrAncestor(vis.lifecycleLocked, path)) return false;
   if (isForced(path, vis)) return false;
-  const dot = path.indexOf(".");
-  const head = dot === -1 ? path : path.slice(0, dot);
-  const isRelation = vis.relationNames?.has(head) || vis.table?.navFields?.has(head);
-  if (isRelation && !vis.nestedWrites?.has(head)) return false;
+  if (!relationsListed(path, vis)) return false;
   return writable === "all" || hasSelfOrAncestor(writable, path);
+}
+
+/** Every nav relation `path` goes through is in {@link MetaVisibility.nestedWrites}, by its own path. */
+function relationsListed(path: string, vis: MetaVisibility): boolean {
+  let table = vis.table;
+  let names = vis.relationNames;
+  let prefix = "";
+  for (const name of path.split(".")) {
+    if (!names?.has(name) && !table?.navFields?.has(name)) return true;
+    if (!vis.nestedWrites?.has(prefix + name)) return false;
+    prefix += `${name}.`;
+    table = table?.relatedTable?.(name);
+    names = undefined;
+  }
+  return true;
 }
 
 /** `path` (or an ancestor) is pinned by the write scopes' `set` — see {@link MetaVisibility.forced}. */
@@ -321,10 +333,11 @@ function pruneSerializedType(
       if (basePath === "" && (relationNames.has(name) || isNavProp(prop))) {
         if (!isMetaFieldVisible(name, vis)) {
           // Unreadable but opted into nested writes (`nestedWrites`): keep
-          // the shape, stamped write-only. Any other relation is no write
-          // affordance — its nested writes answer 403.
+          // the shape, stamped write-only, with the relations behind it that
+          // are listed too. Any other relation is no write affordance — its
+          // nested writes answer 403.
           if (vis.nestedWrites?.has(name) && isPathWritable(name, vis)) {
-            props[name] = stampWriteOnly(prop);
+            props[name] = stampWriteOnly(withListedRelations(prop, name, vis.nestedWrites));
           }
           continue;
         }
@@ -393,6 +406,33 @@ function pruneSerializedType(
         items: def.items.map((item) => pruneSerializedType(item, { ...level, inBranch: true })),
       },
     };
+  }
+  return node;
+}
+
+/** The nav type `node` at relation path `at` without the relations behind it that are not `listed`. */
+function withListedRelations(
+  node: TSerializedAnnotatedTypeInner,
+  at: string,
+  listed: ReadonlySet<string>,
+): TSerializedAnnotatedTypeInner {
+  const def = node.type;
+  if (def.kind === "object") {
+    const props: Record<string, TSerializedAnnotatedTypeInner> = {};
+    for (const [name, prop] of Object.entries(def.props)) {
+      if (!isNavProp(prop)) props[name] = prop;
+      else if (listed.has(`${at}.${name}`)) {
+        props[name] = withListedRelations(prop, `${at}.${name}`, listed);
+      }
+    }
+    return { ...node, type: { ...def, props } };
+  }
+  if (def.kind === "array") {
+    return { ...node, type: { ...def, of: withListedRelations(def.of, at, listed) } };
+  }
+  if (def.kind === "union" || def.kind === "intersection") {
+    const items = def.items.map((item) => withListedRelations(item, at, listed));
+    return { ...node, type: { ...def, items } };
   }
   return node;
 }

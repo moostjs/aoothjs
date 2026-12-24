@@ -204,6 +204,7 @@ Every 4xx `HttpError` aooth raises carries a `code` and, where the text names a 
 |                            | `ARBAC_NESTED_WRITE_NOT_ALLOWED`    | 403    | `relation`                                                                                                                        |
 |                            | `ARBAC_ROW_OUT_OF_SCOPE`            | 403    |                                                                                                                                   |
 |                            | `ARBAC_REFERENCE_OUT_OF_SCOPE`      | 403    | `fields`                                                                                                                          |
+|                            | `ARBAC_MIXED_REPLACE`               | 400    | `field`                                                                                                                           |
 |                            | `ARBAC_INVALID_QUERY_STRING`        | 400    | `error` (the parser's text)                                                                                                       |
 | `USER_AUTH_ERROR_MESSAGES` | `AOOTH_USER_POLICY_VIOLATION`, …    | 4xx    | see [Errors — HTTP mapping](/user/errors#http-mapping)                                                                            |
 

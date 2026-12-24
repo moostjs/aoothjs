@@ -460,8 +460,14 @@ describe("A10 allowedFields / set", () => {
       status: "closed",
       profile: { name: "n", tenant: "b" },
     });
-    // `tenant` is not whitelisted either: a full-row write without it is invalid.
-    expect(ok.status, JSON.stringify(ok.body)).toBe(400);
+    // A replace keeps what the whitelist leaves out: a required field, a part of an object.
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(await doc(1)).toMatchObject({
+      title: "t",
+      tenant: "a",
+      status: "open",
+      profile: { name: "n", tenant: "a" },
+    });
   });
 
   it("PATCH: a dotted entry under a merge block writes only that leaf", async () => {

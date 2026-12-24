@@ -14,10 +14,10 @@ interface ArbacDbScope {
   check?: TScopeFilter; // WITH CHECK for written rows (default: filter; {} = off)
   projection?: TProjection; // field visibility map
   set?: Record<string, unknown>; // forced field values on write (dotted keys = nested paths)
-  allowedFields?: readonly string[]; // writable field paths
+  allowedFields?: readonly string[]; // writable field paths; a replace keeps the rest as stored
   controls?: Record<string, ControlGate>; // per-control Uniquery gate
   with?: Record<string, ArbacDbScope>; // per-relation sub-scopes
-  nestedWrites?: readonly string[]; // nav relations writable through the parent (default: none)
+  nestedWrites?: readonly string[]; // nav relations writable through the parent, by path: "notes", "notes.author" (default: none)
   checkRefs?: true | readonly string[]; // FKs whose target row must be readable by the caller
 }
 ```

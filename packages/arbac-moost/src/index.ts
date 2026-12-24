@@ -45,6 +45,7 @@ export type {
 } from "./db/visibility";
 export { registerArbacDbTarget, resolveHandlerArbacIds } from "./db/relation-policy";
 export {
+  arbacActionFieldVisible,
   arbacActionRowScope,
   arbacAllowedActions,
   arbacRelationFilter,
@@ -75,6 +76,7 @@ export type { RefForeignKey, RefTableSource } from "./db/write-refs";
 export type {
   ControlsOf,
   NavRelationKey,
+  NavRelationPath,
   NavTarget,
   OwnFieldKey,
   ProjectionOf,

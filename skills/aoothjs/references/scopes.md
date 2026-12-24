@@ -13,7 +13,7 @@ The engine returns `scopes: TScope[]` — a UNION the caller has to fold. Three 
 
 ## The `ArbacDbScope` shape
 
-`ArbacDbScope` is the conventional scope shape consumed by `AsArbacDbController` (which lives in `@aooth/arbac-moost`, not here) — full field table in [db-controllers.md](db-controllers.md). The merge utilities in this package each operate on one of its fields: `filter` (row-level WHERE — UNION via `mergeScopeFilters`), `projection` (Mongo-style — UNION via `unionProjections`), `controls` (URL control gates, `ControlGate = boolean | readonly string[]` — UNION via `unionControlsPolicy`); `set` and `allowedFields` are caller-handled.
+`ArbacDbScope` is the conventional scope shape consumed by `AsArbacDbController` (which lives in `@aooth/arbac-moost`, not here) — full field table in [db-controllers.md](db-controllers.md). The merge utilities in this package each operate on one of its fields: `filter` (row-level WHERE — UNION via `mergeScopeFilters`), `projection` (Mongo-style — UNION via `unionProjections`), `controls` (URL control gates, `ControlGate = boolean | readonly string[]` — UNION via `unionControlsPolicy`); `set` and `allowedFields` are caller-handled (in `effectiveScope` a relation listed in `nestedWrites` counts as an `allowedFields` entry).
 
 `@aooth/arbac` only exports the merge utilities; `ArbacDbScope` itself is owned by `@aooth/arbac-moost`. If you're writing roles that target the AsDb controller, type `TScope` as `ArbacDbScope`.
 

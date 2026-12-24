@@ -401,6 +401,23 @@ describe("pruneMetaByVisibility — writeOnly stamping", () => {
     expect(opted.fields["department.name"]?.writeOnly).toBe(true);
   });
 
+  it("a path through a deeper relation needs that relation listed too", () => {
+    const meta = usersMeta();
+    meta.fields["department.head.name"] = { sortable: false, filterable: false };
+    const head = { relatedTable: () => undefined };
+    const department = { navFields: new Set(["head"]), relatedTable: () => head };
+    const table = {
+      navFields: new Set(["department"]),
+      relatedTable: () => department,
+    } as unknown as MetaVisibility["table"];
+    const writeOnly = (...nestedWrites: string[]) =>
+      pruneMetaByVisibility(meta, { ...visW("all"), table, nestedWrites: new Set(nestedWrites) })
+        .fields["department.head.name"]?.writeOnly;
+    expect(writeOnly("department")).toBeUndefined();
+    expect(writeOnly("department.head")).toBeUndefined();
+    expect(writeOnly("department", "department.head")).toBe(true);
+  });
+
   it("F38: a field the write scopes force via `set` is no write affordance", () => {
     type Props = Record<string, TSerializedAnnotatedType>;
     const out = pruneMetaByVisibility(usersMeta(), {

@@ -10,7 +10,6 @@ import type {
 import { notFoundError } from "@atscript/moost-db";
 
 import type { ArbacDbScope } from "./as-arbac-db-controller";
-import { navFieldsOf } from "./helpers";
 import { isScopedFieldVisible, resolveRequestScopes } from "./request-scopes";
 import { canSetIn } from "./visibility";
 import type { VisibilityTableSource } from "./visibility";
@@ -87,7 +86,9 @@ export interface ArbacDbScopeHelpers<T = unknown> {
    * enforcement the ARBAC DB controllers' CRUD writes get — nested writes
    * (`nestedWrites`, 403), USING (pre-image in scope, 404), `checkRefs` (403)
    * and WITH CHECK (403, rolled back). `allowedFields` / `set` are not applied
-   * — overlay {@link set} yourself. For `insertMany(rows, { onConflict: "ignore" })`
+   * to the row's fields — overlay {@link set} yourself, and pass a replace the
+   * fields it must not reset as the `keep` option — but a nested to-one object
+   * may not set a foreign key they bar. For `insertMany(rows, { onConflict: "ignore" })`
    * pass the same `{ onConflict: "ignore" }`: conflicting rows are skipped, so
    * a check that cannot be evaluated before the write refuses the batch.
    */
@@ -167,6 +168,7 @@ export async function useArbacDbScope<T = unknown>(): Promise<ArbacDbScopeHelper
           current: async () => null,
           currentAll: async () => rows.map(() => null),
           filterFor: () => null,
+          keptFields: () => [],
         },
         scopes,
         table,
@@ -178,7 +180,7 @@ export async function useArbacDbScope<T = unknown>(): Promise<ArbacDbScopeHelper
       isFieldVisible: visibleOn(table),
       guard: async (ctx) => {
         const rows = ctx as unknown as TDbWriteGuardContext;
-        assertNestedWritesAllowed(rows.rows, scopes, navFieldsOf(table));
+        assertNestedWritesAllowed(rows.rows, scopes, table, rows.action);
         await guardArbacWrite(rows, scopes, table, table, opts?.onConflict === "ignore");
       },
       check: (ctx) => checkArbacWrite(ctx, scopes),
