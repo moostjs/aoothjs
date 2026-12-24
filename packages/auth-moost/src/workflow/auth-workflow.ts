@@ -2877,10 +2877,7 @@ export class AuthWorkflow {
   ): undefined | Promise<undefined> {
     if (policy.mode !== "consent-only") return undefined;
     return this.probeSilentAuthz(ctx, policy).then((bound) => {
-      if (bound) {
-        swapStrategy("store");
-        this.acceptProof();
-      }
+      if (bound) swapStrategy("store");
       return undefined;
     });
   }
@@ -4488,8 +4485,11 @@ export class AuthWorkflow {
       try {
         // Over the password this form was opened on: a reset landing meanwhile stays.
         const { subject, passwordFormStamp } = ctx;
-        const written = await this.users.setPassword(subject, input.newPassword, passwordFormStamp);
-        if (ctx.passwordStamp !== undefined) ctx.passwordStamp = written;
+        ctx.passwordStamp = await this.users.setPassword(
+          subject,
+          input.newPassword,
+          passwordFormStamp,
+        );
       } catch (err) {
         if (err instanceof UserAuthError) {
           if (err.type === "INVALID_CREDENTIALS") {

@@ -96,6 +96,26 @@ describe("autoLoginOnRecover and the account's lock", () => {
     expect(done.body.data?.accessToken, JSON.stringify(done.body).slice(0, 300)).toBeDefined();
     expect((await app.users.getUser(id)).account.locked).toBe(false);
   });
+
+  // WHY: a reset is how an owner throws out whoever reads the mailbox.
+  it("a reset between the new password and the sign-in: no session", async () => {
+    const app = await boot();
+    const id = await app.seedUser(EMAIL, "Password123!");
+    const issue = app.auth.issue.bind(app.auth);
+    app.auth.issue = async (...args: Parameters<typeof issue>) => {
+      vi.setSystemTime(Date.now() + 5);
+      await app.users.setPassword(id, "ResetByOwner1!");
+      await app.auth.revokeAllForUser(id);
+      return issue(...args);
+    };
+    const res = await finish(app, "recovery");
+    expect(res).toMatchObject({
+      status: 410,
+      body: { code: "PASSWORD_CHANGED_SIGN_IN_AGAIN" },
+    });
+    expect(await app.auth.listSessions(id)).toEqual([]);
+    expect(await app.users.verifyPassword(id, "ResetByOwner1!")).toBe(true);
+  });
 });
 
 describe("a required second factor and the sign-in at the end of a flow", () => {

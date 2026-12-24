@@ -906,7 +906,7 @@ A run gets a new token:
 
 - at its **start**, and when it moves from the client-held start state to the `store` strategy (after the identifier or the password);
 - when a link takes over: an invite or magic link carries a token of its own;
-- **after every accepted secret** — a one-time code, an authenticator code, a password entered again, a new password. The answer to that request carries the new token; the old one answers `410`, `code: "WF_EXPIRED"`.
+- **after every accepted secret** — the sign-in password, a one-time code, an authenticator code, a password entered again, a new password. The answer to that request carries the new token; the old one answers `410`, `code: "WF_EXPIRED"`.
 
 The last rule protects the person who types the code. Someone can start a recovery for another person's address and send them the page with its `wfs`; the code that person types opens the rest of the run in their own browser only, not for whoever kept the token. A run that has finished persists no token: a later request with it answers `410` too.
 
