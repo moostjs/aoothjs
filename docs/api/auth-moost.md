@@ -578,7 +578,7 @@ Used by `/auth/logout`. See [REST Controllers](/moost/controllers).
 ```ts
 interface AuthWorkflowOpts {
   autoLoginOnInvite?: boolean; // default true
-  autoLoginOnRecover?: boolean; // default false; an account with a second factor always signs in afresh
+  autoLoginOnRecover?: boolean; // default false; an account with a second factor or a lock that holds signs in afresh
   mfa?: {
     pincodeLength?: number; // 6
     pincodeTtlMs?: number; // 5 min

@@ -6652,9 +6652,10 @@ export class AuthWorkflow {
   /**
    * Auto-login guard, ahead of `record-login` on every auto-login path (invite,
    * recovery, signup): never stamp a login, fire `afterLogin` or issue a
-   * session for an account that is no longer active (deactivated meanwhile —
-   * every flow reaching here activated or verified it first). Recovery and
-   * invite fall back to the fresh-login finish (no session); signup fails.
+   * session for an account a sign-in would refuse (`assertCanSignIn`):
+   * deactivated meanwhile, or locked — a recovery does not end a timed lock.
+   * Recovery and invite fall back to the fresh-login finish (no session);
+   * signup fails.
    * A recovered account with a second factor takes the fresh-login finish too:
    * the reset proved the inbox, the sign-in that follows asks for the factor.
    * Also decides `isFirstLogin` where the flow has not (signup, recovery) from
@@ -6664,10 +6665,9 @@ export class AuthWorkflow {
   @Public()
   async autoLoginCheck(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     this.requireSubject(ctx);
-    const user = await this.users.getUser(ctx.subject);
-    const { account } = user;
-    if (account.active && !(await this.recoveryOwesFactor(ctx, user))) {
-      ctx.isFirstLogin ??= !account.lastLogin;
+    const user = await this.signInUser(ctx.subject);
+    if (user && !(await this.recoveryOwesFactor(ctx, user))) {
+      ctx.isFirstLogin ??= !user.account.lastLogin;
       return undefined;
     }
     if (!ctx.postReset && !ctx.accept) throw new HttpError(403, "Account is not active");
@@ -6675,6 +6675,18 @@ export class AuthWorkflow {
     // The run no longer logs in: `record-login` and `finalize-auto-login` skip.
     ctx.autoLogin = false;
     return undefined;
+  }
+
+  /** The account, as a sign-in reads it — `null` when it may not sign in now (inactive, locked). */
+  private async signInUser(id: string): Promise<UserCredentials | null> {
+    try {
+      return await this.users.assertCanSignIn(id);
+    } catch (err) {
+      if (err instanceof UserAuthError && (err.type === "INACTIVE" || err.type === "LOCKED")) {
+        return null;
+      }
+      throw err;
+    }
   }
 
   /** Whether a recovery run's account has a factor its next sign-in would ask for. */
@@ -7088,7 +7100,7 @@ export class AuthWorkflow {
    *
    * It records NOTHING and guards NOTHING: `account.lastLogin` + the
    * `afterLogin` hook are owned by the upstream `record-login` funnel step,
-   * the inactive-account guard by `auto-login-check`, and the
+   * the inactive- and locked-account guard by `auto-login-check`, and the
    * admin-only-survived-lock guard by `recovery-lock-check` — all upstream, so
    * an inactive or still-frozen account never reaches here.
    */
@@ -7097,7 +7109,7 @@ export class AuthWorkflow {
   async finalizeAutoLogin(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     this.requireSubject(ctx);
     // Defense in depth for custom schemas (`auto-login-check` runs first).
-    if (!(await this.users.getUser(ctx.subject)).account.active) {
+    if (!(await this.signInUser(ctx.subject))) {
       throw new HttpError(403, "Account is not active");
     }
     const issue = await this.issueForContext(ctx);
