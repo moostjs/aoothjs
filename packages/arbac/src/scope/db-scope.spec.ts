@@ -42,7 +42,7 @@ describe("effectiveScope", () => {
     expect(eff.hasExplicitCheck).toBe(true);
     expect(eff.check).toStrictEqual({ $or: [{ tenant: "a" }, { status: "open" }] });
     expect(eff.projection).toStrictEqual({ a: 1, b: 1 });
-    expect(eff.allowedFields).toStrictEqual(new Set(["a", "b"]));
+    expect(eff.allowedFields).toStrictEqual(new Set(["a", "comments", "b"]));
     expect(eff.set).toStrictEqual({ tenant: "b", x: 1 });
     expect(eff.nestedWrites).toStrictEqual(new Set(["comments"]));
     expect(eff.checkRefs).toStrictEqual(new Set(["projectId"]));
@@ -50,6 +50,23 @@ describe("effectiveScope", () => {
     expect(eff.withScopes("comments")).toStrictEqual([{ filter: { hidden: false } }]);
     expect(eff.withScopes("comments")).toBe(eff.withScopes("comments"));
     expect(eff.withScopes("other")).toStrictEqual([]);
+  });
+
+  it("a relation in `nestedWrites` is on its own scope's whitelist, unless a part of it is named", () => {
+    const allowed = (...scopes: TDbScope[]) => {
+      const { allowedFields } = effectiveScope(scopes);
+      return allowedFields && [...allowedFields].toSorted();
+    };
+    expect(allowed({ nestedWrites: ["books"] })).toBeUndefined();
+    expect(allowed({ allowedFields: [], nestedWrites: ["books", "books.editor"] })).toEqual([
+      "books",
+    ]);
+    expect(allowed({ allowedFields: ["books.title"], nestedWrites: ["books"] })).toEqual([
+      "books.title",
+    ]);
+    expect(allowed({ allowedFields: ["books.title"] }, { nestedWrites: ["books"] })).toEqual([
+      "books.title",
+    ]);
   });
 
   it("check defaults to filter and `{}` opts out", () => {
@@ -170,6 +187,29 @@ describe("conjoinScopes", () => {
       allowedFields: ["b"],
       set: { t: "a", o: "u" },
     });
+  });
+
+  it("nestedWrites: what both sides list, by path, and neither whitelist leaves out", () => {
+    const nested = (a: TDbScope, b: TDbScope) => {
+      const { allowedFields, nestedWrites } = conjoinScopes([a], [b]);
+      return { allowedFields, nestedWrites };
+    };
+    const list = ["books", "books.editor", "tags"];
+    expect(nested({ nestedWrites: list }, { nestedWrites: ["books", "books.author"] })).toEqual({
+      nestedWrites: ["books"],
+    });
+    // Being listed puts the relation on a side's own whitelist.
+    expect(nested({ allowedFields: ["a"], nestedWrites: list }, { nestedWrites: list })).toEqual({
+      allowedFields: ["a", "books", "tags"],
+      nestedWrites: list,
+    });
+    // Narrowed on one side only: the entries differ, nothing is left of `books`.
+    expect(
+      nested(
+        { allowedFields: ["books.title"], nestedWrites: list },
+        { allowedFields: [], nestedWrites: list },
+      ),
+    ).toEqual({ allowedFields: ["tags"], nestedWrites: ["tags"] });
   });
 
   it("an empty field intersection keeps the first side's projection and matches nothing", () => {

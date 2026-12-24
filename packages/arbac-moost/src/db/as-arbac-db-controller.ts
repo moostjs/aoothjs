@@ -19,12 +19,14 @@ import type {
 import { DbError } from "@atscript/db";
 import { HttpError } from "@moostjs/event-http";
 import { groupByFields, resolveAlias } from "@uniqu/core";
+import { current, key } from "@wooksjs/event-core";
 import { Inherit } from "moost";
 
 import { ARBAC_DELEGATED_AUTH } from "../arbac.mate";
-import { getOrCreate, hasPreImage, isKeyObject, isPatchAction } from "./helpers";
+import { getOrCreate, hasPreImage, isKeyObject, isPatchAction, navFieldsOf } from "./helpers";
 import { registerArbacDbTarget } from "./relation-policy";
 import {
+  arbacActionFieldVisible,
   arbacActionRowScope,
   arbacAllowedActions,
   arbacRelationFilter,
@@ -40,6 +42,7 @@ import {
 import type {
   ControlsOf,
   NavRelationKey,
+  NavRelationPath,
   NavTarget,
   OwnFieldKey,
   ProjectionOf,
@@ -51,20 +54,34 @@ import {
 } from "./shared-read-helpers";
 import { applyArbacFormOverlay, applyArbacMetaOverlay } from "./meta-projection";
 import { canSetIn } from "./visibility";
-import { applyAllowedFieldsAndSet } from "./write-fields";
+import {
+  applyAllowedFieldsAndSet,
+  collectUnsentFields,
+  keptOnReplace,
+  writesByFieldOnReplace,
+} from "./write-fields";
+import type { UnsentFields } from "./write-fields";
 import {
   assertNestedWritesAllowed,
   checkArbacWrite,
   guardArbacRemove,
   guardArbacWrite,
 } from "./write-policy";
-import type { ArbacWriteTable } from "./write-policy";
+import type { ArbacWriteTable, NestedWriteTable } from "./write-policy";
 import { prefetchRefTargets } from "./write-refs";
 import { arbacHttpError } from "../messages";
 
 export { applyAllowedFieldsAndSet } from "./write-fields";
 
 type TSelect = UniqueryControls["$select"];
+
+/** What `onWrite` found in the rows of a replace, until `keptOnReplace` takes it. */
+const unsentFieldsKey = key<UnsentFields | undefined>("arbac.db.unsentFields");
+
+function unsentFields(): UnsentFields | undefined {
+  const ctx = current();
+  return ctx.has(unsentFieldsKey) ? ctx.get(unsentFieldsKey) : undefined;
+}
 
 /**
  * Contract returned by an ARBAC role's scope predicate on a DB-backed resource.
@@ -105,6 +122,14 @@ export interface ArbacDbScope<T = unknown> {
   check?: TScopeFilter;
   projection?: ProjectionOf<T>;
   set?: Partial<Record<OwnFieldKey<T>, unknown>>;
+  /**
+   * The fields a write may set, by dot-path; absent = every field. A client's
+   * value for any other field is dropped, and a replace (`PUT`) keeps what is
+   * stored in it. A relation in {@link nestedWrites} needs no entry here; an
+   * entry below a to-one relation (`author.name`) narrows what an update
+   * writes through it: an insert then needs the related row's key and required
+   * fields listed too, and a replace, which writes that row whole, is a 403.
+   */
   allowedFields?: Array<OwnFieldKey<T>>;
   /**
    * Per-control gates for Uniquery URL controls (`$with`, `$groupBy`, `$having`, …).
@@ -149,16 +174,23 @@ export interface ArbacDbScope<T = unknown> {
   with?: WithOf<T>;
   /**
    * Nav relations (`TO` / `FROM` / `VIA` props) this scope may write THROUGH
-   * — nested inserts / updates of related rows in the parent's payload.
-   * Default deny: a write payload carrying a nav key not listed by any of
-   * the caller's write scopes is rejected with 403. Parent authority — the
-   * related rows are written under the PARENT scope, the related table's
-   * own ARBAC policy is not consulted. Enforced by the ARBAC DB controllers.
+   * — nested inserts / updates of related rows in the parent's payload —
+   * each by its path: `books` allows that relation only, `books.editor` the
+   * one behind it. Default deny: a write payload carrying a nav key, at any
+   * level, not listed by any of the caller's write scopes is rejected with
+   * 403. Parent authority — the related rows are written under the PARENT
+   * scope, the related table's own ARBAC policy is not consulted, and a
+   * replace can name any row of a to-one or many-to-many target table: list a
+   * relation only when the role may edit the rows of that table in general.
+   *
+   * On an insert / replace a nested to-one object also sets its foreign key:
+   * 403 when `set` pins that key or `allowedFields` leaves it out.
    */
-  nestedWrites?: Array<NavRelationKey<T>>;
+  nestedWrites?: Array<NavRelationPath<T>>;
   /**
    * FK target checks (opt-in): a write that SETS one of these foreign keys
-   * (insert / replace rows; update patches touching it) must reference rows
+   * (insert / replace rows, a nested to-one object's key included; update
+   * patches touching it) must reference rows
    * the caller can READ under its own `query` grant on the target table's
    * ARBAC resource — else 403 `Referenced row "<field>" is outside your
    * scope`. `true` = every FK of the table; a list names FK fields or the TO
@@ -198,10 +230,11 @@ type WithOf<T> = unknown extends T
  * the scopes' row filter, projection, controls and `with` sub-scopes. Writes
  * enforce, per request:
  *
- * - **nested writes** — a payload key naming a nav relation → 403 unless a
- *   write scope lists it in `nestedWrites`;
+ * - **nested writes** — a payload key naming a nav relation, at any level →
+ *   403 unless a write scope lists its path in `nestedWrites`;
  * - **`allowedFields` / `set`** — path-aware whitelist (identifiers, the
- *   version column and `$cas` always kept) and forced values;
+ *   version column and `$cas` always kept) and forced values; a replace keeps
+ *   the stored value of every field the whitelist leaves out;
  * - **USING** — update / replace / delete target only rows matching the
  *   scope `filter`, checked on the exact pre-image inside the write's
  *   transaction (missing or out of scope → the same 404);
@@ -384,6 +417,14 @@ export class AsArbacDbController<
   }
 
   /**
+   * The fields a listed action's `disabled` rule is judged on: those the
+   * caller's grant on THAT action shows ({@link arbacActionFieldVisible}).
+   */
+  protected actionFieldVisible(name: string): Promise<((path: string) => boolean) | undefined> {
+    return arbacActionFieldVisible(name, this.readable);
+  }
+
+  /**
    * The row-level actions `$actions` and `GET /meta/actions/:id` may list:
    * those the caller holds a grant on (the `/meta` overlay's rule, without
    * building the overlay).
@@ -428,23 +469,59 @@ export class AsArbacDbController<
    */
   protected onWrite(action: TDbWriteAction, data: unknown): unknown {
     const scopes = requireRequestScopes();
-    assertNestedWritesAllowed(data, scopes, this.table.navFields);
+    assertNestedWritesAllowed(data, scopes, this.guardedTable, action);
     // Warm the `checkRefs` target evaluations outside the write's transaction.
     prefetchRefTargets(scopes, this.table);
     const locates = hasPreImage(action);
+    if (locates && !isPatchAction(action)) {
+      const unsent = unsentFields() ?? { keep: new Set(), reset: new Set() };
+      collectUnsentFields(data, scopes, this.table.flatMap, {
+        out: unsent,
+        canSet: canSetIn(this.table, "update"),
+      });
+      current().set(unsentFieldsKey, unsent);
+    }
+    const writesByField = isPatchAction(action)
+      ? (path: string) => this.isMergeBlock(path)
+      : locates
+        ? writesByFieldOnReplace(scopes, this.table.flatMap)
+        : undefined;
     return applyAllowedFieldsAndSet(
       data,
       scopes,
       this.preservedWriteFields(!locates),
-      isPatchAction(action) ? (path) => this.isMergeBlock(path) : undefined,
+      writesByField,
       locates ? (row) => this.rowLocator(row) : undefined,
       canSetIn(this.table, locates ? "update" : "insert"),
     );
   }
 
-  /** `true` when a patch merges into the nested object at `path` (`@db.patch.strategy 'merge'`). */
+  /**
+   * A `PUT` never changes a field the scopes do not let the caller write: it
+   * keeps what is stored there — and an object holding one whole when the body
+   * leaves it out, also where a dotted `set` key writes into it. The fields are
+   * named for the whole request, so a bulk whose rows need one of them both
+   * kept and reset is a 400.
+   */
+  protected keptOnReplace(): readonly string[] | undefined {
+    const kept = keptOnReplace(requireRequestScopes(), this.table.flatMap);
+    const unsent = unsentFields();
+    if (!kept || !unsent) return kept;
+    current().set(unsentFieldsKey, undefined);
+    const field = [...unsent.keep].find((path) => unsent.reset.has(path));
+    if (field !== undefined) throw arbacHttpError(400, "ARBAC_MIXED_REPLACE", { field });
+    return [...kept, ...unsent.keep];
+  }
+
+  /**
+   * `true` when a patch merges into the nested object at `path`: a
+   * `@db.patch.strategy 'merge'` block, or a to-one relation (its row is patched).
+   */
   private isMergeBlock(path: string): boolean {
-    return this.table.flatMap.get(path)?.metadata.get("db.patch.strategy") === "merge";
+    return (
+      navFieldsOf(this.guardedTable).has(path) ||
+      this.table.flatMap.get(path)?.metadata.get("db.patch.strategy") === "merge"
+    );
   }
 
   /** In-transaction stage — USING, `checkRefs`, and WITH CHECK on non-transactional adapters. */
@@ -478,8 +555,8 @@ export class AsArbacDbController<
   }
 
   /** `this.table` as the write guards see it (the generic `T` defeats structural matching). */
-  private get guardedTable(): ArbacWriteTable {
-    return this.table as unknown as ArbacWriteTable;
+  private get guardedTable(): ArbacWriteTable & NestedWriteTable {
+    return this.table as unknown as ArbacWriteTable & NestedWriteTable;
   }
 
   // Kept whatever `allowedFields` says: the version column and `$cas`

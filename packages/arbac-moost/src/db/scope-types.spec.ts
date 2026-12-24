@@ -1,6 +1,8 @@
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 
 import type { ArbacDbScope } from "./as-arbac-db-controller";
+import type { NavRelationPath } from "./scope-types";
+import type { WfBook } from "./security-regressions/fixtures/write-fixtures.as";
 import type { WrDoc, WrNote, WrUser } from "./write-fixtures.as";
 
 /**
@@ -78,6 +80,18 @@ describe("ArbacDbScope generic typing", () => {
       with: { owner: { projection: { name: 0 } }, notes: { projection: { body: 0 } } },
     };
     expect(_s).toBeDefined();
+  });
+
+  // WHY: `nestedWrites` names relations by path; the paths of the model must
+  // be the ones offered, down to three levels, and any string stays accepted.
+  it("typed `nestedWrites` offers the relation paths of the model", () => {
+    type Path = NavRelationPath<typeof WfBook>;
+    expectTypeOf<Extract<Path, "author.country">>().toEqualTypeOf<"author.country">();
+    expectTypeOf<Extract<Path, "author.books.shelf">>().toEqualTypeOf<"author.books.shelf">();
+    expectTypeOf<Extract<Path, "title" | "author.title">>().toEqualTypeOf<never>();
+    const _s: ArbacDbScope<typeof WfBook> = { nestedWrites: ["author", "author.books", "x.y"] };
+    const _untyped: ArbacDbScope = { nestedWrites: ["a.b"] };
+    expect([_s, _untyped]).toBeDefined();
   });
 
   // WHY: `satisfies` here forces TS to prove the literal matches

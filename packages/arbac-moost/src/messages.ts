@@ -28,6 +28,12 @@ export const ARBAC_MESSAGES = {
   ARBAC_ROW_OUT_OF_SCOPE: "Row outside your write scope",
   /** 403 — a foreign key the write sets points at a row outside the caller's read scope. Params: `fields`. */
   ARBAC_REFERENCE_OUT_OF_SCOPE: 'Referenced row "{fields}" is outside your scope',
+  /**
+   * 400 — a bulk replace mixes rows that leave out an object `set` pins a part
+   * of with rows that send it without one of its other fields. Params: `field`.
+   */
+  ARBAC_MIXED_REPLACE:
+    'Some rows leave out the whole object around "{field}", others only "{field}": send them in separate requests',
   /** 400 — the query string does not parse. Params: `error` (the parser's text). */
   ARBAC_INVALID_QUERY_STRING: "Invalid query string: {error}",
 } as const;

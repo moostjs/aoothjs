@@ -141,6 +141,25 @@ export function patchPostImage(
   return out;
 }
 
+/** The row a replace by `row` leaves behind: the paths `kept` hold the values of `current`. */
+export function replacePostImage(
+  current: Record<string, unknown>,
+  row: Record<string, unknown>,
+  kept: readonly string[],
+): Record<string, unknown> {
+  return withPaths(row, Object.fromEntries(kept.map((path) => [path, getPath(current, path)])));
+}
+
+/** A copy of `row` with `values` (dot-path → value) set in it. */
+export function withPaths(
+  row: Record<string, unknown>,
+  values: Record<string, unknown>,
+): Record<string, unknown> {
+  const out = structuredCloneRow(row);
+  for (const [path, value] of Object.entries(values)) setPath(out, path, value);
+  return out;
+}
+
 /**
  * A value the in-memory evaluator compares faithfully: a primitive, `null`
  * or a `Date` — other class instances (e.g. a Mongo `ObjectId`) compare by

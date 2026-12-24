@@ -137,7 +137,8 @@ export interface MetaVisibility {
   forced?: ReadonlySet<string>;
   /**
    * Nav relations the WRITE scopes opt into nested writes (union of
-   * `nestedWrites`). A relation path is writable only when listed here (and
+   * `nestedWrites`), by path (`books.editor`). A path through relations is
+   * writable only when each of them is listed here (and the first
    * covered by {@link writable}) — mirroring the 403 the write endpoints
    * answer for any other nav key. Absent → no relation is writable.
    */

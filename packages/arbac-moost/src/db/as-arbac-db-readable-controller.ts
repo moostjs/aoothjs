@@ -9,6 +9,7 @@ import { ARBAC_DELEGATED_AUTH } from "../arbac.mate";
 import { applyArbacFormOverlay, applyArbacMetaOverlay } from "./meta-projection";
 import { registerArbacDbTarget } from "./relation-policy";
 import {
+  arbacActionFieldVisible,
   arbacActionRowScope,
   arbacAllowedActions,
   arbacRelationFilter,
@@ -107,6 +108,11 @@ export class AsArbacDbReadableController<
     _ctx?: TDbActionScopeContext,
   ): Promise<Record<string, unknown> | undefined> {
     return arbacActionRowScope(name);
+  }
+
+  /** Same contract as {@link AsArbacDbController.actionFieldVisible}. */
+  protected actionFieldVisible(name: string): Promise<((path: string) => boolean) | undefined> {
+    return arbacActionFieldVisible(name, this.readable);
   }
 
   /** Same contract as {@link AsArbacDbController.allowedActions}. */

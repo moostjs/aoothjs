@@ -65,6 +65,12 @@ interface ResolvedScopes {
   /** The authorize interceptor's scopes slot the resolution was made from. */
   source: unknown[] | undefined;
   scopes: ArbacDbScope[];
+  /**
+   * The scopes of each granted action where the request lists several: a field
+   * is visible when one of them shows it — `scopes`' one projection cannot
+   * express every such union.
+   */
+  grants?: ArbacDbScope[][];
   /** The request's visibility per readable (with its `$with` resolution). */
   visibility: Map<VisibilityTableSource, MetaVisibility>;
   /** An insert in ignore mode (`POST /?$onConflict=ignore`) — set by {@link prepareArbacRequest}. */
@@ -203,6 +209,9 @@ export function requestFieldVisible(
 ): boolean {
   // One slot read per checked field (moost-db asks for every referenced field).
   const request = resolved();
+  if (request?.grants) {
+    return request.grants.some((scopes) => isScopedFieldVisible(scopes, path, source));
+  }
   const scopes = request?.scopes;
   return scopes !== undefined && isMetaFieldVisible(path, visibilityFor(scopes, source, request));
 }
@@ -384,8 +393,9 @@ function actionsIds(names: readonly string[]): ArbacHandlerIds[] {
  * scopes are the granted row-level actions' scopes WITHOUT their row parts
  * (`filter` / `check`, which carry any custom-field row filter): the row
  * overlay stays unrestricted — each action's rows come from
- * `actionRowScope` ({@link arbacActionRowScope}) — while field visibility
- * is never wider than the widest granted action.
+ * `actionRowScope` ({@link arbacActionRowScope}) — while a field is visible
+ * when one of those actions' grants shows it, and each action is judged on the
+ * fields its own grant shows ({@link arbacActionFieldVisible}).
  *
  * A `@DbActionsFrom` controller without an own row-level grant is served
  * too: its own part lists nothing (a match-nothing row
@@ -402,10 +412,12 @@ async function authorizeAvailableActions(): Promise<void> {
   const names = discoverRowLevelActions(ctor, instance.app, instance.logger).map(
     (e) => e.info.name,
   );
-  const granted = await evaluateHandlers(actionsIds(names));
+  const outcomes = await evaluateHandlerOutcomes(actionsIds(names));
+  const grants = outcomes.map(normalizeScopes).filter((scopes) => scopes !== undefined);
   const arbac = useArbac(ctx);
-  if (granted) {
-    storeResolved(ctx, arbac, undefined, granted.map(withoutRowPolicy));
+  if (grants.length > 0) {
+    storeResolved(ctx, arbac, undefined, grants.flat().map(withoutRowPolicy));
+    ctx.get(requestScopesKey).grants = grants;
   } else if (hasActionDelegations(ctor)) {
     storeResolved(ctx, arbac, undefined, NO_OWN_ACTIONS);
   } else {
@@ -457,6 +469,48 @@ export function arbacAllowedActions(names: readonly string[]): Promise<string[]>
 const actionScopes = cached(() => new Map<string, Record<string, unknown>>());
 
 /**
+ * The union of the caller's scopes on the `@DbAction` `name`
+ * ({@link actionArbacIds}); `undefined`: no grant. `own`: the current request
+ * IS that action — its resolved scopes are the same evaluation.
+ */
+async function actionGrant(
+  name: string,
+): Promise<{ scopes: ArbacDbScope[] | undefined; own: boolean }> {
+  const ids = actionsIds([name]);
+  const outcomes = await evaluateHandlerOutcomes(ids);
+  // One handler: its own (normalized) list — the same array, so the
+  // effective-scope memo is shared with every other consumer.
+  const scopes = ids.length === 1 ? normalizeScopes(outcomes[0]) : unionOutcomes(outcomes);
+  const prior = resolved();
+  const own =
+    prior !== undefined &&
+    ids.length === 1 &&
+    ids[0].resource === prior.resource &&
+    ids[0].action === prior.action &&
+    outcomes[0].scopes !== undefined &&
+    (outcomes[0].scopes === prior.source || outcomes[0].scopes === prior.scopes);
+  return { scopes, own };
+}
+
+/**
+ * Body of the ARBAC DB controllers' `actionFieldVisible`: the fields the
+ * caller's grant on the `@DbAction` `name` shows — what the action's rule may
+ * be judged on in a listing of several actions, whatever another action's or
+ * the read grant shows. No grant hides every field; when the current request
+ * IS that action, `hasField` already answers for it → `undefined`.
+ */
+export async function arbacActionFieldVisible(
+  name: string,
+  readable: VisibilityTableSource,
+): Promise<((path: string) => boolean) | undefined> {
+  const { scopes, own } = await actionGrant(name);
+  if (!scopes) return () => false;
+  if (own) return undefined;
+  const vis = scopeVisibility(scopes, readable);
+  return (path) => isMetaFieldVisible(path, vis);
+}
+
+/**
  * Body of the ARBAC DB controllers' `actionRowScope`: the rows the
  * `@DbAction` `name` may run on — the filter of the caller's grant on the
  * action ({@link actionArbacIds}: every handler method of the action, or a
@@ -476,23 +530,9 @@ export async function arbacActionRowScope(
   name: string,
 ): Promise<Record<string, unknown> | undefined> {
   const ctx = current();
-  const ids = actionsIds([name]);
-  const outcomes = await evaluateHandlerOutcomes(ids);
-  // One handler: its own (normalized) list — the same array, so the
-  // effective-scope memo is shared with every other consumer.
-  const scopes = ids.length === 1 ? normalizeScopes(outcomes[0]) : unionOutcomes(outcomes);
+  const { scopes, own } = await actionGrant(name);
   if (!scopes) return DENY_FILTER;
-  const prior = resolved();
-  if (
-    prior &&
-    ids.length === 1 &&
-    ids[0].resource === prior.resource &&
-    ids[0].action === prior.action &&
-    outcomes[0].scopes !== undefined &&
-    (outcomes[0].scopes === prior.source || outcomes[0].scopes === prior.scopes)
-  ) {
-    return undefined;
-  }
+  if (own) return undefined;
   const filter = effectiveScope(scopes).filter;
   if (!filter || Object.keys(filter).length === 0) return undefined;
   return getOrCreate(ctx.get(actionScopes), stableKey(filter), () => filter);

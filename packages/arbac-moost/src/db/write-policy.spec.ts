@@ -5,32 +5,33 @@ import { effectiveScope } from "@aooth/arbac";
 
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { assertNestedWritesAllowed } from "./write-policy";
+import type { NestedWriteTable } from "./write-policy";
 
 const mergedScopeCheck = (scopes: ArbacDbScope[]) => effectiveScope(scopes).check;
 const mergedScopeFilter = (scopes: ArbacDbScope[]) => effectiveScope(scopes).filter;
 
-const NAV = new Set(["owner", "notes"]);
+const TABLE = {
+  navFields: new Set(["owner", "notes"]),
+  primaryKeys: ["id"],
+  preferredId: ["id"],
+} as unknown as NestedWriteTable;
+const assertAllowed = (data: unknown, scopes: ArbacDbScope[]) =>
+  assertNestedWritesAllowed(data, scopes, TABLE, "insert");
 
 describe("assertNestedWritesAllowed", () => {
   it("denies a nav key (incl. dotted) unless a scope lists it", () => {
-    expect(() => assertNestedWritesAllowed({ owner: {} }, [{}], NAV)).toThrow(HttpError);
-    expect(() => assertNestedWritesAllowed({ "owner.name": "x" }, [{}], NAV)).toThrow(
+    expect(() => assertAllowed({ owner: {} }, [{}])).toThrow(HttpError);
+    expect(() => assertAllowed({ "owner.name": "x" }, [{}])).toThrow(
       'Nested writes through "owner" are not allowed',
     );
     expect(() =>
-      assertNestedWritesAllowed(
-        { owner: {} },
-        [{ nestedWrites: ["notes"] }, { nestedWrites: ["owner"] }],
-        NAV,
-      ),
+      assertAllowed({ owner: {} }, [{ nestedWrites: ["notes"] }, { nestedWrites: ["owner"] }]),
     ).not.toThrow();
   });
 
   it("checks every row of a batch; plain fields pass", () => {
-    expect(() => assertNestedWritesAllowed([{ title: "t" }, { notes: [] }], [{}], NAV)).toThrow(
-      /"notes"/,
-    );
-    expect(() => assertNestedWritesAllowed([{ title: "t" }], [{}], NAV)).not.toThrow();
+    expect(() => assertAllowed([{ title: "t" }, { notes: [] }], [{}])).toThrow(/"notes"/);
+    expect(() => assertAllowed([{ title: "t" }], [{}])).not.toThrow();
   });
 });
 
