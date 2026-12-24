@@ -2362,8 +2362,8 @@ export class AuthWorkflow {
    * send) reads as a wrong code. Wrong codes also count against `target`'s
    * failed-code budgets across resends (`mfa.pincodeMaxFailures` per client
    * IP, `pincodeMaxFailuresGlobal` for all IPs, per
-   * `pincodeFailureWindowMs`); once one is spent every check answers
-   * `429 AOOTH_CODE_LIMIT_REACHED`.
+   * `pincodeFailureWindowMs`); once one is spent every later check answers
+   * `429 AOOTH_CODE_LIMIT_REACHED`, before it counts or compares anything.
    */
   protected async verifyPin(
     ctx: PinState,
@@ -2394,14 +2394,15 @@ export class AuthWorkflow {
         store.hit(failureKeys.client, window),
         store.hit(failureKeys.global, window),
       ]);
-      if (
+      // Past a budget (parallel submits) this pauses again, as every wrong code does: a throw
+      // would take the counts back where `around` keeps the counters in its transaction.
+      const spentBudget =
         client > this.opts.mfa.pincodeMaxFailures ||
-        global > this.opts.mfa.pincodeMaxFailuresGlobal
-      ) {
-        throw aoothHttpError(429, "AOOTH_CODE_LIMIT_REACHED");
-      }
+        global > this.opts.mfa.pincodeMaxFailuresGlobal;
       return {
-        code: this.msg(attempts >= max ? "AOOTH_TOO_MANY_CODE_ATTEMPTS" : "AOOTH_INVALID_CODE"),
+        code: this.msg(
+          attempts >= max || spentBudget ? "AOOTH_TOO_MANY_CODE_ATTEMPTS" : "AOOTH_INVALID_CODE",
+        ),
       };
     }
     const spent = await store.hit(`${PIN_SPENT_PREFIX}${nonce}`, ttl);

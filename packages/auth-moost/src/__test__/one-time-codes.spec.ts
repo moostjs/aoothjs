@@ -1,3 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import { RateLimitStoreMemory } from "@aooth/auth";
 import { UserStoreMemory } from "@aooth/user";
 import { HttpError } from "@moostjs/event-http";
 import { type TWooksHttpOptions, useRequest } from "@wooksjs/event-http";
@@ -680,5 +683,77 @@ describe("the resend wait is per client IP, with a send cap per destination", ()
     const unknown = await spread("ghost@example.test");
     expect(delivered).toHaveLength(3);
     expect(unknown.map(shape)).toEqual(known.map(shape));
+  });
+});
+
+/**
+ * A counter store in the database of an `around` transaction: a counter a
+ * transaction has raised is locked for the others until it ends, and a
+ * transaction that fails takes its counts back.
+ */
+class TransactionalCounters extends RateLimitStoreMemory {
+  private readonly tx = new AsyncLocalStorage<{ hits: string[]; done: Promise<void> }>();
+  private readonly locks = new Map<string, Promise<void>>();
+  private readonly undone = new Map<string, number>();
+
+  transaction = async (run: () => Promise<unknown>): Promise<unknown> => {
+    let end!: () => void;
+    const tx = { hits: [] as string[], done: new Promise<void>((resolve) => (end = resolve)) };
+    return this.tx.run(tx, async () => {
+      try {
+        return await run();
+      } catch (error) {
+        for (const key of tx.hits) this.undone.set(key, (this.undone.get(key) ?? 0) + 1);
+        throw error;
+      } finally {
+        for (const key of tx.hits) this.locks.delete(key);
+        end();
+      }
+    });
+  };
+
+  override async hit(key: string, ttlMs: number): Promise<number> {
+    const tx = this.tx.getStore();
+    if (tx && !tx.hits.includes(key)) {
+      while (this.locks.has(key)) await this.locks.get(key);
+      this.locks.set(key, tx.done);
+      tx.hits.push(key);
+    }
+    return (await super.hit(key, ttlMs)) - (this.undone.get(key) ?? 0);
+  }
+
+  override async get(key: string): Promise<number> {
+    return Math.max(0, (await super.get(key)) - (this.undone.get(key) ?? 0));
+  }
+}
+
+describe("counters kept in the database of an `around` transaction", () => {
+  // WHY: a request that fails takes its counts back. A checked code must not
+  // fail the request, or a burst of guesses is checked without being counted.
+  it("a burst of wrong codes past the failure budget stays within the attempts of the code", async () => {
+    const counters = new TransactionalCounters();
+    const app = await boot("encapsulated", "typed", {
+      workflowOpts: { lockoutShadowStore: counters, mfa: { pincodeMaxFailures: 2 } },
+      triggerHooks: { around: counters.transaction },
+    });
+    const { wfs, code } = await flows.recovery(app);
+    const guesses = [...Array(20).fill(wrongFor(code)), code] as string[];
+    const answers = await Promise.all(guesses.map((guess) => app.submit(wfs, codeInput(guess))));
+    // the right code comes after more than MAX wrong ones
+    expect(answers.map(answer)).not.toContain("ok");
+    expect(limitOf(await app.submit(wfs, codeInput(code)))).toEqual(LIMIT_REACHED);
+  });
+
+  it("wrong codes one after another are counted: the limit of the code holds", async () => {
+    const counters = new TransactionalCounters();
+    const app = await boot("durable", "typed", {
+      workflowOpts: { lockoutShadowStore: counters },
+      triggerHooks: { around: counters.transaction },
+    });
+    const { wfs, code } = await flows.recovery(app);
+    for (let i = 0; i < MAX; i++) await app.submit(wfs, codeInput(wrongFor(code)));
+    expect(answer(await app.submit(wfs, codeInput(code)))).toBe(
+      "Too many invalid attempts. Please request a new code.",
+    );
   });
 });

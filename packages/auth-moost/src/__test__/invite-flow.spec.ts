@@ -1160,6 +1160,7 @@ describe("an invite link opened but not yet accepted keeps the link's 7 days", (
     const admin = (entry.state.context as AuthWfCtx).admin!;
     expect(admin.linkExpiresAt).toBe(issuedAt + WEEK);
     delete admin.linkExpiresAt;
+    delete entry.state.meta?.["__wfMintedExpiry"];
     await app.durableStore.set(handle, entry.state, entry.expiresAt);
 
     vi.setSystemTime(issuedAt + DAY);

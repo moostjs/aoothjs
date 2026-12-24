@@ -231,7 +231,12 @@ const HOOK_NAMES = [
  *   the outside world (access checks, `beforeResume`, consume/start/resume,
  *   `beforePersist`, persist, outlet delivery), e.g.
  *   `(run) => db.transaction(run)`. It may call `run()` again after a failure;
- *   each run starts over from the request.
+ *   each run starts over from the request. A FAILED request (a step, a hook or
+ *   the delivery throws) then undoes everything it wrote to that database: its
+ *   token is usable again, and an attempt it counted there is not counted. The
+ *   bundled steps answer a wrong password or code with a pause, which commits
+ *   the count (`UserService` lockout, `lockoutShadowStore`); a step of your own
+ *   must do the same, and a `beforePersist` that throws undoes the count.
  * - `beforeResume(state, { strategy })` — runs on a resume, inside `around`,
  *   after the access lists admitted the token and BEFORE it is consumed; throw
  *   to refuse (e.g. `HttpError(409)` when the invitee is already a member):
