@@ -6,12 +6,12 @@ packages:
 
 catalog:
   "@atscript/core": ^0.2.52
-  "@atscript/db": ^0.1.243
-  "@atscript/db-client": ^0.1.243
-  "@atscript/db-mongo": ^0.1.243
-  "@atscript/db-sql-tools": ^0.1.243
-  "@atscript/db-sqlite": ^0.1.243
-  "@atscript/moost-db": ^0.1.243
+  "@atscript/db": ^0.1.244
+  "@atscript/db-client": ^0.1.244
+  "@atscript/db-mongo": ^0.1.244
+  "@atscript/db-sql-tools": ^0.1.244
+  "@atscript/db-sqlite": ^0.1.244
+  "@atscript/moost-db": ^0.1.244
   "@atscript/moost-ui-presets": ^0.1.240
   "@atscript/moost-validator": ^0.2.52
   "@atscript/moost-wf": ^0.1.240
