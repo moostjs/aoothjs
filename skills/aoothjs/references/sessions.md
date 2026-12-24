@@ -42,6 +42,8 @@ app.registerControllers(AuthController, SessionsController); // GET/DELETE /auth
 | 13  | **Revocation beats an in-flight refresh** (stateful stores): `revokeSession` / `revokeOtherSessions` / `revokeAllForUser` (→ logout, password change) repeat list-then-delete until a listing is empty (normally 2 passes; >8 passes → throws, retry); every refresh checks its old refresh row after minting and, if gone, revokes the new pair + throws `INVALID_TOKEN`. Holds against refresh CHAINS. Cost: +1 listing per revoke. Needs read-your-writes `listForUser`/`retrieve` (no lagging replica). Custom store `update`/`markRotated`/`touch` must never re-create a deleted row (conditional write). Stateless: only `revokeAllForUser` (epoch) acts. |
 | 14  | Forced password change at login (initial/expired) → `revoke-sessions` → `revokeAllForUser` in the same request, before the forms that follow (a user with a factor has proved it before the password form). A login paused across a password change elsewhere ends at `check-password-unchanged` (`PASSWORD_CHANGED_SIGN_IN_AGAIN`, no tokens/code).                                                                                                                                                                                                                                                                                                             |
 
+A reset racing a sign-in or change-password already past its checks: the issued session is re-checked against `password.lastChanged` → ended, 410 `PASSWORD_CHANGED_SIGN_IN_AGAIN`. `UserService.changePassword` writes only over the password it verified (else `INVALID_CREDENTIALS`).
+
 ## Key imports
 
 ```ts

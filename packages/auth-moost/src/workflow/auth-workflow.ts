@@ -23,6 +23,7 @@
 import {
   AuthCredential,
   type CredentialMetadata,
+  type IssueResult,
   type RateLimitStore,
   RateLimitStoreMemory,
 } from "@aooth/auth";
@@ -4536,6 +4537,8 @@ export class AuthWorkflow {
       throw err;
     }
     delete ctx.passwordFormStamp;
+    // The new session (`finish-change-password`) stands on this password.
+    ctx.passwordStamp = (await this.users.getUser(ctx.subject)).password.lastChanged ?? 0;
     return undefined;
   }
 
@@ -5447,9 +5450,22 @@ export class AuthWorkflow {
    * Shared by every finish step that issues a session (login, change-password,
    * recovery auto-login). Call after {@link requireSubject} has narrowed
    * `subject` (the typed param enforces it at the call site).
+   *
+   * A run that stands on a password (`ctx.passwordStamp`) reads it once more
+   * AFTER the session exists: a reset writes the password, then ends every
+   * session, so either this read sees the new password, or the reset sees the
+   * session. The session is ended and the request answers 410
+   * `PASSWORD_CHANGED_SIGN_IN_AGAIN`.
    */
-  private issueForContext(ctx: AuthWfCtx & { subject: string }) {
-    return this.auth.issue(ctx.subject, { metadata: this.resolveIssueMetadata(ctx) });
+  private async issueForContext(ctx: AuthWfCtx & { subject: string }): Promise<IssueResult> {
+    const issue = await this.auth.issue(ctx.subject, { metadata: this.resolveIssueMetadata(ctx) });
+    if (ctx.passwordStamp === undefined) return issue;
+    const { password } = await this.users.getUser(ctx.subject);
+    if ((password.lastChanged ?? 0) === ctx.passwordStamp) return issue;
+    // Nobody receives these tokens; a store that cannot revoke them lets them expire.
+    const tokens = [issue.accessToken, issue.refreshToken].filter((t) => t !== undefined);
+    await Promise.allSettled(tokens.map((token) => this.auth.revoke(token)));
+    throw this.httpError(410, "PASSWORD_CHANGED_SIGN_IN_AGAIN");
   }
 
   /**

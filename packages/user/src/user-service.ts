@@ -441,7 +441,9 @@ export class UserService<T extends object = object> {
   /**
    * Change the password after verifying the current one, which counts as in
    * {@link reauthenticate}. Applies the password policies and history, and
-   * drops every trusted device (remembered MFA skip) in the same write.
+   * drops every trusted device (remembered MFA skip) in the same write. That
+   * write lands only on the password that was verified: one set meanwhile (a
+   * recovery) stays, and this throws `INVALID_CREDENTIALS`.
    */
   async changePassword(
     id: string,
@@ -454,7 +456,13 @@ export class UserService<T extends object = object> {
       throw new UserAuthError("PASSWORDS_MISMATCH");
     }
     const user = await this.reauthenticate(id, currentPassword, lockoutOverride);
-    await this.applyPasswordChange(id, user, newPassword);
+    const password = await this.newPasswordData(user, newPassword);
+    let written = false;
+    await this.store.withCas(id, (now) => {
+      written = now.password.lastChanged === user.password.lastChanged;
+      return written ? { set: passwordPatch(now, password) } : null;
+    });
+    if (!written) throw new UserAuthError("INVALID_CREDENTIALS");
   }
 
   /**
@@ -464,7 +472,8 @@ export class UserService<T extends object = object> {
    */
   async setPassword(id: string, newPassword: string): Promise<void> {
     const user = await this.getUser(id);
-    await this.applyPasswordChange(id, user, newPassword);
+    const password = await this.newPasswordData(user, newPassword);
+    await this.store.update(id, { set: passwordPatch(user, password) });
   }
 
   /**
@@ -1214,25 +1223,6 @@ export class UserService<T extends object = object> {
 
   // ---- private helpers ----
 
-  private async applyPasswordChange(
-    id: string,
-    user: UserCredentials & T,
-    newPassword: string,
-  ): Promise<void> {
-    const password = await this.newPasswordData(user, newPassword);
-    // A new password drops every remembered device in the same write: a
-    // trusted-device cookie skips MFA, so it must not outlive the password
-    // it was earned with (recovery, change, forced change, admin reset alike).
-    // Written only when the row has some, so a model without the column never
-    // receives it.
-    await this.store.update(id, {
-      set: {
-        password,
-        ...(user.trustedDevices?.length ? { trustedDevices: [] } : {}),
-      },
-    });
-  }
-
   /**
    * The `password` patch of `newPassword` for `user`, after the checks every
    * password write runs: the policies (`POLICY_VIOLATION`), then the current
@@ -1444,6 +1434,20 @@ export class UserService<T extends object = object> {
       attempt.lockEnds === undefined ? undefined : { lockEnds: attempt.lockEnds },
     );
   }
+}
+
+/**
+ * The patch that sets `password` on `user`. A new password drops every
+ * remembered device in the same write: a trusted-device cookie skips MFA, so it
+ * must not outlive the password it was earned with (recovery, change, forced
+ * change, admin reset alike). Written only when the row has some, so a model
+ * without the column never receives it.
+ */
+function passwordPatch(
+  user: UserCredentials,
+  password: PasswordData,
+): Pick<UserCredentials, "password" | "trustedDevices"> {
+  return { password, ...(user.trustedDevices?.length ? { trustedDevices: [] } : {}) };
 }
 
 /** One sign-in attempt taken with `UserService.takeAttempt`. */

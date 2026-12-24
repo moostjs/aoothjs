@@ -903,9 +903,10 @@ export interface AuthWfCtx {
   passwordChanged?: boolean;
   /**
    * `password.lastChanged` of the account as the `credentials` step verified
-   * it, or as `create-password-form` then set it. `check-password-unchanged` compares it before the login is recorded,
-   * so a run paused across a password change can't finish on the replaced
-   * password. Server-only flow control.
+   * it, or as `create-password-form` / `change-password-form` then set it.
+   * `check-password-unchanged` compares it before the login is recorded, and
+   * every session is checked against it once issued, so a run can't finish on
+   * a password replaced meanwhile. Server-only flow control.
    */
   passwordStamp?: number;
   /**

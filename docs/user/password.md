@@ -89,6 +89,8 @@ await users.changePassword("alice", "new2", "old");
 // throws PASSWORD_IN_HISTORY
 ```
 
+`changePassword` writes only over the password it verified: one set in the meantime (a recovery) stays, and the call throws `INVALID_CREDENTIALS`.
+
 Setting `historyLength: 0` disables history checks entirely (current hash is still checked).
 
 ## `generatePassword`
