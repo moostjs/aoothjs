@@ -114,12 +114,12 @@ The instance-level `accessTtl` can be overridden per mint: `issue()` accepts `tt
 
 ### `maxConcurrent` and `onLimit`
 
-`maxConcurrent` is an integer cap on the **sessions** a user has at once. A session counts once however often it was refreshed, and as long as it can be used or refreshed. Credentials of another `kind` (PAT, CLI session, OAuth client token) take no place. Stateful stores only: stateless stores cannot enumerate, so `maxConcurrent` is silently a no-op on JWT / Encapsulated stores.
+`maxConcurrent` is an integer cap on the **sessions** a user has at once. A session counts once however often it was refreshed. Credentials of another `kind` (PAT, CLI session, OAuth client token) take no place. Stateful stores only: stateless stores cannot enumerate, so `maxConcurrent` is silently a no-op on JWT / Encapsulated stores.
 
-| `onLimit`            | Behavior                                                                                                                                                                |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `'reject'` (default) | Throws `AuthError('MAX_CONCURRENT_REACHED')` with `details: { userId, limit, active }`.                                                                                 |
-| `'evict-oldest'`     | Ends the sessions that signed in first, access and refresh tokens alike, until there is room for the new one, then proceeds with the new `issue()`. No error is thrown. |
+| `onLimit`            | Behavior                                                                                                                                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'reject'` (default) | Counts the sessions with a live access token (one that can only still refresh takes no place). Throws `AuthError('MAX_CONCURRENT_REACHED')` with `details: { userId, limit, active }`.                                          |
+| `'evict-oldest'`     | Counts every session still usable, by access or refresh token. Ends those that signed in first, access and refresh tokens alike, until there is room for the new one, then proceeds with the new `issue()`. No error is thrown. |
 
 Sign-ins at the same moment can exceed the limit — see [Refresh & Rotation](./refresh#maxconcurrent-a-limit-on-sessions).
 

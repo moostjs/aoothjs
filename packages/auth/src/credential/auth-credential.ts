@@ -223,18 +223,22 @@ export interface AuthCredentialOptions<TPayload extends object = object> {
   denylist?: DenylistStore;
   /**
    * Maximum number of sessions a user may have at once, checked by `issue()`.
-   * A session is a whole token family, however often it was refreshed, and
-   * holds its place as long as it can be used or refreshed. Only ordinary
-   * sign-ins count: a credential of another kind (PAT, CLI session, OAuth
-   * client token) takes no place and is neither refused nor evicted. Needs a
-   * store with `listForUser`; a no-op on stateless stores. The check and the
-   * mint are two steps, so sign-ins at the same moment can exceed the limit.
+   * A session is a whole token family, however often it was refreshed. Which
+   * sessions count depends on {@link onLimit}. Only ordinary sign-ins do: a
+   * credential of another kind (PAT, CLI session, OAuth client token) takes no
+   * place and is neither refused nor evicted. Needs a store with
+   * `listForUser`; a no-op on stateless stores. The check and the mint are two
+   * steps, so sign-ins at the same moment can exceed the limit.
    */
   maxConcurrent?: number;
   /**
-   * Behavior when the limit is reached: `'reject'` (default) refuses the new
-   * sign-in, `'evict-oldest'` ends the sessions with the earliest sign-in (every
-   * token of them) until there is room.
+   * Behavior when the limit is reached:
+   * - `'reject'` (default) refuses the new sign-in. Counts the sessions with a
+   *   live access token — one that can only still refresh holds no place, so a
+   *   lost or forgotten device does not lock the user out.
+   * - `'evict-oldest'` ends the sessions with the earliest sign-in (every token
+   *   of them) until there is room. Counts every session that is still usable,
+   *   by access or refresh token.
    */
   onLimit?: "reject" | "evict-oldest";
   /**
@@ -1214,21 +1218,29 @@ export class AuthCredential<TPayload extends object = object> {
 
   /**
    * `maxConcurrent` for a sign-in into `sessionId`: counts the user's OTHER
-   * ordinary sessions (see {@link listSessions}), so a credential added to a
-   * session the user already has takes no further place.
+   * ordinary sessions, so a credential added to a session the user already has
+   * takes no further place. See {@link AuthCredentialOptions.onLimit} for which.
    */
   private async enforceConcurrencyLimit(userId: string, sessionId: string): Promise<void> {
     if (!this.store.listForUser || this.maxConcurrent === undefined) return;
-    const others = (await this.listSessions(userId)).filter((s) => s.sessionId !== sessionId);
-    if (others.length < this.maxConcurrent) return;
 
     if (this.onLimit === "reject") {
+      const active = new Set(
+        (await this.listForUser(userId))
+          .filter((c) => c.kind === "session")
+          .map((c) => c.sessionId),
+      );
+      active.delete(sessionId);
+      if (active.size < this.maxConcurrent) return;
       throw new AuthError("MAX_CONCURRENT_REACHED", undefined, {
         userId,
         limit: this.maxConcurrent,
-        active: others.length,
+        active: active.size,
       });
     }
+
+    const others = (await this.listSessions(userId)).filter((s) => s.sessionId !== sessionId);
+    if (others.length < this.maxConcurrent) return;
     // 'evict-oldest': end whole sessions, the earliest sign-in first.
     const oldest = others
       .toSorted((a, b) => a.createdAt - b.createdAt)

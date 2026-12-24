@@ -263,7 +263,7 @@ On `CredentialStoreAtscriptDb` the stamps above need the model's `@aooth.auth.me
 
 ## `maxConcurrent`: a limit on sessions
 
-`maxConcurrent` caps how many **sessions** a user has at once. A session is a whole [token family](./sessions): it takes one place however often it was refreshed, and holds it as long as it can still be used or refreshed — a device whose access token expired but whose refresh token is alive counts.
+`maxConcurrent` caps how many **sessions** a user has at once. A session is a whole [token family](./sessions): it counts once however often it was refreshed. Which sessions count depends on [`onLimit`](#onlimit-strategies).
 
 ```ts
 const auth = new AuthCredential({
@@ -292,6 +292,9 @@ Only ordinary sign-ins count, the ones `listSessions(userId)` returns. A credent
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
 | `'reject'` (default) | Throws `MAX_CONCURRENT_REACHED`. Caller must handle.                                                                                                   | Strict cap — third device on a Pro plan, fourth rejected. |
 | `'evict-oldest'`     | Ends the sessions that signed in first — every access and refresh token of them — until there is room, then proceeds with the new `issue()`. No throw. | Free plan — silently kick the oldest session.             |
+
+- `'reject'` counts the sessions that have a live access token. One that can only still refresh takes no place, so a lost device or cleared cookies lock nobody out for the refresh lifetime; it can come back with its refresh token, and the user may then have more sessions than the limit.
+- `'evict-oldest'` counts every session that is still usable, by access or by refresh token.
 
 `'reject'` throws `AuthError('MAX_CONCURRENT_REACHED')` with `details: { userId, limit, active }`; `'evict-oldest'` returns the new `IssueResult` after the eviction. To render a "pick a device to kick" UI, use `'reject'` plus `listSessions` + `revokeSession` in the framework layer.
 

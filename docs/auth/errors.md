@@ -205,7 +205,7 @@ See [Stores](./stores) for the denylist options.
 
 **Triggers**
 
-- `auth.issue(userId, ...)` when `(await auth.listSessions(userId)).length >= maxConcurrent` and `onLimit` is `'reject'`. A credential of another kind (`issue(userId, { kind: "pat" })`) is never refused.
+- `auth.issue(userId, ...)` when `onLimit` is `'reject'` and the user has `maxConcurrent` sessions with a live access token. A session that can only still refresh does not count. A credential of another kind (`issue(userId, { kind: "pat" })`) is never refused.
 
 Only fires on stateful stores — stateless stores can't enumerate, so `maxConcurrent` is silently a no-op there (see the [Refresh page](./refresh#counting-and-stateless-stores)).
 

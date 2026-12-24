@@ -136,7 +136,9 @@ new AuthCredential({
 });
 ```
 
-- Counts **sessions** = `listSessions(uid)`: a token family once, however often refreshed, as long as it can be used or refreshed (an expired access token with a live refresh token still counts).
+- Counts **sessions**: a token family once, however often refreshed.
+- `'reject'` counts those with a LIVE access token — one that can only still refresh takes no place (a lost device must not lock the user out).
+- `'evict-oldest'` counts all still usable (`listSessions(uid)`), by access or refresh token.
 - Only ordinary sign-ins. Other kinds (PAT, CLI session, OAuth client token) take no place, are never refused, never evicted. `issue(uid, { sessionId })` into an existing session adds none.
 - Requires `store.listForUser` — `CredentialStoreMemory`, `Redis`, `AtscriptDb` support it. JWT / Encapsulated do not (`listForUser` is undefined), so `maxConcurrent` is a no-op on stateless stores.
 - `onLimit: 'reject'` throws `AuthError('MAX_CONCURRENT_REACHED', undefined, { userId, limit, active })` on `issue`.

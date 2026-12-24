@@ -33,13 +33,21 @@ describe("maxConcurrent counts sessions", () => {
     });
   });
 
-  it("a session whose access token expired still holds its place while it can refresh", async () => {
-    const { auth, clock } = setup({ maxConcurrent: 1 });
-    await auth.issue("alice");
-    clock.advance(2 * HOUR);
-    await expect(auth.issue("alice")).rejects.toMatchObject({ type: "MAX_CONCURRENT_REACHED" });
-    clock.advance(24 * HOUR);
-    await auth.issue("alice");
+  it("a session that can only still refresh: 'reject' lets it pass, 'evict-oldest' ends it", async () => {
+    const lost = setup({ maxConcurrent: 1 });
+    await lost.auth.issue("alice");
+    await expect(lost.auth.issue("alice")).rejects.toMatchObject({
+      type: "MAX_CONCURRENT_REACHED",
+    });
+    lost.clock.advance(2 * HOUR);
+    await lost.auth.issue("alice");
+    expect(await lost.sessionIds()).toHaveLength(2);
+
+    const kicked = setup({ maxConcurrent: 1, onLimit: "evict-oldest" });
+    await kicked.auth.issue("alice");
+    kicked.clock.advance(2 * HOUR);
+    await kicked.auth.issue("alice", { sessionId: "new" });
+    expect(await kicked.sessionIds()).toEqual(["new"]);
   });
 
   it("a credential of another kind takes no place and is never refused or evicted", async () => {
