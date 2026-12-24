@@ -411,7 +411,7 @@ An override of `loadEnrolledMfaMethods` that hides a confirmed factor does not o
 
 ### One MFA policy per user and flow {#mfa-policy-per-flow}
 
-`resolveMfaPolicy` is asked by several flows. `useWfState().schemaId` names the one that is running: `auth/login/flow`, `auth/add-mfa/flow` (manage MFA), `auth/invite/start` or, with `autoLoginOnRecover`, `auth/recovery/flow`. So the sign-in can accept an authenticator app its owner already has without offering a new one to someone who has only entered a password, while manage MFA offers it to everybody:
+`resolveMfaPolicy` is asked by several flows. `useWfState().schemaId` names the one that is running: `auth/login/flow`, `auth/add-mfa/flow` (manage MFA), `auth/invite/start`, `auth/signup/flow` or, with `autoLoginOnRecover`, `auth/recovery/flow`. So the sign-in can accept an authenticator app its owner already has without offering a new one to someone who has only entered a password, while manage MFA offers it to everybody:
 
 ```ts
 import { useWfState } from "@moostjs/event-wf";
@@ -456,7 +456,7 @@ Both hooks also govern the forced channel enrolment at sign-in (`ensureEmail` / 
 
 ### Recovery (`auth/recovery/flow`)
 
-Identifier (anti-enumeration: an identifier no code can go to runs a ghost of the code step with the same responses — see [No enumeration](/auth/password-reset#no-enumeration)) → delivery mode (with `resolveRecoveryDeliveryMode` → `'choice'`, `RecoveryModeSelectForm` asks: magic link or one-time code) → OTP entry or magic-link click → new password (revokes existing sessions) → finish (auto-login when `autoLoginOnRecover` and nothing is left for a sign-in to ask or refuse — no second factor, no lock that still holds — else fresh-login redirect). The default is the one-time code; [Magic links](#magic-links) covers the link. The email field starts with the username the user typed at login when the recover page passes it on — see [SPA Components — Recover page](./spa-components#recover-page).
+Identifier (anti-enumeration: an identifier no code can go to runs a ghost of the code step with the same responses — see [No enumeration](/auth/password-reset#no-enumeration)) → delivery mode (with `resolveRecoveryDeliveryMode` → `'choice'`, `RecoveryModeSelectForm` asks: magic link or one-time code) → OTP entry or magic-link click → new password (revokes existing sessions) → finish (auto-login when `autoLoginOnRecover` and nothing is left for a sign-in to ask or refuse — no second factor to show or, where the policy requires one, to enrol, and no lock that still holds — else fresh-login redirect). The default is the one-time code; [Magic links](#magic-links) covers the link. The email field starts with the username the user typed at login when the recover page passes it on — see [SPA Components — Recover page](./spa-components#recover-page).
 
 Where the OTP is **delivered** is itself an extension seam: M1 sends it to the account's handle the user typed, as stored (transport picked by `resolveRecoveryChannel`), M2 sends it to a channel already verified on the resolved row (`resolveRecoveryDeliverySource` + `selectRecoveryRegisteredMethod`). Logging in _by phone_ and auto-promoting a confirmed channel into a login handle (`resolvePromoteHandleField`) live alongside these — see [Phone, recovery channels & handle promotion](./recovery-and-handles).
 
@@ -558,7 +558,7 @@ The authenticated "Manage two-factor authentication" flow — the profile-mainte
 
 ### Self-signup (`auth/signup/flow`)
 
-Open self-registration for anonymous users — the reciprocal of login (signup is typically the _initial_ flow). Shape = recovery's email→OTP front + invite's create→set-password→activate tail, so it reuses those steps wholesale. The pauses: **`SignupForm`** (email — and the "I already have an account" action that cross-links to login) → **`PincodeForm`** (the emailed OTP) → **`SetPasswordForm`** (password chosen _after_ verification) → finish (auto-login, tokens issued).
+Open self-registration for anonymous users — the reciprocal of login (signup is typically the _initial_ flow). Shape = recovery's email→OTP front + invite's create→set-password→activate tail, so it reuses those steps wholesale. The pauses: **`SignupForm`** (email — and the "I already have an account" action that cross-links to login) → **`PincodeForm`** (the emailed OTP) → **`SetPasswordForm`** (password chosen _after_ verification) → finish (auto-login, tokens issued). Where `resolveMfaPolicy` answers `required`, the finish redirects to `loginUrl` instead (reason `fresh-login-required`), and the first sign-in enrolls the factor.
 
 **Verify-first, so the password is never held in workflow state across the OTP wait** — the account row is created only after the email is proven, and the password is set on the shared `SetPasswordForm` afterward.
 

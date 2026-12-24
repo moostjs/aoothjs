@@ -936,8 +936,9 @@ export class AuthWorkflow {
 
   /**
    * A self-signup account was created + activated (post password-set, post
-   * activate). Fires once, before the auto-login finalize. (Signup always
-   * auto-logins, so {@link afterLogin} fires too.)
+   * activate). Fires once, before the auto-login finalize, which also fires
+   * {@link afterLogin} — unless the policy requires a second factor: the user
+   * then signs in to enrol it.
    */
   protected afterSignup(_ctx: AuthWfCtx): void | Promise<void> {
     return undefined;
@@ -6655,9 +6656,8 @@ export class AuthWorkflow {
    * session for an account a sign-in would refuse (`assertCanSignIn`):
    * deactivated meanwhile, or locked — a recovery does not end a timed lock.
    * Recovery and invite fall back to the fresh-login finish (no session);
-   * signup fails.
-   * A recovered account with a second factor takes the fresh-login finish too:
-   * the reset proved the inbox, the sign-in that follows asks for the factor.
+   * signup fails. The fresh-login finish also takes the runs whose sign-in has
+   * a second factor to ask for or to enrol ({@link signInOwesFactor}).
    * Also decides `isFirstLogin` where the flow has not (signup, recovery) from
    * the same read, before `record-login` stamps `lastLogin`.
    */
@@ -6666,11 +6666,13 @@ export class AuthWorkflow {
   async autoLoginCheck(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     this.requireSubject(ctx);
     const user = await this.signInUser(ctx.subject);
-    if (user && !(await this.recoveryOwesFactor(ctx, user))) {
+    if (user && !(await this.signInOwesFactor(ctx, user))) {
       ctx.isFirstLogin ??= !user.account.lastLogin;
       return undefined;
     }
-    if (!ctx.postReset && !ctx.accept) throw new HttpError(403, "Account is not active");
+    if (!user && !ctx.postReset && !ctx.accept) {
+      throw new HttpError(403, "Account is not active");
+    }
     this.finalizeFreshLogin(ctx);
     // The run no longer logs in: `record-login` and `finalize-auto-login` skip.
     ctx.autoLogin = false;
@@ -6689,12 +6691,18 @@ export class AuthWorkflow {
     }
   }
 
-  /** Whether a recovery run's account has a factor its next sign-in would ask for. */
-  private async recoveryOwesFactor(ctx: AuthWfCtx, user: UserCredentials): Promise<boolean> {
-    if (!ctx.postReset || !this.hasCheckableFactor(user)) return false;
+  /**
+   * Whether the sign-in of a recovered or new account would ask for a second
+   * factor this run did not: one the recovered account has, or one the policy
+   * requires and the account still has to enrol. An invite accept ran the MFA
+   * loop itself.
+   */
+  private async signInOwesFactor(ctx: AuthWfCtx, user: UserCredentials): Promise<boolean> {
+    if (ctx.accept) return false;
     const policyResult = this.resolveMfaPolicy(ctx);
-    const policy = policyResult instanceof Promise ? await policyResult : policyResult;
-    return policy.mode !== "disabled";
+    const { mode } = policyResult instanceof Promise ? await policyResult : policyResult;
+    if (mode === "disabled") return false;
+    return this.hasCheckableFactor(user) ? !!ctx.postReset : mode === "required";
   }
 
   /**
@@ -7010,8 +7018,9 @@ export class AuthWorkflow {
   }
 
   /**
-   * Fresh-login finalize — invite + recovery. Emits a finish envelope that
-   * redirects the user to `loginUrl`. Invite uses an immediate redirect;
+   * Fresh-login finalize — invite, recovery, and a signup that still has to
+   * enrol a required factor. Emits a finish envelope that
+   * redirects the user to `loginUrl`. Invite and signup use an immediate redirect;
    * recovery uses an auto countdown so the user reads the "Password updated"
    * confirmation first. Discriminated by ctx-slot presence
    * (`ctx.postReset` → recovery; otherwise invite).
@@ -7019,9 +7028,9 @@ export class AuthWorkflow {
   @Step("finalize-fresh-login")
   @Public()
   finalizeFreshLogin(@WorkflowParam("context") ctx: AuthWfCtx): undefined {
-    // Invite — immediate redirect to login (no confirmation dwell).
+    // Invite, signup — immediate redirect to login (no confirmation dwell).
     if (!ctx.postReset) {
-      const target = ctx.accept!.loginUrl!;
+      const target = ctx.accept?.loginUrl ?? this.opts.loginUrl;
       finishWf({
         next: {
           trigger: "immediate",
@@ -7134,9 +7143,9 @@ export class AuthWorkflow {
    * Entry step of `auth/signup/flow`. Inline-resolves the signup policy (runs
    * BEFORE the `!allowSignup` gate, mirroring how `credentials` / `request`
    * inline the front policies they need) and stamps `ctx.signup` — whose
-   * presence is the flow discriminator. Sets `ctx.autoLogin = true`: v1 always
-   * issues a session on success (the shared `finalize-fresh-login` assumes
-   * invite/recovery ctx slots, so signup uses `finalize-auto-login` only).
+   * presence is the flow discriminator. Sets `ctx.autoLogin = true`: v1
+   * issues a session on success, unless `auto-login-check` finds a required
+   * second factor still to enrol.
    * When self-signup is disabled (the default), emits a terminal finish so the
    * SPA shows a closed-signups message instead of a form; the schema's
    * `{ break: !allowSignup }` short-circuits the rest.
@@ -8647,9 +8656,9 @@ export class AuthWorkflow {
     ...consentsPersistTailSchema,
     { id: "signup-extra-step" }, // customer extension point
     { id: "after-signup" }, // afterSignup hook (account created + activated)
-    { id: "auto-login-check" }, // the account is still active
-    { id: "record-login" }, // stamp lastLogin + afterLogin (signup always auto-logins)
-    { id: "finalize-auto-login" }, // v1 always auto-logins
+    { id: "auto-login-check" }, // still active, and no required factor to enrol first
+    { id: "record-login", condition: (ctx) => !!ctx.autoLogin }, // stamp lastLogin + afterLogin
+    { id: "finalize-auto-login", condition: (ctx) => !!ctx.autoLogin },
   ])
   signupFlow(): void {}
 }

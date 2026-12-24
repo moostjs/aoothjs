@@ -1,3 +1,4 @@
+import { generateTotpSecret } from "@aooth/user";
 import { Controller, Inherit, Injectable } from "moost";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -11,6 +12,7 @@ import { type FlowResponse, FlowWorkflow, prepareFlowApp, setPasswordInput } fro
 
 const EMAIL = "alice@example.test";
 const delivered: Array<{ code?: string }> = [];
+let required = false;
 const logins: string[] = [];
 
 @Inherit()
@@ -23,6 +25,10 @@ class GateWorkflow extends FlowWorkflow {
   protected override resolveSignupPolicy() {
     return { allowSignup: true, collectUsername: false };
   }
+  protected override resolveMfaPolicy(ctx: AuthWfCtx) {
+    const policy = super.resolveMfaPolicy(ctx) as NonNullable<AuthWfCtx["mfaPolicy"]>;
+    return required ? { ...policy, mode: "required" as const } : policy;
+  }
   protected override afterLogin(ctx: AuthWfCtx): void {
     logins.push(ctx.subject!);
   }
@@ -32,6 +38,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   delivered.length = 0;
   logins.length = 0;
+  required = false;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -88,5 +95,52 @@ describe("autoLoginOnRecover and the account's lock", () => {
     const done = await finish(app, "recovery");
     expect(done.body.data?.accessToken, JSON.stringify(done.body).slice(0, 300)).toBeDefined();
     expect((await app.users.getUser(id)).account.locked).toBe(false);
+  });
+});
+
+describe("a required second factor and the sign-in at the end of a flow", () => {
+  const SIGN_IN = {
+    finished: true,
+    next: {
+      trigger: "immediate",
+      action: { type: "redirect", target: "/login", reason: "fresh-login-required" },
+    },
+  };
+  const totp = () => ({ name: "totp", value: generateTotpSecret(), confirmed: true });
+
+  it("signup: the account is created, and its first sign-in enrols the factor", async () => {
+    required = true;
+    const app = await boot();
+    await expectNoSession(app, await finish(app, "signup"), SIGN_IN);
+    expect((await app.users.findByHandle(EMAIL))!.account.active).toBe(true);
+    const first = await app.login(EMAIL, "NewPassword456!");
+    expect(first.body.inputRequired?.payload?.id).toBe("EnrollPickMethodForm");
+  });
+
+  it("recovery of an account without a factor", async () => {
+    required = true;
+    const app = await boot();
+    await app.seedUser(EMAIL, "Password123!");
+    await expectNoSession(app, await finish(app, "recovery"), RESET_DONE);
+  });
+
+  it("an optional one holds nobody up", async () => {
+    const app = await boot();
+    const signup = await finish(app, "signup");
+    expect(signup.body.data?.accessToken, JSON.stringify(signup.body).slice(0, 300)).toBeDefined();
+    vi.setSystemTime(Date.now() + 120_000);
+    // a resolver may answer per user: this account is asked for its factor
+    const { id } = (await app.users.findByHandle(EMAIL))!;
+    await app.users.addMfaMethod(id, totp());
+    const before = (await app.users.getUser(id)).account.lastLogin;
+    const reset = await app.start("auth/recovery/flow");
+    const atCode = await app.submit(reset.body.wfs, { formData: { email: EMAIL } });
+    const atPassword = await app.submit(atCode.body.wfs, {
+      formData: { code: delivered.at(-1)!.code, rememberDevice: false },
+    });
+    const again = { newPassword: "Third789!", confirmPassword: "Third789!", consents: [] };
+    const done = await app.submit(atPassword.body.wfs, { formData: again });
+    expect(done.body).toMatchObject(RESET_DONE);
+    expect((await app.users.getUser(id)).account.lastLogin).toBe(before);
   });
 });
