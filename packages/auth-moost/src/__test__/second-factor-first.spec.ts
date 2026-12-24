@@ -372,12 +372,31 @@ describe("the factor a run is about to make the default is removed meanwhile", (
     await app.users.setDefaultMfaMethod(id, "");
     const res = await app.login(EMAIL, PASSWORD);
     expect(formOf(res)).toBe("Select2faForm");
-    await app.users.removeMfaMethod(id, "totp");
+    await app.users.removeMfaMethod(id, "email");
     const refused = await app.submit(res.body.wfs, {
-      formData: { methodName: "totp", saveAsDefault: true },
+      formData: { methodName: "email", saveAsDefault: true },
     });
     expect(refused).toMatchObject({ status: 410, body: { code: "SIGN_IN_AGAIN" } });
   });
+});
+
+// WHY: at the choice of a factor only the password was given. What it saves for
+// the next sign-ins must wait until the factor was shown.
+it("the picked factor becomes the default once it is proven, not when it is picked", async () => {
+  const app = await boot();
+  const id = await seedTotpUser(app);
+  await app.users.addMfaMethod(id, { name: "email", value: EMAIL, confirmed: true });
+  await app.users.setDefaultMfaMethod(id, "");
+  const defaultOf = async () => (await app.users.getUser(id)).mfa.defaultMethod;
+  const pick = await app.login(EMAIL, PASSWORD);
+  const atCode = await app.submit(pick.body.wfs, {
+    formData: { methodName: "email", saveAsDefault: true },
+  });
+  expect(formOf(atCode)).toBe("PincodeForm");
+  expect(await defaultOf()).toBe("");
+  const done = await app.submit(atCode.body.wfs, emailCode());
+  expect(done.body.finished, JSON.stringify(done.body).slice(0, 300)).toBe(true);
+  expect(await defaultOf()).toBe("email");
 });
 
 describe("a factor of a transport the policy no longer offers", () => {

@@ -5544,7 +5544,7 @@ export class AuthWorkflow {
     return undefined;
   }
 
-  /** Pauses for `Select2faForm`; binds `ctx.mfa.method` from input. */
+  /** Pauses for `Select2faForm`; binds `ctx.mfa.method` and `saveAsDefault` from input. */
   @Step("select-2fa")
   @Public()
   async select2fa(@WorkflowParam("context") ctx: AuthWfCtx): Promise<unknown> {
@@ -5577,11 +5577,18 @@ export class AuthWorkflow {
     // the dispatch consent — don't double-pause on `manage-stepup-confirm`.
     // No-op for login (no `ctx.addMfa`).
     if (ctx.addMfa) ctx.addMfa.stepUpConfirmed = true;
+    // Saved once the factor is shown ({@link saveProvenDefault}).
     mfa.saveAsDefault = Boolean(input.saveAsDefault);
-    if (mfa.saveAsDefault && ctx.subject) {
-      await this.makeDefaultFactor(ctx.subject, picked.methodName);
-    }
     return undefined;
+  }
+
+  /** "Save as default" of `select-2fa`, once the factor picked there is proven. */
+  private async saveProvenDefault(ctx: AuthWfCtx): Promise<void> {
+    const { saveAsDefault, method, enrolledMethods } = ctx.mfa ?? {};
+    if (!saveAsDefault || !method || !ctx.subject) return;
+    const name = enrolledMethods?.find((m) => m.kind === method)?.methodName ?? method;
+    await this.makeDefaultFactor(ctx.subject, name);
+    delete ctx.mfa!.saveAsDefault;
   }
 
   /**
@@ -5786,6 +5793,7 @@ export class AuthWorkflow {
     if (ctx.subject && otp.deliveredChannel === "email" && otp.deliveredTo) {
       await this.users.setVerifiedEmail(ctx.subject, otp.deliveredTo);
     }
+    await this.saveProvenDefault(ctx);
     this.rearmRiskStepUp(ctx);
     if (ctx.deviceTrust?.enabled && ctx.deviceTrust?.optIn) {
       (ctx.trust ??= {}).rememberDevice = Boolean(input.rememberDevice);
@@ -5847,6 +5855,7 @@ export class AuthWorkflow {
       }
       throw err;
     }
+    await this.saveProvenDefault(ctx);
     return undefined;
   }
 
