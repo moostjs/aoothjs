@@ -20,7 +20,7 @@ const ANSWERS = [
     <div class="inner">
       <SectionHead
         title="Write a password rule once."
-        line="The form shows what is missing while the user types. The server checks again, and can lock the account after too many tries."
+        line="The form shows what is missing while the user types. The server checks again. After too many wrong passwords at sign-in, it can lock the account."
         more="/user/policy"
         about="password policies"
       />
