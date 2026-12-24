@@ -146,6 +146,16 @@ describe("a proof moves the run to a token only its answer carries", () => {
     await expectTokenMoved(app, kept, victim, "SetPasswordForm", { formData: NEW });
   });
 
+  it("sign-in: the password, where runs start in the durable store already", async () => {
+    const app = await boot({ durableStart: true });
+    const id = await app.seedUser("victim", PASSWORD);
+    await app.users.update(id, { password: { isInitial: true } } as never);
+    const kept = (await app.start("auth/login/flow")).body.wfs;
+    const credentials = { formData: { username: "victim", password: PASSWORD } };
+    const victim = await app.submit(kept, credentials);
+    await expectTokenMoved(app, kept, victim, "SetPasswordForm", { formData: NEW });
+  });
+
   it("sign-in: a new password, and a confirmed channel", async () => {
     ensureEmail = true;
     required = true;

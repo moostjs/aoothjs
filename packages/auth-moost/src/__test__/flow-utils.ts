@@ -154,6 +154,12 @@ class FlowTriggerProvider extends WfTriggerProvider {
           defaultTtl: FlowTriggerProvider.storeDefaultTtl,
         });
   }
+  /** `true`: runs start in the durable `store` strategy, not in client-held state. */
+  static durableStart = false;
+  protected override stateRegistry() {
+    const registry = super.stateRegistry();
+    return FlowTriggerProvider.durableStart ? { ...registry, default: "store" } : registry;
+  }
   protected override magicLinkStore(): WfStateStore {
     return FlowTriggerProvider.sharedStore
       ? FlowTriggerProvider.store
@@ -229,6 +235,8 @@ export interface PrepareFlowOpts extends AuthOptions {
   httpApp?: TWooksHttpOptions;
   /** `'encapsulated'`: the bundled default `store` strategy instead of the durable memory one. */
   storeMode?: "durable" | "encapsulated";
+  /** Start runs in the durable `store` strategy (a `stateRegistry()` with that default). */
+  durableStart?: boolean;
   /** Back the magic-link strategy with the durable store (one shared table). */
   sharedStore?: boolean;
   /** `defaultTtl` (ms) of the durable `store` strategy. Default: none (never expires). */
@@ -283,6 +291,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
   FlowTriggerProvider.emails = [];
   FlowTriggerProvider.hooks = opts.triggerHooks ?? {};
   FlowTriggerProvider.storeMode = opts.storeMode ?? "durable";
+  FlowTriggerProvider.durableStart = opts.durableStart ?? false;
   FlowTriggerProvider.sharedStore = opts.sharedStore ?? false;
   FlowTriggerProvider.storeDefaultTtl = opts.storeDefaultTtl;
   // A fresh counter store per boot (code cooldowns and budgets, shadow
@@ -300,6 +309,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
     triggerHooks: _h,
     httpApp,
     storeMode: _m,
+    durableStart: _d,
     sharedStore: _s,
     storeDefaultTtl: _t,
     rateLimit,

@@ -2875,7 +2875,10 @@ export class AuthWorkflow {
   ): undefined | Promise<undefined> {
     if (policy.mode !== "consent-only") return undefined;
     return this.probeSilentAuthz(ctx, policy).then((bound) => {
-      if (bound) swapStrategy("store");
+      if (bound) {
+        swapStrategy("store");
+        this.acceptProof();
+      }
       return undefined;
     });
   }
@@ -3178,6 +3181,7 @@ export class AuthWorkflow {
       // pauses survive restarts. Pre-validation stays encapsulated (no server row),
       // so an idle login form can't 410-GONE. Sticky for the rest of the run.
       swapStrategy("store");
+      this.acceptProof(); // a run may have started in that store (`stateRegistry()`)
       await this.clearShadowLockout(input.username);
       await this.bindSignedInUser(ctx, result.user);
       // `prepare-semantic-flags` keeps this decision.
