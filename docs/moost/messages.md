@@ -198,7 +198,7 @@ Every 4xx `HttpError` aooth raises carries a `code` and, where the text names a 
 |                            | `TOTP_NOT_CONFIGURED`               | 400    |                                                                                                                                   |
 | `ARBAC_MESSAGES`           | `ARBAC_INSUFFICIENT_PRIVILEGES`     | 403    | `resource`, `action`                                                                                                              |
 |                            | `ARBAC_FORBIDDEN`                   | 403    | `resource`, `action` (`evaluateOrThrow()`)                                                                                        |
-|                            | `ARBAC_NOT_AUTHORIZED`              | 401    |                                                                                                                                   |
+|                            | `ARBAC_NOT_AUTHORIZED`              | 401    | — ([the user provider says the user does not exist](./arbac-authorize#errors-of-the-user-provider))                               |
 |                            | `ARBAC_CONTROL_NOT_ALLOWED`         | 403    | `control`                                                                                                                         |
 |                            | `ARBAC_CONTROL_VALUE_NOT_ALLOWED`   | 403    | `control`, `value`                                                                                                                |
 |                            | `ARBAC_NESTED_WRITE_NOT_ALLOWED`    | 403    | `relation`                                                                                                                        |

@@ -16,7 +16,7 @@ export const ARBAC_MESSAGES = {
     'Insufficient privileges for action "{action}" on resource "{resource}"',
   /** 403 — `useArbac().evaluateOrThrow()` denied. Params: `resource`, `action`. */
   ARBAC_FORBIDDEN: "Forbidden: {resource}/{action}",
-  /** 401 — the authorize interceptor could not evaluate the caller (e.g. unknown user). */
+  /** 401 — the user provider says the caller does not exist (`UserAuthError("NOT_FOUND")`). */
   ARBAC_NOT_AUTHORIZED: "Not authorized",
   /** 403 — a query control the role's `controls` gate denies. Params: `control`. */
   ARBAC_CONTROL_NOT_ALLOWED: 'Control "{control}" is not allowed for your role',

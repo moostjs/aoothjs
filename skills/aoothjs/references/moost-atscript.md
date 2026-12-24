@@ -85,7 +85,7 @@ Inline-role example uses `roles: string[]`. A rel-based shape would replace `rol
 
 If none of these resolves, the constructor throws. This is a hard fail — the provider cannot work without a stable user-id seam.
 
-**The auth subject (`useAuth().getUserId()`) IS the base `@meta.id`** — so the chain falls through to step 3 and matches with **no `@arbac.userId`**. Do NOT annotate `@arbac.userId username`: it would point the lookup at `username` while the subject is the `id`, and every request 401s "user not found".
+**The auth subject (`useAuth().getUserId()`) IS the base `@meta.id`** — so the chain falls through to step 3 and matches with **no `@arbac.userId`**. Do NOT annotate `@arbac.userId username`: it would point the lookup at `username` while the subject is the `id`, so no user is found: no roles, every gated request answers 403.
 
 ## `AtscriptArbacUserProvider`
 

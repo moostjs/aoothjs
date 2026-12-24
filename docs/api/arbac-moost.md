@@ -34,7 +34,7 @@ abstract class ArbacUserProvider<TUserAttrs extends object = object> {
 }
 ```
 
-Abstract base. Every concrete subclass MUST carry its own class decorator — re-apply `@Injectable()` (or put `@Inherit()` on it to take the parent's): moost does not carry class metadata across `extends` on its own, so an undecorated subclass is not injectable. Bind your concrete class via `setReplaceRegistry([ArbacUserProviderToken, MyProvider])`. See [ARBAC Authorize](/moost/arbac-authorize).
+Abstract base. Every concrete subclass MUST carry its own class decorator — re-apply `@Injectable()` (or put `@Inherit()` on it to take the parent's): moost does not carry class metadata across `extends` on its own, so an undecorated subclass is not injectable. Bind your concrete class via `setReplaceRegistry([ArbacUserProviderToken, MyProvider])`. For a user that does not exist, throw `UserAuthError("NOT_FOUND")` (→ `401`); see [Errors of the user provider](/moost/arbac-authorize#errors-of-the-user-provider).
 
 ### `ArbacUserProviderToken`
 
@@ -90,7 +90,7 @@ const arbacAuthorizeInterceptor: TInterceptorFn & {
 };
 ```
 
-`defineBeforeInterceptor` at `TInterceptorPriority.GUARD`. No-ops on public/no-metadata events. On deny throws `HttpError(403)`; non-`HttpError` from the evaluator is rethrown as `HttpError(401)`. The `__authTransports: {}` marker makes `@moostjs/swagger` treat it as an auth-guard with no transport requirement. See [ARBAC Authorize](/moost/arbac-authorize).
+`defineBeforeInterceptor` at `TInterceptorPriority.GUARD`. No-ops on public/no-metadata events. On deny throws `HttpError(403)`; `UserAuthError("NOT_FOUND")` from the user provider becomes `HttpError(401)`, every other error passes through unchanged (`500` unless it is an `HttpError`). The `__authTransports: {}` marker makes `@moostjs/swagger` treat it as an auth-guard with no transport requirement. See [ARBAC Authorize](/moost/arbac-authorize).
 
 ### `useArbac`
 

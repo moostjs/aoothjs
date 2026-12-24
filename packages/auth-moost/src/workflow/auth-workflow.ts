@@ -67,12 +67,14 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 
 import { current, key, tryGetCurrent } from "@wooksjs/event-core";
 import { useCookies, useHeaders, useResponse, useUrlParams } from "@wooksjs/event-http";
-import { ArbacAction, ArbacResource, ArbacUserProviderToken, useArbac } from "@aooth/arbac-moost";
+import { ArbacAction, ArbacResource, ArbacUserProvider, useArbac } from "@aooth/arbac-moost";
 import {
   Controller,
   defineErrorInterceptor,
   Inherit,
+  Injectable,
   Intercept,
+  Optional,
   Param,
   useControllerContext,
   useLogger,
@@ -766,6 +768,12 @@ function pickDefined<T extends object, K extends keyof T>(
  */
 class RecoveryMethodUnavailableError extends Error {}
 
+/** The app's ARBAC user provider, when it registered one. */
+@Injectable("FOR_EVENT")
+class RegisteredArbacUser {
+  constructor(@Optional() readonly provider?: ArbacUserProvider) {}
+}
+
 /**
  * A step that fails because the run's account was deleted meanwhile answers
  * 410 `SIGN_IN_AGAIN`. A `NOT_FOUND` about anything else stays the error it is.
@@ -1038,16 +1046,23 @@ export class AuthWorkflow {
     return universe.filter((_, i) => verdicts[i].allowed);
   }
 
-  /** `useArbac()`, or `undefined` in an app without ARBAC (no `ArbacUserProvider` registered). */
+  /**
+   * `useArbac()`, or `undefined` in an app without ARBAC (no event context, or no
+   * `ArbacUserProvider` registered). A registered provider that cannot be created throws:
+   * the app has ARBAC, so nothing may be answered without it.
+   */
   private async appArbac(): Promise<ReturnType<typeof useArbac> | undefined> {
+    let arbac: ReturnType<typeof useArbac>;
+    let controller: ReturnType<typeof useControllerContext>;
     try {
-      const arbac = useArbac();
-      const provider = await useControllerContext().instantiate(ArbacUserProviderToken);
-      // Not registered: DI yields the bare abstract class.
-      return typeof provider.getUserId === "function" ? arbac : undefined;
+      arbac = useArbac();
+      controller = useControllerContext();
     } catch {
       return undefined;
     }
+    const { provider } = await controller.instantiate(RegisteredArbacUser);
+    // Not registered: DI yields nothing, or the bare abstract class.
+    return typeof provider?.getUserId === "function" ? arbac : undefined;
   }
 
   /**

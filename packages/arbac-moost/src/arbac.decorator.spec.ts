@@ -1,3 +1,4 @@
+import { UserAuthError } from "@aooth/user";
 import { Get, HttpError, MoostHttp } from "@moostjs/event-http";
 import { createEventContext, defineEventKind } from "@wooksjs/event-core";
 import {
@@ -13,6 +14,8 @@ import {
 } from "moost";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { bootArbacHttp } from "./__testing__/arbac-http";
+import { request } from "./__testing__/http";
 import {
   ArbacAction,
   ArbacAuthorize,
@@ -190,30 +193,6 @@ describe("arbac authorize HTTP integration", () => {
     expect(res?.status).toBe(403);
   });
 
-  it("rethrows non-HttpError from evaluate as HttpError(401) without echoing the cause (ISSUE-3)", async () => {
-    class ThrowingUserProvider extends ArbacUserProvider<DemoAttrs> {
-      override getUserId(): Promise<string> {
-        return Promise.reject(new Error("database unavailable"));
-      }
-      override getRoles() {
-        return [];
-      }
-      override getAttrs() {
-        return {} as DemoAttrs;
-      }
-    }
-    const http = await bootstrap({
-      user: new ThrowingUserProvider() as unknown as TestUserProvider,
-    });
-    const res = await http.request("/read");
-    expect(res?.status).toBe(401);
-    const body = (await res?.json()) as { message?: string; statusCode?: number; code?: string };
-    expect(body.statusCode).toBe(401);
-    expect(body.message).toBe("Not authorized");
-    expect(body.code).toBe("ARBAC_NOT_AUTHORIZED");
-    expect(JSON.stringify(body)).not.toContain("database unavailable");
-  });
-
   it("bypasses arbac on @ArbacPublic routes", async () => {
     const http = await bootstrap({ user: new TestUserProvider("u3", []) });
     const res = await http.request("/public");
@@ -373,5 +352,106 @@ describe("arbac authorize HTTP integration", () => {
     });
     expect(threw).toBeUndefined();
     expect(replied).toBe("not-called");
+  });
+});
+
+describe("arbac authorize: an unknown caller is 401, any other failure is a server error", () => {
+  /** One gated route; `provider` overrides what the user provider answers, `scope` the role's scope. */
+  async function callGated(opts: {
+    provider?: Partial<Record<"getUserId" | "getRoles" | "getAttrs", () => unknown>>;
+    scope?: () => DemoScope;
+  }) {
+    clearGlobalWooks();
+    const logs: string[] = [];
+
+    @Controller()
+    @ArbacResource("demo")
+    class GatedController {
+      @Get("gated")
+      @ArbacAction("read")
+      gated() {
+        return { ok: true };
+      }
+    }
+
+    const arbac = new MoostArbac<DemoAttrs, DemoScope>();
+    arbac.registerRole({
+      id: "admin",
+      rules: [{ resource: "demo", action: "*", scope: opts.scope ?? (() => ({})) }],
+    });
+    const http = await bootArbacHttp({
+      arbac,
+      user: Object.assign(new TestUserProvider("u1", ["admin"]), opts.provider),
+      controllers: [GatedController],
+      authorize: true,
+      logger: createLogger({
+        level: 99,
+        transports: [
+          ({ messages, stack }) => void logs.push([...messages, ...(stack ?? [])].join(" ")),
+        ],
+      }),
+    });
+    return { ...(await request(http, "GET", "/gated")), logs };
+  }
+
+  const dbDown = () => Promise.reject(new Error("connect ECONNREFUSED db.internal:5432"));
+
+  it.each(["getUserId", "getRoles", "getAttrs"] as const)(
+    "a database error in %s answers a neutral 500 and logs the cause",
+    async (method) => {
+      // WHY: a 401 reads as "session over": clients would send signed-in people
+      // to the sign-in page, and monitoring would not see the outage.
+      const res = await callGated({ provider: { [method]: dbDown } });
+      expect(res.status).toBe(500);
+      expect(res.body).toMatchObject({ statusCode: 500, message: "Internal Server Error" });
+      expect(res.text).not.toContain("ECONNREFUSED");
+      expect(res.logs.join("\n")).toContain("ECONNREFUSED");
+    },
+  );
+
+  it("an error in a role's scope function answers a neutral 500 and logs the cause", async () => {
+    const res = await callGated({
+      scope: () => {
+        throw new TypeError("scope bug");
+      },
+    });
+    expect(res.status).toBe(500);
+    expect(res.text).not.toContain("scope bug");
+    expect(res.logs.join("\n")).toContain("scope bug");
+  });
+
+  it.each(["getUserId", "getRoles", "getAttrs"] as const)(
+    'UserAuthError("NOT_FOUND") from %s answers 401 ARBAC_NOT_AUTHORIZED',
+    async (method) => {
+      const unknownUser = () => Promise.reject(new UserAuthError("NOT_FOUND", "no user u1"));
+      const res = await callGated({ provider: { [method]: unknownUser } });
+      expect(res.status).toBe(401);
+      expect(res.body).toMatchObject({ code: "ARBAC_NOT_AUTHORIZED", message: "Not authorized" });
+      expect(res.text).not.toContain("no user u1");
+    },
+  );
+
+  it("any other UserAuthError is no unknown caller: 500", async () => {
+    const res = await callGated({
+      provider: { getRoles: () => Promise.reject(new UserAuthError("CAS_EXHAUSTED")) },
+    });
+    expect(res.status).toBe(500);
+  });
+
+  it("a NOT_FOUND thrown by a scope function is not the caller's: 500", async () => {
+    const res = await callGated({
+      scope: () => {
+        throw new UserAuthError("NOT_FOUND");
+      },
+    });
+    expect(res.status).toBe(500);
+  });
+
+  it("an HttpError of the provider passes through unchanged", async () => {
+    const res = await callGated({
+      provider: { getUserId: () => Promise.reject(new HttpError(401, "Not authenticated")) },
+    });
+    expect(res.status).toBe(401);
+    expect(res.body.message).toBe("Not authenticated");
   });
 });

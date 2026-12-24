@@ -231,6 +231,8 @@ export interface PrepareFlowOpts extends AuthOptions {
   triggerHooks?: WfTriggerHooks;
   /** Wire ARBAC (the authorize interceptor runs on every event, workflow steps included). */
   arbac?: { roles: TArbacRole<object, object>[]; userRoles: Map<string, string[]> };
+  /** Register this ARBAC user provider alone, without the authorize interceptor. */
+  arbacUserProvider?: new () => object;
   /** Options of the HTTP app (e.g. `resolveLocale`, `transformErrorBody`). */
   httpApp?: TWooksHttpOptions;
   /** `'encapsulated'`: the bundled default `store` strategy instead of the durable memory one. */
@@ -304,6 +306,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
     userStore,
     controllerClass,
     arbac: arbacOpts,
+    arbacUserProvider = arbacOpts && TestArbacUserProvider,
     credential,
     authorizationServer,
     triggerHooks: _h,
@@ -351,10 +354,10 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
     ),
   );
   moost.setReplaceRegistry(
-    arbacOpts
+    arbacUserProvider
       ? createReplaceRegistry(
           [WfTriggerProvider, FlowTriggerProvider],
-          [ArbacUserProviderToken, TestArbacUserProvider],
+          [ArbacUserProviderToken, arbacUserProvider],
         )
       : createReplaceRegistry([WfTriggerProvider, FlowTriggerProvider]),
   );

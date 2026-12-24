@@ -15,7 +15,7 @@ A `defineBeforeInterceptor` at `TInterceptorPriority.GUARD`. Algorithm:
 1. Resolve `resource`, `action`, `isPublic` from metadata, the way `useArbac()` does.
 2. Short-circuit (no-op) when `!action || !resource || isPublic`. Public bypass and "no metadata at all" pass through. Works across event kinds — HTTP, WF, CLI, WS.
 3. Evaluate the pair for the current user, as `useArbac().evaluate()` does (on an HTTP request the user read is then reused: see [One user read per HTTP request](#one-user-read-per-http-request)). On `allowed: false` → `throw HttpError(403, 'Insufficient privileges for action "${action}" on resource "${resource}"')`. On `allowed: true` → `setScopes(scopes)` for downstream `getScopes()` reads.
-4. Any **non-`HttpError`** raised during evaluation (e.g. the user provider couldn't find the user) is rethrown as `HttpError(401, "Not authorized")`. The original error is logged (warn), never sent to the caller.
+4. An error during the evaluation: `UserAuthError("NOT_FOUND")` from the user provider → `HttpError(401, "Not authorized")` (`code: "ARBAC_NOT_AUTHORIZED"`), the caller is unknown. Every other error passes through unchanged: an `HttpError` keeps its status, anything else is a server error. See [Errors of the user provider](#errors-of-the-user-provider).
 
 The interceptor is decorated with `Object.assign(..., { __authTransports: {} as TAuthTransportDeclaration })` so `@moostjs/swagger` sees it as an auth-guard with no transport requirement: ARBAC enforces **authorization, not authentication**. Pair it with `authGuardInterceptor` upstream.
 
@@ -71,11 +71,43 @@ A workflow's steps are individually ARBAC-evaluated. One bare step → `resource
 | Cause                                                                       | Response                                                                                                                                         |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | No token / invalid token (caught by [`authGuardInterceptor`](./auth-guard)) | `401 Unauthorized` / `401 Invalid credential` (`AOOTH_AUTH_REQUIRED` / `AOOTH_CREDENTIAL_INVALID`)                                               |
-| User provider can't find the user (e.g. JWT subject doesn't map to a row)   | `401 Not authorized` (`ARBAC_NOT_AUTHORIZED`) — non-`HttpError` rewrapped, cause logged only                                                     |
-| User found, but no role grants this `resource`/`action`                     | `403 Insufficient privileges for action "${action}" on resource "${resource}"` (`ARBAC_INSUFFICIENT_PRIVILEGES`, `params: { resource, action }`) |
+| User provider throws `UserAuthError("NOT_FOUND")`: the user does not exist  | `401 Not authorized` (`ARBAC_NOT_AUTHORIZED`), cause logged only                                                                                 |
+| User provider or a role's scope function fails (database down, a bug)       | `500 Internal Server Error`, cause logged only                                                                                                   |
+| No role of the user grants this `resource`/`action`                         | `403 Insufficient privileges for action "${action}" on resource "${resource}"` (`ARBAC_INSUFFICIENT_PRIVILEGES`, `params: { resource, action }`) |
 | `@Public()` route, no token                                                 | Handler runs with null context (no 401, no 403)                                                                                                  |
 
 The `code` on each body is what clients branch on and what a translator translates — see [Messages & Localization — error bodies](./messages#error-bodies).
+
+### Errors of the user provider
+
+A `401` tells the client that the session is over, so it is answered only when the caller is unknown. In your own `ArbacUserProvider`, throw `UserAuthError("NOT_FOUND")` for a user that does not exist, and let every other error through:
+
+```ts
+import { ArbacUserProvider } from "@aooth/arbac-moost";
+import { useAuth } from "@aooth/auth-moost";
+import { UserAuthError } from "@aooth/user";
+import { Injectable } from "moost";
+
+@Injectable()
+class MyArbacUserProvider extends ArbacUserProvider {
+  override getUserId() {
+    return useAuth().getUserId();
+  }
+  override async getRoles(id: string): Promise<string[]> {
+    const user = await users.findOne({ filter: { id } }); // a database error → 500
+    if (!user) throw new UserAuthError("NOT_FOUND"); // → 401
+    return user.roles;
+  }
+  override getAttrs() {
+    return {};
+  }
+}
+```
+
+- `UserService.getUser(id)` throws this error itself, so a provider built on it needs no code of its own.
+- A plain `Error` for a missing user is a `500`: it cannot be told from a failure.
+- [`AtscriptArbacUserProvider`](./atscript) gives a missing user no roles instead: the answer is `403`.
+- The rule is the same for `useArbac().evaluate()` and `principal()` and for the [DB controllers](./db-controllers).
 
 ## `useArbac()` — the composable
 
@@ -199,7 +231,8 @@ arbacAuthorizeInterceptor             (GUARD; evaluates the handler's resource/a
    │
    ▼  on allow: setScopes(scopes); continue
        on deny:  HttpError(403)
-       on user-provider error: HttpError(401)
+       on UserAuthError("NOT_FOUND") from the provider: HttpError(401)
+       on any other error: 500, cause logged
    │
    ▼
 Handler — useArbac().getScopes<TScope>() reads back scopes

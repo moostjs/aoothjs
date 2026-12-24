@@ -1,7 +1,7 @@
 import { current } from "@wooksjs/event-core";
 import type { EventContext } from "@wooksjs/event-core";
 import type { TAuthGuardDef } from "@moostjs/event-http";
-import { Authenticate, HttpError } from "@moostjs/event-http";
+import { Authenticate } from "@moostjs/event-http";
 import { defineBeforeInterceptor, TInterceptorPriority, useLogger } from "moost";
 
 import {
@@ -14,7 +14,6 @@ import {
 } from "./arbac.evaluate";
 import { ARBAC_DELEGATED_AUTH, getArbacMate } from "./arbac.mate";
 import type { ArbacDelegatedAuth } from "./arbac.mate";
-import { arbacHttpError } from "./messages";
 
 /**
  * ARBAC checks authorization, not authentication, so the transport
@@ -49,23 +48,18 @@ export const arbacAuthorizeInterceptor: TAuthGuardDef = Object.assign(
   { __authTransports: {} },
 );
 
-/** Evaluate the ids the interceptor resolved (principal source `seed`); on allow, set the scopes. */
+/**
+ * Evaluate the ids the interceptor resolved (principal source `seed`); on allow, set the scopes.
+ * An evaluation error passes through: an unknown caller is a 401 already, anything else
+ * (a failing store, a scope bug) is the framework's neutral 500, its cause logged.
+ */
 async function authorize(ctx: EventContext, resource: string, action: string): Promise<void> {
-  const logger = useLogger("arbac", ctx);
-  try {
-    const { allowed, scopes, userId } = await evaluateArbac(ctx, { resource, action }, "seed");
-    logger.debug(`[${userId}] ${allowed ? "Authorized" : "Blocked"} "${resource}" : "${action}"`);
-    if (!allowed) throw insufficientPrivileges(resource, action);
-    setArbacScopes(ctx, scopes, resource, action);
-  } catch (error) {
-    if (error instanceof HttpError) {
-      throw error;
-    }
-    // The cause is logged, never echoed: internal error text (a failing
-    // user lookup, a scope bug) must not reach an unauthenticated caller.
-    logger.warn(String(error));
-    throw arbacHttpError(401, "ARBAC_NOT_AUTHORIZED");
-  }
+  const { allowed, scopes, userId } = await evaluateArbac(ctx, { resource, action }, "seed");
+  useLogger("arbac", ctx).debug(
+    `[${userId}] ${allowed ? "Authorized" : "Blocked"} "${resource}" : "${action}"`,
+  );
+  if (!allowed) throw insufficientPrivileges(resource, action);
+  setArbacScopes(ctx, scopes, resource, action);
 }
 
 function delegatesToArbacPrepareRequest(controller: object, method: string | undefined): boolean {

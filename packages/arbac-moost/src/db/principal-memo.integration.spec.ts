@@ -1,3 +1,4 @@
+import { UserAuthError } from "@aooth/user";
 import { DbSpace } from "@atscript/db";
 import { clearDbSpaces, provideDbSpace, TableController } from "@atscript/moost-db";
 import { Get, HttpError, MoostHttp } from "@moostjs/event-http";
@@ -31,12 +32,13 @@ import { type ArbacDbScope, AsArbacDbController } from "./as-arbac-db-controller
 /** Counts principal loads: `loadPrincipal` calls `getUserId` once per load. */
 class CountingUserProvider extends FakeUserProvider {
   loads = 0;
-  failNextLoad = false;
+  failNextLoad: Error | undefined;
   override getUserId(): string {
     this.loads++;
-    if (this.failNextLoad) {
-      this.failNextLoad = false;
-      throw new Error("user lookup failed");
+    const error = this.failNextLoad;
+    if (error) {
+      this.failNextLoad = undefined;
+      throw error;
     }
     return super.getUserId();
   }
@@ -147,7 +149,7 @@ class ProbeController {
   // Served by `boot(false)` (no interceptor), so the memo starts empty.
   @Get("failed-seed")
   async failedSeed() {
-    provider.failNextLoad = true;
+    provider.failNextLoad = new Error("user lookup failed");
     const seeded = await evaluateArbac(
       current(),
       { resource: "tasks", action: "query" },
@@ -282,7 +284,7 @@ describe("per-event principal memo", () => {
   });
 
   it("a failed seed load is not memoized: the DB layer loads again", async () => {
-    // WHY: the gate answers a failed user lookup itself (401). A rejection
+    // WHY: the gate answers a failed user lookup itself. A rejection
     // stored as the event's principal would fail every later evaluation in
     // the event that reads the memo, instead of letting it load again. The
     // `memo` path stores the load it starts (rejection included); `seed`
@@ -290,6 +292,20 @@ describe("per-event principal memo", () => {
     const get = await boot(false);
     const res = await get("/pm-probe/failed-seed");
     expect(res.body).toEqual({ seeded: "user lookup failed", allowed: true, loads: 2 });
+  });
+
+  it("without the interceptor, a DB route answers a failed load like the interceptor", async () => {
+    // WHY: `prepareRequest` authorizes on its own (delegated and gateless
+    // routes): an unknown user is 401 there too, a database error a neutral 500.
+    const get = await boot(false);
+    provider.failNextLoad = new UserAuthError("NOT_FOUND");
+    const unknown = await get("/pm-tasks/query");
+    expect(unknown.status).toBe(401);
+    expect(unknown.body.code).toBe("ARBAC_NOT_AUTHORIZED");
+    provider.failNextLoad = new Error("connection refused");
+    const down = await get("/pm-tasks/query");
+    expect(down.status).toBe(500);
+    expect(down.text).not.toContain("connection refused");
   });
 
   it("an invoked child event's DB layer uses the child's principal", async () => {

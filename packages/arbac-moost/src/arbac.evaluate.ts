@@ -1,5 +1,6 @@
 import { ScopeFieldConfigError } from "@aooth/arbac";
 import type { TScopeFieldRules } from "@aooth/arbac";
+import { UserAuthError } from "@aooth/user";
 import { HttpError } from "@moostjs/event-http";
 import type { EventContext } from "@wooksjs/event-core";
 import { cached, current, eventTypeKey, key } from "@wooksjs/event-core";
@@ -173,7 +174,28 @@ export interface Principal {
   attrs: (id: string) => Promise<object>;
 }
 
-async function loadPrincipal(user: ArbacUserProvider): Promise<Principal> {
+/**
+ * Run a read of the user provider. `UserAuthError("NOT_FOUND")` is its answer
+ * for a user that does not exist: the caller is unknown, a 401. Every other
+ * error passes through unchanged: a failing store must not read as "session
+ * over" to the client.
+ */
+async function readUser<T>(read: () => T | Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (!(error instanceof UserAuthError && error.type === "NOT_FOUND")) throw error;
+    // The cause is logged, never echoed to the caller.
+    useLogger("arbac").warn(String(error));
+    throw arbacHttpError(401, "ARBAC_NOT_AUTHORIZED");
+  }
+}
+
+function loadPrincipal(user: ArbacUserProvider): Promise<Principal> {
+  return readUser(() => readPrincipal(user));
+}
+
+async function readPrincipal(user: ArbacUserProvider): Promise<Principal> {
   const userId = await user.getUserId();
   // Restrict-only credential attenuation (the credential's typed
   // `@arbac.attenuate.*` root fields), sourced through the optional provider
@@ -193,7 +215,7 @@ async function loadPrincipal(user: ArbacUserProvider): Promise<Principal> {
             ...(att.allowUnheldRoles === true && { allowUnheldRoles: true }),
           }
         : undefined,
-    attrs: (id) => (attrs ??= Promise.resolve(user.getAttrs(id))),
+    attrs: (id) => (attrs ??= readUser(() => user.getAttrs(id))),
   };
 }
 

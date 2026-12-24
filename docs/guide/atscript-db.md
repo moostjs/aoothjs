@@ -268,7 +268,7 @@ class AppArbacUserProvider extends AtscriptArbacUserProvider<DemoUser> {
 :::
 
 ::: warning Don't point `@arbac.userId` at `username`
-The token subject is the `id`, so ARBAC lookups need no annotation. An `annotate AoothUserCredentials { @arbac.userId username }` block points the provider at `username` while the subject is the `id`, and every lookup answers 401 with "user not found".
+The token subject is the `id`, so ARBAC lookups need no annotation. An `annotate AoothUserCredentials { @arbac.userId username }` block points the provider at `username` while the subject is the `id`, so no user is ever found: nobody has roles and every gated request answers 403.
 :::
 
 ## Generated artefacts

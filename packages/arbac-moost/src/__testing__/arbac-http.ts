@@ -1,5 +1,11 @@
 import { MoostHttp } from "@moostjs/event-http";
-import { createProvideRegistry, createReplaceRegistry, Moost, type TClassConstructor } from "moost";
+import {
+  createProvideRegistry,
+  createReplaceRegistry,
+  Moost,
+  type TClassConstructor,
+  type TConsoleBase,
+} from "moost";
 
 import { arbacAuthorizeInterceptor } from "../arbac.decorator";
 import { MoostArbac } from "../moost-arbac";
@@ -18,6 +24,8 @@ export async function bootArbacHttp<TUserAttrs extends object, TScope extends ob
   user: ArbacUserProvider;
   controllers: Parameters<Moost["registerControllers"]>;
   authorize?: boolean;
+  /** Where the HTTP adapter logs, uncaught errors above all (default: the console). */
+  logger?: TConsoleBase;
 }): Promise<MoostHttp> {
   const userClass = opts.user.constructor as TClassConstructor<ArbacUserProvider>;
   const app = new Moost();
@@ -26,7 +34,7 @@ export async function bootArbacHttp<TUserAttrs extends object, TScope extends ob
     createProvideRegistry([userClass, () => opts.user], [MoostArbac, () => opts.arbac]),
   );
   if (opts.authorize) app.applyGlobalInterceptors(arbacAuthorizeInterceptor);
-  const http = new MoostHttp();
+  const http = new MoostHttp({ logger: opts.logger });
   app.adapter(http);
   app.registerControllers(...opts.controllers);
   await app.init();

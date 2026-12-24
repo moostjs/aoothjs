@@ -61,7 +61,7 @@ A logged-in request to `GET /tasks/:id` walks the stack like this:
                   useArbac().getScopes()  →  apply to DB query
 ```
 
-The two interceptors are independent — the auth guard never returns 403, and the arbac interceptor never returns 401. You can wire either one alone.
+The two interceptors are independent — the auth guard never returns 403, and the arbac interceptor returns 401 only when there is no signed-in user or your user provider says that the user does not exist. You can wire either one alone.
 
 ## Why two layers (core vs moost)
 

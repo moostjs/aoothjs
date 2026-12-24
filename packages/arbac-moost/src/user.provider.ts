@@ -11,6 +11,11 @@ import type { AoothArbacClaims } from "./attenuation";
  * inherit decorator metadata) and be registered via Moost's
  * `setReplaceRegistry` (or `@Replace`) so DI resolves the concrete provider.
  *
+ * For a user that does not exist, throw `UserAuthError("NOT_FOUND")` of
+ * `@aooth/user` (`UserService.getUser` does) from any method: the request
+ * answers 401. An `HttpError` passes through unchanged; every other error is a
+ * failure of the server and answers 500.
+ *
  * @template TUserAttrs - The type representing user attributes relevant to access control.
  */
 export abstract class ArbacUserProvider<TUserAttrs extends object = object> {

@@ -1,4 +1,5 @@
 import type { TArbacRole } from "@aooth/arbac-moost";
+import { Injectable } from "moost";
 import { describe, expect, it } from "vite-plus/test";
 
 import { type FlowResponse, prepareFlowApp } from "./flow-utils";
@@ -81,6 +82,25 @@ describe("the roles an inviter may grant", () => {
       throw new Error("attributes unavailable");
     });
     expect(res.status).toBe(500);
+    expect(res.body.inputRequired).toBeUndefined();
+  });
+
+  it("fail the invite when the user provider cannot be created", async () => {
+    @Injectable()
+    class BrokenProvider {
+      constructor() {
+        throw new Error("no connection");
+      }
+      getUserId() {}
+    }
+    const app = await prepareFlowApp({
+      workflowOpts: { invitableRoles: ["admin", "editor"] },
+      arbacUserProvider: BrokenProvider,
+    });
+    const admin = await app.seedUser("admin", "Password123!");
+    const { accessToken } = await app.auth.issue(admin);
+    const res = await app.start("auth/invite/start", { authorization: `Bearer ${accessToken}` });
+    expect(res.status, JSON.stringify(res.body)).toBe(500);
     expect(res.body.inputRequired).toBeUndefined();
   });
 

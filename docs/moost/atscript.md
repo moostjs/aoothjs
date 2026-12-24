@@ -95,7 +95,7 @@ Marks the field carrying the canonical user id. Optional — if omitted, the res
 If none resolve, `AtscriptArbacUserProvider`'s constructor throws. Fail-loud, not fail-silent.
 
 ::: tip The default chain already matches the auth subject — leave `@arbac.userId` off
-`useAuth().getUserId()` returns the stable surrogate **`id`** — the token `sub` claim `auth.issue(subject)` set, which is the base model's `@meta.id`. So the chain falls through to `@meta.id` and `findOne({ filter: { id: <subject> } })` matches with **no annotation**. Don't add `@arbac.userId username` — that points the lookup at `username` while the subject is the `id`, so every request 401s with "user not found".
+`useAuth().getUserId()` returns the stable surrogate **`id`** — the token `sub` claim `auth.issue(subject)` set, which is the base model's `@meta.id`. So the chain falls through to `@meta.id` and `findOne({ filter: { id: <subject> } })` matches with **no annotation**. Don't add `@arbac.userId username` — that points the lookup at `username` while the subject is the `id`, so no user is ever found: nobody has roles and every gated request answers 403.
 :::
 
 ## The bundled `AoothArbacUserCredentials` model
