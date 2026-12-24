@@ -203,9 +203,9 @@ describe("with nestedWrites opted in, nested writes stay inside this parent", ()
     });
   });
 
-  it("FROM $remove is parent-scoped: another parent's child survives", async () => {
+  it("FROM $remove of another parent's child is refused, the child survives", async () => {
     const res = await send(http, "PATCH", "/projects", { id: 1, notes: { $remove: [{ id: 2 }] } });
-    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
     expect(await one(h, RpNote, { id: 2 })).toMatchObject({ projectId: 2, body: "nB" });
   });
 
