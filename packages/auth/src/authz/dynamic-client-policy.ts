@@ -1,5 +1,6 @@
 import { AuthorizeError } from "./authz-errors";
 import {
+  type AuthenticateClientArgs,
   type ClientRedirectPolicy,
   isLoopbackRedirectUri,
   type ResolvedClient,
@@ -101,16 +102,17 @@ export class DynamicClientPolicy implements ClientRedirectPolicy {
    * against the stored digest). For a public (`"none"`) client no secret is
    * checked — PKCE is the binding; a spurious `client_secret` is ignored.
    */
-  async authenticateClient(args: { clientId?: string; clientSecret?: string }): Promise<void> {
+  async authenticateClient(args: AuthenticateClientArgs): Promise<void> {
     const client = await this.requireClient(args.clientId);
-    if (client.tokenEndpointAuthMethod !== "client_secret_post") return;
     if (
-      client.clientSecretHash === undefined ||
-      args.clientSecret === undefined ||
-      !verifyClientSecret(args.clientSecret, client.clientSecretHash)
+      client.tokenEndpointAuthMethod === "client_secret_post" &&
+      (client.clientSecretHash === undefined ||
+        args.clientSecret === undefined ||
+        !verifyClientSecret(args.clientSecret, client.clientSecretHash))
     ) {
       throw new AuthorizeError("invalid_client", "client authentication failed");
     }
+    if (args.codeRedeemed) await this.markUsed(client.clientId);
   }
 
   /**
@@ -118,7 +120,7 @@ export class DynamicClientPolicy implements ClientRedirectPolicy {
    * code is redeemed: anybody can open `/auth/authorize`. Best effort: a failed
    * write must not fail the token request.
    */
-  async onCodeRedeemed(clientId: string): Promise<void> {
+  private async markUsed(clientId: string): Promise<void> {
     try {
       await this.store.touch(clientId, this.clock.now());
     } catch {

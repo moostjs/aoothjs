@@ -1,4 +1,4 @@
-import type { ClientRedirectPolicy, ResolvedClient } from "./client-policy";
+import type { AuthenticateClientArgs, ClientRedirectPolicy, ResolvedClient } from "./client-policy";
 
 export interface CompositeClientPolicyOptions {
   /** Used when the request carries NO `client_id` (Tier-1 public/loopback CLI). */
@@ -62,7 +62,7 @@ export class CompositeClientPolicy implements ClientRedirectPolicy {
       : picked.resolveClient(args);
   }
 
-  authenticateClient(args: { clientId?: string; clientSecret?: string }): void | Promise<void> {
+  authenticateClient(args: AuthenticateClientArgs): void | Promise<void> {
     // Only identified clients authenticate at /token; a loopback client is
     // public (PKCE is its binding), so there is nothing to authenticate.
     if (!args.clientId) return;
@@ -70,11 +70,6 @@ export class CompositeClientPolicy implements ClientRedirectPolicy {
     return picked instanceof Promise
       ? picked.then((p) => p.authenticateClient?.(args))
       : picked.authenticateClient?.(args);
-  }
-
-  /** Tells the policy that owns the client. */
-  async onCodeRedeemed(clientId: string): Promise<void> {
-    await (await this.pickForClientId(clientId)).onCodeRedeemed?.(clientId);
   }
 
   /**

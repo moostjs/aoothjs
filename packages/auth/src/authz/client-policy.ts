@@ -40,6 +40,14 @@ export interface ResolvedClient {
   scope?: string;
 }
 
+/** What the token endpoint gives {@link ClientRedirectPolicy.authenticateClient}. */
+export interface AuthenticateClientArgs {
+  clientId?: string;
+  clientSecret?: string;
+  /** A code of this client is being redeemed. */
+  codeRedeemed?: true;
+}
+
 /**
  * The pluggable trust boundary of the authorization server (AUTH-SERVER.md §4.5):
  * decide whether a client + `redirect_uri` may start a grant and what it may
@@ -65,14 +73,12 @@ export interface ClientRedirectPolicy {
    * `client_secret` of a confidential client (PKCE is the binding for a public
    * one). THROW an {@link AuthorizeError} (`invalid_client`) on failure. Optional:
    * a public-only policy (loopback) omits it.
+   *
+   * `codeRedeemed` is set when a code of the client is redeemed, not for a
+   * refresh: a user signed in and agreed, which nobody can cause alone. A policy
+   * that wraps another one passes all arguments on.
    */
-  authenticateClient?(args: { clientId?: string; clientSecret?: string }): void | Promise<void>;
-  /**
-   * Called by the token endpoint when a code of `clientId` was redeemed: the
-   * grant is complete, a user signed in and agreed. Unlike a request to
-   * `/auth/authorize`, nobody can cause it alone.
-   */
-  onCodeRedeemed?(clientId: string): void | Promise<void>;
+  authenticateClient?(args: AuthenticateClientArgs): void | Promise<void>;
   /**
    * Known-ness probe: does this policy recognize `clientId`? Optional in
    * general, but REQUIRED on the `registered` slot when a

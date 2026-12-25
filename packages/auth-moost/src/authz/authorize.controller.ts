@@ -385,7 +385,7 @@ export class AuthorizeController {
         res.status = 401;
         return { error: "invalid_client" };
       }
-      if (!(await this.clientAuthenticates(row.clientId, secret))) {
+      if (!(await this.clientAuthenticates(row.clientId, secret, true))) {
         res.status = 401;
         return { error: "invalid_client" };
       }
@@ -463,7 +463,6 @@ export class AuthorizeController {
         extra,
       });
     }
-    if (row.clientId !== undefined) await this.policy.onCodeRedeemed?.(row.clientId);
 
     res.status = 200; // a body-returning POST otherwise defaults to 201
     return {
@@ -557,11 +556,13 @@ export class AuthorizeController {
   protected async clientAuthenticates(
     clientId: string,
     clientSecret: string | undefined,
+    codeRedeemed = false,
   ): Promise<boolean> {
     try {
       await this.policy.authenticateClient?.({
         clientId,
         ...(clientSecret !== undefined && { clientSecret }),
+        ...(codeRedeemed && { codeRedeemed }),
       });
       return true;
     } catch (err) {
