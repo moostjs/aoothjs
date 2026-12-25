@@ -351,6 +351,9 @@ const warnedOnce = { noInvitableRoles: false, crossIssuerReuse: false, ignoredSt
 /** What `pincode-check` compares a recovery code against when there is no account: matches no code. */
 const NO_CODE = "\u0000";
 
+/** Longest lifetime of an authorization code (the maximum of RFC 6749 §4.1.2), whatever its store sets. */
+const MAX_AUTHZ_CODE_TTL_MS = 10 * 60_000;
+
 /** Default name of the cookie that binds a sign-in link to its browser (opt-in). */
 const MAGIC_LINK_BROWSER_COOKIE = "aooth_magic_link";
 
@@ -2329,7 +2332,7 @@ export class AuthWorkflow {
       pub.magicLink = { account: this.maskAddress(ctx.magicLink.address, "email") };
     }
     if (ctx.authz) {
-      // Display-only — `handle`/`approved`/`silent` stay server-only.
+      // Display-only — `handle`/`approved`/`silent`/`reservation` stay server-only.
       // `clientName`/`scope`/`redirectHost` are staged by `authz-consent` from
       // the pending authorization; `signedInAs` by the silent-consent probe.
       const sub = pickDefined(ctx.authz, [
@@ -3160,6 +3163,7 @@ export class AuthWorkflow {
     this.limitProvenRun(ctx);
     const authz = ctx.authz!;
     authz.silent = true;
+    authz.silentSession = session.sessionId;
     authz.signedInAs = user.username;
     await this.seedChannelState(ctx, user);
     if (policy.requireMfa) return true;
@@ -6061,10 +6065,12 @@ export class AuthWorkflow {
    * Whether the run stands on something the owner of the account has taken back
    * since. Whatever it counts as shown must still be there: the passkey or the
    * provider account it signed in with, the second factor it has shown or set up
-   * itself, the trusted device in its place. (A changed password:
-   * `ctx.passwordStamp`.)
+   * itself, the trusted device in its place, the session that spared it the
+   * sign-in. A consent that waits also ends with all sign-ins of the user. (A
+   * changed password: `ctx.passwordStamp`.)
    */
   private async signInRevoked(ctx: AuthWfCtx, user: UserCredentials): Promise<boolean> {
+    if (await this.authzEnded(ctx, user.id)) return true;
     const factors = accountFactors(user);
     const shown = ctx.mfa?.shown;
     if (shown ? !shown.some((f) => factors.includes(f)) : await this.trustRevoked(ctx, user)) {
@@ -6076,6 +6082,14 @@ export class AuthWorkflow {
     if (!provider || !subject) return false;
     const { federated } = await this.oauthRuntime();
     return !(await federated.isLinked({ provider, subject, userId: user.id }));
+  }
+
+  private async authzEnded(ctx: AuthWfCtx, userId: string): Promise<boolean> {
+    const { reservation, silentSession } = ctx.authz ?? {};
+    if (reservation && !(await this.auth.reservedSession(reservation))) return true;
+    if (!silentSession || !this.auth.canEnumerateSessions) return false;
+    const sessions = await this.auth.listSessions(userId);
+    return !sessions.some((s) => s.sessionId === silentSession);
   }
 
   /** Whether the run skipped the second factor on a trusted device that is none any more. */
@@ -7906,6 +7920,14 @@ export class AuthWorkflow {
       // redirect) just leaves the host line off the consent copy.
     }
 
+    // Before the pause, so that whatever ends the user's sign-ins from here on
+    // also ends this run, and the code it mints until the app has redeemed it.
+    authz.reservation ??= await this.auth.reserveSession(
+      ctx.subject,
+      Math.max(0, req.expiresAt - Date.now()) + MAX_AUTHZ_CODE_TTL_MS,
+      req.tokenPolicy.payload,
+    );
+
     // (2) Explicit consent — pause, then branch on Deny vs the Authorize submit.
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.authzConsent);
     if (wf.resolveAction() === "deny") {
@@ -7971,7 +7993,8 @@ export class AuthWorkflow {
     // finishes the run on a binding failure or a deny, so in the normal path
     // `approved` is set and the binding re-check passes here; a reordering /
     // direct-resume that skips consent fails closed (no `approved` ⇒ no code).
-    if (ctx.authz?.approved !== true || !this.verifyAuthzBinding(req)) {
+    const reservation = ctx.authz?.reservation;
+    if (ctx.authz?.approved !== true || !reservation || !this.verifyAuthzBinding(req)) {
       await pending.delete(handle);
       finishWf({
         message: {
@@ -7981,7 +8004,8 @@ export class AuthWorkflow {
       });
       return undefined;
     }
-    // `authz-consent` paused: the account may have been deactivated or locked since.
+    // `authz-consent` paused: the account may have been deactivated or locked
+    // since, or signed out everywhere.
     if (await this.loginAccountBlocked(ctx)) {
       await pending.delete(handle);
       return undefined;
@@ -7997,7 +8021,7 @@ export class AuthWorkflow {
       ...(req.idToken !== undefined && { idToken: req.idToken }),
       ...(req.accessToken !== undefined && { accessToken: req.accessToken }),
       ...(req.audience !== undefined && { audience: req.audience }),
-      tokenPolicy: req.tokenPolicy,
+      tokenPolicy: { ...req.tokenPolicy, reservation },
     });
     await pending.delete(handle);
 

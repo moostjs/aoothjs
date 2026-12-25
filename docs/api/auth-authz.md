@@ -135,18 +135,20 @@ interface TokenPolicy {
   payload?: Record<string, unknown>;
   refresh?: { ttl?: number; graceMs?: number };
   client?: { name?: string; host: string };
+  reservation?: string;
 }
 ```
 
 What the app gets. It is fixed when the user agrees.
 
-| Field     | Default                                                                                                                                                                                |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`    | `"oauth-client"`. The [kind](/auth/api-tokens#kinds-of-tokens) of the token                                                                                                            |
-| `ttl`     | `accessTtl` of `AuthCredential`                                                                                                                                                        |
-| `payload` | none. [Fields of your own](/auth/credentials#keep-your-own-fields) in the token, for example to [take rights away](/arbac/attenuation). Must be JSON                                   |
-| `refresh` | none: no refresh token. `{}` gives one for 30 days (`DEFAULT_AUTHZ_REFRESH_TTL_MS`). `graceMs` as in [`RefreshConfig`](./auth#refreshconfig). Ignored for an app without a `client_id` |
-| `client`  | Leave it out: `/authorize` writes it, from the `clientName` and the `redirectUri` of the [policy](#clientredirectpolicy)                                                               |
+| Field         | Default                                                                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`        | `"oauth-client"`. The [kind](/auth/api-tokens#kinds-of-tokens) of the token                                                                                                                 |
+| `ttl`         | `accessTtl` of `AuthCredential`                                                                                                                                                             |
+| `payload`     | none. [Fields of your own](/auth/credentials#keep-your-own-fields) in the token, for example to [take rights away](/arbac/attenuation). Must be JSON                                        |
+| `refresh`     | none: no refresh token. `{}` gives one for 30 days (`DEFAULT_AUTHZ_REFRESH_TTL_MS`). `graceMs` as in [`RefreshConfig`](./auth#refreshconfig). Ignored for an app without a `client_id`      |
+| `client`      | Leave it out: `/authorize` writes it, from the `clientName` and the `redirectUri` of the [policy](#clientredirectpolicy)                                                                    |
+| `reservation` | Leave it out: written with the code, a handle of [`auth.reserveSession()`](./auth#authcredential-tpayload-extends-object-object). It makes the code void when the user signs out everywhere |
 
 ## Registration {#registration}
 
@@ -296,7 +298,7 @@ abstract class DynamicClientStore {
 | `AuthCodeStore`             | codes that the app exchanges for a token | 60 seconds, once                      |
 | `DynamicClientStore`        | registered clients                       | until you delete them                 |
 
-If you write your own: `consume()` must give a code to one of several callers, in one step. `get()` must return every field that `create()` got, `binding` too. Without it, no user can agree any more.
+If you write your own: `consume()` must give a code to one of several callers, in one step, and return the whole `tokenPolicy` that `mint()` got. Without its `reservation`, no app gets a token. `get()` must return every field that `create()` got, `binding` too. Without it, no user can agree any more.
 
 ### In memory {#in-memory}
 
@@ -401,7 +403,7 @@ function tokenPolicyToIssueOptions(
 ): IssueOptions;
 ```
 
-`tokenPolicyToIssueOptions()` turns a policy into the options of [`auth.issue()`](./auth#issueoptions-tpayload), for a `/token` route of your own. It writes the client into the token as `metadata.authzClientId`, `authzClientName` and `authzClientHost`, and the granted scope. In a refresh, compare the client in the `guard` of [`auth.refresh()`](./auth#authcredential-tpayload-extends-object-object), or one app can use the refresh token of another.
+`tokenPolicyToIssueOptions()` turns a policy into the options of [`auth.issue()`](./auth#issueoptions-tpayload), for a `/token` route of your own. It writes the client into the token as `metadata.authzClientId`, `authzClientName` and `authzClientHost`, and the granted scope. Pass `sessionId: await auth.reservedSession(policy.reservation)` too, and refuse the code when that is `undefined`, before and after `issue()`: then the user has signed out everywhere meanwhile. In a refresh, compare the client in the `guard` of [`auth.refresh()`](./auth#authcredential-tpayload-extends-object-object), or one app can use the refresh token of another.
 
 ## Errors
 

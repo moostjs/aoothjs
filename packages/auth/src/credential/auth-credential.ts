@@ -67,6 +67,9 @@ function lazyCredentialId(ctx: { credentialId: string }, token: string): void {
   });
 }
 
+/** The stored `kind` of {@link AuthCredential.reserveSession}: neither an access nor a refresh token. */
+const RESERVED = "reserved";
+
 /** A session id: a UUIDv7 — random, with the sign-in time in its first 48 bits. */
 function newSessionId(now: number): string {
   const ms = Math.floor(now).toString(16).padStart(12, "0");
@@ -638,6 +641,42 @@ export class AuthCredential<TPayload extends object = object> {
       accessExpiresAt,
       refreshExpiresAt,
     };
+  }
+
+  /**
+   * Reserve a session that is issued later: an OAuth code waits for its app to
+   * redeem it. A reservation ends with the sessions of the user
+   * ({@link revokeAllForUser}, {@link revokeOtherSessions}), as the session
+   * would. Returns a handle for {@link reservedSession}; it is no token, and no
+   * list shows it. `payload` is that of the later {@link issue}, for a store
+   * with required fields of the app's own.
+   */
+  async reserveSession(userId: string, ttl: number, payload?: TPayload): Promise<string> {
+    const now = this.clock.now();
+    const state = stateWithPayload<TPayload>(payload ?? {}, {
+      userId,
+      issuedAt: now,
+      expiresAt: now + ttl,
+      kind: RESERVED,
+      sessionId: newSessionId(now),
+    });
+    return await this.put(state, ttl);
+  }
+
+  /**
+   * The `sessionId` to {@link issue} a reserved session with; `undefined` once
+   * the reservation has ended or expired. Ask again AFTER `issue()`, and hand
+   * the tokens out only if it still stands: a revocation that ran meanwhile may
+   * not have seen them. The row stays until it expires, never deleted by
+   * `issue()`: a revocation that lists the user's rows right then has to find
+   * it, and so to look again (see {@link sweepUntilEmpty}).
+   */
+  async reservedSession(reservation: string): Promise<string | undefined> {
+    const found = await this.find(reservation);
+    if (found?.state.kind !== RESERVED || found.state.expiresAt <= this.clock.now()) {
+      return undefined;
+    }
+    return this.sessionKeyOf({ ...found.state, token: found.key });
   }
 
   async validate(accessToken: string): Promise<AuthContext<TPayload> | null> {
@@ -1284,7 +1323,8 @@ export class AuthCredential<TPayload extends object = object> {
           // Computed once per entry: it hashes the token for legacy rows.
           const key = this.sessionKeyOf(entry);
           if (!matches(key)) continue;
-          revoked.add(key);
+          // Nobody was signed in with a reservation.
+          if (entry.kind !== RESERVED) revoked.add(key);
           revokes.push(this.revokeKey(entry.token));
         }
         if (revokes.length === 0) return revoked;

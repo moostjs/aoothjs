@@ -19,7 +19,7 @@ import { UserService } from "@aooth/user";
 import { Body, Get, Post, Query } from "@moostjs/event-http";
 import { current } from "@wooksjs/event-core";
 import { useHeaders, useResponse, useUrlParams } from "@wooksjs/event-http";
-import { Controller, Inject, Optional } from "moost";
+import { Controller, Inject, Optional, useLogger } from "moost";
 
 import { useAuth } from "../auth.composables";
 import { Public } from "../auth.decorator";
@@ -451,14 +451,26 @@ export class AuthorizeController {
       return this.invalidGrant(err);
     }
 
+    // Ended with the sign-ins of the user since the consent: the code is void.
+    const { reservation } = row.tokenPolicy;
+    if (!reservation) {
+      useLogger("aooth:auth", current()).error(
+        "This code has no `tokenPolicy.reservation`, so nobody could end it: an AuthCodeStore must return the whole `tokenPolicy` that it got.",
+      );
+      res.status = 500;
+      return { error: "server_error" };
+    }
+    const sessionId = await this.auth.reservedSession(reservation);
+    if (sessionId === undefined) return this.invalidGrant(new AuthError("INVALID_TOKEN"));
+
     let accessToken: string | undefined;
     let expiresIn: number | undefined;
     let refreshToken: string | undefined;
     if (wantAccessToken) {
-      const issued = await this.auth.issue(
-        row.userId,
-        tokenPolicyToIssueOptions(row.tokenPolicy, row.clientId, row.scope),
-      );
+      const issued = await this.auth.issue(row.userId, {
+        ...tokenPolicyToIssueOptions(row.tokenPolicy, row.clientId, row.scope),
+        sessionId,
+      });
       accessToken = issued.accessToken;
       expiresIn = expiresInSeconds(issued.accessExpiresAt);
       refreshToken = issued.refreshToken;
@@ -473,6 +485,12 @@ export class AuthorizeController {
         ...(row.nonce !== undefined && { nonce: row.nonce }),
         extra,
       });
+    }
+
+    // They ended while the tokens were made: nobody gets these.
+    if ((await this.auth.reservedSession(reservation)) === undefined) {
+      await this.auth.revokeSession(row.userId, sessionId);
+      return this.invalidGrant(new AuthError("INVALID_TOKEN"));
     }
 
     res.status = 200; // a body-returning POST otherwise defaults to 201

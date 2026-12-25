@@ -14,6 +14,7 @@ import {
   hashClientSecret,
   IdTokenSigner,
   LoopbackClientPolicy,
+  type NewAuthCode,
   OidcClaimsResolver,
   type PendingAuthorizationStore,
   PendingAuthorizationStoreMemory,
@@ -126,6 +127,12 @@ const form = (fields: Record<string, string>): RequestInit => ({
   body: new URLSearchParams(fields).toString(),
 });
 
+/** A code as the consent step mints it. */
+async function mintApproved({ auth, codes }: Pick<Harness, "auth" | "codes">, rec: NewAuthCode) {
+  const reservation = await auth.reserveSession(rec.userId, 60_000);
+  return codes.mint({ ...rec, tokenPolicy: { ...rec.tokenPolicy, reservation } });
+}
+
 describe("AuthorizeController GET /auth/authorize", () => {
   let h: Harness;
   beforeEach(async () => {
@@ -237,7 +244,7 @@ describe("AuthorizeController POST /auth/token", () => {
   });
 
   async function mintCode(verifier: string, tokenPolicy = { kind: "cli-session", ttl: 60_000 }) {
-    const { code } = await h.codes.mint({
+    const { code } = await mintApproved(h, {
       userId: "u-1",
       codeChallenge: pkce(verifier),
       redirectUri: LOOPBACK,
@@ -355,7 +362,7 @@ describe("AuthorizeController POST /auth/token", () => {
   it("RFC 8707: both-legs resource mismatch → invalid_target; matching or one-sided presence is fine", async () => {
     const mintWithResource = async (verifier: string) =>
       (
-        await h.codes.mint({
+        await mintApproved(h, {
           userId: "u-1",
           codeChallenge: pkce(verifier),
           redirectUri: LOOPBACK,
@@ -562,7 +569,7 @@ describe("AuthorizeController Tier 2 — OIDC", () => {
   });
 
   it("mints an id_token an OIDC verifier accepts (sub/aud/nonce + scoped claims), no access token", async () => {
-    const { code } = await h.codes.mint({
+    const { code } = await mintApproved(h, {
       userId: "u-1",
       codeChallenge: pkce("ver-1"),
       redirectUri: "https://svc.example/cb",
@@ -594,7 +601,7 @@ describe("AuthorizeController Tier 2 — OIDC", () => {
   });
 
   it("rejects redeeming a registered code with the wrong client_id (invalid_client)", async () => {
-    const { code } = await h.codes.mint({
+    const { code } = await mintApproved(h, {
       userId: "u-1",
       codeChallenge: pkce("v"),
       redirectUri: "https://svc.example/cb",
@@ -614,7 +621,7 @@ describe("AuthorizeController Tier 2 — OIDC", () => {
 
   it("a confidential client must present the correct secret", async () => {
     const mint = () =>
-      h.codes.mint({
+      mintApproved(h, {
         userId: "u-1",
         codeChallenge: pkce("v"),
         redirectUri: "https://conf.example/cb",
@@ -1027,7 +1034,7 @@ describe("AuthorizeController — MCP connectors (RFC 8414 + RFC 7591 + dynamic 
     verifier: string,
     extra: { resource?: string } = {},
   ): Promise<string> {
-    const { code } = await h.codes.mint({
+    const { code } = await mintApproved(h, {
       userId: "u-1",
       codeChallenge: pkce(verifier),
       redirectUri: DYN_REDIRECT,
@@ -1164,7 +1171,7 @@ describe("AuthorizeController — refresh_token grant", () => {
     refresh: { ttl?: number; graceMs?: number } | null = { ttl: 100_000 },
     userId = "u-1",
   ): Promise<string> {
-    const { code } = await h.codes.mint({
+    const { code } = await mintApproved(h, {
       userId,
       codeChallenge: pkce(verifier),
       redirectUri: client ? DYN_REDIRECT : LOOPBACK,
@@ -1215,7 +1222,7 @@ describe("AuthorizeController — refresh_token grant", () => {
     const res = await h.request(`/auth/authorize?${params.toString()}`);
     const handle = new URLSearchParams(res.location!.split("?")[1]).get("authz")!;
     const { redirectUri, clientId, tokenPolicy } = (await h.pending.get(handle))!;
-    const { code } = await h.codes.mint({
+    const { code } = await mintApproved(h, {
       userId: "u-1",
       codeChallenge: pkce(verifier),
       redirectUri,
@@ -1273,7 +1280,7 @@ describe("AuthorizeController — refresh_token grant", () => {
       ["read", "read"],
       [undefined, ""],
     ]) {
-      const { code } = await h.codes.mint({
+      const { code } = await mintApproved(h, {
         userId: "u-1",
         codeChallenge: pkce("v-scope"),
         redirectUri: DYN_REDIRECT,

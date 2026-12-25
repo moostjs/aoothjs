@@ -74,7 +74,7 @@ await auth.revokeAllForUser(userId); // all, this one too
 ```
 
 - Take `userId` from the session of the caller, never from the request. Then nobody can end a session of somebody else, because the id must belong to that user.
-- `revokeOtherSessions()` returns the number of sessions. It and `revokeAllForUser()` also end personal access tokens and the tokens of other apps, which the list does not show. [How to keep them](./api-tokens#list-and-end-them).
+- `revokeOtherSessions()` returns the number of sessions. It and `revokeAllForUser()` also end personal access tokens and the tokens of other apps, which the list does not show. [How to keep them](./api-tokens#list-and-end-them). A [code](/moost/authz-tokens#token) that another app has not redeemed yet is void then.
 - A refresh at the same moment cannot save a session that you end. The store must read from the primary database for that, not from a replica.
 - If refreshes keep coming in while you end a session, the call can throw after 8 attempts. Repeat it.
 - `auth.canEnumerateSessions` is `false` on a store that cannot list. There only `revokeAllForUser()` does something: [What ends when](./stores#what-ends-when).

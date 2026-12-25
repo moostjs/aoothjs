@@ -228,6 +228,8 @@ export interface PrepareFlowOpts extends AuthOptions {
   credential?: AuthCredential;
   /** Also mount `AuthorizeController` (memory pending/code stores) — with this policy, or `true`: loopback clients. */
   authorizationServer?: true | ClientRedirectPolicy;
+  /** Mount this subclass of `AuthorizeController` instead. */
+  authorizeController?: typeof AuthorizeController;
   /** App-wide workflow-trigger hooks (`WfTriggerProvider.triggerHooks()`). */
   triggerHooks?: WfTriggerHooks;
   /** Wire ARBAC (the authorize interceptor runs on every event, workflow steps included). */
@@ -316,6 +318,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
     arbacUserProvider = arbacOpts && TestArbacUserProvider,
     credential,
     authorizationServer,
+    authorizeController = AuthorizeController,
     triggerHooks: _h,
     httpApp,
     logger,
@@ -381,7 +384,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
     ...(extraControllers ?? []),
     controllerClass ?? AuthController,
     workflowClass ?? FlowWorkflow,
-    ...(authorizationServer ? [AuthorizeController] : []),
+    ...(authorizationServer ? [authorizeController] : []),
   );
   await moost.init();
   if (arbacOpts) {

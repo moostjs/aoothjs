@@ -49,7 +49,7 @@ export function addSignInForApps(app: Moost) {
 }
 ```
 
-Add the models to the **one** list of `syncSchema()`: called with these alone it deletes your other tables. For one process: `PendingAuthorizationStoreMemory`, `AuthCodeStoreMemory` from `@aooth/auth/authz`.
+Add the models to the **one** list of `syncSchema()`: called with these alone it deletes your other tables. For one process: `PendingAuthorizationStoreMemory`, `AuthCodeStoreMemory` from `@aooth/auth/authz`. A store of your own returns the whole `tokenPolicy` from `consume()`: without `tokenPolicy.reservation`, `/auth/token` is a `500`.
 
 Then:
 
@@ -214,7 +214,7 @@ export function requireScope(scope: string) {
 
 With permissions: one role for each scope, and `getAttenuation()` in the user provider returns `{ roles: scopes, allowUnheldRoles: true }` for this `kind` ([scopes.md](scopes.md#tokens-with-fewer-rights)).
 
-**Show and end connections:** `useAuth().listSessions({ kind: "mcp-session" })`, `revokeSession(sessionId)`, only for `kind === "session"`; `metadata.authzClientName` (text that the app chose, may be missing) and `metadata.authzClientHost` (where the code was sent: show it next to the name). There is no revocation route for apps. `clients.delete(id)` stops the refresh tokens; access tokens go on until they expire. A deactivated user gets no new tokens: call `auth.revokeAllForUser(id)` too. Complete code: https://aooth.moost.org/moost/authz-connector-access#list-and-end
+**Show and end connections:** `useAuth().listSessions({ kind: "mcp-session" })`, `revokeSession(sessionId)`, only for `kind === "session"`; `metadata.authzClientName` (text that the app chose, may be missing) and `metadata.authzClientHost` (where the code was sent: show it next to the name). There is no revocation route for apps. `clients.delete(id)` stops the refresh tokens; access tokens go on until they expire. A deactivated user gets no new tokens: call `auth.revokeAllForUser(id)` too. It, `revokeOtherSessions()` and a new password in the flows also end codes that are not redeemed yet and consents that wait: add no code for that. With JWT and encrypted tokens: on this instance only. Complete code: https://aooth.moost.org/moost/authz-connector-access#list-and-end
 
 ## Your other services
 
@@ -285,7 +285,7 @@ export class ShopAuthorizeController extends AuthorizeController {
 
 ## Errors of `/auth/token`
 
-`{ "error": "…" }`: `invalid_grant` (`400`: code or refresh token unknown, used, expired, of another app; account not active; for a code also: account locked with `lockAccount()`), `invalid_client` (`401`: wrong secret, or a `client_id` for the code of a command line tool), `invalid_request`, `unsupported_grant_type`, `invalid_target` (another `resource`), `server_error` (`500`: no signer). A code is used up at the first try. `/auth/authorize` answers `400` without a reason until the policy has accepted the app.
+`{ "error": "…" }`: `invalid_grant` (`400`: code or refresh token unknown, used, expired, ended, of another app; account not active; for a code also: account locked with `lockAccount()`), `invalid_client` (`401`: wrong secret, or a `client_id` for the code of a command line tool), `invalid_request`, `unsupported_grant_type`, `invalid_target` (another `resource`), `server_error` (`500`: no signer, or a store of codes without `reservation`). A code is used up at the first try. `/auth/authorize` answers `400` without a reason until the policy has accepted the app.
 
 `resource` is kept and compared, but does not limit the token to that server: check `kind` and scope.
 

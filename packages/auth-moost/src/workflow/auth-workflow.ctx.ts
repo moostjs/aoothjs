@@ -1120,6 +1120,13 @@ export interface AuthWfCtx {
      * and `isFirstLogin`-gated steps never fire for it).
      */
     silent?: boolean;
+    /** That browser session: a silent run ends with it. */
+    silentSession?: string;
+    /**
+     * `AuthCredential.reserveSession` of the connection, made when the consent
+     * form first shows: ending the user's sign-ins ends the run, and later the code.
+     */
+    reservation?: string;
     /**
      * Acting identity shown on the consent form when the run is silent
      * ("Signed in as …") so the user can catch a wrong-account grant.

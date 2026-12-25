@@ -14,6 +14,7 @@ Before another app gets anything, the user reads who is asking, and clicks **Aut
 - The text is computed in the browser. If the screen shows only the buttons, [one line](./spa-components#set-it-up) is missing at the start of your front end.
 - **Deny** sends the user back to the app with `error=access_denied`.
 - The user has 15 minutes from `/auth/authorize` to the click. After that, "Authorization request expired. Please try again."
+- "Sign out everywhere" ends a consent that waits, too. The click then connects nothing, and the user starts again.
 
 The user signs in on your page only for the other app. No session starts in your own app, and no cookie of one is set.
 
@@ -57,6 +58,7 @@ The screen then also says "Signed in as ana", so that somebody with two accounts
 
 - Only a session of the person counts. With a personal access token, the token of another app, no session, an expired one, or a deactivated or locked account, the login form comes, without an error.
 - `POST /auth/trigger` has to see the session: by cookie, or as a `Bearer` token that your page sends along.
+- The consent ends with the session: after a sign-out in another tab, the click connects nothing. With JWT and encrypted tokens only `revokeAllForUser()` ends it.
 - It is no sign-in: "last login" does not change, and [`afterLogin()`](./flow-hooks) does not run. New terms are still asked for.
 
 ::: warning One click is then enough

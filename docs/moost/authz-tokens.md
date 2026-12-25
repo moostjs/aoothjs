@@ -62,7 +62,7 @@ const codes = new AuthCodeStoreAtscriptDb({ table: db.getTable(AoothAuthCode) })
 
 - `ttlMs` changes the lifetime of each: `{ table, ttlMs: 5 * 60_000 }`.
 - Both delete expired rows by themselves, a few with every hundredth write. You need no job for them. Expired tokens stay in the table of the [sessions](/auth/store-database#delete-expired-rows).
-- In a store of your own, `consume(code)` must give the code to one caller only, also when two ask at the same moment.
+- In a store of your own, `consume(code)` must give the code to one caller only, also when two ask at the same moment. It must return the whole `tokenPolicy` that `mint()` got: without its field `reservation`, `/auth/token` answers `500`. Keep its lifetime at 10 minutes or less.
 
 ## Get the tokens {#token}
 
@@ -97,6 +97,7 @@ grant_type=authorization_code&code=050777bf-…&code_verifier=dBjftJeZ…&client
 - **What an app gets was fixed at `/auth/authorize`.** Nothing that it sends here can change it. A new policy counts for the next sign-in.
 - **A code is used up at the first try,** also when the secret or the `code_verifier` was wrong.
 - **PKCE with `S256` is required** for every app.
+- **A code ends with the connections of the user.** `auth.revokeAllForUser(id)`, `auth.revokeOtherSessions()`, a new password in the [flows](./workflows) or a disconnected provider account make every code void that is not redeemed yet: `invalid_grant`. You need no code for it. With JWT and encrypted tokens it holds [on this instance only](/auth/stores#what-ends-when).
 - The account is checked: a user who was deactivated, deleted or [locked by you](/user/lockout#lock-by-hand) since the click gets `invalid_grant`. A lock after wrong passwords does not count here, because a stranger can cause it. In a subclass of `AuthorizeController` with a constructor of its own, pass `users` on to `super()`, or this check is gone. Better have no constructor.
 
 ## Refresh tokens for apps {#refresh-token-grant}
@@ -138,14 +139,14 @@ Until the policy has accepted the app and its address, `/auth/authorize` answers
 
 `/auth/token` answers `{ "error": "…" }`, as OAuth wants it, without the [codes](./error-codes) of your other routes:
 
-| Status | `error`                  | When                                                                                                                          |
-| ------ | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | `invalid_grant`          | the code or the refresh token is unknown, used, expired or of another app; a wrong `code_verifier`; the account is not active |
-| `401`  | `invalid_client`         | unknown app, wrong secret, another app's code, no `client_id`, or one for the code of a command line tool                     |
-| `400`  | `invalid_request`        | a field is missing or is no text, or there is nothing to give                                                                 |
-| `400`  | `unsupported_grant_type` | another `grant_type`                                                                                                          |
-| `400`  | `invalid_target`         | `resource` is not the one from `/auth/authorize`                                                                              |
-| `500`  | `server_error`           | an ID token is due, and there is no signer                                                                                    |
+| Status | `error`                  | When                                                                                                                                 |
+| ------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | `invalid_grant`          | the code or the refresh token is unknown, used, expired, ended or of another app; a wrong `code_verifier`; the account is not active |
+| `401`  | `invalid_client`         | unknown app, wrong secret, another app's code, no `client_id`, or one for the code of a command line tool                            |
+| `400`  | `invalid_request`        | a field is missing or is no text, or there is nothing to give                                                                        |
+| `400`  | `unsupported_grant_type` | another `grant_type`                                                                                                                 |
+| `400`  | `invalid_target`         | `resource` is not the one from `/auth/authorize`                                                                                     |
+| `500`  | `server_error`           | an ID token is due, and there is no signer; or your store of codes lost `reservation`                                                |
 
 An app throws its tokens away on `invalid_grant` and `invalid_client`. So a database that is down is never one of them, but a `500`: the app can try again. The [rate limit](./rate-limit-bundled) answers `429 RATE_LIMITED`.
 
