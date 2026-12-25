@@ -616,8 +616,7 @@ export class WfTriggerProvider {
         const eventContext = (o?.eventContext ?? current()) as never;
         // Without lists the trigger resolves nothing itself: the engine would throw a 500.
         const flowId =
-          o?.expectSchemaId ??
-          (await this.wf.resolveSchemaId(schemaId, { eventContext }).catch(() => undefined));
+          o?.expectSchemaId ?? (await this.wf.resolveSchemaId(schemaId, { eventContext }));
         if (flowId === undefined) {
           throw codedHttpError(404, "WF_NOT_FOUND", `Workflow '${schemaId}' not found`, {
             wfid: schemaId,

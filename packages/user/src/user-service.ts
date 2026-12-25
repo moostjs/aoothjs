@@ -966,7 +966,8 @@ export class UserService<T extends object = object> {
    * {@link confirmMfaMethod} does (no need to call that one too).
    *
    * Throws: NOT_FOUND if user missing; MFA_NOT_CONFIGURED if no unconfirmed
-   * totp method; MFA_INVALID on wrong code.
+   * totp method, so also for a second submit after the right code; MFA_INVALID
+   * on wrong code.
    */
   async verifyTotpSetupCode(id: string, code: string, config?: TotpConfig): Promise<void> {
     // Checked on the row the write is based on: a secret set meanwhile was not verified.

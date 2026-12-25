@@ -1,4 +1,4 @@
-import { Post } from "@moostjs/event-http";
+import { HttpError, Post } from "@moostjs/event-http";
 import {
   outletEmail,
   Step,
@@ -426,6 +426,19 @@ describe("@WfTrigger() without any list", () => {
       wfOptions: { onNotFound: () => ({ id: "/auth/login/flow" }) },
     });
     expect((await app.start("ghost/flow")).status).toBe(201);
+  });
+
+  it("an error of onNotFound is the answer, not a 404 that hides it", async () => {
+    const app = await prepareFlowApp({
+      controllerClass: Inherited({}),
+      wfOptions: {
+        onNotFound: () => {
+          throw new HttpError(402, "Not in your plan");
+        },
+      },
+    });
+    const res = await app.start("ghost/flow");
+    expect(res).toMatchObject({ status: 402, body: { message: "Not in your plan" } });
   });
 });
 
