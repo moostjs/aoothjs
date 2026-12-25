@@ -20,6 +20,9 @@ import {
 // - AsPasswordRules  → SetPasswordForm.passwordRules    (live policy fulfillment)
 // - AsQrCode         → EnrollConfirmForm.qrCode          (TOTP otpauth:// QR)
 // - AsSsoProviders   → LoginCredentialsForm.ssoProvider  (one-click SSO picker)
+//
+// UnoCSS looks for component names in `.vue` files only, unless a file says so:
+// @unocss-include
 export const wfFormComponents = {
   AsConsentArray,
   AsCopy,
