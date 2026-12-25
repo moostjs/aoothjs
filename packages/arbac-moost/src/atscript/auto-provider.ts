@@ -1,6 +1,7 @@
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import { Injectable } from "moost";
 
+import { oncePerEvent } from "../user-records";
 import { ArbacUserProvider } from "../user.provider";
 import { uniqueStrings } from "./role-list";
 
@@ -343,6 +344,8 @@ export abstract class AtscriptArbacUserProvider<
   private readonly projection: Record<string, 1>;
   private readonly withClause: Array<{ name: string }> | undefined;
   private readonly recordCache: ArbacUserRecordCache | undefined;
+  /** Owner of the record read here: `once(id)` of a subclass is about something else. */
+  private readonly ownRecords = {};
 
   constructor(
     protected readonly userType: TAtscriptAnnotatedType,
@@ -430,9 +433,9 @@ export abstract class AtscriptArbacUserProvider<
     return out;
   }
 
-  /** One read per request ({@link ArbacUserProvider.once}), or the record of the shared cache. */
+  /** One read per request, or the record of the shared cache. */
   private fetchRecord(userId: string): Promise<T | null> {
-    return this.once(userId, () => {
+    return oncePerEvent(this.ownRecords, userId, () => {
       const shared = this.recordCache?.get(this, userId) as Promise<T | null> | undefined;
       if (shared !== undefined) return shared;
       // userIdField is guaranteed non-empty by the constructor check.

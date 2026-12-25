@@ -44,7 +44,7 @@ An abstract class that says who is calling. Extend it, or [`AtscriptArbacUserPro
 | `getAttrs(id)`      | the attributes for the scopes                                                             |
 | `getAttenuation?()` | optional: the limits of the token, [`AoothArbacClaims`](#aootharbacclaims) or `undefined` |
 
-For your own code the class has `once(id, load)`: it runs `load` once per request for this `id`, so that `getRoles()` and `getAttrs()` share one read. [Example](/moost/atscript#without-an-atscript-model).
+For your own code the class has `once(id, load)`: it runs `load` once per request for this `id`, so that `getRoles()` and `getAttrs()` share one read. Two different reads need two keys, for example `id` and `limits:${id}`. When the body of a request came in late, it is empty again, before your own [`onLateBody()`](https://wooks.moost.org/webapp/request) check runs. [Example](/moost/atscript#without-an-atscript-model).
 
 All may be `async`. [What else they may throw](/moost/arbac-authorize#errors-of-the-user-provider) is in the guide.
 

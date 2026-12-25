@@ -3,6 +3,15 @@ import { once } from "node:events";
 import { type IncomingMessage, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
+import { Body, HttpError, MoostHttp, Post } from "@moostjs/event-http";
+import { useRequest } from "@wooksjs/event-http";
+import {
+  clearGlobalWooks,
+  Controller,
+  defineBeforeInterceptor,
+  Moost,
+  TInterceptorPriority,
+} from "moost";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { AtscriptArbacUserProvider } from "../../atscript/auto-provider";
@@ -81,6 +90,11 @@ async function whileHeld(
 ) {
   app = await bootIssues([], { user });
   await app.http.listen(0, "127.0.0.1");
+  return hold(path, body, change);
+}
+
+/** Sends `body` to `app` and runs `change` before its end is sent. */
+async function hold(path: string, body: unknown, change: () => void) {
   const { port } = app.http.getHttpApp().getServer()!.address() as AddressInfo;
   const headers = { "content-type": "application/json" };
   const req = request({ host: "127.0.0.1", port, path, method: "POST", headers });
@@ -157,4 +171,36 @@ describe("roles that change while the body is on its way", () => {
     expect(reads).toBe(2);
     expect(await closed()).toEqual([4]);
   });
+});
+
+// WHY: `once()` was emptied by the permission check only. A guard of the app that
+// runs before it, or on a route without one, looked again and got the old record.
+it("a guard of the app that looks again gets a new read of once()", async () => {
+  roles = ["member"];
+  const provider = new OwnProvider();
+  const members = defineBeforeInterceptor(async () => {
+    const check = async () => {
+      if (!(await provider.getRoles("u1")).includes("member")) throw new HttpError(403);
+    };
+    await check();
+    useRequest().onLateBody(check);
+  }, TInterceptorPriority.BEFORE_GUARD);
+  @Controller("plain")
+  class PlainController {
+    @Post("")
+    save(@Body() body: unknown) {
+      return body;
+    }
+  }
+  clearGlobalWooks();
+  const moost = new Moost();
+  const http = new MoostHttp();
+  moost.adapter(http);
+  moost.applyGlobalInterceptors(members);
+  moost.registerControllers(PlainController);
+  await moost.init();
+  await http.listen(0, "127.0.0.1");
+  app = { http } as IssueApp;
+  expect(await hold("/plain", { a: 1 }, () => {})).toBe(201);
+  expect(await hold("/plain", { a: 1 }, () => (roles = []))).toBe(403);
 });

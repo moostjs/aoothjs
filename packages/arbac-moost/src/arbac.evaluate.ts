@@ -4,7 +4,7 @@ import { UserAuthError } from "@aooth/user";
 import { HttpError } from "@moostjs/event-http";
 import { useRequest } from "@wooksjs/event-http";
 import type { EventContext } from "@wooksjs/event-core";
-import { cached, current, eventTypeKey, key } from "@wooksjs/event-core";
+import { cached, current, key } from "@wooksjs/event-core";
 import {
   getConstructor,
   getControllerContext,
@@ -22,7 +22,7 @@ import { isClassMethod } from "./db/helpers";
 import type { VisibilityTableSource } from "./db/visibility";
 import type { RefTableSource } from "./db/write-refs";
 import { MoostArbac } from "./moost-arbac";
-import { userRecordsKey } from "./user-records";
+import { forgetUserRecords, isHttpEvent } from "./user-records";
 import { ArbacUserProvider, ArbacUserProviderToken } from "./user.provider";
 import { arbacHttpError } from "./messages";
 
@@ -286,10 +286,6 @@ const principalKey = key<{ user: ArbacUserProvider; principal: Promise<Principal
  */
 type PrincipalSource = "fresh" | "seed" | "memo";
 
-function isHttpEvent(ctx: EventContext): boolean {
-  return ctx.has(eventTypeKey) && ctx.get(eventTypeKey) === "http";
-}
-
 function principalFor(
   ctx: EventContext,
   user: ArbacUserProvider,
@@ -349,7 +345,7 @@ export function startArbacHandlerChain(ctx: EventContext): void {
 /** Forget who calls and what was evaluated in this event (`useArbac().refresh()`). */
 export function restartArbac(ctx: EventContext): void {
   startArbacHandlerChain(ctx);
-  if (ctx.has(userRecordsKey)) ctx.set(userRecordsKey, undefined);
+  forgetUserRecords(ctx);
 }
 
 /**

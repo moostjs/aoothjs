@@ -203,6 +203,32 @@ describe("AtscriptArbacUserProvider (ISSUE-9)", () => {
     expect(table.findOneCalls).toBe(1);
   });
 
+  // WHY: the provider kept its own record under the bare id, and `once(id)` of a
+  // subclass answered with that record instead of its attributes.
+  it("once(id) of a subclass is its own read, not the record of the provider", async () => {
+    const table = makeCountingTable({
+      u1: { id: "u1", username: "ann", roles: ["reader"], tenantId: "t1" },
+    });
+    class WithLimits extends AtscriptArbacUserProvider<DemoUser> {
+      override getUserId() {
+        return "u1";
+      }
+      override getAttrs(id: string) {
+        return this.once(id, () => Promise.resolve({ limit: 5 }));
+      }
+    }
+    const provider = new WithLimits(
+      makeAnnotatedType({ id: ["meta.id"], roles: ["arbac.role"] }),
+      table,
+    );
+    await inEvent(async () => {
+      expect(await provider.getRoles("u1")).toEqual(["reader"]);
+      expect(await provider.getAttrs("u1")).toEqual({ limit: 5 });
+      expect(await provider.getRoles("u1")).toEqual(["reader"]);
+    });
+    expect(table.findOneCalls).toBe(1);
+  });
+
   it("two distinct events do NOT share the cache (per-event isolation)", async () => {
     // The cache lives on the wooks EventContext, not on the provider — so
     // event A's record must not leak into event B. This protects against a

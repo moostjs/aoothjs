@@ -1,8 +1,7 @@
-import { current } from "@wooksjs/event-core";
 import type { TClassConstructor } from "moost";
 
 import type { AoothArbacClaims } from "./attenuation";
-import { userRecordsKey } from "./user-records";
+import { oncePerEvent } from "./user-records";
 
 /**
  * Abstract base class for providing user data required for ARBAC evaluations.
@@ -42,9 +41,10 @@ export abstract class ArbacUserProvider<TUserAttrs extends object = object> {
 
   /**
    * Runs `load` once per request for `id`, so that `getRoles` and `getAttrs` can
-   * share one read. Use this instead of a cache of your own: it is emptied when
-   * the rights are asked again, for a request body that comes in late and by
-   * `useArbac().refresh()`. A `load` that fails is not kept.
+   * share one read. Two different reads need two keys, such as `id` and
+   * `limits:${id}`. Use this instead of a cache of your own: it is emptied when a
+   * request body came in late, and by `useArbac().refresh()`. A `load` that fails
+   * is not kept.
    *
    * @example
    * ```ts
@@ -54,20 +54,7 @@ export abstract class ArbacUserProvider<TUserAttrs extends object = object> {
    * ```
    */
   protected once<T>(id: string, load: () => Promise<T>): Promise<T> {
-    const ctx = current();
-    let byProvider = ctx.has(userRecordsKey) ? ctx.get(userRecordsKey) : undefined;
-    if (!byProvider) ctx.set(userRecordsKey, (byProvider = new WeakMap()));
-    let records = byProvider.get(this);
-    if (!records) byProvider.set(this, (records = new Map()));
-    const known = records.get(id);
-    if (known) return known as Promise<T>;
-    const own = records;
-    const record = load().catch((error: unknown) => {
-      own.delete(id);
-      throw error;
-    });
-    records.set(id, record);
-    return record;
+    return oncePerEvent(this, id, load);
   }
 
   /**
