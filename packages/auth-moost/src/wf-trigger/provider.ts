@@ -230,7 +230,8 @@ const HOOK_NAMES = [
  * - `around(run)` — wraps everything the request does to workflow state and
  *   the outside world (access checks, `beforeResume`, consume/start/resume,
  *   `beforePersist`, persist, outlet delivery), e.g.
- *   `(run) => db.transaction(run)`. It may call `run()` again after a failure;
+ *   `(run) => db.getAdapter(WfState).withTransaction(run)` (`WfState`: the state
+ *   table's model). It may call `run()` again after a failure;
  *   each run starts over from the request. A FAILED request (a step, a hook or
  *   the delivery throws) then undoes everything it wrote to that database: its
  *   token is usable again, and an attempt it counted there is not counted. The
@@ -525,7 +526,7 @@ export class WfTriggerProvider {
    *
    * ```ts
    * protected override triggerHooks(): WfTriggerHooks {
-   *   return { around: (run) => db.transaction(run) };
+   *   return { around: (run) => db.getAdapter(WfState).withTransaction(run) };
    * }
    * ```
    */
