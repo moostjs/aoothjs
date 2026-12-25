@@ -91,7 +91,7 @@ protected override wfStateEncapsulatedTtlMs() {
 }
 ```
 
-The shop is checked again by the class above.
+The shop is checked again by the class above. For a check of the whole context, override `resolveInvitePermission(ctx)`: it is asked when the form is opened and again when it is sent, and `ctx.admin?.app` is then what `resolveInviteContext()` returned at the opening.
 
 ## Revoke {#revoking-an-invite}
 
