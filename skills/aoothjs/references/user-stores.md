@@ -18,7 +18,7 @@ const store = new UsersStoreAtscriptDb<User>({ table: db.getTable(User) }); // n
 export const users = new UserService(store);
 ```
 
-- The model extends `AoothArbacUserCredentials` (with `roles`) or `AoothUserCredentials` and adds `@db.table`. It brings `id`, `username`, `version`, `password`, `account`, `mfa`, `passkeys`, `trustedDevices`, `seenDevices`; you cannot declare these again. No email and no phone.
+- The model extends `AoothArbacUserCredentials` (with `roles`) or `AoothUserCredentials` and adds `@db.table`. It brings `id`, `username`, `version`, `password`, `account`, `mfa`, `passkeys`, `recoveryCodes`, `trustedDevices`, `seenDevices`; you cannot declare these again. No email and no phone.
 - The store finds the login columns by `@aooth.user.email` / `@aooth.user.phone` ([user.md](user.md#email-and-phone-as-login-names)). These annotations come from `arbacPlugin()`. Without that plugin pass `handleFields: ["email"]` to the store **and** `emailField: "email"` to `UserService`; then nothing checks for `@db.index.unique`.
 - Create the table with `syncSchema` from `@atscript/db/sync`, with **all** models of the app in one call: tables of models that are missing in the list are dropped ([getting-started.md](getting-started.md#wiring)).
 - A required column of your own needs a value in `createUser(…, extras)`, and in `prepareUser()` of the flows.
@@ -48,7 +48,7 @@ export const sales = defineRole<Attrs, ArbacDbScope>()
   .build();
 ```
 
-Never in `allowedFields`: `roles`, `@arbac.attribute` columns, `username`, the email and phone columns, `password`, `account`, `mfa`, `passkeys`, `trustedDevices`, `seenDevices`. Whoever writes `passkeys` signs in as this user.
+Never in `allowedFields`: `roles`, `@arbac.attribute` columns, `username`, the email and phone columns, `password`, `account`, `mfa`, `passkeys`, `recoveryCodes`, `trustedDevices`, `seenDevices`. Whoever writes `passkeys` signs in as this user.
 
 ## The record
 
@@ -62,6 +62,7 @@ Never in `allowedFields`: `roles`, `@arbac.attribute` columns, `username`, the e
 | `account.pendingSignup`, `pendingInvitation`, `invitedBy`, `inviteContext`, `inviteNonce` | written by the flows only                                                                                              |
 | `mfa`                                                                                     | `methods: { name, confirmed, value, lastUsedWindow? }[]`, `defaultMethod`, `autoSend`. `value` of `totp` is the secret |
 | `passkeys?`                                                                               | `id`, `publicKey`, `name` and more ([passkeys.md](passkeys.md)). Missing when there never was one                      |
+| `recoveryCodes?`                                                                          | hashes of the unused [recovery codes](mfa.md#recovery-codes)                                                           |
 
 Times are in milliseconds, `0` means never.
 

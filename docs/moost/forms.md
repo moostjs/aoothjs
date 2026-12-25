@@ -128,6 +128,9 @@ All come from `@aooth/auth-moost/atscript/models`. The slot is the name in `form
 | `passkeyCheck`                    | `PasskeyCheckForm`                                            | a passkey of the account                                                        |
 | `enrollPasskey`                   | `EnrollPasskeyForm`                                           | a new passkey, and its name                                                     |
 | `offerPasskey`                    | `OfferPasskeyForm`                                            | a new passkey, or "Not now"                                                     |
+| `recoveryCode`                    | `RecoveryCodeForm`                                            | a [recovery code](./recovery-codes) in place of the factor                      |
+| `saveRecoveryCodes`               | `SaveRecoveryCodesForm`                                       | the new recovery codes, and "I have saved them"                                 |
+| `recoveryCodesLeft`               | `RecoveryCodesLeftForm`                                       | that only a few recovery codes are left                                         |
 | **Manage MFA**                    |                                                               |                                                                                 |
 | `manageMfa`                       | `ManageMfaForm`                                               | add, change or remove a method                                                  |
 | `removeMfaConfirm`                | `RemoveMfaConfirmForm`                                        | confirm the removal                                                             |
@@ -152,7 +155,7 @@ All come from `@aooth/auth-moost/atscript/models`. The slot is the name in `form
 Some fields need a component of their own in the browser, for example the QR code. [Render the Forms](./spa-components) has the list.
 
 ::: warning Forms with only a button
-`authzConsent`, `concurrencyLimit`, `magicLinkConfirm`, `removeMfaConfirm` and `stepUpConfirm` ask for one click. They have a hidden field, `confirmed`, which only the submit button sends. Without it the server shows the form again, so that nobody approves something by opening a page. `annotate X as Y` and `extends` keep the field. A form that you write from nothing must extend `ConfirmForm`, else the app does not start. A client of your own sends `{ "formData": { "confirmed": "yes" } }`.
+`authzConsent`, `concurrencyLimit`, `magicLinkConfirm`, `removeMfaConfirm`, `saveRecoveryCodes`, `recoveryCodesLeft` and `stepUpConfirm` ask for one click. They have a hidden field, `confirmed`, which only the submit button sends. Without it the server shows the form again, so that nobody approves something by opening a page. `annotate X as Y` and `extends` keep the field. A form that you write from nothing must extend `ConfirmForm`, else the app does not start. A client of your own sends `{ "formData": { "confirmed": "yes" } }`.
 :::
 
 ## Minimum length of a password {#password-length}

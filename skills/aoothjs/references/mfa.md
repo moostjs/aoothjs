@@ -49,37 +49,33 @@ export async function removeTotp(id: string, password: string, code: string) {
 - **A code belongs to one address.** Store the address with it, and let the check return it. As a second factor compare it with the address of the account; for a new address write the returned one, not one from the second request.
 - With several instances count in a table or Redis, in one step.
 
-## Backup codes
+## Recovery codes
 
-Not built in. Column `backupCodes?: string[]` in the user model:
+One-time codes for a user who lost the second factor. Option of `UserService`: `recoveryCodes: true`.
 
 ```ts
-import { randomBytes } from "node:crypto";
-import { hashMfaCode, UserService, UserStoreMemory, verifyMfaCode } from "@aooth/user";
+import { UserService, UserStoreMemory } from "@aooth/user";
 
-const store = new UserStoreMemory<{ backupCodes?: string[] }>();
-const users = new UserService(store);
+export const users = new UserService(new UserStoreMemory(), { recoveryCodes: true });
 
-export async function newBackupCodes(id: string) {
-  const codes = Array.from({ length: 10 }, () => randomBytes(10).toString("hex"));
-  await users.update(id, { backupCodes: codes.map(hashMfaCode) });
-  return codes; // show them once
-}
+/** After a factor was set up, or on demand. Show the 10 codes once. */
+export const newCodes = (id: string) => users.createRecoveryCodes(id); // the old ones stop working
 
-export async function useBackupCode(id: string, code: string) {
-  let used = false;
-  await store.withCas(id, (user) => {
-    const stored = user.backupCodes ?? [];
-    const rest = stored.filter((hash) => !verifyMfaCode(code, hash));
-    used = rest.length < stored.length;
-    const set: object = { backupCodes: rest };
-    return used ? { set } : null;
-  });
-  return used;
+/** After the password, in place of the factor. `id` from the server, never from the browser. */
+export async function enterRecoveryCode(id: string, code: string) {
+  const left = await users.verifyRecoveryCode(id, code); // MFA_INVALID, LOCKED, INACTIVE
+  await users.recordLogin(id);
+  return left;
 }
 ```
 
-`withCas()` makes each code work once, also for two requests at the same moment. Ask for one only after the right password, and for the password before you show new ones.
+- **With the flows** the option is all, and `AsCopy` in `components` of the page ([forms.md](forms.md#the-page)). The list comes after a factor was set up, if the account has no codes, and in "Manage MFA" (`{ recoveryCodes: true }` in `data`). It counts from the click on "I have saved them". Each form of the second factor gets the button "Use a recovery code".
+- A code is good as second factor and as proof in "Manage MFA", so the user can replace the lost factor. It makes no trusted device, and is no way around the password. A demanded risk step-up takes another code.
+- **Codes are no factor:** `mfaRequired` does not count them, an account without a factor cannot have or use any, and the last factor that is removed takes them along. A new password leaves them.
+- Wrong ones count for the lock. The owner gets a `security-alert` with `reason: "recovery-code-used"` and `context.left`; the flows also tell the user when 3 or fewer are left.
+- **The last code opens the sign-in, but not "Manage MFA"**, which asks for another one. Tell users to replace the lost factor at once.
+- The column `recoveryCodes` holds hashes; only `UserService` writes it.
+- In your own code ask for the password and a factor before you make a new list.
 
 ## Trusted devices
 

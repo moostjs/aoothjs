@@ -427,14 +427,14 @@ interface AuditEvent {
 `@aooth/auth-moost/atscript` and `@aooth/auth-moost/atscript/models` have one model for each form of the flows. [The bundled forms](/moost/forms#forms) says what each one asks for, and how to replace it.
 
 - **Sign-in:** `LoginCredentialsForm`, `AskEmailForm`, `AskPhoneForm`, `TermsBumpForm`, `ConcurrencyLimitForm`, `MagicLinkRequestForm`, `MagicLinkConfirmForm`
-- **Second factor:** `Select2faForm`, `MfaCodeForm`, `PincodeForm`, `EnrollPickMethodForm`, `EnrollAddressForm`, `EnrollTotpQrForm`, `EnrollConfirmForm`, `PasskeyCheckForm`, `EnrollPasskeyForm`, `OfferPasskeyForm`, `ManageMfaForm`, `RemoveMfaConfirmForm`, `PasswordReauthForm`, `StepUpConfirmForm`
+- **Second factor:** `Select2faForm`, `MfaCodeForm`, `PincodeForm`, `EnrollPickMethodForm`, `EnrollAddressForm`, `EnrollTotpQrForm`, `EnrollConfirmForm`, `PasskeyCheckForm`, `EnrollPasskeyForm`, `OfferPasskeyForm`, `RecoveryCodeForm`, `SaveRecoveryCodesForm`, `RecoveryCodesLeftForm`, `ManageMfaForm`, `RemoveMfaConfirmForm`, `PasswordReauthForm`, `StepUpConfirmForm`
 - **Passwords:** `SetPasswordForm`, `ChangePasswordForm`, `EmailIdentifierForm`, `RecoveryModeSelectForm`
 - **Sign-up and invites:** `SignupForm`, `SignupUsernameForm`, `InviteForm`, `InviteChooseUsernameForm`
 - **Providers and other apps:** `ProveControlForm`, `ProveControlOtpForm`, `AuthorizeConsentForm`
 - **To extend:** `WithInlineConsentForm`, a form that also shows the open consents, and `ConfirmForm`, a form that only asks to go on
 
 ::: warning Forms with nothing but a button
-`AuthorizeConsentForm`, `ConcurrencyLimitForm`, `MagicLinkConfirmForm`, `RemoveMfaConfirmForm` and `StepUpConfirmForm` extend `ConfirmForm`. It has one hidden field, so that the server can tell a click from other data. The ready components send it. Another client sends `{ "formData": { "confirmed": "yes" } }`, or the same form comes again.
+`AuthorizeConsentForm`, `ConcurrencyLimitForm`, `MagicLinkConfirmForm`, `RemoveMfaConfirmForm`, `SaveRecoveryCodesForm`, `RecoveryCodesLeftForm` and `StepUpConfirmForm` extend `ConfirmForm`. It has one hidden field, so that the server can tell a click from other data. The ready components send it. Another client sends `{ "formData": { "confirmed": "yes" } }`, or the same form comes again.
 
 A form of your own in one of these places must extend the bundled one. Without the field `confirmed` the step is a `500`.
 :::

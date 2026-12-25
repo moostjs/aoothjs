@@ -61,7 +61,7 @@ super({ forms: { loginCredentials: ShopSignIn, invite: ShopInvite } }, users, au
 - **`extends` takes the fields, not what stands above the interface.** Repeat the title, the text of the button and `@wf.context.pass 'public'`. Without the last one the form gets no data: no list of roles, no "Forgot password?".
 - Fields that the form does not declare are dropped. Only the extra fields of `forms.invite` reach a method (`form` in `prepareUser()`). For more questions add a [step](flow-steps.md).
 - Keep the names of the fields and buttons that the flow reads.
-- **Five forms have only a button:** `authzConsent`, `concurrencyLimit`, `magicLinkConfirm`, `removeMfaConfirm`, `stepUpConfirm`. They carry a hidden field `confirmed`. `annotate … as` and `extends` keep it. A form written from nothing must extend `ConfirmForm`, **else the app does not start**.
+- **Seven forms have only a button:** `authzConsent`, `concurrencyLimit`, `magicLinkConfirm`, `removeMfaConfirm`, `stepUpConfirm`, `saveRecoveryCodes`, `recoveryCodesLeft`. They carry a hidden field `confirmed`. `annotate … as` and `extends` keep it. A form written from nothing must extend `ConfirmForm`, **else the app does not start**.
 - Extend `WithInlineConsentForm` for a form that also asks for open [consents](recovery-and-signup.md#terms-and-consents).
 - Passwords: at least 8 characters, more with `ppHasMinLength(12)` in the [password rules](password.md), also in your own form. A length rule of your own does not change the 8.
 
@@ -69,14 +69,14 @@ super({ forms: { loginCredentials: ShopSignIn, invite: ShopInvite } }, users, au
 
 All from `@aooth/auth-moost/atscript/models`. The slot `x` has the form `XForm`, except where a name stands in brackets.
 
-| For                   | Slots                                                                                                                                                                                     |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sign-in               | `loginCredentials`, `askEmail`, `askPhone`, `termsBump`, `concurrencyLimit`, `magicLinkRequest`, `magicLinkConfirm`                                                                       |
-| Second factor         | `select2fa`, `mfaCode` (authenticator app), `pincode` (email, SMS), `enrollPickMethod`, `enrollAddress`, `enrollTotpQr`, `enrollConfirm`, `passkeyCheck`, `enrollPasskey`, `offerPasskey` |
-| Manage MFA            | `manageMfa`, `removeMfaConfirm`, `passwordReauth`, `stepUpConfirm`                                                                                                                        |
-| Passwords             | `setPassword`, `changePassword`, `recoveryEmailIdentifier` (`EmailIdentifierForm`), `recoveryModeSelect`, `recoveryPincode` (`PincodeForm`)                                               |
-| Accounts              | `signup` (with `collectUsername`: `SignupUsernameForm`), `invite`, `inviteChooseUsername`                                                                                                 |
-| Providers, other apps | `proveControl`, `proveControlOtp`, `authzConsent` (`AuthorizeConsentForm`)                                                                                                                |
+| For                   | Slots                                                                                                                                                                                                                                               |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign-in               | `loginCredentials`, `askEmail`, `askPhone`, `termsBump`, `concurrencyLimit`, `magicLinkRequest`, `magicLinkConfirm`                                                                                                                                 |
+| Second factor         | `select2fa`, `mfaCode` (authenticator app), `pincode` (email, SMS), `enrollPickMethod`, `enrollAddress`, `enrollTotpQr`, `enrollConfirm`, `passkeyCheck`, `enrollPasskey`, `offerPasskey`, `recoveryCode`, `saveRecoveryCodes`, `recoveryCodesLeft` |
+| Manage MFA            | `manageMfa`, `removeMfaConfirm`, `passwordReauth`, `stepUpConfirm`                                                                                                                                                                                  |
+| Passwords             | `setPassword`, `changePassword`, `recoveryEmailIdentifier` (`EmailIdentifierForm`), `recoveryModeSelect`, `recoveryPincode` (`PincodeForm`)                                                                                                         |
+| Accounts              | `signup` (with `collectUsername`: `SignupUsernameForm`), `invite`, `inviteChooseUsername`                                                                                                                                                           |
+| Providers, other apps | `proveControl`, `proveControlOtp`, `authzConsent` (`AuthorizeConsentForm`)                                                                                                                                                                          |
 
 ## The page
 
@@ -143,7 +143,7 @@ function finished(end: unknown) {
 React has the same props (`initialToken`, `persistToken`, `onLinkUsed`, `onFinished`); the full page: https://aooth.moost.org/moost/spa-components#page
 
 - **Never combine `input` with a token** (`initialToken`, `persistToken`): the flow of the token goes on and `input` is left out, so an `authz` in it never arrives.
-- `components`: the **key** is the text in the form. Give all four on every page that shows a flow, the callback page of a provider too. `AsPasswordRules` (`SetPasswordForm`, `ChangePasswordForm`), `AsConsentArray` (`SetPasswordForm`, `AskEmailForm`, `AskPhoneForm`, `TermsBumpForm`), `AsQrCode` (`EnrollTotpQrForm`), `AsSsoProviders` (`LoginCredentialsForm`). With [passkeys](passkeys.md) also `AsPasskey`. A component of your own goes under the same key.
+- `components`: the **key** is the text in the form. Give all four on every page that shows a flow, the callback page of a provider too. `AsPasswordRules` (`SetPasswordForm`, `ChangePasswordForm`), `AsConsentArray` (`SetPasswordForm`, `AskEmailForm`, `AskPhoneForm`, `TermsBumpForm`), `AsQrCode` (`EnrollTotpQrForm`), `AsSsoProviders` (`LoginCredentialsForm`). With [passkeys](passkeys.md) also `AsPasskey`, with [recovery codes](mfa.md#recovery-codes) also `AsCopy` (`SaveRecoveryCodesForm`). A component of your own goes under the same key.
 - Default addresses: `/login`, `/recover`, `/signup`; the invite page is yours. The links in mails open the page from `buildMagicLinkUrl`.
 - The flows for signed-in users: `path="/auth/change-password"` or `"/auth/add-mfa"`, and `:fetch="api"` with `createAuthedFetch()` ([client.md](client.md)).
 - Without cookies `finished` gets `data.accessToken` and `data.refreshToken`.

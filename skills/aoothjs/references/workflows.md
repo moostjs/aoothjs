@@ -123,15 +123,15 @@ export class SignIn extends AuthWorkflow {
 - **`deliver()` does nothing by default, without a warning.** The user reads "Code sent" and waits.
 - Queue the messages: an error in `deliver()` is a `500`, and the time that a provider takes tells a stranger who has an account. `deliverSkipped(skip)` is called when an anonymous request sends nothing: add an empty job there.
 
-| `message.kind`      | Sent when                                                                                                                | Fields besides `recipient`, `channel`, `locale?` |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------ |
-| `mfa-pincode`       | second factor at the sign-in, proof in "Manage MFA"                                                                      | `code`, `expiresInMs`                            |
-| `enroll-pincode`    | email or SMS is set up as a factor                                                                                       | `code`, `expiresInMs`                            |
-| `recovery-pincode`  | forgotten password                                                                                                       | `code`, `expiresInMs`                            |
-| `signup-pincode`    | sign-up (`email` only)                                                                                                   | `code`, `expiresInMs`                            |
-| `invite-link`       | only with `inviteDelivery: "deliver"`                                                                                    | `url`, `expiresInMs`                             |
-| `new-device-notice` | `notifyNewDevice: true`                                                                                                  | `loginAt`, `deviceLabel?`                        |
-| `security-alert`    | a provider account was connected (`reason: "account-linked"`), a passkey was added (`"passkey-added"`), or your own code | `reason`, `loginAt`, `context?`                  |
+| `message.kind`      | Sent when                                                                                                                                                                   | Fields besides `recipient`, `channel`, `locale?` |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `mfa-pincode`       | second factor at the sign-in, proof in "Manage MFA"                                                                                                                         | `code`, `expiresInMs`                            |
+| `enroll-pincode`    | email or SMS is set up as a factor                                                                                                                                          | `code`, `expiresInMs`                            |
+| `recovery-pincode`  | forgotten password                                                                                                                                                          | `code`, `expiresInMs`                            |
+| `signup-pincode`    | sign-up (`email` only)                                                                                                                                                      | `code`, `expiresInMs`                            |
+| `invite-link`       | only with `inviteDelivery: "deliver"`                                                                                                                                       | `url`, `expiresInMs`                             |
+| `new-device-notice` | `notifyNewDevice: true`                                                                                                                                                     | `loginAt`, `deviceLabel?`                        |
+| `security-alert`    | a provider account was connected (`reason: "account-linked"`), a passkey was added (`"passkey-added"`), a recovery code was used (`"recovery-code-used"`), or your own code | `reason`, `loginAt`, `context?`                  |
 
 Links (`login.magicLink`, `recovery.magicLink`, `invite.magicLink`) go through the `EmailSender` of the outlet, not through `deliver()`.
 
@@ -168,7 +168,7 @@ POST /auth/trigger   { "wfs": "…", "input": { "formData": { "username": "ana",
 - **Send the newest `wfs`** of each answer, one request at a time. It is a secret: `sessionStorage`, never the address.
 - `410` → the run is over: start again. Trying again does not help.
 - `context.public.pincode.notSent` in place of `sentTo`: no code went out. Show it.
-- Forms with only a button (`authzConsent`, `concurrencyLimit`, `magicLinkConfirm`, `removeMfaConfirm`, `stepUpConfirm`): send `{ "formData": { "confirmed": "yes" } }`. With `{}` the same form comes again, without an error text. `<AsWfForm>` does it for you.
+- Forms with only a button (`authzConsent`, `concurrencyLimit`, `magicLinkConfirm`, `removeMfaConfirm`, `stepUpConfirm`, `saveRecoveryCodes`, `recoveryCodesLeft`): send `{ "formData": { "confirmed": "yes" } }`. With `{}` the same form comes again, without an error text. `<AsWfForm>` does it for you.
 
 | The run waits at                                                         | It ends after                                        |
 | ------------------------------------------------------------------------ | ---------------------------------------------------- |
@@ -309,7 +309,7 @@ Then users must not be able to write that column through your API.
 - No second code after an invite: `resolveEnrollPreConfirmed(ctx, method, address)` returns `!!ctx.accept && method === "email" && address === ctx.email`. Keep all three conditions.
 - The authenticator app shows `issuer` and the address or user name. Another name: `resolveTotpAccountLabel(ctx)`. It stays in the app until the user sets it up again.
 - Offer the set-up only in the profile: return `"optional"` for users with a confirmed method or a passkey, else `"disabled"`.
-- Lost phone: an administrator calls `users.removeMfaMethod(id, "totp")`. A password reset does not remove a factor. Lost passkey: [passkeys.md](passkeys.md#a-device-is-lost).
+- Lost phone: with [recovery codes](mfa.md#recovery-codes) the user gets in alone. Else an administrator calls `users.removeMfaMethod(id, "totp")`. A password reset does not remove a factor. Lost passkey: [passkeys.md](passkeys.md#a-device-is-lost).
 - You stop accepting a method: go on sending its codes. Users whose only factor it is prove it once, then set up another one. With `droppedFactorProof: "pinned-address"` a code to the known address is the proof instead: only with `"required"`, and when each offered method is email or SMS tied by `resolveEnrollAddress()`.
 
 **Manage MFA** asks for the factor (or the password, or a code to the confirmed address) before it changes anything. Cancel with `{ "wfs": "…", "input": { "action": "cancel" } }`. `data` at the end: `{ added | changed | removed: true, method }`, or `{ added: false, reason }` with `cancelled`, `no-methods-available`, `last-required-factor`, `method-locked`, `sign-in-again`. `resolveLockedMfaTransports(ctx)` returns methods that must stay, for example an address that is also the login name.

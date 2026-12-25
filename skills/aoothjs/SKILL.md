@@ -3,7 +3,7 @@ name: aoothjs
 description: >-
   Use when adding sign-in or permissions to a Moost or Node.js app with the
   @aooth/* packages: users, passwords, sessions, JWT, refresh, MFA (TOTP,
-  email, SMS), passkeys (WebAuthn), locks, rate limits, magic links, password reset, sign-up,
+  email, SMS), passkeys (WebAuthn), recovery codes, locks, rate limits, magic links, password reset, sign-up,
   invites, consents, sign-in with Google / GitHub / Apple / OIDC, roles with
   row and column scopes (RBAC), personal access tokens, or being the
   OAuth/OIDC server for CLIs, services and MCP connectors (DCR, discovery).
@@ -51,7 +51,7 @@ The **`id` of the user** is the subject everywhere: sessions, permissions, flows
 8. **Two doors are wider than they look:** `allowSignup` of the provider policy is `true` by default; the first second factor needs only the password.
 9. **Install the rate limit**, set `trustProxy` behind a proxy, and share the counters (Redis) between instances.
 10. **After a change of password, lock or deactivation in your own code** call `auth.revokeAllForUser(id)`. The flows do it, `UserService` does not.
-11. **Never send a user row to a browser, never pass a request body to `users.update()`**, and keep `roles`, `username`, email and phone columns, `password`, `account`, `mfa`, `passkeys` out of what a role may write.
+11. **Never send a user row to a browser, never pass a request body to `users.update()`**, and keep `roles`, `username`, email and phone columns, `password`, `account`, `mfa`, `passkeys`, `recoveryCodes` out of what a role may write.
 12. **A handler that reads tables itself is not limited** by the scope of the route: use `useArbacDbScope()`.
 13. **OAuth scopes limit nothing** until your code checks them. Decide by `kind` of the token.
 14. Values from a request that go into `users.*` or `auth.*` must be text: check `typeof x === "string"`.
@@ -66,7 +66,7 @@ The **`id` of the user** is the subject everywhere: sessions, permissions, flows
 | **Accounts**                                                  |                                                                          |
 | [user.md](references/user.md)                                 | `UserService`, locks, login names                                        |
 | [password.md](references/password.md)                         | rules, history, expiry, pepper                                           |
-| [mfa.md](references/mfa.md)                                   | TOTP, codes, backup codes, trusted devices in your own code              |
+| [mfa.md](references/mfa.md)                                   | TOTP, codes, recovery codes, trusted devices                             |
 | [passkeys.md](references/passkeys.md)                         | passkeys: with the flows and in your own code                            |
 | [user-stores.md](references/user-stores.md)                   | user table, its API, own store                                           |
 | **Sessions**                                                  |                                                                          |

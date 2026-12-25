@@ -70,4 +70,4 @@ For a forgotten password and a sign-up the limits belong to the typed text, with
 
 - [Set Up the Flows](./flow-setup): send the codes, share the counters
 - [Limits of the Auth Routes](./rate-limit-bundled)
-- [Codes by Email and Backup Codes](/user/one-time-codes): without the flows
+- [Codes by Email and Recovery Codes](/user/one-time-codes): without the flows

@@ -117,11 +117,11 @@ A passkey still counts as a way in for this rule, although the login form has no
 
 Many passkeys are saved in the account of Apple, Google or a password manager, and are on the next device by themselves. A security key is not.
 
-| The user has                                       | What to do                                                                            |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| another passkey, or another second factor          | sign in with it, and remove the lost one under Manage MFA                             |
-| only a password, and the lost passkey was a factor | an administrator removes it, after making sure who is asking                          |
-| no password and no other way in                    | the user [sets a password](./recovery), and an administrator removes the lost passkey |
+| The user has                                       | What to do                                                                                                                 |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| another passkey, or another second factor          | sign in with it, and remove the lost one under Manage MFA                                                                  |
+| only a password, and the lost passkey was a factor | sign in with a [recovery code](./recovery-codes), or an administrator removes the passkey, after making sure who is asking |
+| no password and no other way in                    | the user [sets a password](./recovery), and an administrator removes the lost passkey                                      |
 
 ```ts
 import { auth } from "./auth";

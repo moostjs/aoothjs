@@ -149,16 +149,18 @@ If your app has [no cookies](./cookies#tokens-in-the-body), `finished` gets the 
 
 A form names the component of such a field as a text. The **key** in `components` must be exactly this text:
 
-| Key               | Shows                                                                     | In                                                                 |
-| ----------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `AsPasswordRules` | the [rules for a password](/user/policy), ticked off while the user types | `SetPasswordForm`, `ChangePasswordForm`                            |
-| `AsConsentArray`  | a box for each open [consent](./consents). Hidden when there is none      | `SetPasswordForm`, `AskEmailForm`, `AskPhoneForm`, `TermsBumpForm` |
-| `AsQrCode`        | the QR code of the authenticator app, and the secret to type              | `EnrollTotpQrForm`                                                 |
-| `AsSsoProviders`  | the buttons ["Continue with Google"](./oauth). Hidden when there is none  | `LoginCredentialsForm`                                             |
+| Key               | Shows                                                                                   | In                                                                                  |
+| ----------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `AsPasswordRules` | the [rules for a password](/user/policy), ticked off while the user types               | `SetPasswordForm`, `ChangePasswordForm`                                             |
+| `AsConsentArray`  | a box for each open [consent](./consents). Hidden when there is none                    | `SetPasswordForm`, `AskEmailForm`, `AskPhoneForm`, `TermsBumpForm`                  |
+| `AsQrCode`        | the QR code of the authenticator app, and the secret to type                            | `EnrollTotpQrForm`                                                                  |
+| `AsSsoProviders`  | the buttons ["Continue with Google"](./oauth). Hidden when there is none                | `LoginCredentialsForm`                                                              |
+| `AsPasskey`       | the button for a [passkey](./passkeys), if you use them                                 | `LoginCredentialsForm`, `PasskeyCheckForm`, `EnrollPasskeyForm`, `OfferPasskeyForm` |
+| `AsCopy`          | the list of new [recovery codes](./recovery-codes), if you use them, with a copy button | `SaveRecoveryCodesForm`                                                             |
 
 If a key is missing, the user gets an ordinary field instead, which is of no use here. Each of these forms can appear during a sign-in, so use the same list on every page, also on the [callback page](./oauth-callback).
 
-To draw a field yourself, put [your own component](https://ui.atscript.dev/forms/custom-components) under the same key. In a [form of your own](./forms), keep the annotation `@ui.form.component` on the field. The [UI docs](https://ui.atscript.dev/forms/aooth-components) describe the options of the four.
+To draw a field yourself, put [your own component](https://ui.atscript.dev/forms/custom-components) under the same key. In a [form of your own](./forms), keep the annotation `@ui.form.component` on the field. The [UI docs](https://ui.atscript.dev/forms/aooth-components) describe the options.
 
 ## A page for each flow {#routes}
 
