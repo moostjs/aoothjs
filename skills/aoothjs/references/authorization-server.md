@@ -49,7 +49,12 @@ export function addSignInForApps(app: Moost) {
 }
 ```
 
-Add the models to the **one** list of `syncSchema()`: called with these alone it deletes your other tables. For one process: `PendingAuthorizationStoreMemory`, `AuthCodeStoreMemory` from `@aooth/auth/authz`. 3. The login page passes `?authz=…` on as `input: { authz }`, **without** `persistToken` ([forms.md](forms.md#the-page)). It must be on the same origin as `/auth/authorize` (cookie `aooth_authz`). Not at `/login`: override `loginPath()`. 4. `GET /auth/authorize` has no rate limit: add a rule for all routes ([rate-limit.md](rate-limit.md)).
+Add the models to the **one** list of `syncSchema()`: called with these alone it deletes your other tables. For one process: `PendingAuthorizationStoreMemory`, `AuthCodeStoreMemory` from `@aooth/auth/authz`.
+
+Then:
+
+- The login page passes `?authz=…` on as `input: { authz }`, **without** `persistToken` ([forms.md](forms.md#the-page)). It must be on the same origin as `/auth/authorize` (cookie `aooth_authz`). Not at `/login`: override `loginPath()`.
+- `GET /auth/authorize` has no rate limit: add a rule for all routes ([rate-limit.md](rate-limit.md)).
 
 In a subclass of `AuthorizeController` override the getters; **write no constructor**: one that does not pass `users` on loses the check of the account.
 
@@ -276,7 +281,7 @@ export class ShopAuthorizeController extends AuthorizeController {
 ## Consent
 
 - Asked at each sign-in of an app, for 15 minutes, in the browser that started it. A second one in the same browser ends the first. Own form: `forms.authzConsent`, a copy of `AuthorizeConsentForm`; keep the host in the text.
-- `resolveAuthzReauthPolicy()` → `{ mode: "consent-only", maxSessionAgeMs }`: no password for a live session of the person (`kind: "session"`; with JWT and `maxSessionAgeMs` never). One click is then enough at an unlocked computer: not together with command line tools.
+- `resolveAuthzReauthPolicy()` → `{ mode: "consent-only", maxSessionAgeMs }`: no password for a live session of the person (`kind: "session"`; with JWT and `maxSessionAgeMs` never). One click is then enough at an unlocked computer: not together with command line tools. The second factor is not asked either, unless you add `requireMfa: true`, and `afterLogin()` does not run: refuse a user in `isAccountBlocked()`.
 
 ## Errors of `/auth/token`
 
@@ -284,4 +289,4 @@ export class ShopAuthorizeController extends AuthorizeController {
 
 `resource` is kept and compared, but does not limit the token to that server: check `kind` and scope.
 
-Docs: https://aooth.moost.org/moost/authorization-server · https://aooth.moost.org/api/auth-authz
+Docs: https://aooth.moost.org/moost/authorization-server · https://aooth.moost.org/moost/authz-connectors · https://aooth.moost.org/moost/authz-tokens · https://aooth.moost.org/api/auth-authz

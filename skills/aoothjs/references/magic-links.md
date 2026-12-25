@@ -1,4 +1,37 @@
-# One-time links and password reset without the flows
+# Mail sender, one-time links, password reset without the flows
+
+## Mail sender
+
+For every link, also those of the flows (`createAuthEmailOutlet` in [workflows.md](workflows.md#trigger-and-state)):
+
+```ts
+// src/mail.ts
+import type { AuthEmailEvent, EmailSender } from "@aooth/auth";
+import { queue } from "./queue"; // your jobs
+
+const subjects: Partial<Record<AuthEmailEvent["kind"], string>> = {
+  "login.magicLink": "Your sign-in link",
+  "recovery.magicLink": "Set a new password",
+  "invite.magicLink": "You are invited",
+};
+
+export const queueMail = (to: string, subject: string, text: string) =>
+  queue.add("mail", { to, subject, text });
+
+export class ShopMail implements EmailSender {
+  async send(event: AuthEmailEvent) {
+    const subject = subjects[event.kind];
+    if (!subject || !event.url) throw new Error(`No mail for ${event.kind}`);
+    await queueMail(event.recipient, subject, `${subject}: ${event.url}`);
+  }
+}
+```
+
+- Fields: `kind`, `recipient`, `url`, `expiresAt` (milliseconds), `username?`, `metadata?` (an invite has `roles`), `locale?`. The flows send only these three kinds here; codes and notices go to `deliver()`.
+- The flow waits for `send()`, and an error is a `500`: only queue the mail. The jobs hold links and codes that work: delete them when done, keep them out of logs.
+- **Escape everything in HTML mails**: user names, `metadata` and the name of a browser are text that a stranger can choose.
+
+## One-time links
 
 In a Moost app take the bundled flows ([workflows.md](workflows.md)): sign-in and recovery by link, with forms and limits. This page is for code of your own.
 
@@ -54,7 +87,7 @@ export async function requestReset(name: string) {
   const { lastChanged } = user.password;
   const link = { kind: "reset", userId: user.id, issuedAt: now, expiresAt: now + TTL, lastChanged };
   await links.persistAs(hash(token), link, TTL);
-  await queueMail(email, `https://shop.example/reset#token=${token}`);
+  await queueMail(email, "Set a new password", `https://shop.example/reset#token=${token}`);
 }
 
 export async function resetPassword(token: string, password: string) {
@@ -77,3 +110,5 @@ export async function resetPassword(token: string, password: string) {
 - Do not sign the user in at the end: the link does not prove the second factor.
 - In a table the model of these links needs a column `lastChanged: number`, else `lastChanged: Unexpected property`.
 - A reset does not lift a lock of the account, and drops trusted devices.
+
+Docs: https://aooth.moost.org/auth/delivery · https://aooth.moost.org/auth/magic-links · https://aooth.moost.org/auth/password-reset

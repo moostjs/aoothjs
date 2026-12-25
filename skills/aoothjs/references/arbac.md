@@ -180,3 +180,5 @@ export async function ordersFilter(user: { id: string; roles: string[]; attrs: A
 ```
 
 `attrs` may be a function `(id) => attrs`, also async. Use resource names from a fixed list, never one per row.
+
+Docs: https://aooth.moost.org/arbac/ · https://aooth.moost.org/moost/arbac-authorize · https://aooth.moost.org/moost/atscript · https://aooth.moost.org/moost/check-in-code · https://aooth.moost.org/arbac/several-roles

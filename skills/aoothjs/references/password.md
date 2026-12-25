@@ -57,8 +57,10 @@ scrypt, a salt per password. Each hash remembers its settings.
 | `pepper`                        | none                                                                         |
 
 - Raise the cost at any time (`{ scryptN: 2 ** 17, scryptP: 1 }`): old hashes stay valid and are replaced at the next sign-in. One hash needs `128 × N × r` bytes, less than 1 GiB.
-- **Pepper**: decide before the first user. Adding, changing or losing it locks out every user until each sets a new password. Stop the start when the variable is missing: `if (!pepper) throw new Error(…)`. An empty default lets the server work on without it.
+- **Pepper**: decide before the first user. Adding, changing or losing it locks out every user until each sets a new password. Stop the start when the variable is missing: `if (!pepper) throw new Error(…)`. An empty default lets the server work on without it. All services that share the user table need the same one.
 - `isPasswordExpired(user)` and `user.password.isInitial`: `UserService` does not refuse such a sign-in; the Moost sign-in asks for a new password.
 - Hashes of bcrypt or Argon2 cannot be imported: create the accounts without a password and let the owners reset it.
 - `PasswordHasher` works alone: `hash()`, `verify()` (`false` for a broken hash), `generatePassword(16)`.
 - In tests: `{ scryptN: 1024, scryptR: 1, scryptP: 1 }`. Never in the app.
+
+Docs: https://aooth.moost.org/user/password · https://aooth.moost.org/user/policy

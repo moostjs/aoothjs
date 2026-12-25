@@ -79,3 +79,5 @@ Extend `UserStore<T>`: `exists`, `findById`, `findByHandle`, `findByIdentifier`,
 ## Connected provider accounts
 
 `FederatedIdentityStoreMemory` and `FederatedIdentityStoreAtscriptDb({ table: db.getTable(AoothFederatedIdentity) })` connect an account at a provider with a user: [idp.md](idp.md). Call `deleteAllForUser(id)` when you delete a user; the database does not.
+
+Docs: https://aooth.moost.org/user/stores · https://aooth.moost.org/guide/atscript-db

@@ -45,13 +45,13 @@ export class GiftCardsController {
 
 ## Options of `rateLimitInterceptors()`
 
-| Option               |                                                                                                                                         |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `limiter`            | `new RateLimiter({ store: new RateLimitStoreRedis({ redis }) })` for several instances. When Redis is down, limited routes answer `500` |
-| `rules`, `id`        | a limit for all routes without one; with `id` one budget for the whole app                                                              |
-| `key`                | default key                                                                                                                             |
-| `policies`           | other rules by id: `{ "aooth.trigger": "600/5m", "aooth.register": false }`. An unknown id throws, so import the controllers first      |
-| `message`, `headers` |                                                                                                                                         |
+| Option               |                                                                                                                                                                              |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `limiter`            | `new RateLimiter({ store: new RateLimitStoreRedis({ redis }) })` for several instances. When Redis is down, limited routes answer `500`                                      |
+| `rules`, `id`        | a limit for all routes without one; with `id` one budget for the whole app                                                                                                   |
+| `key`                | default key. `aooth.send`, `aooth.send-user` and the counts of [codes](workflows.md#one-time-codes) ignore it: a key from a header of your CDN does not replace `trustProxy` |
+| `policies`           | other rules by id: `{ "aooth.trigger": "600/5m", "aooth.register": false }`. An unknown id throws, so import the controllers first                                           |
+| `message`, `headers` |                                                                                                                                                                              |
 
 `@RateLimited(options)` installs them for one controller. `useRateLimit().decision?.remaining` tells what is left.
 
@@ -71,7 +71,7 @@ Logout, status, sessions, provider accounts and `GET /auth/authorize` have none:
 
 ## Client IP
 
-`new MoostHttp({ trustProxy: 1 })` for one proxy; `["10.0.0.0/8"]` for known addresses; `{ addresses, hops }`. `true` is refused. It counts for rate limits, codes, the session list and trusted devices. **Too much trust lets a client choose its address.** Test from outside: a request with `X-Forwarded-For: 6.6.6.6` must still show your own address.
+`new MoostHttp({ trustProxy: 1 })` for one proxy; `["10.0.0.0/8"]` for known addresses; `{ addresses, hops }`. `true` is refused. Read from `X-Forwarded-*`, or from `Forwarded` with `proxyHeaders: "forwarded"`. It counts for rate limits, codes, the session list and trusted devices. **Too much trust lets a client choose its address.** Test from outside: a request with `X-Forwarded-For: 6.6.6.6` must still show your own address.
 
 ## Without a route
 
@@ -88,3 +88,5 @@ export async function maySend(ip: string) {
 
 - `peek()` counts nothing. `new RateLimitStoreMemory({ maxEntries: 50_000 })` when strangers choose the key. In tests `store.clear()` or a `clock: { now }`.
 - A limit per address does not replace the lock of the account ([user.md](user.md#locks)), and is no monthly quota: count that in your database.
+
+Docs: https://aooth.moost.org/moost/rate-limit · https://aooth.moost.org/moost/rate-limit-keys · https://aooth.moost.org/moost/client-ip · https://aooth.moost.org/auth/rate-limit

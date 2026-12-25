@@ -33,12 +33,13 @@ export class ShopController {
 - **Only the person, not a script or another app**: `useAuth().getAuthContext()?.kind === "session"`, else `403`.
 - `@AuthGuarded(options)` on a class or method: its options win there, what it leaves out comes from the global guard. `{ enableCookie: false }` makes a route for scripts only. A cookie name of its own protects nothing: the token of any user is accepted.
 
-| `useAuth()`                                                                      | Gives                                                                        |
-| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `isAuthenticated()`, `getUserId()` (`401` for nobody)                            |                                                                              |
-| `getAuthContext()`                                                               | `userId`, `kind`, `sessionId`, `expiresAt`, own fields, or `null`            |
-| `getSessionId()`, `listSessions()`, `revokeSession(id)`, `revokeOtherSessions()` | the sessions of this user. On a public route check `isAuthenticated()` first |
-| `extractToken()`                                                                 | the raw token                                                                |
+| `useAuth()`                                                                      | Gives                                                                                            |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `isAuthenticated()`, `getUserId()` (`401` for nobody)                            |                                                                                                  |
+| `getAuthContext()`                                                               | `userId`, `kind`, `sessionId`, `expiresAt`, own fields, or `null`                                |
+| `getSessionId()`, `listSessions()`, `revokeSession(id)`, `revokeOtherSessions()` | the sessions of this user. On a public route check `isAuthenticated()` first                     |
+| `extractToken()`                                                                 | the raw token                                                                                    |
+| `writeCookies(tokens)`, `clearCookies()`, `buildLoginResponse(userId, tokens)`   | for a route of your own that calls `auth.issue()`. It must do all [checks](auth.md#rules) itself |
 
 WebSocket: the guard checks the route with `@Upgrade()`, and nobody after that. `useAuth()` in a message is who opened the connection, also after the sign-out: call `auth.validate(useAuth().extractToken() ?? "")` for what matters. Check `Origin` in the upgrade.
 
@@ -97,3 +98,5 @@ Register `SessionsController`: `GET /auth/sessions` (action `read`), `DELETE /au
 - Scripts and other apps can use these routes too. To let only the person in, add `@Intercept` with a check of `kind` on a subclass.
 - Names for devices: a subclass of `SessionEnricherProvider` in the replace registry, `enrich(session)` with `humanizeUserAgent(session.metadata?.userAgent)`.
 - Needs a store that lists (not JWT).
+
+Docs: https://aooth.moost.org/moost/auth-guard · https://aooth.moost.org/moost/cookies · https://aooth.moost.org/moost/controllers · https://aooth.moost.org/moost/sessions · https://aooth.moost.org/moost/config

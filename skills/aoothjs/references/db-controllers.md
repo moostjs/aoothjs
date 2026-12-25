@@ -41,17 +41,17 @@ export class OrdersController extends AsArbacDbController<typeof Order> {}
 
 ## What a scope can hold
 
-| Key             | Limits                                                                            |
-| --------------- | --------------------------------------------------------------------------------- |
-| `filter`        | rows that can be read, changed, deleted                                           |
-| `projection`    | fields that can be read: `{ a: 1 }` only these and the key, `{ a: 0 }` all others |
-| `allowedFields` | fields that a write may set; others in the body are dropped without an error      |
-| `set`           | values that the server writes over whatever the client sends (not a default)      |
-| `check`         | how a row must look after a write. Default: `filter`. `{}`: no check              |
-| `with`          | rows and fields of a related table, for this table only                           |
-| `nestedWrites`  | relations that may be written together with the row                               |
-| `checkRefs`     | foreign keys may only point to rows that the caller can read                      |
-| `controls`      | `$with`, `$groupBy`, `$search` …                                                  |
+| Key             | Limits                                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `filter`        | rows that can be read, changed, deleted                                                                           |
+| `projection`    | fields that can be read: `{ a: 1 }` only these and the key, `{ a: 0 }` all others                                 |
+| `allowedFields` | fields that a write may set; others in the body are dropped without an error. The key and the version always pass |
+| `set`           | values that the server writes over whatever the client sends (not a default)                                      |
+| `check`         | how a row must look after a write. Default: `filter`. `{}`: no check                                              |
+| `with`          | rows and fields of a related table, for this table only                                                           |
+| `nestedWrites`  | relations that may be written together with the row                                                               |
+| `checkRefs`     | foreign keys may only point to rows that the caller can read                                                      |
+| `controls`      | `$with`, `$groupBy`, `$search` …                                                                                  |
 
 No scope or `{}`: everything. `null`: nothing. Own keys must be registered ([scopes.md](scopes.md#own-scope-fields)).
 
@@ -124,15 +124,15 @@ export class OrdersController extends AsArbacDbController<typeof Order> {
 
 The permission check only decides who may call a route. **Without `useArbacDbScope()` your code sees the whole table.** It throws `403` without a rule. The action is the method name or `@ArbacAction`.
 
-| Helper                                           | Gives                                                                                                                    |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `filter(own?)`                                   | row filter of the user and your own together                                                                             |
-| `set(table, "insert" or "update")`               | fixed values; spread them **last**                                                                                       |
-| `writeOptions(table, { onConflict: "ignore" }?)` | second argument for `insertOne`, `updateOne`, `replaceOne`: row, `check`, `nestedWrites`, `checkRefs` in the transaction |
-| `removeOptions(table)`                           | the same for `deleteOne()`                                                                                               |
-| `assertRowsInScope(table, ids)`                  | `404` if one is out of reach                                                                                             |
-| `assertRefsInScope(table, rows)`                 | `checkRefs` alone                                                                                                        |
-| `check()`, `scopes`                              | the merged check; the raw scopes for own keys                                                                            |
+| Helper                                           | Gives                                                                                                                                  |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `filter(own?)`                                   | row filter of the user and your own together                                                                                           |
+| `set(table, "insert" or "update")`               | fixed values; spread them **last**                                                                                                     |
+| `writeOptions(table, { onConflict: "ignore" }?)` | second argument for `insertOne`, `insertMany`, `updateOne`, `replaceOne`: row, `check`, `nestedWrites`, `checkRefs` in the transaction |
+| `removeOptions(table)`                           | the same for `deleteOne()`                                                                                                             |
+| `assertRowsInScope(table, ids)`                  | `404` if one is out of reach                                                                                                           |
+| `assertRefsInScope(table, rows)`                 | `checkRefs` alone                                                                                                                      |
+| `check()`, `scopes`                              | the merged check; the raw scopes for own keys                                                                                          |
 
 - **Not applied for you: `allowedFields`, `set`, `projection`.** Pick the fields of a write by name, never store a request body, and select what you return.
 - `updateMany()` and `deleteMany()` take `scope.filter()`; they run no `check`.
@@ -171,7 +171,7 @@ export class ReasonsController extends AsArbacJsonValueHelpController<typeof Rea
 ```
 
 - Rule: `allowTableRead("reasons", { scope })`; `filter`, `projection`, `controls` count. The value-help controllers of moost-db itself know no scopes.
-- Another source: extend `AsArbacValueHelpController`, write `query()` and `getOne()`. Apply the whole `filter` that `query()` gets, and search only fields with `this.hasField(name)`.
+- Another source: extend `AsArbacValueHelpController`, write `query()` and `getOne()`. Apply the whole `filter` that `query()` gets, and search only fields with `this.hasField(name)`. Do not override `runQuery()` and the other `run…` methods: without `@ArbacAction("query")` they have another action name.
 
 ## `/meta`
 
@@ -179,3 +179,5 @@ export class ReasonsController extends AsArbacJsonValueHelpController<typeof Rea
 - A hidden field that the caller may write is listed with `writeOnly: true`: forbid the write with `allowedFields` to hide the name. Fields that a write would drop have `readOnly: true`.
 - Needs `read` or the operation `meta`; also for somebody who only runs an action with a form.
 - Answers are kept per set of rights: `arbac.setMetaMemo({ max: 200 })` (default 64), or `false`. In an override of `applyMetaOverlay()` never change what `super` returns; copy it.
+
+Docs: https://aooth.moost.org/moost/db-controllers · https://aooth.moost.org/moost/db-read · https://aooth.moost.org/moost/db-write · https://aooth.moost.org/moost/db-relations · https://aooth.moost.org/moost/db-actions · https://aooth.moost.org/moost/db-custom-routes · https://aooth.moost.org/moost/db-views

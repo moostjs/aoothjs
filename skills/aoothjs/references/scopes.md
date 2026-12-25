@@ -149,3 +149,5 @@ export const issueLimited = (userId: string, onlyRoles: string[]) =>
 - Not limited: routes without the permission interceptor, `@Public()` routes, code that decides by the user id, `roles` and `attrs()` of `principal()`.
 - "View as": return `{ ...limits, allowUnheldRoles: true }` for a token of a kind of its own. Then roles that the user does not have count too, never wider than the user. Protect its creation with a permission.
 - Without Moost: `arbac.evaluate(res, { ...user, attenuate: { roles, attrs } })`, then `conjoinScopes(normalizeScopes(answer)!, answer.credScopes ?? [])`.
+
+Docs: https://aooth.moost.org/arbac/scopes · https://aooth.moost.org/arbac/custom-scope-fields · https://aooth.moost.org/arbac/attenuation
