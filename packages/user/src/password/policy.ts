@@ -74,7 +74,7 @@ export class PasswordPolicy implements PasswordPolicyInstance {
     this.rule = config.rule;
     if (config.serialized !== undefined) this.serialized = config.serialized;
     this.description = config.description || "";
-    this.errorMessage = config.errorMessage || "";
+    this.errorMessage = config.errorMessage || this.description;
     if (config.code !== undefined) this.code = config.code;
     if (config.params !== undefined) this.params = config.params;
   }

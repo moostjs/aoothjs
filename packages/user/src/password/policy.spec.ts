@@ -26,6 +26,13 @@ describe("PasswordPolicy", () => {
     expect(p.errorMessage).toBe("Never fails");
   });
 
+  // WHY: the text of a refused password is the errorMessages of its policies: one
+  // without left a gap there ("; Password must …") that no user can act on.
+  it("defaults errorMessage to the description", () => {
+    const p = new PasswordPolicy({ rule: () => true, description: "At least 12 characters" });
+    expect(p.errorMessage).toBe("At least 12 characters");
+  });
+
   it("defaults description and errorMessage to empty string", () => {
     const p = new PasswordPolicy({ rule: () => true });
     expect(p.description).toBe("");

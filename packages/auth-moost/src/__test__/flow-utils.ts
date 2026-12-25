@@ -36,6 +36,7 @@ import {
   Inherit,
   Injectable,
   Moost,
+  type TConsoleBase,
   translateErrorBody,
 } from "moost";
 import { Wooks } from "wooks";
@@ -235,6 +236,8 @@ export interface PrepareFlowOpts extends AuthOptions {
   arbacUserProvider?: new () => object;
   /** Options of the HTTP app (e.g. `resolveLocale`, `transformErrorBody`). */
   httpApp?: TWooksHttpOptions;
+  /** The app's logger, e.g. one that collects the start warnings. */
+  logger?: TConsoleBase;
   /** `'encapsulated'`: the bundled default `store` strategy instead of the durable memory one. */
   storeMode?: "durable" | "encapsulated";
   /** Start runs in the durable `store` strategy (a `stateRegistry()` with that default). */
@@ -313,6 +316,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
     authorizationServer,
     triggerHooks: _h,
     httpApp,
+    logger,
     storeMode: _m,
     durableStart: _d,
     sharedStore: _s,
@@ -325,7 +329,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
   } = opts;
   FlowWorkflow.arbac = arbacOpts !== undefined;
 
-  const moost = new Moost();
+  const moost = new Moost({ logger });
   const http = moost.adapter(new MoostHttp(createHttpApp(httpApp, new Wooks())));
   moost.adapter(new MoostWf(wfOptions));
 

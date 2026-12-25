@@ -1,9 +1,7 @@
-import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
-
 /**
  * Resolved login/recovery HANDLE fields for a user credential model, discovered
  * from the `@aooth.user.*` annotations (registered by `arbacPlugin`). Computed
- * once per `TAtscriptAnnotatedType` and cached.
+ * once per type and cached.
  *
  * - `emailField` — the field annotated `@aooth.user.email` **and** carrying a
  *   `@db.index.unique` index. `undefined` when no field is annotated, or when
@@ -11,12 +9,11 @@ import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
  *   `warnings`).
  * - `phoneField` — same, for `@aooth.user.phone`.
  * - `handleFields` — the enabled handle field names in resolution order (email,
- *   then phone; disabled handles omitted). Pass this straight to a `UserStore`
- *   (`UsersStoreAtscriptDb` / `UserStoreMemory`) as its `handleFields` — the
- *   store stays name-agnostic; this spec owns the email/phone semantics.
+ *   then phone; disabled handles omitted). `UsersStoreAtscriptDb` finds them
+ *   with this function by itself; pass them to a `UserStoreMemory`.
  * - `warnings` — non-fatal misconfig notes (an annotated field with no unique
- *   index → that handle is disabled, not fatal). The wiring layer should log
- *   these at boot. Ambiguity (more than one field per role) is fatal and throws.
+ *   index → that handle is disabled, not fatal); `UsersStoreAtscriptDb` logs
+ *   them. Ambiguity (more than one field per role) is fatal and throws.
  *
  * A handle MUST be unique-when-present because `findByHandle` resolves a handle
  * to AT MOST one row; a non-unique handle would resolve to an arbitrary one of
@@ -30,11 +27,16 @@ export interface AoothUserHandleSpec {
   warnings: string[];
 }
 
-const specCache = new WeakMap<TAtscriptAnnotatedType, AoothUserHandleSpec>();
+const specCache = new WeakMap<object, AoothUserHandleSpec>();
 
 /** Minimal structural surface of a prop's atscript metadata map. */
 interface FieldMetadata {
   get(key: string): unknown;
+}
+
+/** The surface read of an annotated type: no `@atscript/typescript` types in this package. */
+interface StructuralAnnotatedType {
+  type?: { kind?: string; props?: Map<string, { metadata?: FieldMetadata }> };
 }
 
 /** A `@db.index.unique` annotation is a non-empty `(string | true)[]`. */
@@ -76,31 +78,27 @@ function resolveHandleField(
 
 /**
  * Walk a user model's `@aooth.user.*` annotations into a cached
- * {@link AoothUserHandleSpec}. Mirrors {@link getArbacAttenuationSpec}:
- * structural, computed once, fail-loud on ambiguity. A model with no
+ * {@link AoothUserHandleSpec}: structural, computed once, fail-loud on
+ * ambiguity. `userType` is the annotated model (or a table's `type`). One with no
  * `@aooth.user.*` field resolves to all-`undefined` handles (email/phone login
  * is simply unavailable — graceful degradation, not an error).
  */
-export function getAoothUserHandleSpec(userType: TAtscriptAnnotatedType): AoothUserHandleSpec {
-  const cached = specCache.get(userType);
-  if (cached !== undefined) return cached;
-
+export function getAoothUserHandleSpec(userType: unknown): AoothUserHandleSpec {
   const spec: AoothUserHandleSpec = {
     emailField: undefined,
     phoneField: undefined,
     handleFields: [],
     warnings: [],
   };
-  const def = userType.type;
-  if (def.kind !== "object") {
-    specCache.set(userType, spec);
-    return spec;
-  }
+  const def = (userType as StructuralAnnotatedType | null | undefined)?.type;
+  if (def?.kind !== "object" || !def.props) return spec;
+  const cached = specCache.get(def);
+  if (cached !== undefined) return cached;
 
   const emailCandidates: Array<{ field: string; md: FieldMetadata }> = [];
   const phoneCandidates: Array<{ field: string; md: FieldMetadata }> = [];
-  for (const [fieldName, fieldType] of def.props) {
-    const md = fieldType.metadata as FieldMetadata;
+  for (const [fieldName, { metadata: md }] of def.props) {
+    if (!md) continue;
     if (md.get("aooth.user.email")) emailCandidates.push({ field: fieldName, md });
     if (md.get("aooth.user.phone")) phoneCandidates.push({ field: fieldName, md });
   }
@@ -122,6 +120,6 @@ export function getAoothUserHandleSpec(userType: TAtscriptAnnotatedType): AoothU
     (f): f is string => f !== undefined,
   );
 
-  specCache.set(userType, spec);
+  specCache.set(def, spec);
   return spec;
 }

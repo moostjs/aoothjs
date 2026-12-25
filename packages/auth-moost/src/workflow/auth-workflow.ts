@@ -74,6 +74,7 @@ import {
   Inherit,
   Intercept,
   Param,
+  Resolve,
   useControllerContext,
   useLogger,
 } from "moost";
@@ -823,7 +824,9 @@ export class AuthWorkflow {
   }
 
   constructor(
-    opts: Partial<AuthWorkflowOpts>,
+    // The container has no options to give: a directly registered `AuthWorkflow`
+    // runs on the defaults, a subclass passes its own.
+    @Resolve(() => ({}), "opts") opts: Partial<AuthWorkflowOpts>,
     users: UserService,
     auth: AuthCredential,
     consentStore: ConsentStore,
@@ -6231,7 +6234,8 @@ export class AuthWorkflow {
     if (m.method === "totp") {
       // Verify against the wf-state secret (write-on-confirm — no user-record row
       // exists yet). verifyTotpCode returns the matched counter, or null.
-      if (verifyTotpCode(m.secret as string, input.code) === null) {
+      const { clock } = this.users.getConfig();
+      if (verifyTotpCode(m.secret as string, input.code, { clock }) === null) {
         throw this.throwPublic(ctx, wf, { errors: { code: this.msg("AOOTH_INVALID_CODE") } });
       }
     } else {
