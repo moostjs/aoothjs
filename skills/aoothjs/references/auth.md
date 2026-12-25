@@ -66,13 +66,13 @@ onSessionsEnded({ userId, sessionId, keptSessionId }) {
 
 ## Refresh
 
-| Option of `refresh`                     | Default     |                                                                                                                                                         |
-| --------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ttl`                                   | required    |                                                                                                                                                         |
-| `rotation`                              | `"sliding"` | `"sliding"`: ends after `ttl` without a visit. `"always"`: ends `ttl` after the sign-in. `"none"`: the refresh token stays, a stolen one is not noticed |
-| `rotationGraceMs`                       | `30_000`    | how long an old token gets **the same pair** again (two tabs, a lost answer). Five minutes for phones and installed web apps. `0`: no second use        |
-| `reuseResponse`                         | `"session"` | what ends when an old token comes too late (`REFRESH_REUSE_DETECTED`); `"user"`: all sessions                                                           |
-| `onRotationReuse`, `onRotationGraceHit` | none        | for your log. They cannot stop anything                                                                                                                 |
+| Option of `refresh`                     | Default     |                                                                                                                                                                                                                |
+| --------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ttl`                                   | required    |                                                                                                                                                                                                                |
+| `rotation`                              | `"sliding"` | `"sliding"`: ends after `ttl` without a visit. `"always"`: ends `ttl` after the sign-in. `"none"`: the refresh token stays, a stolen one is not noticed. With the last two no access token lives past that end |
+| `rotationGraceMs`                       | `30_000`    | how long an old token gets **the same pair** again (two tabs, a lost answer). Five minutes for phones and installed web apps. `0`: no second use                                                               |
+| `reuseResponse`                         | `"session"` | what ends when an old token comes too late (`REFRESH_REUSE_DETECTED`); `"user"`: all sessions                                                                                                                  |
+| `onRotationReuse`, `onRotationGraceHit` | none        | for your log. They cannot stop anything                                                                                                                                                                        |
 
 ## Tokens for scripts and command line tools
 

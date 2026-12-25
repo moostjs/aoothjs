@@ -361,7 +361,8 @@ export type IssueOptions<TPayload extends object = object> = TPayload & {
    * can mint, say, a 30-minute browser session AND a long-lived PAT/CLI token
    * without a second instance/posture. Must be `> 0`. Mutually exclusive with
    * {@link expiresAt}. The refresh token (if any) is unaffected — it keeps
-   * `refresh.ttl`.
+   * `refresh.ttl`. With a {@link refresh} `ttl` of its own, the access token
+   * does not outlive that.
    */
   ttl?: number;
   /**
@@ -591,7 +592,15 @@ export class AuthCredential<TPayload extends object = object> {
     if (Number.isNaN(expiresAt)) {
       throw new AuthError("INVALID_CONFIG", "issue: expiresAt must be a time in ms (got NaN)");
     }
-    const accessExpiresAt = expiresAt ?? now + (ttl ?? this.accessTtl);
+    // Not past the end of the session (fixedEndOf), unless the caller
+    // named a lifetime and left the refresh token to the instance config: a
+    // script's token must not shrink to the length of a browser session.
+    const named = expiresAt ?? (ttl === undefined ? undefined : now + ttl);
+    const sessionEnd =
+      refreshTtl !== undefined && (perMintRefresh || named === undefined)
+        ? this.fixedEndOf({ metadata: effectiveMetadata, expiresAt: now + refreshTtl })
+        : Infinity;
+    const accessExpiresAt = Math.min(named ?? now + this.accessTtl, sessionEnd);
     // Persist with the remaining lifetime (`expiry - now`); the stores derive the
     // row/exp from `now + ttl`, so this keeps the stored expiry identical to the
     // resolved `accessExpiresAt`. A past `expiresAt` yields a non-positive ttl →
@@ -876,11 +885,20 @@ export class AuthCredential<TPayload extends object = object> {
    * store, so the no-config fallback is the same fixed-ceiling semantics —
    * there is no instance ttl to slide by anyway.
    */
-  private rotationOf(state: CredentialState): "none" | "always" | "sliding" {
+  private rotationOf(state: Pick<CredentialState, "metadata">): "none" | "always" | "sliding" {
     return (
       state.metadata?.refreshRotation ??
       (this.refreshConfig ? (this.refreshConfig.rotation ?? "sliding") : "always")
     );
+  }
+
+  /**
+   * When the session of a refresh token is over, whatever its holder does: no
+   * access token of it lives longer. `Infinity` under `sliding`, where the
+   * refresh token only says when an unused session ends.
+   */
+  private fixedEndOf(refresh: Pick<CredentialState, "metadata" | "expiresAt">): number {
+    return this.rotationOf(refresh) === "sliding" ? Infinity : refresh.expiresAt;
   }
 
   /** The family's grace window: its mint-time stamp, else the instance's, else the default. */
@@ -1396,19 +1414,20 @@ export class AuthCredential<TPayload extends object = object> {
     // it across every refresh — the authority fixed at mint time, never the
     // instance default.
     const accessTtl = refreshState.metadata?.accessTtl ?? this.accessTtl;
+    const expiresAt = Math.min(now + accessTtl, this.fixedEndOf(refreshState));
     // Carry the credential's typed payload + session forward across rotation
     // (`?? undefined`: a custom store may read an unset field back as `null`).
     const accessState = stateWithPayload<TPayload>(credentialPayloadOf<TPayload>(refreshState), {
       userId: refreshState.userId,
       issuedAt: now,
-      expiresAt: now + accessTtl,
+      expiresAt,
       kind: "access",
       metadata: refreshState.metadata ?? undefined,
       sessionId: refreshState.sessionId ?? undefined,
       ...(this.trackLastSeen === "refresh" && { lastSeenAt: now }),
     });
-    const token = await this.put(accessState, accessTtl);
-    return { token, expiresAt: now + accessTtl };
+    const token = await this.put(accessState, expiresAt - now);
+    return { token, expiresAt };
   }
 
   /**

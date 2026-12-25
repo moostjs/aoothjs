@@ -57,6 +57,8 @@ The bundled route of `@aooth/auth-moost` has this check.
 | `"always"`            | a new pair, valid until the first `ttl` ends | `ttl` after the sign-in, whatever the user does | rules such as "sign in again every 12 hours" |
 | `"none"`              | a new access token, the same refresh token   | `ttl` after the sign-in                         | clients that cannot store a new token        |
 
+With `"always"` and `"none"` the access token ends with the session too: a refresh just before the end gives one that lives only until then.
+
 With `"none"` nobody notices a stolen refresh token: it works until it expires.
 
 ## Two tabs, a lost answer {#the-grace-window-and-concurrency}

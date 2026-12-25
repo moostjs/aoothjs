@@ -69,7 +69,7 @@ The two `tokens` options need a store with `persistAs()`, so not JWT or encrypte
 | Option               | Type                               | Default                                                                                                                    |
 | -------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `ttl`                | `number`                           | required                                                                                                                   |
-| `rotation`           | `"sliding" \| "always" \| "none"`  | `"sliding"`. See the [modes](/auth/refresh)                                                                                |
+| `rotation`           | `"sliding" \| "always" \| "none"`  | `"sliding"`. See the [modes](/auth/refresh). With the other two the access token ends with the refresh token at the latest |
 | `rotationGraceMs`    | `number`                           | `30_000`. How long the [old token still gets the same pair](/auth/refresh#the-grace-window-and-concurrency). `0` is strict |
 | `reuseResponse`      | `"session" \| "user"`              | `"session"`. What ends when an old token comes back                                                                        |
 | `onRotationReuse`    | `(state: CredentialState) => void` | none. Called when that happens                                                                                             |
@@ -90,7 +90,7 @@ type IssueOptions<TPayload extends object = object> = TPayload & {
 
 - Your own fields stand next to these. The [names that are taken](/auth/credentials#keep-your-own-fields) are listed in the guide.
 - `sessionId`: add a token to a session that exists. Without it a new one starts.
-- `ttl` or `expiresAt`: another lifetime for this access token, not both.
+- `ttl` or `expiresAt`: another lifetime for this access token, not both. With `refresh: { ttl }` in the same call it ends with that at the latest.
 - `kind`: what the token is, such as `"pat"`. See [Personal Access Tokens](/auth/api-tokens#kinds-of-tokens).
 - `refresh`: `false` for no refresh token, or [its own lifetime](/auth/refresh#per-mint-refresh-control-issueoptions-refresh), also when the option `refresh` above is not set.
 

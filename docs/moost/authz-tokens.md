@@ -114,7 +114,7 @@ tokenPolicy: {
 
 | Option            | Default                                        | Meaning                                                                                                                                      |
 | ----------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `refresh.ttl`     | 30 days                                        | after that the user has to agree again. A refresh never moves this end                                                                       |
+| `refresh.ttl`     | 30 days                                        | after that the user has to agree again. A refresh never moves this end, and no access token lives longer                                     |
 | `refresh.graceMs` | that of your `AuthCredential`, else 30 seconds | how long the last refresh token gets the same pair once more. An app whose answer got lost during a restart then goes on. `0`: strictly once |
 
 The app sends `grant_type=refresh_token`, `refresh_token`, `client_id`, and its secret if it has one. It gets a new access token **and** a new refresh token.

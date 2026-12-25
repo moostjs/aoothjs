@@ -1458,6 +1458,24 @@ describe("AuthorizeController — refresh_token grant", () => {
     expect(sessions[0]?.kind).toBe("mcp-session");
   });
 
+  it("an access token ends with the connection, and expires_in says so", async () => {
+    h = await buildDcrApp(); // `expires_in` counts from the time of the computer
+    const client = await registerClient();
+    const first = await redeemCode(client, "v", await mintCode(client, "v", { ttl: 30_000 }));
+    const next = await h.request(
+      "/auth/token",
+      form({
+        grant_type: "refresh_token",
+        refresh_token: first.refresh_token!,
+        client_id: client.clientId,
+      }),
+    );
+    for (const { expires_in } of [first, next.body] as Array<{ expires_in?: number }>) {
+      expect(expires_in).toBeGreaterThan(20);
+      expect(expires_in).toBeLessThanOrEqual(30); // not the 60 s of the policy
+    }
+  });
+
   it("replaying a rotated refresh token beyond grace revokes the whole family (theft response)", async () => {
     const client = await registerClient();
     const first = await redeemCode(client, "v-theft", await mintCode(client, "v-theft"));
