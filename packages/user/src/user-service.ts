@@ -133,7 +133,7 @@ export class UserService<T extends object = object> {
     protected readonly store: UserStore<T>,
     config?: UserServiceConfig,
   ) {
-    this.config = resolveConfig(config);
+    this.config = resolveConfig({ ...config, emailField: config?.emailField ?? store.emailField });
     this.hasher = new PasswordHasher(this.config.password);
     this.store = observeWrites(store, {
       start: () => {
@@ -156,7 +156,7 @@ export class UserService<T extends object = object> {
     });
   }
 
-  /** The email handle column of the users table (`config.emailField`), when configured. */
+  /** The email handle column of the users table (`config.emailField`, else the store's). */
   get emailField(): string | undefined {
     return this.config.emailField;
   }

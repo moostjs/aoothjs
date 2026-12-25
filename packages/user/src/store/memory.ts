@@ -11,7 +11,7 @@ export class UserStoreMemory<T extends object = object> extends UserStore<T> {
 
   /**
    * Ordered secondary handle fields (e.g. email then phone) resolved from the
-   * model's `@aooth.user.*` annotations by the wiring layer (`handleFields` of
+   * model's `@aooth.user.*` annotations (`handleFields` of
    * `getAoothUserHandleSpec`). Tried by `findByHandle` after `username`, and
    * enforced unique by `create`. Empty when no handles are configured (login by
    * email/phone unavailable).

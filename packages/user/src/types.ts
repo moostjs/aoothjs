@@ -153,9 +153,9 @@ export interface UserServiceConfig {
     secret: string;
   };
   /**
-   * Name of the consumer's `@aooth.user.email`-annotated column (resolved at
-   * boot by `getAoothUserHandleSpec` in arbac-moost and threaded here as
-   * plain config). When set, the signup and invite workflows write the email
+   * Name of the consumer's `@aooth.user.email`-annotated column. Default: the
+   * one the store found (`UsersStoreAtscriptDb` without `handleFields` reads the
+   * annotation). When set, the signup and invite workflows write the email
    * there, and `getCorrespondenceEmail` falls back to its value when there is
    * neither an `account.verifiedEmail` nor a confirmed email MFA method.
    */

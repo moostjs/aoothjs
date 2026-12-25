@@ -24,6 +24,11 @@ export interface WithCasOptions {
  * Writes (`update`/`delete`/`withCas`) all key on the surrogate `id`.
  */
 export abstract class UserStore<T extends object = object> {
+  /**
+   * The email handle column, when the store knows it: the default of
+   * `UserServiceConfig.emailField`.
+   */
+  emailField?: string;
   /** True when a user with this login handle (`username`) exists. */
   abstract exists(handle: string): Promise<boolean>;
   /**
