@@ -89,12 +89,10 @@ These parts of Aooth check a permission too. Without it they are off:
 | `.allow("auth.sessions", "read")`        | [see the own sessions](./sessions)                           |
 | `.allow("auth.sessions", "revoke")`      | end own sessions                                             |
 | `.allow("auth.sessions", "readAny")`     | see the sessions of **every** user                           |
-| `.allow("auth.invite", "start")`         | [invite somebody](./invites). Set `invitableRoles` first     |
+| `.allow("auth.invite", "start")`         | [invite somebody](./invites), without a role                 |
 | `.allow("auth.invite", "assign:sales")`  | give the role `sales` with an invite, one rule for each role |
 
-::: danger The right to invite can make administrators
-Without the option [`invitableRoles`](./invites#roles), `.allow("auth.invite", "start")` alone is enough to give **every** role, `admin` too. The rules with `assign:` count only for roles in that list.
-:::
+The rules with `assign:` count only for roles in the list [`invitableRoles`](./invites#roles). Without that list an invite gives no role.
 
 ::: warning Do not write `*` for the last two resources
 `.allow("auth.sessions", "*")` shows a user the sessions of all others. `.allow("auth.invite", "*")` lets them give every role that an invite can give.

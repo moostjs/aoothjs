@@ -986,7 +986,7 @@ describe("A9: peekInvite reads an invite link without consuming it", () => {
   async function boot() {
     const app = await prepareFlowApp({
       controllerClass: InviteInfoController,
-      workflowOpts: { autoLoginOnInvite: false },
+      workflowOpts: { autoLoginOnInvite: false, invitableRoles: ["editor"] },
     });
     const issuer = await app.seedUser("admin", "Password123!");
     const { accessToken } = await app.auth.issue(issuer);

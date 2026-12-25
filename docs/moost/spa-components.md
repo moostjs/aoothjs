@@ -140,7 +140,7 @@ export function FlowPage({ flow, path = "/auth/trigger" }: { flow: string; path?
 | `finished`     | a sign-in ends without a target, unless [the server names one](./login). Then the page decides                        |
 
 ::: danger Never combine `input` with a token
-When the component has a token, from a link or from `persistToken`, it sends `input` as the **answer** to the form that is open. So data from the address of the page answers a question that the user has not read yet, and a foreign page can write that address. The bundled forms that only ask for a click [refuse such an answer](./forms#forms), your own steps may not. That is why the page above sets `input` only without `wfs`, and `persistToken` only without `authz`.
+When the component has a token, from a link or from `persistToken`, it goes on with that flow and leaves `input` out. A new `authz` in the address of the page would then never arrive, and the user is not sent back to the app that asked. That is why the page above sets `input` only without `wfs`, and `persistToken` only without `authz`.
 :::
 
 If your app has [no cookies](./cookies#tokens-in-the-body), `finished` gets the tokens too, as `data.accessToken` and `data.refreshToken`. The two flows for signed-in users need `:fetch="api"`, your [`createAuthedFetch()`](/auth/client), so that an expired token is refreshed first. All other options are on [ui.atscript.dev](https://ui.atscript.dev/workflows/client).

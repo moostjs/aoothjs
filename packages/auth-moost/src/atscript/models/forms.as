@@ -378,6 +378,7 @@ export interface InviteForm {
 
     @ui.form.order 20
     @ui.form.type 'multiselect'
+    @ui.form.fn.hidden '(_, _data, context) => context.public?.admin?.availableRoles?.length === 0'
     @ui.form.fn.options '(_, _data, context) => Array.isArray(context.public?.admin?.availableRoles) ? context.public.admin.availableRoles.map(r => ({ key: r, label: r })) : []'
     @meta.label 'Roles'
     roles?: string[]

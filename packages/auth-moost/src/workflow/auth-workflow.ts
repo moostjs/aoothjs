@@ -331,7 +331,7 @@ const DEFAULT_FORMS: ResolvedAuthWorkflowOpts["forms"] = {
  * Process-wide warn-once latches (module level: `AuthWorkflow` may be
  * event-scoped, and a per-instance flag would warn on every request).
  */
-const warnedOnce = { openInviteWhitelist: false, crossIssuerReuse: false, ignoredStepUp: false };
+const warnedOnce = { noInvitableRoles: false, crossIssuerReuse: false, ignoredStepUp: false };
 
 /** What `pincode-check` compares a recovery code against when there is no account: matches no code. */
 const NO_CODE = "\u0000";
@@ -1050,13 +1050,11 @@ export class AuthWorkflow {
    *   ARBAC grants (`auth.invite` / `assign:<role>`), so an inviter can only
    *   delegate roles they may themselves assign. If ARBAC is unreachable the
    *   universe is returned verbatim — still a CLOSED whitelist, never fail-open.
-   * - **unset** → `undefined`, preserving the legacy "no whitelist" behaviour;
-   *   `prepareAvailableRoles` warns once unless
-   *   {@link AuthWorkflowOpts.allowAnyInviteRole} acknowledges it.
+   * - **unset** → `undefined`, "no list": no role can be given, unless
+   *   {@link AuthWorkflowOpts.allowAnyInviteRole} opens the invite to every role.
    *
-   * Override for fully custom sourcing — the override then owns the gate
-   * outright (no warning fires; `invitableRoles` is consulted only if the
-   * override reads it).
+   * Override for fully custom sourcing (`invitableRoles` is then consulted only
+   * if the override reads it). `undefined` from an override means the same "no list".
    */
   protected getAvailableRoles(): Promise<string[] | undefined> | string[] | undefined {
     const universe = this.opts.invitableRoles;
@@ -1110,16 +1108,15 @@ export class AuthWorkflow {
   }
 
   /**
-   * True when the admin invite form would assign roles with NO server-side
-   * whitelist in effect: `invitableRoles` unset, `getAvailableRoles` not
-   * overridden, and the open default not acknowledged via `allowAnyInviteRole`.
-   * Drives the one-time `prepare-available-roles` warning.
+   * True when the app offers roles at an invite: `getAvailableRoles` is
+   * overridden or `invitableRoles` names some. Without that nobody picks a role,
+   * so the roles on a pending invite are the server's own (`prepareUser`,
+   * `inferAdminRoles`) and a resend keeps them unchecked.
    */
-  protected inviteWhitelistIsOpen(): boolean {
+  private invitesOfferRoles(): boolean {
     return (
-      !this.opts.allowAnyInviteRole &&
-      this.opts.invitableRoles === undefined &&
-      this.getAvailableRoles === AuthWorkflow.prototype.getAvailableRoles
+      this.getAvailableRoles !== AuthWorkflow.prototype.getAvailableRoles ||
+      !!this.opts.invitableRoles?.length
     );
   }
 
@@ -1227,8 +1224,8 @@ export class AuthWorkflow {
    * this invite lacks is removed). On `'resend'` the row keeps its roles,
    * extras, issuer and app context; only a fresh link is issued (an invite
    * accepted or revoked meanwhile answers 409 / 410). Either way every link
-   * issued before is superseded (answers 410 "replaced"), and the issuer must
-   * be allowed to grant every role the pending invite keeps.
+   * issued before is superseded (answers 410 "replaced"), and an issuer
+   * who can pick roles must be allowed to grant every role the pending invite keeps.
    */
   protected duplicateInviteCheck(input: {
     email: string;
@@ -2178,7 +2175,11 @@ export class AuthWorkflow {
     }
     if (ctx.admin && !ctx.accept) {
       // The issuer's role picker: not the invitee's business.
-      const sub = pickDefined(ctx.admin, ["availableRoles"] as const);
+      // An empty list hides it.
+      const sub =
+        ctx.adminForm?.collectRoles === false
+          ? { availableRoles: [] }
+          : pickDefined(ctx.admin, ["availableRoles"] as const);
       if (sub) pub.admin = sub;
     }
     if (ctx.channel) {
@@ -3924,15 +3925,15 @@ export class AuthWorkflow {
   @ArbacAction("start")
   async prepareAvailableRoles(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     const roles = await this.getAvailableRoles();
-    if (roles) {
-      (ctx.admin ??= {}).availableRoles = roles;
-    } else if (!warnedOnce.openInviteWhitelist && this.inviteWhitelistIsOpen()) {
-      warnedOnce.openInviteWhitelist = true;
+    if (roles || !this.opts.allowAnyInviteRole) {
+      (ctx.admin ??= {}).availableRoles = roles ?? [];
+    }
+    if (!roles && !this.opts.allowAnyInviteRole && !warnedOnce.noInvitableRoles) {
+      warnedOnce.noInvitableRoles = true;
       useLogger("aooth:auth", current()).warn(
-        "Invite role whitelist is OFF — the admin invite form can assign ANY role, " +
-          "including privileged ones. Set `invitableRoles` (intersected with the " +
-          "inviter's ARBAC grants), override `getAvailableRoles()`, or set " +
-          "`allowAnyInviteRole: true` to acknowledge the open default.",
+        "No role can be given at an invite: the app lists none. Set `invitableRoles` " +
+          "(intersected with the inviter's ARBAC grants) or override `getAvailableRoles()`; " +
+          "`invitableRoles: []` says that this is intended.",
       );
     }
     return undefined;
@@ -4022,7 +4023,8 @@ export class AuthWorkflow {
    * Calls `duplicateInviteCheck` to decide whether to reject duplicates. The
    * whitelist also covers the roles a pending invite keeps: on `'resend'`, and
    * on a `'reuse'` that picks no roles, every role already on the row must be
-   * one the issuer may grant.
+   * one the issuer may grant (not when the app offers no roles at an invite:
+   * then the server gave them).
    */
   @Step("admin-form")
   @ArbacResource("auth.invite")
@@ -4040,16 +4042,16 @@ export class AuthWorkflow {
       email: string;
       roles?: string[];
     } & Record<string, unknown>;
-    if (ctx.adminForm?.collectRoles) await this.prepareAvailableRoles(ctx);
+    if (ctx.adminForm?.collectRoles !== false) await this.prepareAvailableRoles(ctx);
     const parsed = this.effectiveInviteRoles(ctx, roles ?? []);
     const refuseUnavailableRoles = (picked: string[]): void => {
-      if (!Array.isArray(ctx.admin?.availableRoles)) return;
-      const allowed = new Set(ctx.admin.availableRoles);
+      const list = ctx.admin?.availableRoles;
+      if (!list && this.opts.allowAnyInviteRole) return;
+      const allowed = new Set(list);
       if (picked.some((r) => !allowed.has(r))) {
         throw this.throwPublic(ctx, wf, { errors: { roles: this.msg("AOOTH_INVALID_ROLE") } });
       }
     };
-    refuseUnavailableRoles(parsed);
     if (Object.keys(extra).length > 0) (ctx.admin ??= {}).form = extra;
     const existing = await this.users.findByHandle(email);
     // A loose match is another person's account: never re-invite it, whose link
@@ -4079,6 +4081,8 @@ export class AuthWorkflow {
         });
       throw this.throwPublic(ctx, wf, { errors: { email: this.msg("DUPLICATE_INVITE_REJECTED") } });
     }
+    // A resend ignores submitted roles.
+    if (action !== "resend") refuseUnavailableRoles(parsed);
     // Roles a pending invite keeps — on a resend, or a re-invite that picks
     // none — must be grantable by this issuer, like picked ones.
     const kept =
@@ -4086,7 +4090,9 @@ export class AuthWorkflow {
       (action === "resend" || (action === "reuse" && parsed.length === 0))
         ? rolesOf(existing)
         : [];
-    refuseUnavailableRoles(kept);
+    if (ctx.adminForm?.collectRoles !== false && this.invitesOfferRoles()) {
+      refuseUnavailableRoles(kept);
+    }
     if (action === "reuse" || action === "resend") {
       // Decision stamp only — `create-user` re-validates against a fresh read
       // (vanished-row fall-through) and refreshes through

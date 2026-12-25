@@ -93,7 +93,6 @@ class TestableAuthWorkflow extends AuthWorkflow {
   public exposeAccept = (ctx: AuthWfCtx) => this.resolveAccept(ctx);
   public exposeSetPasswordCopy = (ctx: AuthWfCtx) => this.resolveSetPasswordCopy(ctx);
   public exposeGetAvailableRoles = () => this.getAvailableRoles();
-  public exposeInviteWhitelistIsOpen = () => this.inviteWhitelistIsOpen();
   public exposeEffectiveInviteRoles = (ctx: AuthWfCtx, submitted: string[]) =>
     this.effectiveInviteRoles(ctx, submitted);
   public exposePostReset = (ctx: AuthWfCtx) => this.resolvePostReset(ctx);
@@ -207,10 +206,7 @@ describe("AuthWorkflow construction (WF-AUTH-UNIFIED-002)", () => {
     expect(opts.autoLoginOnInvite).toBe(true);
     expect(opts.autoLoginOnRecover).toBe(false);
 
-    // Invite whitelist — empty universe + open default unacknowledged out of
-    // the box. This preserves the legacy "no whitelist" behaviour
-    // (getAvailableRoles returns undefined), with prepare-available-roles
-    // warning once so the fail-open default is never silent (TODO #1).
+    // No list of roles, and no leave to give any: an invite gives no role.
     expect(opts.invitableRoles).toBeUndefined();
     expect(opts.allowAnyInviteRole).toBe(false);
 
@@ -850,7 +846,7 @@ describe("AuthWorkflow set-password copy (TODO #3 — resolveSetPasswordCopy)", 
 });
 
 describe("AuthWorkflow invite role whitelist (TODO #1 — getAvailableRoles default)", () => {
-  it("unset invitableRoles → getAvailableRoles() returns undefined (legacy no-whitelist)", async () => {
+  it("unset invitableRoles → getAvailableRoles() returns undefined: no list", async () => {
     const roles = await settle(makeWorkflow({}).exposeGetAvailableRoles());
     expect(roles).toBeUndefined();
   });
@@ -858,7 +854,6 @@ describe("AuthWorkflow invite role whitelist (TODO #1 — getAvailableRoles defa
   it("an empty invitableRoles lets nobody assign a role — it is a closed whitelist", async () => {
     const wf = makeWorkflow({ invitableRoles: [] });
     expect(await settle(wf.exposeGetAvailableRoles())).toEqual([]);
-    expect(wf.exposeInviteWhitelistIsOpen()).toBe(false);
   });
 
   it("invitableRoles set but ARBAC unreachable → universe verbatim (CLOSED, never fail-open)", async () => {
@@ -869,29 +864,6 @@ describe("AuthWorkflow invite role whitelist (TODO #1 — getAvailableRoles defa
       makeWorkflow({ invitableRoles: ["admin", "editor"] }).exposeGetAvailableRoles(),
     );
     expect(roles).toEqual(["admin", "editor"]);
-  });
-
-  it("inviteWhitelistIsOpen — TRUE on the bare default (unset + not overridden + unacknowledged)", () => {
-    expect(makeWorkflow({}).exposeInviteWhitelistIsOpen()).toBe(true);
-  });
-
-  it("inviteWhitelistIsOpen — FALSE when invitableRoles is configured", () => {
-    expect(makeWorkflow({ invitableRoles: ["admin"] }).exposeInviteWhitelistIsOpen()).toBe(false);
-  });
-
-  it("inviteWhitelistIsOpen — FALSE when allowAnyInviteRole acknowledges the open default", () => {
-    expect(makeWorkflow({ allowAnyInviteRole: true }).exposeInviteWhitelistIsOpen()).toBe(false);
-  });
-
-  it("inviteWhitelistIsOpen — FALSE when getAvailableRoles is overridden", () => {
-    class OverridingAuth extends TestableAuthWorkflow {
-      protected override getAvailableRoles(): string[] {
-        return ["admin"];
-      }
-    }
-    const { users, auth, consentStore } = makeDeps();
-    const wf = new OverridingAuth({}, users, auth, consentStore);
-    expect(wf.exposeInviteWhitelistIsOpen()).toBe(false);
   });
 });
 

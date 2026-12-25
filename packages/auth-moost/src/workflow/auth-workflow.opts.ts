@@ -28,17 +28,17 @@ export interface AuthWorkflowOpts {
    * they may actually delegate. If ARBAC is unreachable the list is used
    * verbatim (still a CLOSED whitelist, never fail-open).
    *
-   * An empty list lets nobody assign a role. Left unset there is NO whitelist:
-   * any role can be assigned. When unset, `getAvailableRoles` is not overridden, and
-   * `allowAnyInviteRole` is not set, a one-time warning fires the first time
-   * the admin invite flow runs.
+   * Unset or empty: no role can be given at an invite (unset also logs one
+   * warning, the first time the admin invite flow runs). Roles the server gives
+   * itself (`prepareUser`, `inferAdminRoles`) are not limited by this list, but
+   * whoever resends such an invite, or repeats it without a role, must be allowed
+   * to give every role it has when the list is not empty: name those roles too.
    */
   invitableRoles?: string[];
   /**
-   * Acknowledge an intentionally-unrestricted invite form — silences the
-   * "invite role whitelist is OFF" warning when `invitableRoles` is unset and
-   * `getAvailableRoles` is not overridden. Records intent only; it does not by
-   * itself relax or tighten enforcement. Default `false`.
+   * Let whoever may invite give ANY role, an administrator's included. Applies
+   * only when there is no list: `invitableRoles` is unset and
+   * `getAvailableRoles` is not overridden (or returns `undefined`). Default `false`.
    */
   allowAnyInviteRole?: boolean;
   /**

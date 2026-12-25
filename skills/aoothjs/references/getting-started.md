@@ -274,7 +274,7 @@ Rules of the wiring:
 - No `secure: false` for cookies.
 - `deliver()` in your `AuthWorkflow`: until then codes go nowhere, and the user is told that one was sent.
 - A policy for the second factor; `deviceTrust.secret` in `UserService` if devices can be trusted.
-- `invitableRoles` without `admin`. Not set means: whoever may invite can give any role.
+- `invitableRoles` without `admin`. Not set means: an invite gives no role.
 - Delete expired rows of sessions and waiting flows once a day: `deleteMany({ expiresAt: { $lt: Date.now() } })`.
 
 ## Tests

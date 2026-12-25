@@ -131,13 +131,13 @@ export class ReportsController {
 
 Permissions of the bundled parts:
 
-| Rule                                                                       | For                                                                                 |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `.allow("auth.change-password", "self")`, `.allow("auth.add-mfa", "self")` | own password, own second factor                                                     |
-| `.allow("auth.sessions", "read")`, `"revoke"`                              | own sessions                                                                        |
-| `.allow("auth.sessions", "readAny")`                                       | the sessions of **every** user                                                      |
-| `.allow("auth.invite", "start")`                                           | invite. **Set `invitableRoles` first**: without it this gives any role, `admin` too |
-| `.allow("auth.invite", "assign:sales")`                                    | give the role `sales`, with `invitableRoles` set                                    |
+| Rule                                                                       | For                                                   |
+| -------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `.allow("auth.change-password", "self")`, `.allow("auth.add-mfa", "self")` | own password, own second factor                       |
+| `.allow("auth.sessions", "read")`, `"revoke"`                              | own sessions                                          |
+| `.allow("auth.sessions", "readAny")`                                       | the sessions of **every** user                        |
+| `.allow("auth.invite", "start")`                                           | invite, without a role                                |
+| `.allow("auth.invite", "assign:sales")`                                    | give the role `sales`; it must be in `invitableRoles` |
 
 Never `"*"` on `auth.sessions` or `auth.invite`.
 

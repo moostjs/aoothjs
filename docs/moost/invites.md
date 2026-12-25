@@ -49,22 +49,21 @@ const manager = defineRole()
 
 ## Which roles may be given {#roles}
 
-::: danger Without a list, whoever may invite can make an administrator
-If you do not say which roles can be given, every role is accepted, `admin` too. The grant `auth.invite` / `start` is enough for that. The form offers no roles then, but a request by hand gets through. The only sign is one warning in the log of the server.
+An invite gives only the roles that you list in `invitableRoles`. Without the option, or with an empty list, nobody can pick a role: the form has no field for it, and a request by hand is refused.
 
-An empty list, `invitableRoles: []`, lets nobody give a role. Then hide the field with `collectRoles: false` as below.
+With permissions in the app, the person who invites also needs `assign:<role>` for each role. So a manager can hand out `sales`, and nothing else.
 
-Set `invitableRoles` before you give the first grant, and leave `admin` out of the list. With permissions in the app, the person who invites also needs `assign:<role>` for each role. So a manager can hand out `sales`, and nothing else.
-
-Do not write `.allow("auth.invite", "*")`: that includes `assign:` for every role in your list.
+::: danger Two ways to let people make administrators
+- `allowAnyInviteRole: true` instead of a list: whoever may invite can then give every role, `admin` too.
+- `.allow("auth.invite", "*")`: that includes `assign:` for every role in your list.
 :::
 
 - With the list and only the grant `start`, the person can invite, but give no role.
 - Without `@aooth/arbac-moost` the list counts as it is, for everybody who may invite.
-- For a list that depends on the person, override `getAvailableRoles()`. It then decides alone: `invitableRoles` and the `assign:` grants are not asked. Here an empty list allows none, and `undefined` allows all.
+- For a list that depends on the person, override `getAvailableRoles()`. It then decides alone: `invitableRoles` and the `assign:` grants are not asked. An empty list allows none, and so does `undefined`, unless `allowAnyInviteRole` is on.
 - A role that is not allowed is refused on the form with "Invalid role".
 
-To let nobody pick, return `{ collectRoles: false }` from `resolveAdminForm()`, and give the roles on the server. Submitted ones are then ignored:
+To give the roles on the server instead, return `{ collectRoles: false }` from `resolveAdminForm()`. Submitted ones are then ignored:
 
 ```ts
 protected override resolveAdminForm() {
@@ -76,7 +75,7 @@ protected override inferAdminRoles(invite: { email: string }) {
 }
 ```
 
-What `inferAdminRoles()` returns is added to the picked roles, and is **not** checked against the list.
+What `inferAdminRoles()` returns is added to the picked roles, and is **not** checked against the list. When people can pick roles too, put these roles into `invitableRoles` as well: whoever [resends an invite](./invite-resend#resend) must be allowed to give all of its roles.
 
 ## Who may invite {#who}
 

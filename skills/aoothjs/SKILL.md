@@ -48,7 +48,7 @@ The **`id` of the user** is the subject everywhere: sessions, permissions, flows
 5. **Do not write sign-in routes of your own.** Override methods of `AuthWorkflow`. Subclasses need `@Inherit()` and `@Controller()`.
 6. **Give the flows a table** (`storeStrategy()`), or a copied token of a half-done sign-in makes new sessions for ever.
 7. **`deliver()` does nothing by default.** Without it no code is sent, and nothing tells you.
-8. **Three doors are wider than they look:** `invitableRoles` not set lets anybody who may invite create an `admin`; `allowSignup` of the provider policy is `true` by default; the first second factor needs only the password.
+8. **Two doors are wider than they look:** `allowSignup` of the provider policy is `true` by default; the first second factor needs only the password.
 9. **Install the rate limit**, set `trustProxy` behind a proxy, and share the counters (Redis) between instances.
 10. **After a change of password, lock or deactivation in your own code** call `auth.revokeAllForUser(id)`. The flows do it, `UserService` does not.
 11. **Never send a user row to a browser, never pass a request body to `users.update()`**, and keep `roles`, `username`, email and phone columns, `password`, `account`, `mfa` out of what a role may write.

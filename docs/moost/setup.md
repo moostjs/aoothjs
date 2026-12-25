@@ -143,7 +143,7 @@ Leave out `MoostArbac`, `ArbacUserProviderToken` and `arbacAuthorizeInterceptor`
 - **Cookies with `Secure`.** That is the default: check that no `secure: false` from your laptop is left. See [Cookies and CSRF](./cookies).
 - **A second factor.** Decide [who needs one](./mfa-policy), and set the secret for [trusted devices](/user/trusted-devices) if you use them.
 - **Mail and SMS.** Until you write [`deliver()`](./flow-setup), codes go nowhere, and the user is told that one was sent.
-- **`invitableRoles`,** the list of roles that an [invite](./invites) may give. Leave `admin` out.
+- **`invitableRoles`,** the list of roles that an [invite](./invites) may give. Without it an invite gives none. Leave `admin` out.
 - **Clean up.** Expired sessions and flows stay in their tables. Delete them once a day.
 
 ```ts

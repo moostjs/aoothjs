@@ -50,11 +50,11 @@ Grants: `.allow("auth.invite", "start")` to invite, `.allow("auth.invite", "assi
 
 ## Roles
 
-- **`invitableRoles` not set: every role is accepted, `admin` too**, from anybody who may invite. The form offers none, but a request by hand gets through; one warning in the log. `allowAnyInviteRole: true` only silences it.
-- `invitableRoles: []`: nobody can give a role. Then return `{ collectRoles: false }` from `resolveAdminForm()`.
+- An invite gives only roles from `invitableRoles`. Not set or `[]`: nobody can pick a role ("Invalid role"), the form has no field for it. Not set also logs one warning.
+- **`allowAnyInviteRole: true` without a list: whoever may invite can give every role, `admin` too.**
 - With arbac the person also needs `assign:<role>`; without it the list counts as it is.
-- `getAvailableRoles()`: a list per person. It then decides alone; `[]` allows none, `undefined` all.
-- `inferAdminRoles({ email, … })`: roles that the server adds. Not checked against the list.
+- `getAvailableRoles()`: a list per person. It then decides alone; `[]` allows none, `undefined` too unless `allowAnyInviteRole` is on.
+- `inferAdminRoles({ email, … })`: roles that the server adds. Not checked against the list; but if people can pick roles too, name these in `invitableRoles` as well, for the resend.
 
 ## Who may invite
 
@@ -100,7 +100,7 @@ resend: { "wfs": "…", "input": { "action": "resend", "formData": { "email": "c
 | Columns, `app`, `invitedBy`          | new                                                                                                    | stay       |
 | `prepareUser()`, `inferAdminRoles()` | run                                                                                                    | do not run |
 
-Both make a new link and end the old one. Who resends needs the right to give all roles of the invite. Password, factors and confirmed address of a half-done accept are deleted; a picked user name, consents and your columns stay. If a stranger may have opened the old link, revoke and invite anew.
+Both make a new link and end the old one. Who resends needs the right to give all roles of the invite (no check when nobody can pick a role). Password, factors and confirmed address of a half-done accept are deleted; a picked user name, consents and your columns stay. If a stranger may have opened the old link, revoke and invite anew.
 
 **Revoke with `users.revokeInvitation(id)`**, never with `deleteUser()`: it deletes only while the invite is open, and returns `false` otherwise. There is no ready route: write one that checks the shop. List: `filter: { "account.pendingInvitation": true }`, and return picked columns, never the row.
 
