@@ -7153,9 +7153,11 @@ export class AuthWorkflow {
 
   /**
    * Best-effort write of a confirmed channel value into its handle column.
-   * Swallows `ALREADY_EXISTS` — the value is already a handle on ANOTHER
-   * account (e.g. two accounts legitimately sharing one phone for MFA): the
-   * second account keeps the factor as MFA-only and is simply not promoted.
+   * The value can be a handle of ANOTHER account already (e.g. two accounts
+   * legitimately sharing one phone for MFA): the second account keeps the
+   * factor as MFA-only and is simply not promoted. That is looked up first,
+   * because a refused write ends the transaction of an app that runs the
+   * request in one (PostgreSQL); `ALREADY_EXISTS` is left for a race.
    * Any other store error propagates. (`UserService.update` translates a
    * unique-index `CONFLICT` to `ALREADY_EXISTS` for both store adapters.)
    */
@@ -7164,6 +7166,8 @@ export class AuthWorkflow {
     field: string,
     value: string,
   ): Promise<void> {
+    const holder = await this.users.findByHandle(value);
+    if (holder && holder.id !== subject) return;
     try {
       await this.users.update(subject, { [field]: value });
     } catch (err) {
