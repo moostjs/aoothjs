@@ -161,7 +161,7 @@ class DynamicClientRegistration {
 }
 ```
 
-Takes the body of a registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)), and throws a [`ClientRegistrationError`](#clientregistrationerror) for a wrong one.
+Takes the body of a registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)), leaves out what [cannot be registered](/moost/authz-connectors#registration), and throws a [`ClientRegistrationError`](#clientregistrationerror) for a wrong one.
 
 | Option              | Default                                                                                            |
 | ------------------- | -------------------------------------------------------------------------------------------------- |

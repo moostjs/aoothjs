@@ -125,7 +125,7 @@ If there is only one such assistant, you can do without registration: enter it b
 
 The request must be JSON.
 
-- **Addresses:** up to 5, of at most 512 characters, with `https`. Programs on the user's computer may use `http://127.0.0.1`, `[::1]` or `localhost`, and there any port. All else must match exactly at the sign-in. Addresses such as `myapp://` are refused.
+- **Addresses:** up to 5, of at most 512 characters, with `https`. Programs on the user's computer may use `http://127.0.0.1`, `[::1]` or `localhost`, and there any port. All else must match exactly at the sign-in. Others, such as `myapp://`, are left out. An app without any good address is refused. The answer lists what was registered.
 - **`token_endpoint_auth_method`:** `none` (the default) or `client_secret_post`. The secret is in the answer once; your table has a hash. Anything else is refused.
 - **`grant_types`:** `authorization_code` is required. `refresh_token` counts if it is named, or if the app names none. The answer lists what you really support.
 - **`client_name`:** up to 128 characters, without control characters. It is text of a stranger. The [consent screen](./authz-consent) shows it next to the host.

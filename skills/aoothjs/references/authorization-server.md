@@ -115,7 +115,7 @@ export class ShopAuthorizeController extends AuthorizeController {
 
 - **`resource` must be yours** (the MCP server that the connector wants a token for): the origin of `getIssuer()` with any path, else `invalid_target`. MCP server on another origin: `protected override ownResources() { return [...super.ownResources(), "https://api.shop.example"]; }`; each address covers all below it. Without this check a stranger's MCP server gets tokens of your app.
 - `POST /auth/register` is open to everybody. A registration alone opens nothing. `maxClients` is 1000: when it is full, new apps are refused.
-- An app can register: 5 addresses of 512 characters (`https`, or loopback with any port), name of 128, scope of 256, methods `none` or `client_secret_post`. Its name is text of a stranger; the host is what counts. Show **all** hosts.
+- An app can register: 5 addresses of 512 characters (`https`, or loopback with any port; others are left out, and an app with none is refused), name of 128, scope of 256, methods `none` or `client_secret_post`. Its name is text of a stranger; the host is what counts. Show **all** hosts.
 - Refresh tokens are opt-in: `refresh.ttl` (30 d) is a fixed end: a refresh does not move it, and no access token lives longer. The last token gets the same pair again for `graceMs` (30 s); after that a second use ends the connection. `/auth/refresh` refuses these tokens.
 - A policy of your own around it passes **all** of `args` on in `authenticateClient(args)`: without `codeRedeemed` connectors in use are deleted. Refuse with `AuthorizeError`; another error is a `500`.
 

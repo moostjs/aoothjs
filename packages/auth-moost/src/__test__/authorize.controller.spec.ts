@@ -1086,6 +1086,14 @@ describe("AuthorizeController — MCP connectors (RFC 8414 + RFC 7591 + dynamic 
     expect((wantsSecret.body as { error: string }).error).toBe("invalid_client_metadata");
   });
 
+  it("the answer lists the redirect_uris that were registered", async () => {
+    const res = await h.request(
+      "/auth/register",
+      registerJson({ redirect_uris: ["assistant://callback", DYN_REDIRECT] }),
+    );
+    expect(res).toMatchObject({ status: 201, body: { redirect_uris: [DYN_REDIRECT] } });
+  });
+
   it("guard rejections surface as 7591 errors; the cap rejects-when-full", async () => {
     const guarded = await buildDcrApp({
       guard: () => {
