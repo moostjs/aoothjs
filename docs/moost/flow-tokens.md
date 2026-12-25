@@ -40,14 +40,14 @@ In a step of your own that checks a secret, call [`renewStateToken()`](./custom-
 
 ## How long a form waits {#paused-state-lifetime}
 
-| The run waits at                                                                            | It ends                                                                                  |
-| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| an [invite link](./invite-delivery), and the forms until the password is set                | 7 days after the invite was sent. Opening it does not make it longer                     |
-| the forms of an invite after the password                                                   | after `defaultTtl`, and with the link at the latest                                      |
-| each form of a [recovery](./recovery), after the address was sent                           | after an hour, `recoveryStateTtlMs`. A wrong code does not start it again, a reload does |
-| a [sign-in or recovery link](./magic-link-flow), and its form "Continue as …"               | after 15 minutes, `magicLinkTtlMs`                                                       |
-| everything else in your table: second factor, terms, sign-up, profile pages, your own flows | after the `defaultTtl` that you give to `HandleStateStrategy`                            |
-| a form whose state the client holds                                                         | never                                                                                    |
+| The run waits at                                                                            | It ends                                                                                                             |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| an [invite link](./invite-delivery), and the forms until the password is set                | 7 days after the invite was sent. Opening it does not make it longer                                                |
+| the forms of an invite after the password                                                   | after `defaultTtl`, and with the link at the latest                                                                 |
+| each form of a [recovery](./recovery), after the address was sent                           | after an hour, `recoveryStateTtlMs`. A wrong code does not start it again, a reload does                            |
+| a [sign-in or recovery link](./magic-link-flow), and its form "Continue as …"               | after 15 minutes, `magicLinkTtlMs`                                                                                  |
+| everything else in your table: second factor, terms, sign-up, profile pages, your own flows | after the [`defaultTtl`](https://moost.org/wf/state#how-long-a-run-can-wait) that you give to `HandleStateStrategy` |
+| a form whose state the client holds                                                         | never                                                                                                               |
 
 ::: warning Give `defaultTtl`
 Without it, sign-ins that nobody finished wait for ever. An hour is a good value. Expired rows are not deleted by themselves: see [the list for production](./setup#production).

@@ -72,7 +72,7 @@ export async function start() {
 | `refreshOn`      | `[401]`           | Status codes that start a refresh                                                                                                                 |
 | `fetch`          | the global one    | Another `fetch`, for tests or a server                                                                                                            |
 
-The result has the type of `fetch`, so you can give it to any client that accepts one. Every request is sent with `credentials: "include"`. For another origin the server must allow that with CORS.
+The result has the type of `fetch`, so you can give it to any client that accepts one. Every request is sent with `credentials: "include"`. For another origin the server must allow that with [CORS](https://moost.org/webapp/headers#cors).
 
 ## Next steps
 

@@ -69,7 +69,7 @@ For a [sign-in route of your own](/moost/cookies):
 | `clearCookies()`                           | deletes both                                                                                                                                 |
 | `buildLoginResponse(userId, issue, opts?)` | the body of the answer, an [`AuthLoginResponse`](#dtos). It has the tokens only with `exposeTokensInBody`, or with `opts.exposeTokens: true` |
 | `buildFinishedCookies(issue)`              | the cookies in the form that the end of a flow takes. `undefined` when cookies are off                                                       |
-| `cookieAttrs(extra?)`                      | the attributes of the access cookie, for a cookie of your own                                                                                |
+| `cookieAttrs(extra?)`                      | the attributes of the access cookie, for [a cookie of your own](https://wooks.moost.org/webapp/cookies#set)                                  |
 | `extractToken()`                           | the token of the request, as it was sent                                                                                                     |
 | `options`                                  | the options of the guard, with all defaults                                                                                                  |
 
@@ -220,7 +220,7 @@ The routes of this package [bring their own limits](/moost/rate-limit-bundled).
 new WfTriggerProvider(wf: MoostWf, auth: AuthCredential);
 ```
 
-Starts and continues the flows, keeps their state, and hands out links. Extend it with `@Injectable()`, and put your class into the replace registry. Guide: [Set Up the Flows](/moost/flow-setup#trigger).
+Starts and continues the flows, keeps their state, and hands out links. Extend it with `@Injectable()`, and put your class into the [replace registry](https://moost.org/moost/di/provide-inject#replace-a-class). Guide: [Set Up the Flows](/moost/flow-setup#trigger).
 
 | Member                                          | Default                                                             | Meaning                                                                                                                                            |
 | ----------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -351,7 +351,7 @@ Policies, stores and the signer are in [`@aooth/auth/authz`](./auth-authz). Guid
 new AuthorizeController(auth, policy, pending, codes, users?);
 ```
 
-Moost passes the arguments. Register the policy and the stores under these keys in the provide registry:
+Moost passes the arguments. Register the policy and the stores under these keys in the [provide registry](https://moost.org/moost/di/provide-inject#provide-a-value):
 
 | Key                                 | Holds                                                                       |
 | ----------------------------------- | --------------------------------------------------------------------------- |

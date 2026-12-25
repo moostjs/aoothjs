@@ -89,7 +89,7 @@ export class SignIn extends AuthWorkflow {
 }
 ```
 
-`id` is the id of the provider, `icon` a CSS class of your own. The [form components](./spa-components) draw the button "Continue with Google".
+`id` is the id of the provider, `icon` [a CSS class](https://ui.atscript.dev/styling/icons) of your own. The [form components](./spa-components) draw the button "Continue with Google".
 
 ## 4. Register everything
 

@@ -18,7 +18,7 @@ Times are in milliseconds, `0` means never. "Secret" fields must never leave the
 | ---------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
 | `id`             | Never changes. Sessions, permissions and your own tables point to it                                                | yes                                 |
 | `username`       | A [login name](./find-users), unique                                                                                | to others only if your app wants it |
-| `version`        | Goes up with each write. The store writes it                                                                        | yes                                 |
+| `version`        | [Goes up with each write](https://db.atscript.dev/api/versioning). The store writes it                              | yes                                 |
 | `password`       | [below](#password)                                                                                                  | no                                  |
 | `account`        | [below](#account)                                                                                                   | parts, to administrators            |
 | `mfa`            | [below](#mfa)                                                                                                       | with `getAvailableMfaMethods()`     |

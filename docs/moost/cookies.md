@@ -83,7 +83,7 @@ Two gaps remain:
 - **Other subdomains are the same site.** A page on `blog.shop.example` can send a form to `shop.example`, with the cookies.
 - **`GET` requests by a link do carry the cookies.** So a `GET` route must never change anything.
 
-If you do not control every subdomain, or set `sameSite: "none"`, also check where a request comes from. Browsers name the sender in the `Origin` header, and a page cannot change it:
+If you do not control every subdomain, or set `sameSite: "none"`, also [check where a request comes from](https://moost.org/moost/interceptors#refuse-an-event). Browsers name the sender in the `Origin` header, and a page cannot change it:
 
 ```ts
 // src/own-origin.ts

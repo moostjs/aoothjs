@@ -82,7 +82,7 @@ Extend `AsArbacValueHelpController` and write `query()` and `getOne()`, as in th
 
 ## In the forms
 
-A field of a form that points to `Reason` shows a selection only to somebody who may read `reasons`. For all others [`/meta`](./db-meta) leaves the link out, and the field is a plain input.
+A field of a form that [points to `Reason`](https://ui.atscript.dev/forms/references) shows a selection only to somebody who may read `reasons`. For all others [`/meta`](./db-meta) leaves the link out, and the field is a plain input.
 
 ## Next steps
 

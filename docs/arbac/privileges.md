@@ -4,7 +4,7 @@ description: Give a role permissions for a database table - read, insert, update
 
 # Permissions for a Table
 
-A table with an [ARBAC controller](/moost/db-controllers) has a REST API, and each request needs a permission. These functions give them, so that you do not have to know the names of the actions:
+A table with an [ARBAC controller](/moost/db-controllers) has [a REST API](https://db.atscript.dev/http/), and each request needs a permission. These functions give them, so that you do not have to know the names of the actions:
 
 ```ts
 import { allowTableOps, allowTableRead, defineRole } from "@aooth/arbac";
@@ -74,7 +74,7 @@ The lists are exported too, for functions of your own: `TABLE_OP_ACTIONS`, `TABL
 allowTableOps("orders", ["insert", "meta"]);
 ```
 
-A form asks the server for its fields. `meta` allows that without allowing to read the orders.
+A form asks the server for [its fields](https://db.atscript.dev/http/meta). `meta` allows that without allowing to read the orders.
 
 ## Different limits for reading and writing {#definetableaccess-one-policy-per-table}
 
@@ -147,7 +147,7 @@ There is no action `delete`, and no error tells you: everybody can go on deletin
 - A wrong name throws at the start.
 :::
 
-`read` includes the search by place, `/geo`. For a role that may read, but not search by place, add `.deny("orders", "geo")`.
+`read` includes the [search by place](https://db.atscript.dev/search/geo-search), `/geo`. For a role that may read, but not search by place, add `.deny("orders", "geo")`.
 
 ## Next steps
 

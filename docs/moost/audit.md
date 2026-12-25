@@ -4,7 +4,7 @@ description: Write down who did what - every request with its answer, refused on
 
 # Audit Log
 
-Aooth does not write an audit log. Two interceptors give you one for all requests: the first sees what worked, the second what was refused or failed.
+Aooth does not write an audit log. Two [interceptors](https://moost.org/moost/interceptor-hooks#log-what-really-happened) give you one for all requests: the first sees what worked, the second what was refused or failed.
 
 ```ts
 // src/audit.ts
@@ -60,7 +60,7 @@ app.applyGlobalInterceptors(
 ```
 
 ::: warning `BEFORE_ALL` is needed
-A request that the guard, the permission check or a rate limit refuses never gets to interceptors that come later. With another priority, exactly the refused requests are missing in your log.
+A request that the guard, the permission check or a rate limit refuses never gets to interceptors that [come later](https://moost.org/moost/interceptors#order). With another priority, exactly the refused requests are missing in your log.
 :::
 
 - An address that no route has is recorded too, with the `kind` `Moost.` and no action. If scanners fill your log, leave these out with `if (!action) return;` below the line with `useArbac()`.

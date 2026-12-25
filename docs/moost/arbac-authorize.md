@@ -4,7 +4,7 @@ description: Check a permission before every route - install the interceptor, na
 
 # Protect Routes
 
-One interceptor asks the [roles](/arbac/builder) before each route. A route that no role allows is a `403`, also one that you add tomorrow.
+One [interceptor](https://moost.org/moost/interceptors) asks the [roles](/arbac/builder) before each route. A route that no role allows is a `403`, also one that you add tomorrow.
 
 ```ts
 import { arbacAuthorizeInterceptor } from "@aooth/arbac-moost";
@@ -50,7 +50,7 @@ A role allows it with `.allow("reports", "read")`. Without that, the answer is:
 Without the interceptor, a controller of your own answers everybody, and its `@ArbacResource` does nothing. The ready routes of a [table with permissions](./db-controllers) always check, but a route that you add to such a controller does not.
 :::
 
-The check also runs for WebSocket messages and commands. In a message, the user is the one who [opened the connection](./auth-guard#websocket). A refused message is answered with the error code `500` and the text `Internal Error`, not with a `403`; the reason is in the log. A command has no signed-in user, so there your user class must find one in another way.
+The check also runs for WebSocket messages and commands. In a message, the user is the one who [opened the connection](./auth-guard#websocket). [A refused message](https://moost.org/wsapp/errors#in-a-guard) is answered with the error code `500` and the text `Internal Error`, not with a `403`; the reason is in the log. A command has no signed-in user, so there your user class must find one in another way.
 
 `@ArbacAuthorize()` installs the check for one controller or route. Use it only in an app that must not check the rest.
 

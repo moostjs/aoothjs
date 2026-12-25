@@ -68,7 +68,7 @@ export class SignIn extends AuthWorkflow {
 }
 ```
 
-Import the three classes as values, not with `import type`: Moost finds the services by them.
+Import the three classes as values, not with `import type`: Moost [finds the services by them](https://moost.org/moost/di/).
 
 ### General
 

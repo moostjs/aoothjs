@@ -33,7 +33,7 @@ export annotate AuthorizeConsentForm as ShopConsent {
 }
 ```
 
-The sentences are [translated](./messages#forms) by their English text. A sentence of your own needs a new `@ui.form.fn.value` on the field `notice`. Keep the host in it, and show the name as plain text.
+The sentences are [translated](./messages#forms) by their English text. A sentence of your own needs a new [`@ui.form.fn.value`](https://ui.atscript.dev/forms/dynamic-fields#computed-values) on the field `notice`. Keep the host in it, and show the name as plain text.
 
 ## Skip the password for a signed-in user {#consent-only}
 

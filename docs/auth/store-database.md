@@ -56,7 +56,7 @@ export interface Session extends AoothAuthCredential {
 }
 ```
 
-The table has the same name as before, so the sessions in it stay, and the columns are added. With another name everybody is signed out once.
+The table has the same name as before, so the sessions in it stay, and [the columns are added](https://db.atscript.dev/sync/change-fields). With another name everybody is signed out once.
 
 `src/auth.ts` then uses the model:
 
@@ -107,7 +107,7 @@ Without the column the store drops address, browser and label, and warns once. I
 ## Delete expired rows
 
 ::: warning Old rows stay
-An expired row is deleted only when somebody presents its token, or when the sessions of its user are listed. Rows of users who do not come back stay, and each refresh leaves two. Delete them on a schedule:
+An expired row is deleted only when somebody presents its token, or when the sessions of its user are listed. Rows of users who do not come back stay, and each refresh leaves two. [Delete them](https://db.atscript.dev/api/crud#delete) on a schedule:
 :::
 
 ```ts

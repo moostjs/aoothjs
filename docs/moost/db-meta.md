@@ -46,7 +46,7 @@ Insert and update count together: a field that one of the two may write is not m
 
 The roles are asked at every request, so a changed role shows at once. Only the work after that is saved: users with the same rights share one prepared answer.
 
-- The answer has an `ETag`, and a client that has it already gets a `304`. It is sent with `Cache-Control: private, no-cache` and `Vary: Authorization, Cookie`. The first answer after a start has no `ETag`.
+- The answer has an [`ETag`](https://db.atscript.dev/http/meta#caching), and a client that has it already gets a `304`. It is sent with `Cache-Control: private, no-cache` and `Vary: Authorization, Cookie`. The first answer after a start has no `ETag`.
 - 64 answers are kept for each controller. If you have more different combinations of rights, raise the number: `arbac.setMetaMemo({ max: 200 })`. `arbac.setMetaMemo(false)` switches it off. `arbac` is your `MoostArbac`.
 - **When you override [`applyMetaOverlay()`](https://db.atscript.dev/http/meta-hooks#applymetaoverlay), never change the object that `super` returns.** Other users get the same one, and it is frozen. Return a copy.
 

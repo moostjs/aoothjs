@@ -29,7 +29,7 @@ A **session** is one sign-in on one device. The **access token** goes with each 
 
 ## Flow
 
-A flow is a process with several steps that the server leads: sign-in, sign-up, invite, forgotten password, change password, second factors. It stops where it needs input, answers with a **form**, and goes on when the form comes back. The class `AuthWorkflow` has all of them. You change a flow by [overriding a method](/moost/flow-policies). See [Sign-In Flows](/moost/workflows).
+[A flow](https://moost.org/wf/) is a process with several steps that the server leads: sign-in, sign-up, invite, forgotten password, change password, second factors. It stops where it needs input, answers with a **form**, and goes on when the form comes back. The class `AuthWorkflow` has all of them. You change a flow by [overriding a method](/moost/flow-policies). See [Sign-In Flows](/moost/workflows).
 
 ## Role and permission
 
@@ -58,7 +58,7 @@ The controllers for tables, `AsArbacDbController` and its relatives, apply it fo
 
 ## Guard
 
-The guard, `authGuardInterceptor()`, reads the token of each request and finds the user. Routes are closed unless you mark them with `@Public()`. Behind it, `arbacAuthorizeInterceptor` checks the permission. Both are [installed once](/moost/setup) for the whole app. See [Require a Signed-In User](/moost/auth-guard).
+[The guard](https://moost.org/webapp/guards), `authGuardInterceptor()`, reads the token of each request and finds the user. Routes are closed unless you mark them with `@Public()`. Behind it, `arbacAuthorizeInterceptor` checks the permission. Both are [installed once](/moost/setup) for the whole app. See [Require a Signed-In User](/moost/auth-guard).
 
 ## Store
 

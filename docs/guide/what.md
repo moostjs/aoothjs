@@ -36,7 +36,7 @@ The [Quick Start](/guide/quick-start) builds this server.
 
 ## What it does for you
 
-- **Sign-in, ready to run.** Password, second factor, sign-up, invites and a forgotten password are [flows](/moost/workflows) on the server. They ask for their input with forms that you can show in your own page.
+- **Sign-in, ready to run.** Password, second factor, sign-up, invites and a forgotten password are [flows](/moost/workflows) on the server. They ask for their input with forms that you can [show in your own page](https://ui.atscript.dev/workflows/).
 - **Users in your own table.** Accounts live in [your database](/guide/atscript-db), next to the columns that you add.
 - **Sessions that you can end.** You can list the [devices of a user](/auth/sessions) and sign out one of them, or all.
 - **Permissions by role.** A role allows [actions](/arbac/), and for a [table](/moost/db-controllers) also decides which rows and columns.

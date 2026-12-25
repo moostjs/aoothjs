@@ -23,7 +23,7 @@ export interface User extends AoothArbacUserCredentials {
 }
 ```
 
-Only `@db.table` is required. From Aooth come `id`, `username`, `roles`, `password`, `account` (active, locked, last sign-in), `mfa`, and two lists of devices. You cannot declare them again: the compiler refuses it. To add a rule to one, use [`annotate`](/user/find-users#lower-case). [The User Record](/user/credentials) explains each field.
+Only [`@db.table`](https://db.atscript.dev/api/tables#declaring-a-table) is required. [`@expect.maxLength`](https://atscript.dev/packages/typescript/validation-rules) limits the length of a text, and [`@db.default.now`](https://db.atscript.dev/api/defaults) fills in the time. From Aooth come `id`, `username`, `roles`, `password`, `account` (active, locked, last sign-in), `mfa`, and two lists of devices. You cannot declare them again: [the compiler refuses it](https://atscript.dev/packages/typescript/combine-types#extend-an-interface). To add a rule to one, use [`annotate`](/user/find-users#lower-case). [The User Record](/user/credentials) explains each field.
 
 `@arbac.attribute` marks a column that [roles may read](/moost/atscript).
 
@@ -66,6 +66,8 @@ import { AoothAuthCredential } from '@aooth/auth/atscript-db/model'
 export interface Session extends AoothAuthCredential {
 }
 ```
+
+There are [more ways to add the model of a package](https://db.atscript.dev/sync/configuration#packaged-models).
 :::
 
 How sync works, and how to run it in production, is in [Schema Sync](https://db.atscript.dev/sync/).
@@ -89,7 +91,7 @@ protected override prepareUser() {
 }
 ```
 
-When you add a required column to a table that has users already, their rows get an empty text, or the value of `@db.default`. A role that compares the region then finds nothing for these users until you fill it.
+When you add a [required column](https://db.atscript.dev/sync/change-fields#required) to a table that has users already, their rows get an empty text, or the value of `@db.default`. On MongoDB, without a default, the field stays missing. A role that compares the region then finds nothing for these users until you fill it.
 
 ## Sign in by email or phone {#email-and-phone}
 
@@ -106,7 +108,7 @@ phone?: string
 ```
 
 - The store finds these columns by itself. Sign-in and password recovery then accept the address, and sign-up and invites write it to the column.
-- **`@db.index.unique` is required.** Without it two accounts could have the same address, so Aooth does not use the column, and logs `the email handle is DISABLED`. Take the message seriously: a forgotten password then sends no mail.
+- **[`@db.index.unique`](https://db.atscript.dev/api/indexes#unique-index) is required.** Without it two accounts could have the same address, so Aooth does not use the column, and logs `the email handle is DISABLED`. Take the message seriously: a forgotten password then sends no mail.
 - Letters must match exactly: `Ana@shop.example` does not find `ana@shop.example`. Mark the column with `@normalize.lowercase`, and it does: [Upper and lower case](/user/find-users#lower-case).
 - One column for each of the two. A second `@aooth.user.email` stops the start.
 
@@ -115,7 +117,7 @@ What happens when a user name looks like the address of somebody else is explain
 ## The user table in your API {#http}
 
 ::: danger A read grant without a list of columns gives away password hashes
-The hash of the password, the secret of the authenticator app and the device tokens are ordinary columns. With `allowTableRead("users")` and a controller for the table, `GET /users/query` returns all of them.
+The hash of the password, the secret of the authenticator app and the device tokens are ordinary columns. With `allowTableRead("users")` and a [controller for the table](https://db.atscript.dev/http/), `GET /users/query` returns all of them.
 :::
 
 Name the columns that may be read. A list with `1` is safer than one with `0`, because a column that you add later stays hidden:

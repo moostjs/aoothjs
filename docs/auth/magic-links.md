@@ -36,7 +36,7 @@ export async function useLink(kind: string, token: string) {
 What is in the store of `AuthCredential` without a `kind` is a session: the token from the mail would work as a sign-in for every request, without being used up. And a user who signs out everywhere would lose their links. Take another table, another Redis `prefix`, or another memory store.
 :::
 
-In production take [Redis](./store-redis) with `prefix: "shop:links"`, or a [table](./store-database) of its own:
+In production take [Redis](./store-redis) with `prefix: "shop:links"`, or a [table](./store-database) [of its own](https://db.atscript.dev/api/tables#declaring-a-table):
 
 ```atscript
 // src/link.as

@@ -83,7 +83,7 @@ export class SignIn extends AuthWorkflow {
 
 ## Test your rules {#test}
 
-Steps cannot be called one by one. Start the app in the test, with memory stores, and send requests:
+Steps cannot be called one by one. [Start the app in the test](https://moost.org/wf/testing#test-a-flow-over-http), with memory stores, and send requests:
 
 ```ts
 import { AuthCredential, CredentialStoreMemory } from "@aooth/auth";

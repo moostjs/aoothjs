@@ -18,7 +18,7 @@ A hook on a route takes the place of the hook with the same name in the app. The
 
 ## One transaction {#transaction}
 
-If the users, the state of the runs and your own tables are in one database, let each request succeed or fail as a whole:
+If the users, the state of the runs and your own tables are in one database, let each request [succeed or fail as a whole](https://db.atscript.dev/api/transactions):
 
 ```ts
 // src/trigger.ts
@@ -42,7 +42,7 @@ Say [`afterSignup()`](./flow-hooks#failure) fails in the last request of a sign-
 - **The state must be in the same database.** With a [store](./flow-setup#state) somewhere else, or without one, a failed request loses the token, or keeps an old one alive.
 - **A mail that was sent is not taken back.** A [queue](/auth/delivery#do-not-wait-for-the-provider) in the same database is.
 - **A wrong password or code still counts.** The bundled steps answer it with the form, and that is a success for the transaction. Do the same in [your steps](./custom-steps#secret): an `HttpError` takes back the count, and an attacker can guess for ever.
-- `run()` may be called again, after a deadlock for example. Each call starts from the same request.
+- `run()` may be [called again](https://db.atscript.dev/api/transactions#retrying), after a deadlock for example. Each call starts from the same request.
 
 ## Refuse a run {#before-resume}
 

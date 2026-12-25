@@ -78,8 +78,8 @@ async copy(@DbActionID() id: { id: number }) {
 - **`writeOptions()` does not apply `allowedFields` and `set`.** Choose the fields yourself, as above. Never write the body of a request as it is.
 - **`projection` is not applied** to what you return. Select the fields yourself.
 - Combine filters with `filter(own)`. In `{ ...scope.filter(), region }` your `region` replaces that of the scope, and the rule is gone.
-- `updateMany()` and `deleteMany()` take a filter: use `scope.filter()` there. They do not run `check`.
-- For an insert that skips existing rows, pass the option to both: `writeOptions(table, { onConflict: "ignore" })`.
+- [`updateMany()`](https://db.atscript.dev/api/crud#update-many) and `deleteMany()` take a filter: use `scope.filter()` there. They do not run `check`.
+- For an insert that skips existing rows, pass [the option](https://db.atscript.dev/api/upsert#insert-ignore) to both: `writeOptions(table, { onConflict: "ignore" })`.
 
 `useArbacDbScope()` works in every Moost controller, not only in those of a table.
 

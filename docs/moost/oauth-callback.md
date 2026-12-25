@@ -128,7 +128,7 @@ For this, page and server must be on the same host. If you [check the origin of 
 
 The path starts with `/auth/`, like the routes of the server:
 
-- **The development server** often sends all of `/auth` to the API. Leave out the `GET` of the callback, in Vite like this:
+- **The development server** often sends all of `/auth` to the API. Leave out the `GET` of the callback, in [Vite](https://vite.dev/config/server-options#server-proxy) like this:
 
   ```ts
   // vite.config.ts

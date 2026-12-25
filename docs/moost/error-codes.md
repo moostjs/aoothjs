@@ -95,7 +95,7 @@ These come from `/auth/trigger`, `/auth/change-password` and `/auth/add-mfa`. Af
 | `400`  | `ARBAC_MIXED_REPLACE` `{field}`                         | the rows of one `PUT` differ in a way that a limit cannot handle: send them one by one                     |
 | `400`  | `ARBAC_INVALID_QUERY_STRING` `{error}`                  | the query cannot be read                                                                                   |
 
-A row that the user may not see is `404 NOT_FOUND`, just like one that does not exist. The errors of tables themselves are on [db.atscript.dev](https://db.atscript.dev).
+A row that the user may not see is `404 NOT_FOUND`, just like one that does not exist. The errors of tables themselves are in the [docs of Atscript DB](https://db.atscript.dev/http/errors#all-codes).
 
 ## Too many requests {#rate-limit}
 

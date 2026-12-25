@@ -65,7 +65,7 @@ The guard takes the token from `Authorization: Bearer …`, else from the cookie
 A client can send its body slowly, for minutes. When the body is in, the guard looks at the session again, and the [permission check](./arbac-authorize) reads the roles again, before your handler or the table gets the data. So a right that was taken away meanwhile is gone. Read [scopes](./check-in-code#scopes) inside the handler: a parameter of the handler that reads them runs before the body is in.
 
 ::: warning Uploads that you read as a stream
-With `@BodyStream()`, `@FormParts()`, `@UploadedFile()` or a [proxy](https://moost.org/webapp/proxy), your code works while the body still arrives, so nobody asks again. If that matters, ask before you keep the result:
+With `@BodyStream()`, `@FormParts()`, [`@UploadedFile()`](https://moost.org/webapp/uploads) or a [proxy](https://moost.org/webapp/proxy), your code works while the body still arrives, so nobody asks again. If that matters, ask before you keep the result:
 
 ```ts
 import { AuthCredential } from "@aooth/auth";
@@ -149,7 +149,7 @@ In an app without a global guard, `@AuthGuarded()` installs it for one class or 
 
 ## WebSockets and other events {#websocket}
 
-The guard checks HTTP requests. A WebSocket starts as one, so the guard protects the route with `@Upgrade()`: without a session the connection is refused with a `401`. After that nobody asks again.
+The guard checks HTTP requests. A WebSocket starts as one, so the guard protects the route with [`@Upgrade()`](https://moost.org/wsapp/integration): without a session the connection is refused with a `401`. After that nobody asks again.
 
 ```ts
 // src/chat.ts
