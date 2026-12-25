@@ -4,6 +4,7 @@ import { BetterSqlite3Driver, SqliteAdapter } from "@atscript/db-sqlite";
 import { Controller, Inherit, Injectable } from "moost";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 
+import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
 import { FederatedWorkflow, googleProfile, prepareFederatedApp } from "./federated-utils";
 import { FederatedUser } from "./fixtures/federated-user.as";
 
@@ -14,13 +15,22 @@ import { FederatedUser } from "./fixtures/federated-user.as";
 let driver: BetterSqlite3Driver;
 let table: AtscriptDbTable;
 let down: boolean;
+const asked: unknown[] = [];
+const verified: unknown[] = [];
+
+type Input = { email?: string; emailVerified?: boolean };
 
 @Inherit()
 @Injectable()
 @Controller()
 class TenantWorkflow extends FederatedWorkflow {
-  protected override prepareUser({ email }: { email?: string }) {
+  protected override resolveFederatedEmailTrust(ctx: AuthWfCtx) {
+    asked.push(ctx.oauth?.provider);
+    return ctx.oauth?.provider !== "google"; // a deny list: it must know the provider
+  }
+  protected override prepareUser({ email, emailVerified }: Input) {
     if (down) throw new Error("tenant service down");
+    verified.push(emailVerified);
     return { roles: ["sales"], tenantId: email!.split("@")[1] };
   }
 }
@@ -49,4 +59,6 @@ it("the first sign-in with a provider fills the required columns of the user tab
   const res = await app.callback(await app.beginSignIn(), "code");
   expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(201);
   expect(await table.findMany({})).toMatchObject([{ roles: ["sales"], tenantId: "shop.test" }]);
+  expect(new Set(asked)).toEqual(new Set(["google"]));
+  expect(verified).toEqual([false]);
 });

@@ -2035,7 +2035,8 @@ export class AuthWorkflow {
    * capture is correspondence-only: it never promotes the address to a login
    * handle and never resolves accounts by it. Override to exclude providers
    * whose claim should not be taken at face value (e.g. an internal OIDC
-   * issuer that stamps `email_verified` on unverified directory entries).
+   * issuer that stamps `email_verified` on unverified directory entries):
+   * `ctx.oauth.provider` names the one the profile came from.
    */
   protected resolveFederatedEmailTrust(
     _ctx: AuthWfCtx,
@@ -8083,14 +8084,17 @@ export class AuthWorkflow {
     // password-signup / invite-accept do. A federated profile may carry no
     // email; `prepareUser.email` is optional.
     const outcome = await federated.resolveUser(profile, {
-      prepare: async () =>
-        this.prepareUser({
+      prepare: async () => {
+        // A trust rule tells the providers apart by `ctx.oauth.provider`.
+        ctx.oauth = { provider: profile.provider, outcome: "created", isNew: true, redirect };
+        return this.prepareUser({
           email: profile.email,
           roles: [],
           ...(profile.email !== undefined && {
             emailVerified: await this.resolveFederatedEmailTrust(ctx, profile),
           }),
-        }),
+        });
+      },
     });
     // `denied` is a genuine terminal — no account to proceed into / signup refused.
     if (outcome.kind === "denied") return this.finishOAuth(ctx, "denied");
