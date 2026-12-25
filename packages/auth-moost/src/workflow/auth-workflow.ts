@@ -1425,6 +1425,8 @@ export class AuthWorkflow {
   /**
    * Resolve the device-trust policy. Infrastructure (cookieName / ttlMs /
    * bindsTo) lives on `this.opts.deviceTrust`. Reached from login.flow.
+   * `enabled: true` needs `UserService`'s `deviceTrust.secret`: without it
+   * every sign-in the policy is resolved for fails with 500.
    */
   protected resolveDeviceTrust(
     _ctx: AuthWfCtx,
@@ -3652,15 +3654,19 @@ export class AuthWorkflow {
   @Step("prepare-device-trust")
   @Public()
   prepareDeviceTrust(@WorkflowParam("context") ctx: AuthWfCtx): undefined | Promise<undefined> {
+    const apply = (policy: NonNullable<AuthWfCtx["deviceTrust"]>): undefined => {
+      // For everybody, not only for the user who ticks "Remember this device".
+      if (policy.enabled && !this.users.hasDeviceTrustSecret()) {
+        throw new Error(
+          "resolveDeviceTrust() has `enabled: true`, but UserService has no secret to sign the " +
+            "device cookies with: pass `deviceTrust: { secret }` in its config.",
+        );
+      }
+      ctx.deviceTrust = policy;
+      return undefined;
+    };
     const result = this.resolveDeviceTrust(ctx);
-    if (result instanceof Promise) {
-      return result.then((resolved) => {
-        ctx.deviceTrust = resolved;
-        return undefined;
-      });
-    }
-    ctx.deviceTrust = result;
-    return undefined;
+    return result instanceof Promise ? result.then(apply) : apply(result);
   }
 
   @Step("prepare-enrollment")

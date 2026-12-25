@@ -1,5 +1,5 @@
 import { Controller, Inherit, Injectable } from "moost";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { AuthDeliveryPayload } from "../workflow/auth-workflow";
 import type { AuthWfCtx, MfaTransport } from "../workflow/auth-workflow.ctx";
@@ -19,6 +19,7 @@ const PASSWORD = "Password123!";
 
 let postReset: NonNullable<AuthWfCtx["postReset"]>;
 let vouchedFor: string[];
+let trust: boolean;
 const delivered: AuthDeliveryPayload[] = [];
 
 @Inherit()
@@ -37,6 +38,9 @@ class PolicyWorkflow extends FlowWorkflow {
   protected override async resolveEnrollAddress(ctx: AuthWfCtx) {
     return ctx.email ?? "collect";
   }
+  protected override resolveDeviceTrust() {
+    return { enabled: trust, optIn: true, skipsMfa: true };
+  }
   // The recipe of the docs.
   protected override resolveEnrollPreConfirmed(ctx: AuthWfCtx, method: MfaTransport, to: string) {
     vouchedFor.push(to);
@@ -47,6 +51,7 @@ class PolicyWorkflow extends FlowWorkflow {
 beforeEach(() => {
   postReset = {};
   vouchedFor = [];
+  trust = false;
   delivered.length = 0;
 });
 
@@ -105,5 +110,35 @@ describe("resolveEnrollPreConfirmed() and how the invite travelled", () => {
     expect(formOf(res)).toBe("EnrollConfirmForm");
     expect(vouchedFor).toEqual([]);
     expect(delivered.at(-1)).toMatchObject({ kind: "enroll-pincode", recipient: EMAIL });
+  });
+});
+
+describe("resolveDeviceTrust() without UserService's `deviceTrust.secret`", () => {
+  // WHY: it used to work until the first user ticked "Remember this device" —
+  // a 500 for that user alone, with the code used up.
+  it("fails at the first sign-in of anybody, before a code is sent, and the log says why", async () => {
+    trust = true;
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const app = await prepareFlowApp({ workflowClass: PolicyWorkflow });
+    await app.seedUser(EMAIL, PASSWORD);
+    const res = await app.login(EMAIL, PASSWORD);
+    expect(res.status).toBe(500);
+    expect(delivered).toHaveLength(0);
+    expect(JSON.stringify(res.body)).not.toContain("secret");
+    expect(log.mock.calls.flat().map(String).join("\n")).toContain("deviceTrust: { secret }");
+    log.mockRestore();
+  });
+
+  it("is nobody's concern while devices are not trusted, nor with the secret", async () => {
+    const without = await prepareFlowApp({ workflowClass: PolicyWorkflow });
+    await without.seedUser(EMAIL, PASSWORD);
+    expect((await without.login(EMAIL, PASSWORD)).status).toBe(201);
+    trust = true;
+    const app = await prepareFlowApp({
+      workflowClass: PolicyWorkflow,
+      userConfig: { deviceTrust: { secret: "s" } },
+    });
+    await app.seedUser(EMAIL, PASSWORD);
+    expect((await app.login(EMAIL, PASSWORD)).status).toBe(201);
   });
 });
