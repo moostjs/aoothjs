@@ -52,8 +52,8 @@ protected override resolvePasskeyOffer() {
 ```
 
 - After a sign-in with a passkey no second factor is asked and no expired password; `resolveRiskStepUp()` still works. `ctx.passkey.signIn` has its `id` and `name`, also in `afterLogin()`.
-- With the password the user needs the passkey or another factor too. **So the password stays a way in.** Only `["passkey"]` with `"required"` closes it, and then each lost passkey is a case for an administrator.
-- The offer is not shown to who has a passkey, after a sign-in by provider or for another app, or when the second factor was not shown (trusted device, set-up skipped).
+- With the password the user needs the passkey or another factor too. **So the password stays a way in.** Only `["passkey"]` with `"required"` closes it, and then each lost passkey is a case for a [recovery code](mfa.md#recovery-codes), or for an administrator.
+- The offer is not shown to who has a passkey, after a sign-in by provider or for another app, or when the second factor was not shown (trusted device, set-up skipped). A recovery code in its place counts.
 - Users add, name and remove passkeys under "Manage MFA" (`auth/add-mfa/flow`). At most 20.
 - A new one sends a `security-alert` with `reason: "passkey-added"` and `context.name` through `deliver()`. The name is free text of whoever added it: escape it, and show it in quotes.
 - After a removal the other sessions end, and a sign-in that was started with this passkey cannot be finished: `410 SIGN_IN_AGAIN`.
@@ -62,7 +62,7 @@ protected override resolvePasskeyOffer() {
 
 ## A device is lost
 
-A password reset does **not** remove passkeys. An administrator does, after making sure who is asking:
+With [recovery codes](mfa.md#recovery-codes) the user signs in with the password and a code, and removes the passkey under "Manage MFA". A password reset does **not** remove passkeys. Without a code an administrator does, after making sure who is asking:
 
 ```ts
 import { auth } from "./auth";
@@ -76,7 +76,7 @@ export async function removeAllPasskeys(id: string) {
 }
 ```
 
-After a theft of an account look at its passkeys too: the thief may have added one.
+After a theft of an account look at its passkeys and make new recovery codes: the thief may have added one, or seen the list.
 
 ## In your own code
 

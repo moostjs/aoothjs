@@ -178,10 +178,10 @@ export interface AuthWorkflowOpts {
     /**
      * `true`: on a device the user has signed in from before, the right password
      * is accepted although failed attempts of others have locked the account.
-     * Wrong passwords and authenticator codes there count per device (in
-     * `lockoutShadowStore`: the account's `threshold` per `duration`), not on
-     * the account; past that limit the device is treated like any other. A
-     * sign-in there leaves the account's lock and count as they are. Locks set
+     * Wrong passwords, authenticator codes and recovery codes there count per
+     * device (in `lockoutShadowStore`: the account's `threshold` per
+     * `duration`), not on the account; past that limit the device is treated
+     * like any other. A sign-in there leaves the account's lock and count as they are. Locks set
      * with `lockAccount()`, and locks without an end (the modes `admin-only` and
      * `self-service`), hold as ever. The same goes for a signed-in user who
      * enters the password again (change password, manage MFA). Needs
@@ -212,6 +212,14 @@ export interface AuthWorkflowOpts {
     enrollPasskey?: TAtscriptAnnotatedType;
     /** The offer to add a passkey after a sign-in (`resolvePasskeyOffer`). */
     offerPasskey?: TAtscriptAnnotatedType;
+
+    // Recovery codes
+    /** A recovery code in place of the second factor. */
+    recoveryCode?: TAtscriptAnnotatedType;
+    /** The new codes, shown once. */
+    saveRecoveryCodes?: TAtscriptAnnotatedType;
+    /** Said at a sign-in with a code when few are left. */
+    recoveryCodesLeft?: TAtscriptAnnotatedType;
 
     // Manage-MFA (standalone authenticated flow)
     /** Manage-MFA menu (Add / Change / Remove) shown after step-up. */
@@ -329,6 +337,9 @@ export interface ResolvedAuthWorkflowOpts {
     enrollConfirm: TAtscriptAnnotatedType;
     enrollPasskey: TAtscriptAnnotatedType;
     offerPasskey: TAtscriptAnnotatedType;
+    recoveryCode: TAtscriptAnnotatedType;
+    saveRecoveryCodes: TAtscriptAnnotatedType;
+    recoveryCodesLeft: TAtscriptAnnotatedType;
     manageMfa: TAtscriptAnnotatedType;
     removeMfaConfirm: TAtscriptAnnotatedType;
     passwordReauth: TAtscriptAnnotatedType;

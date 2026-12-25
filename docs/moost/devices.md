@@ -57,7 +57,7 @@ A trusted device does not skip the second factor when
 - you [ask again](./risk-step-up) because the sign-in looks suspicious
 - the user [manages the factors](./manage-mfa)
 
-A sign-in with a [passkey](./passkeys) needs no trusted device, and does not make one. All trusted devices of a user are forgotten when the password changes, and when the first factor is set up. How to list and remove them is on [Trusted Devices](/user/trusted-devices).
+A sign-in with a [passkey](./passkeys) needs no trusted device, and does not make one. Neither does one with a [recovery code](./recovery-codes). All trusted devices of a user are forgotten when the password changes, and when the first factor is set up. How to list and remove them is on [Trusted Devices](/user/trusted-devices).
 
 The times and names are [options](./config#authworkflowopts) in the constructor of your sign-in class:
 

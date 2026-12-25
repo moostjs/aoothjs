@@ -115,9 +115,9 @@ When a user has several methods, `setDefaultMfaMethod(id, name)` keeps the one t
 
 `generateTotpCode(secret)` and `verifyTotpCode(secret, code)` work on their own, for example in a test. The second one returns a number for a right code and `null` for a wrong one. The number can be `0`, so compare with `!== null`. It does not notice that a code is used twice.
 
-## Backup codes {#backup-codes}
+## Recovery codes {#recovery-codes}
 
-A user who loses the phone needs another way in. [Codes by Email and Backup Codes](./one-time-codes#backup-codes) has a recipe.
+A user who loses the phone needs another way in. `createRecoveryCodes()` makes [one-time codes](./one-time-codes#recovery-codes) to keep.
 
 ## Trusted devices {#trusted-devices}
 

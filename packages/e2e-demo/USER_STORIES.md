@@ -108,6 +108,7 @@ Login variants:
 | `mfa-enroll-optional-fast-resend` | Enrol-confirm resend cooldown coverage                     |
 | `passkey-mfa`                     | A passkey as the second factor after the password          |
 | `passkey-offer`                   | The offer to add a passkey after a sign-in                 |
+| `recovery-codes`                  | Recovery codes on, at the sign-in and in Manage MFA        |
 
 Recovery variants:
 
@@ -292,6 +293,19 @@ The button is on every login form whose variant has no `alternateCredentials` of
 | PK-11 | P0   | default         | A recorded answer is sent again                     | No session, in its own run and in another                                    |
 | PK-12 | P0   | default         | An answer without user verification                 | Refused with the one text                                                    |
 | PK-13 | P1   | default         | Two passkeys on one account, one device holds one   | "This device already has a passkey"; each signs in                           |
+
+### Recovery codes
+
+The option is one of `UserService`, so the variant takes a second service on the same table (`userServiceWithCodes`). Spec: `test-e2e/recovery-codes.spec.ts`.
+
+| ID    | Tier | Variant          | Story                                                    | Assertions                                                                                    |
+| ----- | ---- | ---------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| RC-01 | P0   | `recovery-codes` | A list with the first factor, then a sign-in with a code | Ten codes, stored on the click; a used one is refused; `recovery-code-used` alert with `left` |
+| RC-02 | P0   | `recovery-codes` | The codes on the page                                    | One below the other, as text; no button on paper                                              |
+| RC-03 | P0   | `recovery-codes` | The page is closed before the click                      | No codes, no button at the next sign-in                                                       |
+| RC-04 | P0   | `recovery-codes` | New codes in Manage MFA                                  | The old ones are refused; `recovery-codes-made` alert                                         |
+| RC-05 | P1   | `recovery-codes` | Few codes, and none, are left                            | The user is told before the session                                                           |
+| RC-06 | P0   | `recovery-codes` | The only passkey is lost                                 | A code signs in; another one removes the passkey, and the codes go along                      |
 
 ## 6. Invite Flow Stories
 

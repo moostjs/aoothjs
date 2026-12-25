@@ -64,7 +64,12 @@ const OPTIONAL_ACCOUNT_FIELDS = [
   "verifiedEmail",
 ] as const;
 /** Optional aooth-owned root fields (see {@link fromRow}). */
-const OPTIONAL_ROOT_FIELDS = ["trustedDevices", "seenDevices", "passkeys"] as const;
+const OPTIONAL_ROOT_FIELDS = [
+  "trustedDevices",
+  "seenDevices",
+  "passkeys",
+  "recoveryCodes",
+] as const;
 
 /**
  * The DB returns an unset optional column as `null` on SQL engines (Mongo

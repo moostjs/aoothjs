@@ -2,7 +2,12 @@ import { getAoothUserHandleSpec } from "@aooth/arbac-moost/atscript";
 import { AuthCredential } from "@aooth/auth";
 import { type AuthCredentialTable, CredentialStoreAtscriptDb } from "@aooth/auth/atscript-db";
 import type { BuildMagicLinkUrl } from "@aooth/auth-moost";
-import { definePasswordPolicy, type UserCredentials, UserService } from "@aooth/user";
+import {
+  definePasswordPolicy,
+  type UserCredentials,
+  UserService,
+  type UserServiceConfig,
+} from "@aooth/user";
 import { UsersStoreAtscriptDb } from "@aooth/user/atscript-db";
 
 import type { AppDb } from "./db";
@@ -42,6 +47,8 @@ export interface AppAuth {
   credentialStore: CredentialStoreAtscriptDb<Record<string, unknown>>;
   userStore: DemoUserStore;
   userService: UserService<DemoUser>;
+  /** The same accounts with recovery codes on, for the `recovery-codes` variant. */
+  userServiceWithCodes: UserService<DemoUser>;
   buildMagicLinkUrl: BuildMagicLinkUrl;
   /**
    * Resolved `@aooth.user.email` / `@aooth.user.phone` handle-column names
@@ -70,7 +77,7 @@ export function createAooth({ tables, env }: AppAuthOptions): AppAuth {
   });
 
   const publicUrl = new URL(env.PUBLIC_URL);
-  const userService = new UserService<DemoUser>(userStore, {
+  const userConfig: UserServiceConfig = {
     // The `@aooth.user.email` column the store uses for handle lookups: signup
     // and invites write the email there, and `getCorrespondenceEmail` falls
     // back to it.
@@ -124,6 +131,13 @@ export function createAooth({ tables, env }: AppAuthOptions): AppAuth {
       rpName: "Aooth demo",
       origins: [publicUrl.origin],
     },
+  };
+  const userService = new UserService<DemoUser>(userStore, userConfig);
+  // An option of the service, not of the workflow. On for all, each spec that sets
+  // up a factor would meet the form with the codes.
+  const userServiceWithCodes = new UserService<DemoUser>(userStore, {
+    ...userConfig,
+    recoveryCodes: true,
   });
 
   // Stateful, enumerable credential store backed by the app's SQLite DB. A
@@ -181,6 +195,7 @@ export function createAooth({ tables, env }: AppAuthOptions): AppAuth {
     credentialStore,
     userStore,
     userService,
+    userServiceWithCodes,
     buildMagicLinkUrl,
     emailField: handles.emailField,
     phoneField: handles.phoneField,

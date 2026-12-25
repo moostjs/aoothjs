@@ -97,7 +97,7 @@ protected override resolvePasskeyOffer() {
 
 - The user adds a passkey, or clicks "Not now". Then this browser does not ask again for 30 days.
 - Who has a passkey already is not asked, and neither is somebody who signs in with a provider or for [another app](./authorization-server).
-- An account with a second factor is asked only when that factor was shown. A [trusted device](./devices) is not enough: a passkey stays, so whoever adds one must be the owner.
+- An account with a second factor is asked only when that factor was shown. A [recovery code](./recovery-codes) in its place counts, too. A [trusted device](./devices) is not enough: a passkey stays, so whoever adds one must be the owner.
 
 The method gets `ctx`, so you can offer it to some users only.
 
@@ -117,11 +117,11 @@ A passkey still counts as a way in for this rule, although the login form has no
 
 Many passkeys are saved in the account of Apple, Google or a password manager, and are on the next device by themselves. A security key is not.
 
-| The user has                                       | What to do                                                                            |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| another passkey, or another second factor          | sign in with it, and remove the lost one under Manage MFA                             |
-| only a password, and the lost passkey was a factor | an administrator removes it, after making sure who is asking                          |
-| no password and no other way in                    | the user [sets a password](./recovery), and an administrator removes the lost passkey |
+| The user has                                       | What to do                                                                                                                 |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| another passkey, or another second factor          | sign in with it, and remove the lost one under Manage MFA                                                                  |
+| only a password, and the lost passkey was a factor | sign in with a [recovery code](./recovery-codes), or an administrator removes the passkey, after making sure who is asking |
+| no password and no other way in                    | the user [sets a password](./recovery), and then does as in the line above                                                 |
 
 ```ts
 import { auth } from "./auth";
@@ -135,7 +135,7 @@ export async function removeAllPasskeys(id: string) {
 }
 ```
 
-A password reset does **not** remove passkeys, as it does not disconnect provider accounts. After a reset the second factor is asked as before. If an account was taken over, look at its passkeys too.
+A password reset does **not** remove passkeys and recovery codes, as it does not disconnect provider accounts. After a reset the second factor is asked as before. If an account was taken over, look at its passkeys too, and make new recovery codes.
 
 ::: tip Tell people to add a second one
 Two passkeys on two devices, or a passkey and an authenticator app, save you most of these requests.
@@ -143,7 +143,7 @@ Two passkeys on two devices, or a passkey and an authenticator app, save you mos
 
 ## What a passkey does not protect
 
-The password still works. Whoever has it, and the second factor that you accept, gets in without the passkey. For accounts that need more, return only `["passkey"]` from `resolveMfaPolicy()`, with the mode `"required"`. A lost passkey is then always a case for an administrator.
+The password still works. Whoever has it, and the second factor that you accept, gets in without the passkey. For accounts that need more, return only `["passkey"]` from `resolveMfaPolicy()`, with the mode `"required"`. A lost passkey is then a case for a [recovery code](./recovery-codes), or for an administrator if you have not switched the codes on.
 
 ## Next steps
 

@@ -79,7 +79,7 @@ export {
   type PasswordPolicyMessageCode,
 } from "./password/policies";
 
-// MFA — TOTP + code helpers + backup codes
+// MFA — TOTP + code helpers + recovery codes
 export {
   generateTotpSecret,
   generateTotpUri,
@@ -88,6 +88,7 @@ export {
   generateMfaCode,
 } from "./mfa/totp";
 export { hashMfaCode, verifyMfaCode } from "./mfa/codes";
+export { generateRecoveryCodes, hashRecoveryCode } from "./mfa/recovery-codes";
 
 // Utilities
 export { maskEmail, maskPhone, maskMfaValue, setAtPath } from "./utils";

@@ -1,8 +1,8 @@
 ---
-description: Send a six-digit code by mail or SMS and check it safely, and give users backup codes for a lost phone - two complete recipes.
+description: Send a six-digit code by mail or SMS and check it safely, and give users recovery codes for a lost phone.
 ---
 
-# Codes by Email and Backup Codes
+# Codes by Email and Recovery Codes
 
 `@aooth/user` has three small functions for codes: one makes a code, one hashes it, one compares. It does not keep the code, send it, or count wrong tries. This page has recipes for that.
 
@@ -56,46 +56,36 @@ What each part is for:
 
 SMS works the same way. The network of phones is the weaker one: numbers can be taken over.
 
-## Backup codes {#backup-codes}
+## Recovery codes {#recovery-codes}
 
-A backup code replaces the app on a lost phone. Make ten long ones, show them once, and store only the hashes, in a column of your own:
+A recovery code replaces the second factor when the phone is lost. `UserService` makes the codes and checks them. In a Moost app the flows have all of it: [Recovery Codes](/moost/recovery-codes).
 
 ```ts
-// src/backup-codes.ts
-import { randomBytes } from "node:crypto";
-import { hashMfaCode, UserService, UserStoreMemory, verifyMfaCode } from "@aooth/user";
+// src/recovery-codes.ts
+import { UserService, UserStoreMemory } from "@aooth/user";
 
-type ShopUser = { backupCodes?: string[] };
-export const store = new UserStoreMemory<ShopUser>();
-export const users = new UserService<ShopUser>(store);
+export const users = new UserService(new UserStoreMemory(), { recoveryCodes: true });
 
-/** Shows the codes once. The old ones stop working. */
-export async function newBackupCodes(id: string) {
-  const codes = Array.from({ length: 10 }, () => randomBytes(10).toString("hex"));
-  await users.update(id, { backupCodes: codes.map(hashMfaCode) });
-  return codes;
+/** After a factor was set up, or on demand. Show the 10 codes once. */
+export async function newCodes(id: string) {
+  return users.createRecoveryCodes(id); // the old ones stop working
 }
 
-export async function useBackupCode(id: string, code: string) {
-  let used = false;
-  await store.withCas(id, (user) => {
-    const stored = user.backupCodes ?? [];
-    const rest = stored.filter((hash) => !verifyMfaCode(code, hash));
-    used = rest.length < stored.length;
-    const set: object = { backupCodes: rest };
-    return used ? { set } : null;
-  });
-  return used;
+/** In place of the second factor, after the password. */
+export async function enterRecoveryCode(id: string, code: string) {
+  const left = await users.verifyRecoveryCode(id, code); // throws MFA_INVALID, LOCKED or INACTIVE
+  await users.recordLogin(id);
+  return { userId: id, left };
 }
 ```
 
-In a database the column is `backupCodes?: string[]` in [your user model](/guide/atscript-db).
-
-- `withCas()` reads and writes in one step, and tries again when somebody else has written. With `getUser()` and `update()` two requests at the same moment could use one code twice.
-- These codes have 80 random bits, so nobody can guess them, and a plain hash is enough. Do not make them shorter.
-- Ask for a backup code only after the right password, like for the code of the app. Afterwards remove the lost app with `removeMfaMethod(id, "totp")`, and let the user set up a new one.
-- Ask for the password before you show new ones, with [`reauthenticate()`](./change-password#confirm).
-- They are secrets for a sign-in. Do not send the column to a browser.
+- **Take the `id` from your server**, as for [the code of an app](./mfa#sign-in): from the ticket of the password, or from the session.
+- **Ask for a proof before you make a new list**: the [password](./change-password#confirm) and the second factor, or another recovery code.
+- Each code works once, also when two requests come at the same moment. Wrong ones count [for the lock](./lockout#what-counts).
+- Both methods throw `MFA_NOT_CONFIGURED` for an account without a second factor. The codes are removed with the last one. If your [own store](./store-custom) does not save the column, `createRecoveryCodes()` throws an `Error`.
+- They have 80 random bits, so nobody can guess them, and a plain hash in the column `recoveryCodes` is enough.
+- Tell the user by mail when a code was used, and how many are left. `(await users.getUser(id)).recoveryCodes?.length` is the number.
+- After a sign-in with a code, let the user replace the lost factor.
 
 ## Next steps
 

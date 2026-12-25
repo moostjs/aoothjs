@@ -17,6 +17,7 @@ it("no column that only UserService writes gets through a profile form", () => {
     trustedDevices: 1,
     seenDevices: 1,
     passkeys: 1,
+    recoveryCodes: 1,
   } satisfies Record<keyof UserCredentials, 1>;
   expect(stripReservedUserKeys({ ...credentials, nickname: "Ana" })).toEqual({ nickname: "Ana" });
 });

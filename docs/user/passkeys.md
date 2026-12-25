@@ -102,6 +102,8 @@ export async function finishCheck(userId: string, ticket: string, response: unkn
 `passkeyLoginOptions(undefined)` is the request of a sign-in form: it takes the passkey of **any** account. If your `userId` can be missing, a stranger's passkey passes as the second factor. So check that you have one, and compare `user.id` at the end.
 :::
 
+For a user who has lost the device, take a [recovery code](./one-time-codes#recovery-codes) in place of the passkey.
+
 Do not send these options for a name that somebody typed. They list the passkeys of the account, and so tell that it exists.
 
 ## List, rename and remove {#manage}
@@ -116,6 +118,7 @@ await users.removePasskey(id, passkeyId); // false when there is no such passkey
 - An account can have 20. A name has at most 100 characters, and an empty one becomes "Passkey".
 - `synced` is `true` when the passkey is saved in an account of Apple, Google or a password manager.
 - `removePasskey()` keeps the last one of an account without a password that the user chose, and throws `LAST_SIGN_IN_METHOD`. If there is another way in, such as a [provider account](/idp/without-moost), pass `{ hasOtherSignIn: true }`.
+- With the last factor of the account it also removes the [recovery codes](./one-time-codes#recovery-codes).
 - It does not end sessions. After a lost device call `auth.revokeAllForUser(id)`.
 
 ## When it fails {#errors}

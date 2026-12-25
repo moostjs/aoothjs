@@ -39,7 +39,7 @@ In a Moost app the [sign-in flows](/moost/workflows) make these calls for you. Y
 ## Second factors
 
 - [Authenticator Apps (TOTP)](./mfa)
-- [Codes by Email and Backup Codes](./one-time-codes)
+- [Codes by Email and Recovery Codes](./one-time-codes)
 - [Passkeys](./passkeys): sign in without a password, or as a second factor
 - [Trusted Devices](./trusted-devices): skip the second factor on a known device
 

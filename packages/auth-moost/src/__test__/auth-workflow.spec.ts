@@ -254,7 +254,7 @@ describe("AuthWorkflow construction (WF-AUTH-UNIFIED-002)", () => {
     // the box. Consumer override via `opts.forms.<field>` swaps any slot.
     // Pin a representative field-count + a key slot so a regression that
     // drops the default map is caught.
-    expect(Object.keys(opts.forms).length).toBe(32);
+    expect(Object.keys(opts.forms).length).toBe(35);
     expect(opts.forms.loginCredentials).toBeTruthy();
     // Magic links: the recovery delivery picker + the sign-in identifier form.
     expect(opts.forms.recoveryModeSelect).toBeTruthy();

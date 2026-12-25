@@ -23,6 +23,7 @@ Times are in milliseconds, `0` means never. "Secret" fields must never leave the
 | `account`        | [below](#account)                                                                                                                                              | parts, to administrators            |
 | `mfa`            | [below](#mfa)                                                                                                                                                  | with `getAvailableMfaMethods()`     |
 | `passkeys`       | [Passkeys](./passkeys): `id`, `publicKey`, `alg`, `signCount`, `backedUp`, `transports?`, `name`, `createdAt`, `lastUsedAt?`. Missing when there never was one | with `listPasskeys()`               |
+| `recoveryCodes`  | Secret. Hashes of the unused [recovery codes](./one-time-codes#recovery-codes). Missing when there never were any                                              | only how many                       |
 | `trustedDevices` | [Trusted devices](./trusted-devices): `token`, `ip?`, `issuedAt`, `expiresAt`, `name?`. Missing when there are none                                            | without `token`                     |
 | `seenDevices`    | [Known devices](./trusted-devices#seen-devices), the same fields                                                                                               | without `token`                     |
 
@@ -68,6 +69,6 @@ The last six are missing when they are not set. The flows write the ones for inv
 
 ## Write to it
 
-Change your own columns with `users.update(id, { … })`. For the fields of Aooth there are methods: [passwords](./change-password), [locks](./lockout), [second factors](./mfa), [passkeys](./passkeys). They check what has to be checked, and write in one step what belongs together.
+Change your own columns with `users.update(id, { … })`. For the fields of Aooth there are methods: [passwords](./change-password), [locks](./lockout), [second factors](./mfa), [passkeys](./passkeys), [recovery codes](./one-time-codes#recovery-codes). They check what has to be checked, and write in one step what belongs together.
 
 The types are on the [API page](/api/user#core-record-shapes).
