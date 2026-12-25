@@ -133,7 +133,7 @@ describe("generateResourceTypes", () => {
 
   it("must escape double quotes in resource and action names", () => {
     const map = extractResourceActions([
-      { id: "r", rules: [{ resource: 'has"q', action: 'do"it' }] } as TArbacRole<unknown, unknown>,
+      { id: "r", rules: [{ resource: 'has"q', action: 'do"it' }] },
     ]);
     const output = generateResourceTypes(map);
 
@@ -149,7 +149,7 @@ describe("generateResourceTypes", () => {
       {
         id: "r",
         rules: [{ resource: "ns\\sub", action: "back\\slash" }],
-      } as TArbacRole<unknown, unknown>,
+      },
     ]);
     const output = generateResourceTypes(map);
 
@@ -158,19 +158,19 @@ describe("generateResourceTypes", () => {
     expect(output).toContain('"back\\\\slash"');
   });
 
-  it("must omit ResourceActionMap entry for literal resource with only wildcard actions", () => {
-    // A resource whose only rule has a wildcard action would otherwise emit
-    // a misleading `"foo": never` entry — skip it instead.
+  it("must map a resource with only wildcard actions to any action", () => {
+    // Without an entry `ResourceActionMap[R]` does not compile for `R extends
+    // Resource`; `never` would refuse the actions the wildcard grants.
     const map = extractResourceActions([
-      { id: "admin", rules: [{ resource: "foo", action: "*" }] } as TArbacRole<unknown, unknown>,
+      { id: "admin", rules: [{ resource: "foo", action: "*" }] },
     ]);
 
     expect(map.allResources.has("foo")).toBe(true);
-    expect(map.resources.has("foo")).toBe(false);
+    expect([...map.resources.get("foo")!]).toStrictEqual([]);
 
     const output = generateResourceTypes(map);
     expect(output).toContain('export type Resource = "foo";');
-    expect(output).not.toContain('"foo": never;');
+    expect(output).toContain('  "foo": string;');
   });
 });
 

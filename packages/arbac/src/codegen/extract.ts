@@ -1,7 +1,7 @@
 import type { TArbacRole } from "@aooth/arbac-core";
 
 export interface TResourceActionMap {
-  /** Map of resource string → Set of action strings */
+  /** Map of resource string → Set of action strings (empty: only wildcard actions) */
   resources: Map<string, Set<string>>;
   /** All unique resource strings */
   allResources: Set<string>;
@@ -35,16 +35,8 @@ export function extractResourceActions(
 
       if (!skipResource) {
         allResources.add(rule.resource);
-        // Only create an entry in the resource → actions map when there is at
-        // least one concrete action to associate with it. A literal resource
-        // whose only actions are wildcards would otherwise emit a misleading
-        // `"foo": never` entry in the generated ResourceActionMap.
-        if (!skipAction) {
-          if (!resources.has(rule.resource)) {
-            resources.set(rule.resource, new Set());
-          }
-          resources.get(rule.resource)!.add(rule.action);
-        }
+        if (!resources.has(rule.resource)) resources.set(rule.resource, new Set());
+        if (!skipAction) resources.get(rule.resource)!.add(rule.action);
       }
 
       if (!skipAction) {

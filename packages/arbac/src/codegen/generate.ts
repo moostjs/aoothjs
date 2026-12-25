@@ -54,7 +54,9 @@ export function generateResourceTypes(map: TResourceActionMap, options?: TCodege
     lines.push(`export type ${resourceType}ActionMap = {`);
     const sorted = [...map.resources.entries()].toSorted(([a], [b]) => a.localeCompare(b));
     for (const [resource, actions] of sorted) {
-      lines.push(`  "${escapeForTsString(resource)}": ${toUnion(actions)};`);
+      // No concrete action: only wildcards grant it, so any name may be right.
+      const type = actions.size > 0 ? toUnion(actions) : "string";
+      lines.push(`  "${escapeForTsString(resource)}": ${type};`);
     }
     lines.push("};");
   }
