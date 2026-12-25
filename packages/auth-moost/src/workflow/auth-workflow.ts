@@ -4030,8 +4030,8 @@ export class AuthWorkflow {
   async adminForm(@WorkflowParam("context") ctx: AuthWfCtx): Promise<unknown> {
     await this.requireInviter(ctx);
     // Its app context and roles are those of the user who opened it.
-    const opener = ctx.admin?.invitedBy;
-    if (opener !== undefined && opener !== useAuth().getUserId()) {
+    // A state that does not name them is refused too.
+    if (ctx.admin?.invitedBy !== useAuth().getUserId()) {
       throw aoothHttpError(403, "AOOTH_INVITE_NOT_ALLOWED");
     }
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.invite);
