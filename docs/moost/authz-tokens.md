@@ -96,7 +96,7 @@ grant_type=authorization_code&code=050777bf-…&code_verifier=dBjftJeZ…&client
 
 - **What an app gets was fixed at `/auth/authorize`.** Nothing that it sends here can change it. A new policy counts for the next sign-in.
 - **A code is used up at the first try,** also when the secret, the `code_verifier` or the `redirect_uri` was wrong. An app may leave `redirect_uri` out here.
-- **A code that comes twice, with the right `code_verifier`, ends the connection.** Somebody may have copied both from the app. Who has only the code can end nothing. An app that never got the first answer sends the user to sign in again. With JWT and encrypted tokens the second try is refused, and the connection goes on.
+- **A code that comes twice, with the right `code_verifier`, ends the connection.** Somebody may have copied both from the app. Who has only the code can end nothing. An app that never got the first answer sends the user to sign in again. With JWT, encrypted tokens, or a store of your own without `persistAs()`, the second try is refused, and the connection goes on.
 - **PKCE with `S256` is required** for every app.
 - **A code ends with the connections of the user.** `auth.revokeAllForUser(id)`, `auth.revokeOtherSessions()`, a new password in the [flows](./workflows) or a disconnected provider account make every code void that is not redeemed yet: `invalid_grant`. You need no code for it. With JWT and encrypted tokens it holds [on this instance only](/auth/stores#what-ends-when).
 - The account is checked: a user who was deactivated, deleted or [locked by you](/user/lockout#lock-by-hand) since the click gets `invalid_grant`. A lock after wrong passwords does not count here, because a stranger can cause it. In a subclass of `AuthorizeController` with a constructor of its own, pass `users` on to `super()`, or this check is gone. Better have no constructor.
@@ -156,17 +156,17 @@ An app throws its tokens away on `invalid_grant` and `invalid_client`. So a data
 
 Connectors name the MCP server that they want a token for. **Aooth gives a token only for a server of yours.** Else a stranger could set up an MCP server that names your app as its sign-in: the user sees your real consent screen, and the connector then hands your token to the stranger.
 
-| `resource`                                                                 | Answer                                   |
-| -------------------------------------------------------------------------- | ---------------------------------------- |
-| missing or empty                                                           | a token: older connectors do not send it |
-| the origin of your `getIssuer()`, with any path                            | a token                                  |
-| an address from `ownResources()`, or below it                              | a token                                  |
-| any other server, another port, `http` instead of `https`                  | `invalid_target`                         |
-| no address, longer than 2,000 characters, twice, with a user name or a `#` | `invalid_target`                         |
-| at `/auth/token`, for a code: not the text from `/auth/authorize`          | `invalid_target`                         |
-| any, while the server knows neither `getIssuer()` nor `ownResources()`     | `invalid_target`                         |
+| `resource`                                                             | Answer                                   |
+| ---------------------------------------------------------------------- | ---------------------------------------- |
+| missing or empty                                                       | a token: older connectors do not send it |
+| the origin of your `getIssuer()`, with any path                        | a token                                  |
+| an address from `ownResources()`, or below it                          | a token                                  |
+| any other server, another port, `http` instead of `https`              | `invalid_target`                         |
+| twice, longer than 2,000 characters, or not a plain address (below)    | `invalid_target`                         |
+| at `/auth/token`, for a code: not the text from `/auth/authorize`      | `invalid_target`                         |
+| any, while the server knows neither `getIssuer()` nor `ownResources()` | `invalid_target`                         |
 
-The rule is the same at `/auth/authorize` and for both grants of `/auth/token`. A refused refresh does not use up the refresh token. Your server logs each refused address, with the method to override.
+The rule is the same at `/auth/authorize` and for both grants of `/auth/token`. A refused refresh does not use up the refresh token. A plain address has no user name, no `#`, no backslash or space, only ASCII, and no `//`, `..`, `%2F`, `%5C` or `%2E` in its path: other programs could read those as another server. Your server logs each refused address, with the method to override.
 
 ### Your API has another address {#own-resources}
 

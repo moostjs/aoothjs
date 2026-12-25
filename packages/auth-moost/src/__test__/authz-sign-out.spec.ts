@@ -275,6 +275,20 @@ it("a code presented again while it is redeemed: nobody gets the tokens", async 
   expect((await redeem(kit, await approve(kit))).status).toBe(200);
 });
 
+// WHY: the link to the session was made while the first use ran, so a second one at the same
+// moment found nothing to end, and the first kept its tokens.
+it.each(["memory", "database"])(
+  "two at the same moment: nobody keeps the tokens (%s)",
+  async (store) => {
+    const kit = await boot(store);
+    for (let i = 0; i < 20; i++) {
+      const code = await approve(kit);
+      await Promise.all([redeem(kit, code), redeem(kit, code)]);
+      expect(await connections(kit), `round ${i}`).toEqual([]);
+    }
+  },
+);
+
 describe("whoever ends the sign-ins, the code is void", () => {
   const ways: Record<string, (kit: Kit) => Promise<unknown>> = {
     "another server process": ({ elsewhere, id }) => elsewhere.revokeAllForUser(id),

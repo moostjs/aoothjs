@@ -47,6 +47,43 @@ describe("isResourceBelow", () => {
     expect(isResourceBelow(resource, SHOP)).toBe(false);
   });
 
+  // WHY: `new URL()` reads these as our origin, other programs go elsewhere (`curl` to `evil`).
+  it.each([
+    String.raw`https://shop.example\@evil.example/mcp`,
+    String.raw`https:\\shop.example/mcp`,
+    String.raw`https://shop.example/mcp\..\evil`,
+    String.raw`https://shop.example/mcp?a=\b`,
+    "https://sh\top.example/mcp",
+    " https://shop.example/mcp",
+    "https://shop.example/mcp\n",
+    "https://shop。example/mcp",
+    "https://ⓢhop.example/mcp",
+    "https:shop.example/mcp",
+    "https:/shop.example/mcp",
+    "https:///shop.example/mcp",
+    "https://@shop.example/mcp",
+    "https://:@shop.example/mcp",
+  ])("refuses what two programs can read as two servers: %j", (resource) => {
+    expect(isResourceBelow(resource, SHOP)).toBe(false);
+  });
+
+  // WHY: a proxy that decodes or merges these leads them to the neighbour on the same host.
+  it.each([
+    "/shop/..%2Fevil",
+    "/shop/%2e%2e%2fevil",
+    "/shop/..%5Cevil",
+    "/shop//../evil",
+    "/shop//x",
+  ])("refuses a path that is not plain: %s", (path) => {
+    const own = ["https://apps.example/shop"];
+    expect(isResourceBelow(`https://apps.example${path}`, own)).toBe(false);
+    expect(isResourceBelow(`https://apps.example/shop?next=${path}`, own)).toBe(true);
+  });
+
+  it("an own address may be written with letters outside ASCII", () => {
+    expect(isResourceBelow("https://xn--shp-tna.example/mcp", ["https://shöp.example"])).toBe(true);
+  });
+
   // WHY: on a host with one app per path, `/shop` must not vouch for `/shop-two`.
   it.each(["https://apps.example/shop", "https://apps.example/shop/"])(
     "a path covers itself and what is below: %s",

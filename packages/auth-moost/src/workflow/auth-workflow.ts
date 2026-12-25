@@ -97,6 +97,7 @@ import {
 } from "../oauth/oauth-authorize";
 import { AUTHZ_BINDING_COOKIE, authzBindingCookieAttrs } from "../authz/authz-binding";
 import { authzRedirectUrl } from "../authz/authz-redirect";
+import { codeProof } from "../authz/code-proof";
 import { OAUTH_CSRF_COOKIE, oauthCsrfCookieAttrs, safeEqual } from "../oauth/oauth-csrf";
 import { resolveOAuthRedirect } from "../oauth/oauth-redirect";
 import { AuthorizeRuntime } from "../authz/authorize-runtime";
@@ -8029,6 +8030,8 @@ export class AuthWorkflow {
       ...(req.audience !== undefined && { audience: req.audience }),
       tokenPolicy: { ...req.tokenPolicy, reservation },
     });
+    // Before the code is out, so that two redemptions at the same moment are noticed.
+    await this.auth.linkReservation(reservation, codeProof(code, req.codeChallenge));
     await pending.delete(handle);
 
     finishWf({
