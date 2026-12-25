@@ -658,6 +658,7 @@ export class AuthCredential<TPayload extends object = object> {
       issuedAt: now,
       expiresAt: now + ttl,
       kind: RESERVED,
+      metadata: {}, // a table may require the column
       sessionId: newSessionId(now),
     });
     return await this.put(state, ttl);

@@ -101,3 +101,12 @@ describe.each(stores.slice(0, 3))("a reserved session beside others (%s store)",
     expect(await auth.reservedSession(reservation)).toBeUndefined();
   });
 });
+
+// WHY: an app may have made the `metadata` column of its session table required.
+it("a reservation is stored with `metadata`, as a token is", async () => {
+  const table = new MockTable();
+  const store = new CredentialStoreAtscriptDb({ table, metadataField: "meta" });
+  const auth = new AuthCredential({ store });
+  await auth.reserveSession("alice", 60_000);
+  expect([...table.rows.values()]).toMatchObject([{ meta: {} }]);
+});

@@ -455,7 +455,7 @@ export class AuthorizeController {
     const { reservation } = row.tokenPolicy;
     if (!reservation) {
       useLogger("aooth:auth", current()).error(
-        "This code has no `tokenPolicy.reservation`, so nobody could end it: an AuthCodeStore must return the whole `tokenPolicy` that it got.",
+        "This code has no `tokenPolicy.reservation`, so nobody could end it: an AuthCodeStore must return the whole `tokenPolicy` that it got, and a code has to come from the `authz-mint-code` step.",
       );
       res.status = 500;
       return { error: "server_error" };

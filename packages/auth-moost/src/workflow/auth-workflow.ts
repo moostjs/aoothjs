@@ -7994,6 +7994,11 @@ export class AuthWorkflow {
     // `approved` is set and the binding re-check passes here; a reordering /
     // direct-resume that skips consent fails closed (no `approved` ⇒ no code).
     const reservation = ctx.authz?.reservation;
+    if (ctx.authz?.approved === true && !reservation) {
+      useLogger("aooth:auth", current()).error(
+        "No code: the consent has no `reservation`, so nobody could end it. An own `authzConsent()` must call `super.authzConsent()`, or set `ctx.authz.reservation` with `auth.reserveSession()`.",
+      );
+    }
     if (ctx.authz?.approved !== true || !reservation || !this.verifyAuthzBinding(req)) {
       await pending.delete(handle);
       finishWf({

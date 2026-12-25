@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 
 import { AuthCredential, CredentialStoreJwt, CredentialStoreMemory } from "@aooth/auth";
 import {
@@ -169,6 +170,9 @@ async function toConsent({ app, bearer }: Kit, clientId = "service") {
 async function approve(kit: Kit, clientId?: string): Promise<string> {
   const code = codeOf(await (await toConsent(kit, clientId))());
   expect(code).toBeTruthy();
+  // A stateless store keeps what was made in the very millisecond in which everything ends.
+  const now = Date.now();
+  while (Date.now() === now) await setImmediate();
   return code!;
 }
 
