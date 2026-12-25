@@ -60,7 +60,7 @@ Each table has its `AsArbacDbController`, with the resources `customers`, `order
 
 ## Load related rows: `$with` {#with}
 
-`GET /orders/query?$with=customer` shows customers. The role needs a right to read them:
+`GET /orders/query?$with=customer` [shows customers](https://db.atscript.dev/http/advanced). The role needs a right to read them:
 
 ```ts
 import { allowTableRead, defineRole } from "@aooth/arbac";
@@ -125,11 +125,11 @@ scope: () => ({
 
 For writing, such a filter needs a database [with transactions](./db-write#databases-without-transactions).
 
-**A client** may do the same in the URL, `?customer=$some(name=Kiosk)`, when the relation has `@db.rel.filterable`. It works for whom `$with=customer` works. Others get `400 Unknown field "customer"`. Only customers that the caller can see count: `$some` does not find the others, and for `$none` they do not exist.
+**A client** may do the same in the URL, `?customer=$some(name=Kiosk)`, when the relation has [`@db.rel.filterable`](https://db.atscript.dev/relations/navigation#db-rel-filterable). It works for whom `$with=customer` works. Others get `400 Unknown field "customer"`. Only customers that the caller can see count: `$some` does not find the others, and for `$none` they do not exist.
 
 ## Write related rows {#nested-writes}
 
-The body of a write can contain related rows, for example an order with its lines. **That is a `403` for everybody**, also without any scope: `Nested writes through "lines" are not allowed`. List the relation to allow it:
+The body of a write [can contain related rows](https://db.atscript.dev/relations/deep-operations), for example an order with its lines. **That is a `403` for everybody**, also without any scope: `Nested writes through "lines" are not allowed`. List the relation to allow it:
 
 ```ts
 export const seller = defineRole<Attrs, ArbacDbScope>()
@@ -159,7 +159,7 @@ Nobody asks what the caller may do with `customers`. With `nestedWrites: ["custo
 
 `PUT /orders` with `{"id":1, …, "customer":{"id":2,"name":"Mine now", …}}`
 
-The same is possible through a many-to-many relation. List a relation of these kinds only for roles that may edit every row of the other table. Lines are safer: a line that belongs to another order is refused with `409`.
+The same is possible through a [many-to-many](https://db.atscript.dev/relations/many-to-many) relation. List a relation of these kinds only for roles that may edit every row of the other table. Lines are safer: a line that belongs to another order is refused with `409`.
 :::
 
 ## Check foreign keys {#check-refs}

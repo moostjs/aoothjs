@@ -22,7 +22,7 @@ export interface WfState extends AsWfStateRecord {
 }
 ```
 
-This model comes with annotations for tables in a user interface. Your build has to know them. Run `npm install @atscript/ui` and add one plugin:
+[This model](https://ui.atscript.dev/workflows/store#the-table) comes with annotations for tables in a user interface. Your build has to know them. Run `npm install @atscript/ui` and add one plugin:
 
 ```js
 // atscript.config.js
@@ -102,9 +102,9 @@ export class Trigger extends WfTriggerProvider {
 ```
 
 - **`wfStateSecret()`** protects the first form of a flow, which the client keeps in any case, and the [one-time codes](./codes). It must be the same on all instances. You need the method with sessions in memory, Redis or a database, and with JWT signed by a key pair. Without it every start of a flow is a `500`.
-- **`storeStrategy()`** takes over once the password, or the address of a recovery, has been sent.
+- **[`storeStrategy()`](https://moost.org/wf/state#store-the-state-on-the-server)** takes over once the password, or the address of a recovery, has been sent.
 - **`magicLinkStore()`** is in memory by default: one process, and 10,000 links. When it is full, the oldest link stops working. Requests for unknown addresses take a place too.
-- **`outlets`**: add yours to the list, as above. A new list loses the parts that deliver invite links and magic links.
+- **[`outlets`](https://moost.org/wf/email-links#another-channel)**: add yours to the list, as above. A new list loses the parts that deliver invite links and magic links.
 - **`ShopMail`** sends the mails with links: [Send Email and SMS](/auth/delivery) has the class. The links bring their own expiry, so `magicLinkTtlMs` is only for links of your own.
 
 ## 3. Your options and `deliver()` {#deliver}

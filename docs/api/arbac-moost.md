@@ -19,11 +19,11 @@ The package also exports `Arbac`, `arbacPatternToRegex` and the types of [`@aoot
 
 ### `arbacAuthorizeInterceptor` {#arbacauthorizeinterceptor}
 
-An interceptor for `app.applyGlobalInterceptors()`. Before each handler it asks the roles for the resource and the action of the handler. It answers `403` when no role allows it, and `401` when nobody is signed in or the user does not exist. It does nothing for a handler with [`@Public()`](./auth-moost#public).
+An [interceptor](https://moost.org/moost/interceptors) for `app.applyGlobalInterceptors()`. Before each handler it asks the roles for the resource and the action of the handler. It answers `403` when no role allows it, and `401` when nobody is signed in or the user does not exist. It does nothing for a handler with [`@Public()`](./auth-moost#public).
 
 ### `MoostArbac<TUserAttrs, TScope>` {#moostarbac}
 
-The [`Arbac`](./arbac-core#arbac-tuserattrs-extends-object-tscope-extends-object) of a Moost app. Create one, register your roles and put it into the provide registry.
+The [`Arbac`](./arbac-core#arbac-tuserattrs-extends-object-tscope-extends-object) of a Moost app. Create one, register your roles and put it into the [provide registry](https://moost.org/moost/di/provide-inject#provide-a-value).
 
 | Method                                               | What it does                                                                                                                                                          |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -151,7 +151,7 @@ Each has the routes of the class that it replaces, and limits them by the roles.
 
 ### `AsArbacDbController<T>` {#asarbacdbcontroller-t}
 
-It overrides the hooks below, and `AsArbacDbReadableController` those for reading. If you override one of them too, call `super` and combine the results, or the limits of the roles are gone. The guide shows [how](/moost/db-custom-routes).
+It overrides the [hooks](https://db.atscript.dev/http/customization#all-hooks) below, and `AsArbacDbReadableController` those for reading. If you override one of them too, call `super` and combine the results, or the limits of the roles are gone. The guide shows [how](/moost/db-custom-routes).
 
 | Hook                                                        | What it does with the scopes                                                  |
 | ----------------------------------------------------------- | ----------------------------------------------------------------------------- |

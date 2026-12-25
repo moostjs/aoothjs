@@ -44,7 +44,7 @@ A Redis Cluster works without more settings.
 
 ## Other clients {#other-clients}
 
-The stores take every object with the methods of the type `RedisLike`. A client of `ioredis` fits as it is. For `node-redis`, the package `redis`, write this wrapper once:
+The stores take every object with the methods of the type `RedisLike`. A client of [`ioredis`](https://github.com/redis/ioredis) fits as it is. For [`node-redis`](https://github.com/redis/node-redis), the package `redis`, write this wrapper once:
 
 ```ts
 import type { RedisLike } from "@aooth/auth/redis";

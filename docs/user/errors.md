@@ -37,11 +37,11 @@ try {
 }
 ```
 
-If an app has two copies of the package, `instanceof` fails for errors of the other one. Then compare `error.name === "UserAuthError"`, and better remove the second copy.
+If an app has two copies of the package, `instanceof` fails for errors of the other one. Then compare `error.name === "UserAuthError"`, and better [remove the second copy](https://moost.org/webapp/bundling#the-rule).
 
 ## In a Moost app {#http-mapping}
 
-`userAuthErrorInterceptor` turns these errors into answers with the status of the table:
+[`userAuthErrorInterceptor`](https://moost.org/moost/interceptors#apply-an-interceptor) turns these errors into answers with the status of the table:
 
 ```ts
 import { userAuthErrorInterceptor } from "@aooth/auth-moost";

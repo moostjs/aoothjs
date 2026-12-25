@@ -37,7 +37,7 @@ export class OrdersController extends AsArbacDbController<typeof Order> {}
 export class SupportOrdersController extends AsArbacDbController<typeof Order> {}
 ```
 
-The role `support` then allows `support-orders` instead of `orders`, and its users ask `GET /support-orders/query`. With `canonical: false`, pickers for an order go on using the first controller. One place still adds them up: orders that come as [related rows](/moost/db-relations) of another table.
+The role `support` then allows `support-orders` instead of `orders`, and its users ask `GET /support-orders/query`. With [`canonical: false`](https://db.atscript.dev/http/routes#several-controllers), pickers for an order go on using the first controller. One place still adds them up: orders that come as [related rows](/moost/db-relations) of another table.
 
 ## What happens to each limit {#each-limit}
 

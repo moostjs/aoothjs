@@ -46,7 +46,7 @@ npm puts them where the build finds them. pnpm does not, unless they are in your
 
 ## Vite
 
-The user models of Aooth are `.as` files, also inside the installed packages. Node.js cannot read them, so your server is built with Vite:
+The user models of Aooth are `.as` files, also inside the installed packages. Node.js cannot read them, so your server is [built with Vite](https://atscript.dev/packages/typescript/build-setup#vite):
 
 ```js
 // vite.config.js
@@ -65,7 +65,7 @@ node dist/main.js
 ```
 
 - Without `noExternal` the server stops at the start with `Unknown file extension ".as"`.
-- List only `@aooth` there. With other packages in the list you can get a second copy of the framework, as described for pnpm above.
+- List only `@aooth` there, unless Vite builds [a front end too](#restart-on-every-change). With other packages in the list you can get [a second copy of the framework](https://moost.org/webapp/bundling#the-rule), as described for pnpm above.
 
 ### Restart on every change
 
@@ -89,9 +89,11 @@ export default defineConfig({
 
 `npx vite` starts the development server, and `npx vite build` writes `dist/main.js`. Vite does not put your `.env` file into `process.env`, so set the variables in the shell.
 
+When the plugin also builds a front end ([`middleware: true`](https://moost.org/webapp/vite#middleware-mode)), add the Atscript packages to the list: `noExternal: [/^@aooth\//, /^@atscript\//]`. Without them the finished server loads [Moost twice](https://moost.org/webapp/bundling#ssr-noexternal).
+
 ## Atscript {#atscript-codegen}
 
-`atscript.config.js` stands in the root of your project. `arbacPlugin()` adds the annotations `@arbac.*` and `@aooth.*`, for example for the [roles](/moost/atscript) and the [email address](/guide/atscript-db#email-and-phone) of a user:
+[`atscript.config.js`](https://atscript.dev/packages/typescript/configuration) stands in the root of your project. `arbacPlugin()` adds the annotations `@arbac.*` and `@aooth.*`, for example for the [roles](/moost/atscript) and the [email address](/guide/atscript-db#email-and-phone) of a user:
 
 ```js
 // atscript.config.js
@@ -112,7 +114,7 @@ You need this plugin for these annotations also in an app that uses `@aooth/user
 npx asc
 ```
 
-The command writes the types: a `.as.d.ts` file next to each model, and `atscript.d.ts`. The code itself comes from the Vite plugin. Run the command after each change of a model, or let the [VS Code extension](https://atscript.dev/packages/vscode/) do it when you save.
+[The command](https://atscript.dev/packages/typescript/cli) writes the types: a `.as.d.ts` file next to each model, and `atscript.d.ts`. The code itself comes from the Vite plugin. Run the command after each change of a model, or let the [VS Code extension](https://atscript.dev/packages/vscode/) do it when you save.
 
 ::: tip For the build only
 `@aooth/arbac-moost/plugin` belongs in this file only. It loads the compiler, which your server does not need.
@@ -137,7 +139,7 @@ The command writes the types: a `.as.d.ts` file next to each model, and `atscrip
 }
 ```
 
-- The two decorator options are for Moost. Without the second one it does not know which class a constructor asks for.
+- [The two decorator options](https://moost.org/webapp/vite#prepare-an-existing-project) are for Moost. Without the second one it does not know which class a constructor asks for.
 - Run `npx asc` before `npx tsc`. Without the generated files TypeScript reports `Cannot find name 'AtscriptMetadata'`.
 
 ## Next steps

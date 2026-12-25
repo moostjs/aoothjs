@@ -18,7 +18,7 @@ description: All decorators of Aooth in one table - what each one does, where it
 
 The first six are in `@aooth/auth-moost`, those with `Arbac` in `@aooth/arbac-moost`. All options are in the API pages of [auth-moost](/api/auth-moost#decorators) and [arbac-moost](/api/arbac-moost#decorators).
 
-A subclass does not inherit them. Write them again, or add `@Inherit()` of Moost. See [Change the Bundled Routes](./extend-routes).
+A subclass does not inherit them. Write them again, or add [`@Inherit()`](https://moost.org/moost/subclassing) of Moost. See [Change the Bundled Routes](./extend-routes).
 
 ## What you may look for {#decorators-that-do-not-exist}
 

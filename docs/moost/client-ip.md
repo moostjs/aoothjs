@@ -20,7 +20,7 @@ Without this line all your users have one address together. After 150 requests i
 - the counters of [one-time codes](./codes)
 - the [session list](./sessions), which shows it to the user
 - [trusted devices](./devices), if you bind them to the address
-- `useRequest().getIp()` in your own code
+- [`useRequest().getIp()`](https://wooks.moost.org/webapp/client-address) in your own code
 
 There is one setting for all of them, and it is the one of Moost.
 

@@ -40,7 +40,7 @@ await syncSchema(db, [
 ```
 
 ::: danger Never call `syncSchema()` with these three alone
-It deletes every table that it made before and that is missing in the list, with all rows: your users, for example.
+It [deletes every table](https://db.atscript.dev/sync/) that it made before and that is missing in the list, with all rows: your users, for example.
 :::
 
 Then replace the two memory stores of the [common set-up](./authorization-server#set-up):

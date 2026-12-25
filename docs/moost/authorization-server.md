@@ -4,13 +4,13 @@ description: Let a command line tool, another service or an MCP connector sign i
 
 # Be the Sign-In for Other Apps
 
-Other programs can use the accounts of your app, without ever seeing a password. The program opens your sign-in page in the browser, the user agrees, and the program gets a token. In the words of OAuth 2.0 and OpenID Connect, your app is an _authorization server_.
+Other programs can use the accounts of your app, without ever seeing a password. The program opens your sign-in page in the browser, the user agrees, and the program gets a token. In the words of [OAuth 2.0](https://oauth.net/2/) and [OpenID Connect](https://openid.net/developers/how-connect-works/), your app is an _authorization server_.
 
-| Who signs in                                      | Your server knows it by                                  | It gets                                              | Page                                                  |
-| ------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------- |
-| a command line tool of yours                      | nothing: any program on the computer of the user may ask | an access token                                      | [Sign In from a CLI](./authz-cli)                     |
-| another service of yours, "Sign in with Shop"     | an entry in your code                                    | an ID token: a signed note that says who the user is | [Sign In to Your Other Services](./authz-service-sso) |
-| an MCP connector that a user adds to an assistant | it registers itself                                      | an access token and a refresh token                  | [MCP Connectors](./authz-connectors)                  |
+| Who signs in                                                                         | Your server knows it by                                  | It gets                                              | Page                                                  |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------- |
+| a command line tool of yours                                                         | nothing: any program on the computer of the user may ask | an access token                                      | [Sign In from a CLI](./authz-cli)                     |
+| another service of yours, "Sign in with Shop"                                        | an entry in your code                                    | an ID token: a signed note that says who the user is | [Sign In to Your Other Services](./authz-service-sso) |
+| an [MCP](https://modelcontextprotocol.io) connector that a user adds to an assistant | it registers itself                                      | an access token and a refresh token                  | [MCP Connectors](./authz-connectors)                  |
 
 ::: danger An access token can do all that the user can do
 The app may ask for a scope such as `orders:read`, and the user sees it. But the library does not enforce it. Read [Limit What a Connector May Do](./authz-connector-access) before you let foreign programs in.

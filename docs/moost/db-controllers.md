@@ -6,7 +6,7 @@ description: Serve a table over HTTP with one empty class, and let the roles dec
 
 `AsArbacDbController` serves a table over HTTP and asks the roles of the caller at every request. Which rows somebody sees, which fields, and what they may write stands in the role. The controller stays empty.
 
-This page goes on with the [Quick Start](/guide/quick-start), where Ana from sales could only read. Now she may also add and change orders. Two columns of the table get a default, so that she does not have to send them:
+This page goes on with the [Quick Start](/guide/quick-start), where Ana from sales could only read. Now she may also add and change orders. Two columns of the table get [a default](https://db.atscript.dev/api/defaults), so that she does not have to send them:
 
 ```atscript
 // src/shop.as (User stays as it is)
@@ -121,7 +121,7 @@ A key of your own next to these must be registered with `MoostArbac.registerScop
 ## Every request is checked {#fail-closed-every-endpoint}
 
 - **No rule, no access.** All built-in routes and all [actions](./db-actions) answer `403` with the code `ARBAC_INSUFFICIENT_PRIVILEGES`, or `401` to somebody who is not signed in.
-- The controller asks by itself. It does so also when the app has no [`arbacAuthorizeInterceptor`](./arbac-authorize), and on a class with `@Public()`. To open a table to everybody, serve it with the `AsDbController` of Atscript DB and `@Public()`.
+- The controller asks by itself. It does so also when the app has no [`arbacAuthorizeInterceptor`](./arbac-authorize), and on a class with `@Public()`. To open a table to everybody, serve it with the [`AsDbController`](https://db.atscript.dev/http/setup) of Atscript DB and `@Public()`.
 - **Your own routes in the class are different.** They have no filter, and `@Public()` opens them: see [Your Own Routes and Overrides](./db-custom-routes).
 - The rules count for this controller. Another controller for the same table needs a resource name and rules of its own.
 

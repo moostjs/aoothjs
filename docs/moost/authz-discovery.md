@@ -88,7 +88,7 @@ export class McpController {
 }
 ```
 
-The guard refuses the request before your method runs. That is why the header is set in an error interceptor, and why it needs the priority `BEFORE_ALL`. The builder makes quotes and line breaks in its values harmless.
+The guard refuses the request before your method runs. That is why the header is set in [an error interceptor](https://moost.org/moost/interceptor-hooks#give-all-errors-one-format), and why it needs the priority `BEFORE_ALL`. The builder makes quotes and line breaks in its values harmless.
 
 Register both controllers, and check what a connector sees:
 
@@ -143,7 +143,7 @@ export const connectorCors = defineBeforeInterceptor((reply) => {
 }, TInterceptorPriority.BEFORE_ALL);
 ```
 
-Put it first in `applyGlobalInterceptors()`. "For every site" is right here: browsers then hand over the answer only when no cookie was sent, so another site gets nothing with the session of your user. Never open the other routes below `/auth` like this. [CORS](https://moost.org/webapp/headers) on moost.org explains the rest.
+Put it first in `applyGlobalInterceptors()`. "For every site" is right here: browsers then hand over the answer only when no cookie was sent, so another site gets nothing with the session of your user. Never open the other routes below `/auth` like this. [CORS](https://moost.org/webapp/headers#cors) on moost.org explains the rest.
 
 ## Next steps
 

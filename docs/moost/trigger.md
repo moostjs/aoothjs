@@ -137,12 +137,12 @@ export class Refunds {
 Register the class in `registerControllers()`. The page starts it with `POST /refunds` and `{ "wfid": "shop/refund" }`. `finishWf()` makes the last answer: `data`, a `message`, and where to go `next`, as described in [Finish Screens](https://ui.atscript.dev/workflows/finish-screens).
 
 ::: danger The same request can come twice
-A run starts with its state in the token, on the side of the client. Whoever sends such a token again runs the step again, here with a second payment. Let `payBack()`, your own function, check the order and the amount, and remember which order was refunded. A step can also move the run to your [table](./flow-setup#state) with `swapStrategy("store")` from `@moostjs/event-wf`: from the next form on, each token works once.
+A run starts with its state in the token, on the side of the client. Whoever sends such a token again runs the step again, here with a second payment. Let `payBack()`, your own function, check the order and the amount, and remember which order was refunded. A step can also move the run to your [table](./flow-setup#state) with [`swapStrategy("store")`](https://moost.org/wf/state#use-both) from `@moostjs/event-wf`: from the next form on, each token works once.
 :::
 
 A flow for people who are **not** signed in needs `@Public()` on the class. Put it on `/auth/trigger`, as in [Change the Bundled Routes](./extend-routes), and do not trust anything in it that was not checked by a step.
 
-How to write conditions, loops and links is in the [Moost docs](https://moost.org/wf/).
+How to write [conditions and loops](https://moost.org/wf/schemas), and how to [send a link](https://moost.org/wf/email-links), is in the Moost docs.
 
 ## A link that you make yourself {#mint}
 

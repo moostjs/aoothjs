@@ -75,7 +75,7 @@ No route ends the sessions of somebody else. Write your own for it, with `auth.r
 
 ## Keep scripts out {#only-the-person}
 
-A personal access token, or the token of another app, may use these routes like the user. A leaked script token could sign its owner out everywhere. This interceptor lets only the person in:
+A personal access token, or the token of another app, may use these routes like the user. A leaked script token could sign its owner out everywhere. This [interceptor](https://moost.org/moost/interceptors#refuse-an-event) lets only the person in:
 
 ```ts
 // src/sessions.controller.ts
@@ -120,7 +120,7 @@ It ends the tokens of **every** kind, also those that the page does not show, so
 
 ## Names for device and place {#device-names}
 
-Turn the raw text into names with a class of your own, and put it in place of `SessionEnricherProvider`:
+Turn the raw text into names with a class of your own, and [put it in place of](https://moost.org/moost/di/provide-inject#replace-a-class) `SessionEnricherProvider`:
 
 ```ts
 // src/device-names.ts

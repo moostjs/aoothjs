@@ -134,7 +134,7 @@ If your app has a Google button too, `CompanyLogin` refuses it. Send such profil
 
 ## Find the right provider {#find}
 
-Aooth has no form for that. This route takes the domain of an address and sends the browser to the provider. `begin()` is the method behind the bundled routes:
+Aooth has no form for that. This route takes the domain of an address and [sends the browser](https://wooks.moost.org/webapp/composables/response#redirect) to the provider. `begin()` is the method behind the bundled routes:
 
 ```ts
 // src/company.controller.ts

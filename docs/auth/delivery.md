@@ -84,7 +84,7 @@ export const queuedMail = (queue: Queue): EmailSender => ({
 });
 ```
 
-A queue of BullMQ fits as it is. Nobody sees a failed mail now, so watch the failed jobs. The jobs hold links and codes that work: delete them when they are done, and keep them out of your logs.
+A queue of [BullMQ](https://docs.bullmq.io) fits as it is. Nobody sees a failed mail now, so watch the failed jobs. The jobs hold links and codes that work: delete them when they are done, and keep them out of your logs.
 
 ## Next steps
 

@@ -38,7 +38,7 @@ Aooth keeps both in one place. The user that signs in is a row in your database,
 - **You need passkeys or LDAP.** Aooth has neither of them. SAML needs [a bridge](/moost/company-sign-in), which is one more server to run.
 - **Many products of a company share one sign-in,** and an administrator manages it in a console. That is the work of Keycloak or of a hosted service. Aooth can sign users in to [a few services of your own](/moost/authz-service-sso).
 - **You do not want to run the sign-in yourself.** With Aooth, backups, updates and mail delivery are your job.
-- **You cannot have a build step.** The user models are compiled before your code runs.
+- **You cannot have a build step.** The user models are [compiled before your code runs](https://atscript.dev/packages/typescript/build-setup).
 - **You want a big community.** Aooth is a small project, and you will find few answers and courses.
 
 ## Next steps

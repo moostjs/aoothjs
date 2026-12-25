@@ -80,7 +80,7 @@ If a part has a scope too, the `filter` and `check` of both must hold. All other
 
 ## Filters
 
-A filter is an object as in Atscript DB, such as `{ region: "North" }` (type `TScopeFilter`). `{}` and `undefined` mean: all rows. Guide: [Apply Scopes in Your Own Code](/arbac/scopes).
+A filter is an object [as in Atscript DB](https://db.atscript.dev/api/filters), such as `{ region: "North" }` (type `TScopeFilter`). `{}` and `undefined` mean: all rows. Guide: [Apply Scopes in Your Own Code](/arbac/scopes).
 
 ### `mergeScopeFilters(filters)` {#mergescopefilters}
 

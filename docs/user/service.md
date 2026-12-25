@@ -39,7 +39,7 @@ await users.activateAccount(ana.id);
 ```
 
 - **A new account is not active.** Until `activateAccount()` a sign-in fails with `INACTIVE`. This way somebody can first confirm the address.
-- The third argument has your own columns. A database refuses the account when a required one is missing. The argument replaces whole fields: with `{ account: { … } }` you would have to give all of `account`.
+- The third argument has your own columns. A database [refuses the account](https://db.atscript.dev/api/validation) when a required one is missing. The argument replaces whole fields: with `{ account: { … } }` you would have to give all of `account`.
 - Without a password the account gets a random one that nobody knows. Its owner sets one through a [password reset](/auth/password-reset), an invite, or `setPassword()`.
 - A name or address that is taken throws `ALREADY_EXISTS`.
 
