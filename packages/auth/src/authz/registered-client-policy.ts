@@ -30,7 +30,11 @@ export interface RegisteredClient {
   idToken?: boolean;
   /** Also mint an access token for the main API. Default `false` — a pure sign-in client gets identity only. */
   accessToken?: boolean;
-  /** Allowed scopes; the granted scope is `requested ∩ allowed`. Omit to allow any requested scope. */
+  /**
+   * Allowed scopes; the granted scope is `requested ∩ allowed`. Omit to allow any
+   * requested scope. Not enforced by the library: an access token has the full
+   * authority of the user until the app checks `useAuth().getAuthContext()?.scope`.
+   */
   scopes?: string[];
   /** Token policy for the access token, when `accessToken` is set. */
   tokenPolicy?: TokenPolicy;

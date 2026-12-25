@@ -71,10 +71,15 @@ export const DEFAULT_AUTHZ_REFRESH_TTL_MS = 30 * 24 * 60 * 60_000;
  * rides the instance-level session refresh config (no orphaned refresh row
  * for a policy that didn't opt in). Lives HERE, next to the policy type and
  * its default ttl, so every HTTP adapter applies the same semantics.
+ *
+ * `scope` is the granted one: it is kept on the credential
+ * (`AuthContext.scope`), `""` when nothing was granted. It limits nothing by
+ * itself: the app checks it.
  */
 export function tokenPolicyToIssueOptions(
   policy: TokenPolicy,
   clientId: string | undefined,
+  scope = "",
 ): IssueOptions {
   const withRefresh = policy.refresh !== undefined && clientId !== undefined;
   return {
@@ -87,6 +92,6 @@ export function tokenPolicyToIssueOptions(
           ...(policy.refresh?.graceMs !== undefined && { graceMs: policy.refresh.graceMs }),
         }
       : false,
-    ...(clientId !== undefined && { metadata: { authzClientId: clientId } }),
+    metadata: { ...(clientId !== undefined && { authzClientId: clientId }), scope },
   };
 }

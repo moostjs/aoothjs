@@ -25,6 +25,14 @@ export interface AuthContextBase {
    * `revokeOtherSessions`.
    */
   sessionId?: string;
+  /**
+   * What the authorization server granted the client this token was minted for:
+   * space-joined scopes as in OAuth, `""` when it granted none. Absent on every
+   * other credential, an ordinary session for one. **The library enforces no
+   * scope**: the token carries the full authority of its user on every route,
+   * unless the app checks this (or attenuates the token).
+   */
+  scope?: string;
   expiresAt: number;
 }
 
@@ -69,6 +77,11 @@ export interface CredentialMetadata {
    * Written by the authz tier, carried across rotation like all metadata.
    */
   authzClientId?: string;
+  /**
+   * The scope the authorization server granted ({@link AuthContextBase.scope}).
+   * Written by its token endpoint, carried across rotation like all metadata.
+   */
+  scope?: string;
   /**
    * Per-family access-token lifetime in ms — stamped by `issue()` when a
    * refresh token is minted with a per-mint `ttl` override, and consulted on

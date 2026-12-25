@@ -23,6 +23,10 @@ export interface DynamicClientPolicyOptions {
    * Omit to fall back to `requested ∩ registration scope` alone. NEVER treat
    * the registration's self-declared `scope` as the allow-set by itself — it
    * is attacker-supplied and also feeds the consent copy.
+   *
+   * The library does not enforce the granted scope: whatever it says, the token
+   * has the full authority of the user, until the app checks
+   * `useAuth().getAuthContext()?.scope` on its routes.
    */
   allowedScopes?: string[];
   /** Injectable clock for deterministic `lastUsedAt` stamps. Defaults to wall-clock. */

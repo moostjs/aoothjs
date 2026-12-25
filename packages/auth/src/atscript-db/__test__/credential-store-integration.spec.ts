@@ -163,6 +163,42 @@ describe("CredentialStoreAtscriptDb — integration against real SQLite", () => 
     expect(await auth.validate(other.accessToken)).not.toBeNull();
   });
 
+  const connectorToken = {
+    kind: "mcp-session",
+    refresh: { ttl: 600_000 },
+    metadata: { authzClientId: "c1", scope: "read" },
+  };
+
+  it("keeps the scope of an OAuth grant, over a refresh too", async () => {
+    // The fixture's own `scope` column is unset (`null`): it must not hide the grant's.
+    const auth = new AuthCredential<DemoClaims>({ store, accessTtl: 60_000 });
+    const issued = await auth.issue("alice", connectorToken);
+    expect((await auth.validate(issued.accessToken))?.scope).toBe("read");
+    const next = await auth.refresh(issued.refreshToken!);
+    expect((await auth.validate(next.accessToken))?.scope).toBe("read");
+  });
+
+  it("goes on without the scope when the metadata column has no such field, and warns once", async () => {
+    const { OwnMetadataCredential } = await import("./fixtures/own-metadata-credential.as");
+    const own = new AtscriptDbTable(OwnMetadataCredential as never, adapter);
+    await own.ensureTable();
+    const warnings: string[] = [];
+    const auth = new AuthCredential({
+      store: new CredentialStoreAtscriptDb({
+        table: own as unknown as AuthCredentialTable,
+        metadataField: "metadata",
+        onWarning: (message) => warnings.push(message),
+      }),
+      accessTtl: 60_000,
+    });
+    const issued = await auth.issue("alice", connectorToken);
+    const next = await auth.refresh(issued.refreshToken!);
+    const context = await auth.validate(next.accessToken);
+    expect(context).toMatchObject({ userId: "alice", kind: "mcp-session" });
+    expect(context).not.toHaveProperty("scope");
+    expect(warnings).toEqual([expect.stringContaining('has no field "scope"')]);
+  });
+
   it("listForUser returns the persisted rows with tokens attached", async () => {
     const t1 = await store.persist(makeState("alice", { issuedAt: 1 }));
     const t2 = await store.persist(makeState("alice", { issuedAt: 2 }));

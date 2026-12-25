@@ -32,7 +32,11 @@ export interface ResolvedClient {
   accessToken?: boolean;
   /** The `id_token` `aud` (the registered `client_id`). */
   audience?: string;
-  /** Granted scope (space-joined) — `requested ∩ allowed`; drives the `id_token` profile claims. */
+  /**
+   * Granted scope (space-joined) — `requested ∩ allowed`; drives the `id_token`
+   * profile claims, and is readable as `AuthContext.scope` of the access token.
+   * The library does not enforce it on the app's routes.
+   */
   scope?: string;
 }
 
