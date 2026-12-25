@@ -87,6 +87,12 @@ export interface ClientRedirectPolicy {
    * registry first), for `resolveClient` and `authenticateClient` alike.
    */
   hasClient?(clientId: string): boolean | Promise<boolean>;
+  /**
+   * This policy takes the address of a document as `client_id`
+   * (`DocumentClientPolicy`): the discovery documents then say so. A policy that
+   * wraps another one passes it on.
+   */
+  readonly clientIdMetadataDocuments?: boolean;
 }
 
 /**

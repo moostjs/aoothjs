@@ -84,6 +84,50 @@ The documents are cached. If the address came from the `Host` header, a stranger
 
 Connectors never get an ID token.
 
+## Connectors that do not register {#documents}
+
+Some connectors have a public document about themselves, and send its address as their `client_id`, such as `https://claude.ai/oauth/mcp-oauth-client-metadata`. Your server reads the name and the addresses to return to from there. Nobody registers, and no row is stored. This is the [way that MCP prefers](https://modelcontextprotocol.io/specification/draft/basic/authorization/client-registration#client-id-metadata-documents). It is off until you name the hosts that you accept:
+
+```ts
+import { CompositeClientPolicy, DocumentClientPolicy } from "@aooth/auth/authz";
+
+const policy = new CompositeClientPolicy({
+  loopback: connectorPolicy, // no command line tool
+  document: new DocumentClientPolicy({
+    hosts: ["claude.ai"],
+    allowedScopes: SCOPES,
+    tokenPolicy: { kind: "mcp-session", ttl: 60 * 60_000, refresh: { ttl: 60 * DAY } },
+  }),
+  dynamic: connectorPolicy, // the ones that register
+});
+```
+
+Use this `policy` in the common set-up. With a command line tool, `loopback` is [its policy](./authorization-server#several-cases). In your own [discovery document](./authz-discovery#the-documents), add `clientIdMetadataDocuments: policy.clientIdMetadataDocuments`. Then connectors know that they need not register.
+
+| Option          | Default             | Meaning                                                                                                                              |
+| --------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `hosts`         | required            | exact host names, without port or wildcard. Nothing is ever fetched from another host. With an empty list, the policy accepts nobody |
+| `allowedScopes` | any scope           | as [above](#policy). **Set it**                                                                                                      |
+| `tokenPolicy`   | as [above](#policy) | as above. `refresh` counts if the document has the grant type `refresh_token`, or names none                                         |
+
+::: warning List only hosts where strangers cannot publish files
+Whoever can put a JSON file on a listed host is a connector of that host for your users. A host for pages or files of its users does not belong here.
+:::
+
+**What the document must have:** its own address as `client_id`, at least one [good address](#registration) in `redirect_uris`, and `none` as its way to authenticate, if it names one. It can also have `client_name` and `grant_types`. All else is ignored, also its `scope` and its logo.
+
+**What your server does.** Anybody can make it send a request, so the request is narrow: `https` on the normal port, only to a public IP address, no redirect, no cookies, 3 seconds, 5 KB. It keeps a document for 5 minutes in memory, and sends at most 60 requests a minute for the unknown clients of a host. Through a proxy it does not work: the server needs direct access to the internet. Give `/auth/authorize` a [rate limit](./authorization-server#rate-limits) too.
+
+| When                                             | New sign-ins                                            | Connections that exist                                |
+| ------------------------------------------------ | ------------------------------------------------------- | ----------------------------------------------------- |
+| the document cannot be reached, is gone or wrong | refused after 5 minutes at the latest, until it is back | go on, refresh too                                    |
+| the document no longer lists an address          | not to this address                                     | go on                                                 |
+| you remove the host from `hosts`                 | refused                                                 | no refresh any more. An access token lives to its end |
+
+A refused sign-in shows a page with "invalid request" and status `400`. The reason is in the log of your server.
+
+The [consent screen](./authz-consent) shows the host of the document. If the access goes elsewhere, it says so. For `localhost` it speaks of "a program on this computer": any program there can use the document of a connector, so the user should agree only to what they have just started.
+
 ## Strangers can register {#abuse}
 
 The protocol wants `POST /auth/register` to be open to everybody. A registration alone opens nothing: a user still has to sign in and agree. It takes a row in your table.

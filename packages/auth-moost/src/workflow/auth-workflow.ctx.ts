@@ -937,7 +937,14 @@ export interface AuthWfPublicState {
    * on the authorize-consent form. The `handle` and the `approved` gate stay
    * server-only (never whitelisted onto the wire).
    */
-  authz?: { clientName?: string; scope?: string; redirectHost?: string; signedInAs?: string };
+  authz?: {
+    clientName?: string;
+    scope?: string;
+    /** Only of a client that is known by the address of its document (`DocumentClientPolicy`). */
+    clientHost?: string;
+    redirectHost?: string;
+    signedInAs?: string;
+  };
 }
 
 /** Unified workflow context shape — one type for all three flows. */
@@ -1110,6 +1117,8 @@ export interface AuthWfCtx {
     handle: string;
     clientName?: string;
     scope?: string;
+    /** Host of a `client_id` that is the address of a document (`DocumentClientPolicy`). */
+    clientHost?: string;
     redirectHost?: string;
     approved?: boolean;
     /**

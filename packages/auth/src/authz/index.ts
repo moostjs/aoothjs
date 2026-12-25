@@ -57,6 +57,9 @@ export {
 export { hashClientSecret, mintClientSecret, verifyClientSecret } from "./client-secret";
 export { DynamicClientPolicy, type DynamicClientPolicyOptions } from "./dynamic-client-policy";
 
+// Clients whose `client_id` is the address of a document about them.
+export { DocumentClientPolicy, type DocumentClientPolicyOptions } from "./document-client-policy";
+
 // Tier-2 OIDC: id_token signing + JWKS, and the pluggable profile-claims seam.
 export {
   IdTokenSigner,

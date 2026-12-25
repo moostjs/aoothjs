@@ -98,6 +98,7 @@ interface OidcDiscoveryDocument {
   code_challenge_methods_supported: string[];
   token_endpoint_auth_methods_supported: string[];
   authorization_response_iss_parameter_supported: boolean;
+  client_id_metadata_document_supported?: boolean;
 }
 
 /** RFC 7591 §3.2.1 registration response. Secret fields present iff a secret was issued. */
@@ -281,7 +282,11 @@ export class AuthorizeController {
         redirectUri,
         ...(scope !== undefined && { scope }),
       });
-    } catch {
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      useLogger("aooth:auth", current()).warn(
+        `Refused a sign-in for the client ${JSON.stringify(clientId?.slice(0, 200))}: ${reason}`,
+      );
       res.status = 400;
       return "invalid request";
     }
@@ -680,6 +685,9 @@ export class AuthorizeController {
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
       authorization_response_iss_parameter_supported: true,
+      ...(this.policy.clientIdMetadataDocuments && {
+        client_id_metadata_document_supported: true,
+      }),
     };
   }
 
@@ -711,6 +719,7 @@ export class AuthorizeController {
       }),
       ...(this.getIdTokenSigner() && { jwksUri: `${issuer}/jwks` }),
       ...(this.scopesSupported() && { scopesSupported: this.scopesSupported() }),
+      clientIdMetadataDocuments: this.policy.clientIdMetadataDocuments,
     });
   }
 

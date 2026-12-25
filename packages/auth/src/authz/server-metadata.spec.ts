@@ -29,6 +29,7 @@ describe("buildAuthorizationServerMetadata", () => {
     expect(doc).not.toHaveProperty("registration_endpoint");
     expect(doc).not.toHaveProperty("jwks_uri");
     expect(doc).not.toHaveProperty("scopes_supported");
+    expect(doc).not.toHaveProperty("client_id_metadata_document_supported");
   });
 
   it("emits optional fields and explicit endpoints when configured", () => {
@@ -39,7 +40,9 @@ describe("buildAuthorizationServerMetadata", () => {
       registrationEndpoint: "https://x/auth/register",
       jwksUri: "https://x/auth/jwks",
       scopesSupported: ["openid", "profile"],
+      clientIdMetadataDocuments: true,
     });
+    expect(doc.client_id_metadata_document_supported).toBe(true);
     expect(doc.authorization_endpoint).toBe("https://x/auth/oauth/authorize");
     expect(doc.token_endpoint).toBe("https://x/auth/oauth/token");
     expect(doc.registration_endpoint).toBe("https://x/auth/register");

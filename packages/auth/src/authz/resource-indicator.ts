@@ -10,7 +10,7 @@ const UNCLEAR_PATH = /%(?:2f|5c|2e)|\/\/|\/\.\.?(?:\/|$)/iu;
  * `URL` reads more than an address: it takes `https://ours\@evil` as `ours`, where `curl` goes to
  * `evil`, and drops line breaks. Only what every program reads alike may pass.
  */
-function isUnambiguous(value: string): boolean {
+export function isPlainAddress(value: string): boolean {
   const path = PLAIN_ADDRESS.exec(value)?.[1];
   return path !== undefined && !UNCLEAR_PATH.test(path) && !/[^!-~]/u.test(value);
 }
@@ -35,7 +35,7 @@ function httpUrl(value: string): URL | undefined {
  */
 export function isResourceBelow(resource: unknown, addresses: readonly string[]): boolean {
   if (typeof resource !== "string" || resource.length > MAX_RESOURCE_LENGTH) return false;
-  const asked = isUnambiguous(resource) ? httpUrl(resource) : undefined;
+  const asked = isPlainAddress(resource) ? httpUrl(resource) : undefined;
   if (!asked) return false;
   return addresses.some((address) => {
     const own = httpUrl(address);

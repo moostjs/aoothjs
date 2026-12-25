@@ -2,11 +2,12 @@
 
 Your app as an OAuth 2.0 / OpenID Connect server: `GET /auth/authorize` → your login page → consent → code (60 s, once) → `POST /auth/token`. PKCE with `S256` is required for every app. Classes: `@aooth/auth/authz`; routes: `AuthorizeController` of `@aooth/auth-moost`.
 
-| Who                                                      | Policy                   | `client_id`      | Gets                                                     |
-| -------------------------------------------------------- | ------------------------ | ---------------- | -------------------------------------------------------- |
-| a command line tool ([login-client.md](login-client.md)) | `LoopbackClientPolicy`   | none             | access token, 30 d, kind `cli-session`, no refresh token |
-| your other services                                      | `RegisteredClientPolicy` | in your code     | ID token; access token only with `accessToken: true`     |
-| MCP connectors                                           | `DynamicClientPolicy`    | registers itself | access token, refresh token if you turn it on            |
+| Who                                                      | Policy                   | `client_id`               | Gets                                                     |
+| -------------------------------------------------------- | ------------------------ | ------------------------- | -------------------------------------------------------- |
+| a command line tool ([login-client.md](login-client.md)) | `LoopbackClientPolicy`   | none                      | access token, 30 d, kind `cli-session`, no refresh token |
+| your other services                                      | `RegisteredClientPolicy` | in your code              | ID token; access token only with `accessToken: true`     |
+| MCP connectors that do not register                      | `DocumentClientPolicy`   | the address of a document | the same                                                 |
+| MCP connectors                                           | `DynamicClientPolicy`    | registers itself          | access token, refresh token if you turn it on            |
 
 **A scope limits nothing.** The library shows it and stores it; the token can do all that its user can do, until [your code checks it](#limit-the-tokens). Only changing the password, managing the second factor and connecting provider accounts are refused.
 
@@ -58,7 +59,7 @@ Then:
 
 In a subclass of `AuthorizeController` override the getters; **write no constructor**: one that does not pass `users` on loses the check of the account.
 
-Several cases: `new CompositeClientPolicy({ loopback, registered?, dynamic? })`. `loopback` lets any program on the computer of a user ask. No command line tool? Pass `registered` there too, or use the dynamic policy alone.
+Several cases: `new CompositeClientPolicy({ loopback, registered?, document?, dynamic? })`. `loopback` lets any program on the computer of a user ask. No command line tool? Pass `registered` there too, or use the dynamic policy alone.
 
 ## MCP connectors
 
@@ -118,6 +119,27 @@ export class ShopAuthorizeController extends AuthorizeController {
 - An app can register: 5 addresses of 512 characters (`https`, or loopback with any port; others are left out, and an app with none is refused), name of 128, scope of 256, methods `none` or `client_secret_post`. Its name is text of a stranger; the host is what counts. Show **all** hosts.
 - Refresh tokens are opt-in: `refresh.ttl` (30 d) is a fixed end: a refresh does not move it, and no access token lives longer. The last token gets the same pair again for `graceMs` (30 s); after that a second use ends the connection. `/auth/refresh` refuses these tokens.
 - A policy of your own around it passes **all** of `args` on in `authenticateClient(args)`: without `codeRedeemed` connectors in use are deleted. Refuse with `AuthorizeError`; another error is a `500`.
+
+### Connectors that do not register
+
+Some send the https address of a public document about themselves as `client_id` (Client ID Metadata Documents). Off until you list hosts:
+
+```ts
+const policy = new CompositeClientPolicy({
+  loopback: connectorPolicy, // no command line tool; else new LoopbackClientPolicy()
+  document: new DocumentClientPolicy({
+    hosts: ["claude.ai"], // exact names; never a host where strangers can publish files
+    allowedScopes: SCOPES,
+    tokenPolicy: { kind: "mcp-session", ttl: 60 * 60_000, refresh: { ttl: 60 * DAY } },
+  }),
+  dynamic: connectorPolicy,
+});
+```
+
+- In your own discovery document: `clientIdMetadataDocuments: policy.clientIdMetadataDocuments`. `AuthorizeController` does it by itself.
+- The server fetches the document itself: listed hosts, public IP addresses, no redirect, no proxy, 3 seconds, 5 KB, kept for 5 minutes in memory. There is no option to loosen this; in development use registration.
+- A document that is gone or changed stops new sign-ins, never a connection. Removing the host from `hosts` also ends the refreshes.
+- A refused sign-in is a plain `400 invalid request`; the reason is in the log of the server.
 
 ### Discovery
 
@@ -281,7 +303,7 @@ export class ShopAuthorizeController extends AuthorizeController {
 
 ## Consent
 
-- Asked at each sign-in of an app, for 15 minutes, in the browser that started it. A second one in the same browser ends the first. Own form: `forms.authzConsent`, a copy of `AuthorizeConsentForm`; keep the host in the text.
+- Asked at each sign-in of an app, for 15 minutes, in the browser that started it. A second one in the same browser ends the first. Own form: `forms.authzConsent`, a copy of `AuthorizeConsentForm`; keep the host in the text: `clientHost` when it is there (the host of a document), then name `redirectHost` too.
 - `resolveAuthzReauthPolicy()` → `{ mode: "consent-only", maxSessionAgeMs }`: no password for a live session of the person (`kind: "session"`; with JWT and `maxSessionAgeMs` never). One click is then enough at an unlocked computer: not together with command line tools. The second factor is not asked either, unless you add `requireMfa: true`, and `afterLogin()` does not run: refuse a user in `isAccountBlocked()`.
 
 ## Errors of `/auth/token`

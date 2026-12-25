@@ -2334,11 +2334,12 @@ export class AuthWorkflow {
     }
     if (ctx.authz) {
       // Display-only — `handle`/`approved`/`silent`/`reservation` stay server-only.
-      // `clientName`/`scope`/`redirectHost` are staged by `authz-consent` from
+      // `clientName`/`scope`/`clientHost`/`redirectHost` are staged by `authz-consent` from
       // the pending authorization; `signedInAs` by the silent-consent probe.
       const sub = pickDefined(ctx.authz, [
         "clientName",
         "scope",
+        "clientHost",
         "redirectHost",
         "signedInAs",
       ] as const);
@@ -7916,9 +7917,12 @@ export class AuthWorkflow {
     if (req.scope !== undefined) authz.scope = req.scope;
     try {
       authz.redirectHost = new URL(req.redirectUri).host;
+      // A `client_id` that is the address of a document: its host vouches for
+      // the name, and for the address the code goes to.
+      if (req.clientId?.startsWith("https://")) authz.clientHost = new URL(req.clientId).host;
     } catch {
-      // Display-only — an unparsable URI (can't happen for a policy-validated
-      // redirect) just leaves the host line off the consent copy.
+      // Display-only — an unparsable address (can't happen for one that the
+      // policy validated) just leaves the host line off the consent copy.
     }
 
     // Before the pause, so that whatever ends the user's sign-ins from here on

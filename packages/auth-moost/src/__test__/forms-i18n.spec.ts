@@ -151,6 +151,22 @@ describe("forms.as expression texts", () => {
     expect(field(AuthorizeConsentForm, "notice", "ui.form.fn.value", { public: { authz } })).toBe(
       "“CLI” (127.0.0.1) wants to sign in to your account. It is requesting access to: openid. Authorize this only if you started it.",
     );
+    const ofDocument = (redirectHost: string) =>
+      field(AuthorizeConsentForm, "notice", "ui.form.fn.value", {
+        public: { authz: { ...authz, clientHost: "assistant.example", redirectHost } },
+      });
+    expect(ofDocument("assistant.example")).toBe(
+      "“CLI” (assistant.example) wants to sign in to your account. It is requesting access to: openid. Authorize this only if you started it.",
+    );
+    expect(ofDocument("callback.example")).toBe(
+      "“CLI” (assistant.example) wants to sign in to your account. The access goes to callback.example. It is requesting access to: openid. Authorize this only if you started it.",
+    );
+    for (const host of ["localhost:8787", "127.0.0.1", "[::1]:80"]) {
+      expect(ofDocument(host)).toContain(
+        ` The access goes to a program on this computer (${host}). `,
+      );
+    }
+    expect(ofDocument("localhost.example")).not.toContain("this computer");
     expect(field(AuthorizeConsentForm, "notice", "ui.form.fn.value", { public: {} })).toBe(
       "A local application wants to sign in to your account. Authorize this only if you started it.",
     );

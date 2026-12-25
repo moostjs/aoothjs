@@ -1207,7 +1207,8 @@ export interface ProveControlOtpForm {
  * same whitelist (`signedInAs`) and renders as a "Signed in as …" line so the
  * user can catch a wrong-account grant. `clientName` is REGISTRANT-SUPPLIED text (a DCR client names
  * itself), so the copy pairs it with the validated redirect host — where the
- * code is actually delivered, which a self-chosen name can't fake — and the
+ * code is actually delivered, which a self-chosen name can't fake (a client
+ * known by its document: with the host of that, and the other one after it) — and the
  * `ui.paragraph` renderer emits a TEXT node (never markup/links), so a
  * malicious name can't become a clickable phish.
  */
@@ -1216,7 +1217,7 @@ export interface ProveControlOtpForm {
 @ui.form.submit.text 'Authorize'
 export interface AuthorizeConsentForm extends ConfirmForm {
     @ui.form.order 1
-    @ui.form.fn.value '(_, _d, ctx, _e, t) => { const a = ctx.public?.authz; const who = a?.clientName && a?.redirectHost ? t("“{client}” ({host}) wants to sign in to your account.", { client: a.clientName, host: a.redirectHost }) : a?.clientName ? t("“{client}” wants to sign in to your account.", { client: a.clientName }) : t("A local application wants to sign in to your account."); const sc = a?.scope ? " " + t("It is requesting access to: {scope}.", { scope: a.scope }) : ""; return who + sc + " " + t("Authorize this only if you started it."); }'
+    @ui.form.fn.value '(_, _d, ctx, _e, t) => { const a = ctx.public?.authz; const host = a?.clientHost || a?.redirectHost; const who = a?.clientName && host ? t("“{client}” ({host}) wants to sign in to your account.", { client: a.clientName, host }) : a?.clientName ? t("“{client}” wants to sign in to your account.", { client: a.clientName }) : t("A local application wants to sign in to your account."); const sc = a?.scope ? " " + t("It is requesting access to: {scope}.", { scope: a.scope }) : ""; const local = /^(localhost|127[.]0[.]0[.]1|[[]::1])(:|$)/.test(a?.redirectHost || ""); const to = host === a?.redirectHost ? "" : " " + (local ? t("The access goes to a program on this computer ({host}).", { host: a.redirectHost }) : t("The access goes to {host}.", { host: a.redirectHost })); return who + to + sc + " " + t("Authorize this only if you started it."); }'
     notice: ui.paragraph
 
     @ui.form.order 2

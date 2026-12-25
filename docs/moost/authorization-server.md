@@ -123,6 +123,7 @@ import { CompositeClientPolicy, LoopbackClientPolicy } from "@aooth/auth/authz";
 const policy = new CompositeClientPolicy({
   loopback: new LoopbackClientPolicy(),
   registered: services, // Sign In to Your Other Services
+  document: documentPolicy, // MCP Connectors that do not register
   dynamic: connectorPolicy, // MCP Connectors
 });
 ```

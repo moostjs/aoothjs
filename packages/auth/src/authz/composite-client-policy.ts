@@ -12,13 +12,20 @@ export interface CompositeClientPolicyOptions {
    * `hasClient` — it is the dispatch probe.
    */
   dynamic?: ClientRedirectPolicy;
+  /**
+   * Used when the `client_id` is the address of a document that this policy
+   * accepts (`DocumentClientPolicy`), and `registered` does not know it. MUST
+   * implement `hasClient`, and so must `registered` beside it.
+   */
+  document?: ClientRedirectPolicy;
 }
 
 /**
  * Runs the tiers side by side, dispatching on the **presence and ownership of
  * `client_id`** (AUTH-SERVER.md §10, OAUTH.md R2): a request without a
  * `client_id` is a loopback CLI; one with a `client_id` belongs to the static
- * registry when it knows the id (`hasClient`), else to the dynamic policy. The
+ * registry when it knows the id (`hasClient`), then to the document policy when
+ * the id is an address it accepts, else to the dynamic policy. The
  * split is the safety boundary — each sub-policy still enforces ITS OWN
  * redirect allowlist (so a registered client cannot smuggle a loopback
  * redirect and a no-`client_id` request cannot claim to be registered), and
@@ -31,23 +38,33 @@ export class CompositeClientPolicy implements ClientRedirectPolicy {
   private readonly loopback: ClientRedirectPolicy;
   private readonly registered?: ClientRedirectPolicy;
   private readonly dynamic?: ClientRedirectPolicy;
+  private readonly document?: ClientRedirectPolicy;
 
   constructor(opts: CompositeClientPolicyOptions) {
-    if (!opts.registered && !opts.dynamic) {
+    const { registered, document, dynamic } = opts;
+    if (!registered && !document && !dynamic) {
       throw new Error(
-        "CompositeClientPolicy requires at least one of `registered` / `dynamic` — with only loopback there is nothing to compose",
+        "CompositeClientPolicy requires at least one of `registered` / `document` / `dynamic` — with only loopback there is nothing to compose",
       );
     }
-    // Fail loud at construction, never per-request: with both slots present the
-    // dispatch depends on the registered policy's known-ness probe.
-    if (opts.registered && opts.dynamic && typeof opts.registered.hasClient !== "function") {
+    // Fail loud at construction, never per-request: with several slots present
+    // the dispatch depends on the known-ness probe of all but the last.
+    if (registered && (document || dynamic) && typeof registered.hasClient !== "function") {
       throw new Error(
-        "CompositeClientPolicy: `registered` must implement hasClient() when composed with `dynamic`",
+        "CompositeClientPolicy: `registered` must implement hasClient() when composed with `document` or `dynamic`",
       );
+    }
+    if (document && typeof document.hasClient !== "function") {
+      throw new Error("CompositeClientPolicy: `document` must implement hasClient()");
     }
     this.loopback = opts.loopback;
-    this.registered = opts.registered;
-    this.dynamic = opts.dynamic;
+    this.registered = registered;
+    this.document = document;
+    this.dynamic = dynamic;
+  }
+
+  get clientIdMetadataDocuments(): boolean {
+    return this.document?.clientIdMetadataDocuments === true;
   }
 
   resolveClient(args: {
@@ -73,18 +90,20 @@ export class CompositeClientPolicy implements ClientRedirectPolicy {
   }
 
   /**
-   * Ownership dispatch for a presented `client_id` — static registry first
-   * (when it knows the id), dynamic otherwise. Sync when the probe is sync
-   * (the static registry's is), preserving the callers' sync fast path.
+   * Ownership dispatch for a presented `client_id`: the first policy that knows
+   * it, and the last one there is for an id that nobody knows (it refuses).
+   * Sync when the probes are (all but the dynamic policy's, which is never
+   * asked), preserving the callers' sync fast path.
    */
   private pickForClientId(clientId: string): ClientRedirectPolicy | Promise<ClientRedirectPolicy> {
-    if (!this.registered) return this.dynamic!;
-    if (!this.dynamic) return this.registered;
-    const known = this.registered.hasClient!(clientId);
-    return known instanceof Promise
-      ? known.then((k) => (k ? this.registered! : this.dynamic!))
-      : known
-        ? this.registered
-        : this.dynamic;
+    const policies = [this.registered, this.document, this.dynamic].filter((p) => p !== undefined);
+    const pickFrom = (at: number): ClientRedirectPolicy | Promise<ClientRedirectPolicy> => {
+      const policy = policies[at];
+      if (at === policies.length - 1) return policy;
+      const known = policy.hasClient!(clientId);
+      if (known instanceof Promise) return known.then((k) => (k ? policy : pickFrom(at + 1)));
+      return known ? policy : pickFrom(at + 1);
+    };
+    return pickFrom(0);
   }
 }

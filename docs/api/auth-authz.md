@@ -12,12 +12,13 @@ The database stores are in `@aooth/auth/atscript-db`, [further down](#stores-for
 
 A policy decides which app may ask, where the user is sent back to, and what the app gets.
 
-| Class                    | For                                                   | `client_id`    | Guide                                                      |
-| ------------------------ | ----------------------------------------------------- | -------------- | ---------------------------------------------------------- |
-| `LoopbackClientPolicy`   | programs on the computer of the user                  | none           | [Sign In from a CLI](/moost/authz-cli)                     |
-| `RegisteredClientPolicy` | your own services, listed in code                     | in your list   | [Sign In to Your Other Services](/moost/authz-service-sso) |
-| `DynamicClientPolicy`    | apps that register themselves, such as MCP connectors | from the store | [MCP Connectors](/moost/authz-connectors)                  |
-| `CompositeClientPolicy`  | several of them together                              |                |                                                            |
+| Class                    | For                                                            | `client_id`    | Guide                                                      |
+| ------------------------ | -------------------------------------------------------------- | -------------- | ---------------------------------------------------------- |
+| `LoopbackClientPolicy`   | programs on the computer of the user                           | none           | [Sign In from a CLI](/moost/authz-cli)                     |
+| `RegisteredClientPolicy` | your own services, listed in code                              | in your list   | [Sign In to Your Other Services](/moost/authz-service-sso) |
+| `DynamicClientPolicy`    | apps that register themselves, such as MCP connectors          | from the store | [MCP Connectors](/moost/authz-connectors)                  |
+| `DocumentClientPolicy`   | apps whose `client_id` is the address of a document about them | that address   | [MCP Connectors](/moost/authz-connectors#documents)        |
+| `CompositeClientPolicy`  | several of them together                                       |                |                                                            |
 
 ::: warning Scopes limit nothing by themselves
 The options `scopes` and `allowedScopes` decide which scopes are granted. The token still has all rights of its user, until [your routes check the scope](/moost/authz-connector-access).
@@ -73,6 +74,19 @@ new DynamicClientPolicy(opts: DynamicClientPolicyOptions);
 
 It gives access tokens only, never an identity token.
 
+### `DocumentClientPolicy` {#documentclientpolicy}
+
+```ts
+new DocumentClientPolicy(opts: DocumentClientPolicyOptions);
+interface DocumentClientPolicyOptions {
+  hosts: string[];
+  tokenPolicy?: TokenPolicy;
+  allowedScopes?: string[];
+}
+```
+
+Reads who the client is from the document at its `client_id`, for the listed `hosts` only. [What it checks, and what happens when the document changes](/moost/authz-connectors#documents). `tokenPolicy` and `allowedScopes` are as in `DynamicClientPolicy`, but nothing that the document says about scopes counts. A host that is no plain name throws `INVALID_CONFIG` at the start.
+
 ### `CompositeClientPolicy` {#compositeclientpolicy}
 
 ```ts
@@ -80,11 +94,12 @@ new CompositeClientPolicy(opts: CompositeClientPolicyOptions);
 interface CompositeClientPolicyOptions {
   loopback: ClientRedirectPolicy;
   registered?: ClientRedirectPolicy;
+  document?: ClientRedirectPolicy;
   dynamic?: ClientRedirectPolicy;
 }
 ```
 
-A request without a `client_id` goes to `loopback`, one that `registered` knows to `registered`, all others to `dynamic`. At least one of the last two is needed.
+A request without a `client_id` goes to `loopback`, one that `registered` knows to `registered`, one that `document` accepts to `document`, all others to `dynamic`. At least one of the last three is needed.
 
 ### `ClientRedirectPolicy` {#clientredirectpolicy}
 
@@ -97,6 +112,7 @@ interface ClientRedirectPolicy {
   }): ResolvedClient | Promise<ResolvedClient>;
   authenticateClient?(args: AuthenticateClientArgs): void | Promise<void>;
   hasClient?(clientId: string): boolean | Promise<boolean>;
+  readonly clientIdMetadataDocuments?: boolean;
 }
 interface AuthenticateClientArgs {
   clientId?: string;
@@ -109,7 +125,8 @@ For a policy of your own.
 
 - `resolveClient()` must check `redirectUri`, and throw an [`AuthorizeError`](#authorizeerror) for one that is not allowed. Nothing else checks it. An address that you let through gets the code.
 - `authenticateClient()` runs at `/token`. Check the secret, and throw `invalid_client`. `codeRedeemed: true` says that a user has just agreed to this client. For a refresh it is missing. A policy around another one must pass all arguments on, or [clients in use are deleted](#dynamicclientregistration).
-- `hasClient()` is needed in the place `registered` when there is a `dynamic` too.
+- `hasClient()` is needed in the place `document`, and in the place `registered` when there is a `document` or `dynamic` too.
+- `clientIdMetadataDocuments` is `true` for a policy that takes the address of a document as `client_id`. The discovery documents of `AuthorizeController` then say so. A policy around another one passes it on.
 
 ### `ResolvedClient` {#resolvedclient}
 
@@ -386,11 +403,11 @@ function canonicalizeIssuer(issuer: string): string; // without a slash at the e
 
 The documents that tell an app [where to sign in](/moost/authz-discovery), as objects to send as JSON, and the text of the header `WWW-Authenticate` for a `401`.
 
-| Function                              | Required                           | Optional                                                                                                                                                                      |
-| ------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `buildAuthorizationServerMetadata`    | `issuer`                           | `authorizationEndpoint` (`{issuer}/authorize`), `tokenEndpoint` (`{issuer}/token`), `registrationEndpoint`, `jwksUri`, `scopesSupported`, `tokenEndpointAuthMethodsSupported` |
-| `buildProtectedResourceMetadata`      | `resource`, `authorizationServers` | `scopesSupported`, `bearerMethodsSupported` (`["header"]`), `resourceName`                                                                                                    |
-| `buildWwwAuthenticateBearerChallenge` | nothing                            | `resourceMetadataUrl`, `error`, `errorDescription`, `scope`, `realm`                                                                                                          |
+| Function                              | Required                           | Optional                                                                                                                                                                                                   |
+| ------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `buildAuthorizationServerMetadata`    | `issuer`                           | `authorizationEndpoint` (`{issuer}/authorize`), `tokenEndpoint` (`{issuer}/token`), `registrationEndpoint`, `jwksUri`, `scopesSupported`, `tokenEndpointAuthMethodsSupported`, `clientIdMetadataDocuments` |
+| `buildProtectedResourceMetadata`      | `resource`, `authorizationServers` | `scopesSupported`, `bearerMethodsSupported` (`["header"]`), `resourceName`                                                                                                                                 |
+| `buildWwwAuthenticateBearerChallenge` | nothing                            | `resourceMetadataUrl`, `error`, `errorDescription`, `scope`, `realm`                                                                                                                                       |
 
 The document of `buildAuthorizationServerMetadata` promises `iss` in the answers of `/authorize`. `AuthorizeController` sends it. A `/authorize` of your own has to do the same, with the same `issuer`.
 

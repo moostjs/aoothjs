@@ -26,6 +26,7 @@ export interface AuthorizationServerMetadata {
   token_endpoint_auth_methods_supported: string[];
   scopes_supported?: string[];
   authorization_response_iss_parameter_supported: boolean;
+  client_id_metadata_document_supported?: boolean;
 }
 
 export interface BuildAuthorizationServerMetadataOptions {
@@ -45,6 +46,12 @@ export interface BuildAuthorizationServerMetadataOptions {
   registrationEndpoint?: string;
   /** JWKS document URL (OIDC id_token verification). Omitted ⇒ field absent. */
   jwksUri?: string;
+  /**
+   * Clients may give the address of a document as `client_id`. Pass what the
+   * policy says (`ClientRedirectPolicy.clientIdMetadataDocuments`). Not `true`
+   * ⇒ field absent.
+   */
+  clientIdMetadataDocuments?: boolean;
   /** Advertised scopes. Omitted ⇒ field absent (clients may request any). */
   scopesSupported?: string[];
   /**
@@ -96,5 +103,6 @@ export function buildAuthorizationServerMetadata(
       : ["none", ...authMethods],
     ...(opts.scopesSupported !== undefined && { scopes_supported: opts.scopesSupported }),
     authorization_response_iss_parameter_supported: true,
+    ...(opts.clientIdMetadataDocuments && { client_id_metadata_document_supported: true }),
   };
 }

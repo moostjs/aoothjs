@@ -9,6 +9,7 @@ Before another app gets anything, the user reads who is asking, and clicks **Aut
 > “Order helper” (assistant.example) wants to sign in to your account. It is requesting access to: orders:read. Authorize this only if you started it.
 
 - The name in quotes comes from the app. An app that [registered itself](./authz-connectors) can call itself anything. The host behind it is checked: the code goes there.
+- For an app that is [known by a document](./authz-connectors#documents), the host is the one of the document. If the code goes to another host, the next sentence names it: "The access goes to a program on this computer (localhost:8787)."
 - A command line tool has no name: "A local application wants to sign in to your account."
 - The scopes stand there as they are, so choose names that people understand. Give the policy a list of them (`allowedScopes`, or `scopes` of a [service](./authz-service-sso)). Without a list, the app can put any text there.
 - The text is computed in the browser. If the screen shows only the buttons, [one line](./spa-components#set-it-up) is missing at the start of your front end.
