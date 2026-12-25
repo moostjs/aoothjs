@@ -98,6 +98,7 @@ export async function signIn(name: unknown, password: unknown) {
 
 - One count for wrong passwords and wrong TOTP codes together. A try is counted before it is checked, so parallel requests get no extra ones. The count starts over after a complete sign-in, or when a lock ends.
 - A locked account throws `LOCKED` with `details.lockEnds` (`0`: does not end), also for the right password. A lock ends no sessions.
+- A lock set with `lockAccount()` is told to the right password only: `login()`, `reauthenticate()` and `changePassword()` throw `INVALID_CREDENTIALS` for a wrong one, and for every password after `threshold` wrong ones, until the lock ends.
 - A stranger who knows the name can lock an account. Keep a `duration`.
 - A reset by an administrator does not lift a lock: call `unlockAccount(id)`.
 

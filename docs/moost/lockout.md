@@ -81,6 +81,7 @@ What you should know about the default:
 
 - **"Account locked" does not prove that the account is locked.** The message counts the attempts per typed name, and `unlockAccount()` does not reset that count. In support, look at the account, not at the message. The right password always works on an account that is not locked.
 - **One case still tells something.** If a name reads "Account locked" at the very first wrong password, there is such an account, and it was locked by its other name or by wrong codes. If that matters to you, take `"generic"`. Then a user with a locked account does not know why the right password fails.
+- **A lock that you set yourself** with [`lockAccount()`](/user/lockout#lock-by-hand) is told only to the right password. A wrong one reads the same as for a name that does not exist. With `"reveal"` too, a wrong password does not show such a lock.
 - **Several instances** must [share the counters](./flow-setup#several-instances). Otherwise the messages differ from a real account, and give it away.
 
 The time of the answer hardly tells either: a name that does not exist costs one password hash, like a real one.

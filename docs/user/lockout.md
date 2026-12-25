@@ -35,7 +35,7 @@ The count starts over when a sign-in is complete, that is after the password, or
 
 ## While it is locked
 
-Every one of these calls throws `LOCKED`, also with the right password, and `details` has the `reason` and `lockEnds`. The try that caused the lock throws `INVALID_CREDENTIALS` or `MFA_INVALID` like the others, with `details.lockEnds`. The time is in milliseconds, and `0` means that the lock does not end.
+After too many tries, every one of these calls throws `LOCKED`, also with the right password, and `details` has the `reason` and `lockEnds`. The try that caused the lock throws `INVALID_CREDENTIALS` or `MFA_INVALID` like the others, with `details.lockEnds`. The time is in milliseconds, and `0` means that the lock does not end.
 
 Somebody who is signed in stays signed in. A lock stops new sign-ins, not [sessions](/auth/sessions).
 
@@ -57,7 +57,12 @@ export async function unlock(id: string) {
 }
 ```
 
-Without the third argument the lock does not end. To end the sessions as well, call `auth.revokeAllForUser(id)`.
+Without the third argument the lock does not end. Whoever does not know the password learns nothing of it:
+
+- With a wrong password, `login()`, `reauthenticate()` and `changePassword()` throw `INVALID_CREDENTIALS`, as without a lock. Only the right password gets `LOCKED`, with your reason in `details`.
+- Wrong passwords neither change your lock nor end it. After as many as `threshold` allows, passwords are not checked any more until the lock ends, and the right one gets `INVALID_CREDENTIALS` too.
+
+To end the sessions as well, call `auth.revokeAllForUser(id)`.
 
 To show the state on a page for administrators, call `getLockStatus(user.account)`. It returns `{ locked, expired, byAttempts, reason, lockEnds }`. With `expired: true` the time is over, and the next sign-in lifts the lock. `byAttempts` is `true` after too many wrong passwords or codes, and `false` for `lockAccount()`.
 

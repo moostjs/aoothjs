@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { UserAuthError } from "./errors";
 import { generateTotpCode, generateTotpSecret } from "./mfa/totp";
@@ -144,6 +144,93 @@ describe("parallel sign-in attempts and the lockout", () => {
     };
     await svc.login("alice", PASSWORD, undefined, { recordLogin: false });
     expect((await svc.getUser(id)).account).toMatchObject({ locked: true, lockReason: "admin" });
+  });
+
+  describe("an account locked with `lockAccount()`", () => {
+    const checks = () => [
+      (password: string) => svc.login("alice", password),
+      (password: string) => svc.reauthenticate(id, password),
+      (password: string) => svc.changePassword(id, password, "Another-Pass-1"),
+    ];
+
+    // WHY: whoever does not know the password must not learn of the lock.
+    it("tells the lock only to the right password", async () => {
+      await svc.lockAccount(id, "admin", 90_000);
+      const lockEnds = now + 90_000;
+      for (const check of checks()) {
+        await expect(check("wrong")).rejects.toMatchObject({
+          type: "INVALID_CREDENTIALS",
+          details: undefined,
+        });
+        await expect(check(PASSWORD)).rejects.toMatchObject({
+          type: "LOCKED",
+          details: { reason: "admin", lockEnds },
+        });
+        await svc.lockAccount(id, "admin", 90_000);
+      }
+      expect((await svc.getUser(id)).account).toMatchObject({
+        locked: true,
+        failedLoginAttempts: 0,
+      });
+    });
+
+    // WHY: the two answers differ, so without a limit they would let a stranger
+    // search for the password of a locked account.
+    it("checks at most `threshold` passwords, and the lock stays as it was set", async () => {
+      await svc.lockAccount(id, "admin");
+      const verify = vi.spyOn(svc.getPasswordHasher(), "verify");
+      const outcomes = await tally(
+        wrongPasswords(THRESHOLD * 3).map((password) => svc.login("alice", password)),
+      );
+      expect(outcomes).toEqual({ INVALID_CREDENTIALS: THRESHOLD * 3 });
+      expect(checked).toBe(THRESHOLD);
+      // The others cost a hash too.
+      expect(verify).toHaveBeenCalledTimes(THRESHOLD * 3);
+      await expect(svc.login("alice", PASSWORD)).rejects.toMatchObject({
+        type: "INVALID_CREDENTIALS",
+      });
+      const { account } = await svc.getUser(id);
+      expect(svc.getLockStatus(account)).toEqual({
+        locked: true,
+        expired: false,
+        byAttempts: false,
+        reason: "admin",
+        lockEnds: 0,
+      });
+      await svc.unlockAccount(id);
+      await svc.login("alice", PASSWORD);
+    });
+
+    it("the count starts over with the lock, so its owner reads of it", async () => {
+      for (const password of wrongPasswords(THRESHOLD)) {
+        await svc.login("alice", password).catch(() => {});
+      }
+      await svc.lockAccount(id, "admin");
+      await expect(svc.login("alice", PASSWORD)).rejects.toMatchObject({ type: "LOCKED" });
+    });
+
+    it("a lock that has ended counts for nothing", async () => {
+      await svc.lockAccount(id, "admin", 1000);
+      await svc.login("alice", "wrong").catch(() => {});
+      now += 1001;
+      await svc.login("alice", PASSWORD);
+      expect((await svc.getUser(id)).account).toMatchObject({ locked: false });
+    });
+
+    it("with locks by attempts turned off it is told to the right password only, too", async () => {
+      await svc.lockAccount(id, "admin");
+      const off = { threshold: 0 };
+      await expect(svc.login("alice", "wrong", off)).rejects.toMatchObject({
+        type: "INVALID_CREDENTIALS",
+      });
+      await expect(svc.login("alice", PASSWORD, off)).rejects.toMatchObject({ type: "LOCKED" });
+    });
+
+    it("an inactive account stays INACTIVE for every password", async () => {
+      await svc.lockAccount(id, "admin");
+      await svc.deactivateAccount(id);
+      await expect(svc.login("alice", "wrong")).rejects.toMatchObject({ type: "INACTIVE" });
+    });
   });
 
   it("at most `threshold` of any burst of TOTP codes are checked, sharing the password's count", async () => {

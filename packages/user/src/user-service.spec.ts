@@ -738,16 +738,20 @@ describe("UserService", () => {
         expect((await lockSvc.getUser(alice.id)).account.failedLoginAttempts).toBe(0);
       });
 
-      it("a permanent lock never lapses and keeps its count", async () => {
+      it("a permanent lock set by hand never lapses, and only the right password reads of it", async () => {
         const alice = await createActiveUser(lockSvc, "alice", "pass123");
         await failLogins(lockSvc, "alice", 3);
         await lockSvc.lockAccount(alice.id, "admin"); // permanent
         now += 999_999_999;
-        await expect(lockSvc.login("alice", "wrong")).rejects.toMatchObject({ type: "LOCKED" });
+        await expect(lockSvc.login("alice", "pass123")).rejects.toMatchObject({ type: "LOCKED" });
+        await expect(lockSvc.login("alice", "wrong")).rejects.toMatchObject({
+          type: "INVALID_CREDENTIALS",
+        });
         expect((await lockSvc.getUser(alice.id)).account).toMatchObject({
           locked: true,
+          lockReason: "admin",
           lockEnds: 0,
-          failedLoginAttempts: 3,
+          failedLoginAttempts: 1, // started over with the lock
         });
       });
 
