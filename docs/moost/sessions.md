@@ -165,6 +165,10 @@ Do this before `app.init()`; a further call adds to the pairs that are [there al
 
 The sign-in records what `resolveIssueMetadata()` of your [sign-in class](./flow-setup) returns. Override it to store less, or a `label`.
 
+## Close live pages {#live-pages}
+
+A page with an event stream or a WebSocket stays connected when its session ends. The option [`onSessionsEnded`](/auth/sessions#sessions-ended) of `AuthCredential` tells you when to close it: after a sign-out, a `DELETE` of this page, a changed or reset password, a disconnected provider account, or a sign-in that ends other sessions. Changing or removing the second factor ends no session.
+
 ## Your own routes {#your-own-routes}
 
 `useAuth()` has the same functions for the user of the request:

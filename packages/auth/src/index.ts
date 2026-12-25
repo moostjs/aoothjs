@@ -13,6 +13,7 @@ export type {
   RefreshResult,
   SessionEnricher,
   SessionInfo,
+  SessionsEnded,
 } from "./credential/types";
 
 // Store interfaces

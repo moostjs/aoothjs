@@ -240,6 +240,20 @@ export interface EnrichedSession extends SessionInfo {
 export type SessionEnricher = (s: SessionInfo) => EnrichedSession | Promise<EnrichedSession>;
 
 /**
+ * What `AuthCredentialOptions.onSessionsEnded` is told: which sessions of
+ * `userId` ended. Plain data, so an app of several instances can pass it on.
+ *
+ * - `sessionId`: this one.
+ * - `keptSessionId`: all but this one.
+ * - neither: all.
+ */
+export interface SessionsEnded {
+  userId: string;
+  sessionId?: string;
+  keptSessionId?: string;
+}
+
+/**
  * Result of issuing a credential or refreshing it.
  */
 export interface IssueResult {

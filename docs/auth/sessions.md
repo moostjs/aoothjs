@@ -79,6 +79,40 @@ await auth.revokeAllForUser(userId); // all, this one too
 - If refreshes keep coming in while you end a session, the call can throw after 8 attempts. Repeat it.
 - `auth.canEnumerateSessions` is `false` on a store that cannot list. There only `revokeAllForUser()` does something: [What ends when](./stores#what-ends-when).
 
+## Close live pages when a session ends {#sessions-ended}
+
+An event stream or a WebSocket is checked once, when it opens. To close it as soon as its session ends, give the option `onSessionsEnded`:
+
+```ts
+import type { ServerResponse } from "node:http";
+import { AuthCredential, CredentialStoreMemory } from "@aooth/auth";
+
+// a route that opens an event stream adds it here, and deletes it on "close"
+export const streams = new Set<{ userId: string; sessionId: string; res: ServerResponse }>();
+
+export const auth = new AuthCredential({
+  store: new CredentialStoreMemory(),
+  onSessionsEnded({ userId, sessionId, keptSessionId }) {
+    for (const stream of streams) {
+      if (stream.userId !== userId || stream.sessionId === keptSessionId) continue;
+      if (sessionId === undefined || stream.sessionId === sessionId) stream.res.end();
+    }
+  },
+});
+```
+
+| It gets                     | What ended              | After                                                                                                                         |
+| --------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `{ userId, sessionId }`     | this session            | `revokeSession()`, `revokeSessionOf()`, a session that the [limit](./session-limit) ends, a [reused refresh token](./refresh) |
+| `{ userId, keptSessionId }` | all others              | `revokeOtherSessions()`                                                                                                       |
+| `{ userId }`                | everything of this user | `revokeAllForUser()`, a reused refresh token with `reuseResponse: "user"` or on a store that cannot list                      |
+
+- It is called when the tokens are gone. An error in it is only logged, and a promise that it returns is not awaited, so it cannot stop a sign-out.
+- **It is not called when a session expires.** Close a stream yourself at the `expiresAt` that `validate()` gave you; the page then connects again with a new token.
+- It is not called for `revoke(token)`, which ends one token and not the session, nor when there was nothing to end.
+- Locking or deactivating a user ends no session. Call `revokeAllForUser()` after it, then the streams close too.
+- **It knows only what its own `AuthCredential` ends, in this server process.** With several instances, send the object to the others, for example with Redis `PUBLISH`, and close the streams there. It is plain JSON.
+
 ## Show the last activity {#activity-tracking-lastseenat}
 
 ```ts
