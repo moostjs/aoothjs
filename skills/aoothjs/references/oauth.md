@@ -116,4 +116,17 @@ const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders }
 - It works only in the live session that started it: `401` or `403 AOOTH_SESSION_REQUIRED` otherwise. The owner gets a `security-alert` with `reason: "account-linked"`, through `deliver()`.
 - **A new password disconnects nothing.** After a theft, and when you delete a user: `accounts.deleteAllForUser(userId)`.
 
-Docs: https://aooth.moost.org/moost/oauth · https://aooth.moost.org/moost/oauth-callback · https://aooth.moost.org/moost/oauth-linking
+## Company SSO and SAML
+
+A business customer brings an own provider. With OpenID Connect (Entra ID, Okta, Keycloak): one `OidcProvider` per customer. Only SAML: a bridge in between, Keycloak or Ory Polis; for the app it is an `OidcProvider` too. Aooth has no SAML. Complete code and the settings of Keycloak: https://aooth.moost.org/moost/company-sign-in
+
+- **An address from the provider of one customer proves nothing about another one,** whatever `email_verified` says. Override `exchange()` in a subclass of `OidcProvider`: `emailVerified` is `true` only inside the domains of this customer. In a subclass of `FederatedLoginService`, refuse the rest.
+- Keep the customer in a column of the user (`company`), set it in `prepare`, and refuse an account of another customer or of none. In `afterLogin(ctx)` compare it with `ctx.oauth?.provider`: else a password from "Forgot password" goes on working after the person has left.
+- Roles: translate `groups` or `roles` of `profile.raw` with a list per customer, at each sign-in. Never use a name from the token as a role. Check `Array.isArray()`: `includes()` on a text finds parts of names.
+- Which provider: a route in a subclass of `OAuthController` that finds the customer by the domain and returns `this.begin(id, redirect, undefined)`. The same address is the link for the portal of the customer. No customers in `ssoProviders`: everybody sees that list.
+- Only the ID token is read, never `userinfo`. The issuer of Entra ID has the tenant id, not `common`.
+- Providers are fixed at the start of the server.
+- Keycloak: one realm per customer, **Sync mode** `Force`, a persistent NameID, and users may not edit `email` (Realm settings → User profile).
+- Not possible: sign-in started by the provider, single logout, SCIM. Limit the sessions: `refresh: { ttl, rotation: "always" }`; when somebody leaves, `users.deactivateAccount(id)` and `auth.revokeAllForUser(id)`.
+
+Docs: https://aooth.moost.org/moost/oauth · https://aooth.moost.org/moost/oauth-callback · https://aooth.moost.org/moost/oauth-linking · https://aooth.moost.org/moost/company-sign-in

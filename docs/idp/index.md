@@ -45,6 +45,7 @@ Set `allowSignup: false` if only your existing users may come in. [Which Account
 - [Sign In with Google, GitHub or Apple](/moost/oauth): set it up
 - [The Callback Page](/moost/oauth-callback): the page that the provider sends people to
 - [Connect Provider Accounts](/moost/oauth-linking): an address that has an account already, and the settings page
+- [Company Sign-In (SSO, SAML)](/moost/company-sign-in): the company account of a business customer, with groups, and with a bridge for SAML
 
 **For every app**
 

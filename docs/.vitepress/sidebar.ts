@@ -71,6 +71,8 @@ export const sidebar: Item[] = [
     page("Sign In with Google, GitHub or Apple", "/moost/oauth"),
     page("The Callback Page", "/moost/oauth-callback"),
     page("Connect Provider Accounts", "/moost/oauth-linking"),
+    page("Company Sign-In (SSO, SAML)", "/moost/company-sign-in"),
+    page("SAML Through a Bridge", "/moost/company-saml"),
     page("Providers", "/idp/providers"),
     page("Write Your Own Provider", "/idp/own-provider"),
     page("Which Account a Sign-In Gets", "/idp/account-resolution"),

@@ -24,7 +24,7 @@ Aooth keeps both in one place. The user that signs in is a row in your database,
 | Users are stored | in your database                                              | in [your database](https://better-auth.com/docs/concepts/database)                              | in Keycloak, or in LDAP                                   | –                                                                    |
 | Permissions      | actions, rows and columns, applied to the REST API of a table | [actions on resources](https://better-auth.com/docs/plugins/organization), checked by your code | roles and groups for your apps                            | actions, conditions and fields, with helpers for Prisma and Mongoose |
 | Passkeys         | no                                                            | [with a plugin](https://better-auth.com/docs/plugins/passkey)                                   | [yes](https://www.keycloak.org/docs/latest/server_admin/) | –                                                                    |
-| SAML             | no                                                            | [with a plugin](https://better-auth.com/docs/plugins/sso)                                       | yes                                                       | –                                                                    |
+| SAML             | [with a bridge that speaks OIDC](/moost/company-sign-in)      | [with a plugin](https://better-auth.com/docs/plugins/sso)                                       | yes                                                       | –                                                                    |
 
 ## When to choose it
 
@@ -35,7 +35,7 @@ Aooth keeps both in one place. The user that signs in is a row in your database,
 ## When not to
 
 - **You use another framework.** Next.js, Nuxt or Express have libraries that are made for them, such as Better Auth. From Aooth you would only use the [parts without Moost](/guide/ecosystem).
-- **You need passkeys, SAML or LDAP.** Aooth has none of them.
+- **You need passkeys or LDAP.** Aooth has neither of them. SAML needs [a bridge](/moost/company-sign-in), which is one more server to run.
 - **Many products of a company share one sign-in,** and an administrator manages it in a console. That is the work of Keycloak or of a hosted service. Aooth can sign users in to [a few services of your own](/moost/authz-service-sso).
 - **You do not want to run the sign-in yourself.** With Aooth, backups, updates and mail delivery are your job.
 - **You cannot have a build step.** The user models are compiled before your code runs.

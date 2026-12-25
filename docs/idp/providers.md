@@ -86,6 +86,7 @@ Aooth reads the rest from `https://login.partner.example/.well-known/openid-conf
 - Write `issuer` as it stands in that document, also the slash at the end if there is one. Otherwise each sign-in fails with `INVALID_CONFIG`.
 - Without `id` it is `oidc:https://login.partner.example`. A short one is nicer in the address.
 - For a provider without this document, set `authorizationEndpoint`, `tokenEndpoint` and `jwksUri`.
+- The provider belongs to a business customer, or speaks only SAML? See [Company Sign-In](/moost/company-sign-in).
 - Another app with `@aooth/auth-moost` can be the provider: [Sign In to Your Other Services](/moost/authz-service-sso).
 
 ::: danger An address from a provider that does not check addresses
