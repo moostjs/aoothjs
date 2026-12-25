@@ -328,6 +328,23 @@ describe("defineTableAccess", () => {
     expect(markDone.scope?.({ tenant: "other" }, "u1")).toBeNull();
   });
 
+  it.each([
+    ["shared", { scope: async () => ({ filter: { tenant: "a" } }), read: { scope: () => ({}) } }],
+    ["part", { scope: () => ({}), read: { scope: async () => ({ filter: { tenant: "a" } }) } }],
+  ])("an async %s scope is refused, not merged away", async (_, def) => {
+    const arbac = new Arbac<Attrs, Scope>();
+    arbac.registerRole({
+      id: "r",
+      rules: defineTableAccess<Attrs, Scope>("tasks", def as never)(),
+    });
+    await expect(
+      arbac.evaluate(
+        { resource: "tasks", action: "query" },
+        { id: "u", roles: ["r"], attrs: { tenant: "a" } },
+      ),
+    ).rejects.toThrow("a scope function must not be async");
+  });
+
   it("F60: a nullish composed scope makes normalizeScopes deny", async () => {
     const arbac = new Arbac<Attrs, Scope>();
     arbac.registerResource("tasks");

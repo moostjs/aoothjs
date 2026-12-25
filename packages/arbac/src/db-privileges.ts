@@ -184,10 +184,15 @@ function composeScope<TUserAttrs, TScope extends TTableAccessScope>(
   // A nullish side denies the rule — the composition admits nothing.
   return (attrs, userId) => {
     const s = shared(attrs, userId);
-    if (s == null) return s;
+    if (s == null || isPromise(s)) return s;
     const p = part(attrs, userId);
-    return p == null ? p : mergePartScope(s, p);
+    return p == null || isPromise(p) ? p : mergePartScope(s, p);
   };
+}
+
+/** An async scope function's result: passed on as is, the engine refuses it (a merge would hide it). */
+function isPromise(scope: object): boolean {
+  return typeof (scope as { then?: unknown }).then === "function";
 }
 
 type Part<TUserAttrs, TScope> = [

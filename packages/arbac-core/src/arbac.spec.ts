@@ -3,6 +3,22 @@ import { describe, expect, it } from "vite-plus/test";
 import { Arbac } from "./arbac";
 
 describe("arbac", () => {
+  // A promise has no `filter`, so taken as a scope it would mean "no restriction".
+  it.each([
+    ["resolves", async () => ({ entities: ["1"] })],
+    ["rejects", () => Promise.reject(new Error("no attributes"))],
+  ])("must refuse a scope function whose promise %s", async (_, scope) => {
+    const arbac = new Arbac<object, { entities: string[] }>();
+    arbac.registerRole({
+      id: "r",
+      rules: [{ action: "read", resource: "docs", scope: scope as never }],
+    });
+    await expect(
+      arbac.evaluate({ action: "read", resource: "docs" }, { id: "u", roles: ["r"], attrs: {} }),
+    ).rejects.toThrow(
+      'Scope for resource "docs", action "read" is a promise: a scope function must not be async: load what it needs in getAttrs()',
+    );
+  });
   it("must deny when no policies assigned", async () => {
     const arbac = newArbac();
     expect(

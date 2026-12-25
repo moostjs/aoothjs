@@ -13,6 +13,20 @@ interface ActionMatch<TUserAttrs, TScope> {
   allow: Array<TArbacCompiledRule<TUserAttrs, TScope>>;
 }
 
+/**
+ * A promise is no scope: it has none of a scope's keys, so it would read as
+ * "no restriction".
+ */
+function assertNotAsync(scope: unknown, res: { resource: string; action: string }): void {
+  if (typeof (scope as { then?: unknown } | null | undefined)?.then !== "function") return;
+  // Nobody awaits it: its own rejection must not end the process.
+  (scope as Promise<unknown>).then(undefined, () => {});
+  throw new Error(
+    `Scope for resource "${res.resource}", action "${res.action}" is a promise: ` +
+      "a scope function must not be async: load what it needs in getAttrs()",
+  );
+}
+
 /** Most memoized action matches per compiled (role, resource); past it, matched per call. */
 const MAX_MEMOIZED_ACTIONS = 512;
 
@@ -229,6 +243,7 @@ export class Arbac<TUserAttrs extends object, TScope extends object> {
             haveAttrs = true;
           }
           const scope = rule.scope(attrs as TUserAttrs, String(id));
+          assertNotAsync(scope, res);
           // A nullish scope grants nothing: the rule neither allows nor
           // contributes a scope (no other rule allowing → denied).
           if (scope == null) continue;
