@@ -498,6 +498,7 @@ export const RESERVED_USER_KEYS: ReadonlySet<string> = new Set<string>([
   "mfa",
   "trustedDevices",
   "seenDevices",
+  "passkeys",
   "pendingInvitation",
 ]);
 

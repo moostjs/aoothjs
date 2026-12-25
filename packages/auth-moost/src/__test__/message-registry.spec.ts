@@ -36,7 +36,7 @@ const ECOSYSTEM_CATALOGUES: Record<string, Readonly<Record<string, string>>> = {
 
 /**
  * Ids aooth registers WITHOUT an aooth prefix (`AOOTH_`, `ARBAC_`, `PP_`).
- * Each names an aooth concept (MFA, OTP, passwords, invites, sign-in,
+ * Each names an aooth concept (MFA, passkeys, OTP, passwords, invites, sign-in,
  * sessions, refresh tokens, SSO, the authorization server) — or is shared on
  * purpose (SHARED below). A new generic id must get a prefix instead.
  */
@@ -71,7 +71,7 @@ describe("aooth message codes in the shared registry", () => {
 
   it("every unprefixed aooth code names an aooth concept or is shared on purpose", () => {
     const aoothConcept =
-      /(^|_)(MFA|TOTP|OTP|PASSWORD|PASSWORDS|INVITE|SIGN_IN|SIGNUP|SESSION|REFRESH_TOKEN|LOGOUT|LINKED_IDENTITY|RECOVERY|SSO|AUTHZ|USERNAME)(_|$)/;
+      /(^|_)(MFA|PASSKEY|TOTP|OTP|PASSWORD|PASSWORDS|INVITE|SIGN_IN|SIGNUP|SESSION|REFRESH_TOKEN|LOGOUT|LINKED_IDENTITY|RECOVERY|SSO|AUTHZ|USERNAME)(_|$)/;
     const generic = allCodes(AOOTH_CATALOGUES)
       .map(({ code }) => code)
       .filter((code) => !/^(AOOTH|ARBAC|PP)_/.test(code))

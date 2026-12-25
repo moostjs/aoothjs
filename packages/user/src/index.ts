@@ -25,6 +25,21 @@ export type {
   TrustedDeviceRecord,
 } from "./types";
 
+export type {
+  PasskeyAddOptions,
+  PasskeyAnswer,
+  PasskeyChallenge,
+  PasskeyConfig,
+  PasskeyDescriptor,
+  PasskeyInfo,
+  PasskeyInvalidReason,
+  PasskeyLoginOptions,
+  PasskeyLoginResult,
+  PasskeyRecord,
+  PasskeyRequest,
+  PasskeyUseCounter,
+} from "./passkey/types";
+
 // Error
 export {
   USER_AUTH_ERROR_CODES,

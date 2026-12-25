@@ -54,7 +54,7 @@ describe("UserAuthError", () => {
       expect(err.code).toBe(code);
       expect(err.message).toBe(USER_AUTH_ERROR_MESSAGES[code]);
     }
-    expect(Object.keys(USER_AUTH_ERROR_MESSAGES)).toHaveLength(12);
+    expect(Object.keys(USER_AUTH_ERROR_MESSAGES)).toHaveLength(18);
   });
 
   it("generic types get AOOTH_USER_ codes; NOT_FOUND / INVALID_CREDENTIALS stay shared with neutral texts", () => {

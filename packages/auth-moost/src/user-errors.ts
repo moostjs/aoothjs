@@ -42,6 +42,12 @@ const STATUS: Record<UserAuthErrorType, 400 | 403 | 404 | 409 | 422> = {
   INVALID_CREDENTIALS: 400,
   MFA_INVALID: 400,
   MFA_NOT_CONFIGURED: 400,
+  PASSKEY_INVALID: 400,
+  PASSKEY_EXPIRED: 400,
+  PASSKEY_NOT_FOUND: 404,
+  PASSKEY_ALREADY_ADDED: 409,
+  PASSKEY_LIMIT_REACHED: 409,
+  LAST_SIGN_IN_METHOD: 409,
   PASSWORDS_MISMATCH: 400,
   PASSWORD_IN_HISTORY: 400,
   POLICY_VIOLATION: 422,
@@ -77,6 +83,9 @@ export function userAuthErrorField(type: UserAuthErrorType): UserAuthErrorBody["
  * | `POLICY_VIOLATION` (+ `params.policies`) | `AOOTH_USER_POLICY_VIOLATION` | 422 | `newPassword` |
  * | `PASSWORDS_MISMATCH` | `PASSWORDS_MISMATCH` | 400 | `confirmPassword` |
  * | `MFA_INVALID`, `MFA_NOT_CONFIGURED` | same as type | 400 | |
+ * | `PASSKEY_INVALID`, `PASSKEY_EXPIRED` | same as type | 400 | |
+ * | `PASSKEY_NOT_FOUND` | same as type | 404 | |
+ * | `PASSKEY_ALREADY_ADDED`, `PASSKEY_LIMIT_REACHED`, `LAST_SIGN_IN_METHOD` | same as type | 409 | |
  * | `INACTIVE`, `LOCKED`, `MFA_REQUIRED` | `AOOTH_USER_INACTIVE`, `AOOTH_USER_LOCKED`, `MFA_REQUIRED` | 403 | |
  *
  * For routes such as an admin "set password" endpoint. Do not use it on a

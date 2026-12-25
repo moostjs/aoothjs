@@ -66,4 +66,18 @@ export interface AoothUserCredentials {
         expiresAt: number.timestamp
         name?: string
     }[]
+
+    // Passkeys (public keys) of the user; `id` is the credential id, both base64url
+    @db.patch.strategy 'merge'
+    passkeys?: {
+        id: string
+        publicKey: string
+        alg: number.int
+        signCount: number.int
+        backedUp: boolean
+        transports?: string[]
+        name: string
+        createdAt: number.timestamp
+        lastUsedAt?: number.timestamp
+    }[]
 }
