@@ -1,4 +1,4 @@
-import { type AuthUserTable, UsersStoreAtscriptDb } from "@aooth/user/atscript-db";
+import { UsersStoreAtscriptDb } from "@aooth/user/atscript-db";
 import { createAdapter } from "@atscript/db-sqlite";
 import { Controller, Inherit, Injectable } from "moost";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
