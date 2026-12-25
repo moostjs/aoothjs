@@ -5,9 +5,10 @@ import type { TDbWriteGuardContext } from "@atscript/db";
 import { HttpError } from "@moostjs/event-http";
 
 import type { ArbacDbScope } from "./as-arbac-db-controller";
-import { getOrCreate, isPatchAction, isScalar, navFieldsOf } from "./helpers";
+import { getOrCreate, hasPreImage, isPatchAction, isScalar, navFieldsOf } from "./helpers";
 import { replacePostImage } from "./write-check";
 import { evaluateTypeRead } from "./relation-policy";
+import { buildScopeVisibility, isMetaFieldVisible } from "./visibility";
 import { arbacHttpError } from "../messages";
 
 /*
@@ -17,6 +18,8 @@ import { arbacHttpError } from "../messages";
  * the target table (its own `query` grant there, through the target's
  * registered ARBAC DB controller): otherwise a scoped writer could attach its
  * row to another tenant's parent, which the parent-table's scope never sees.
+ * An update / replace that sets the value the row has already attaches nothing:
+ * it passes when the caller can read that value.
  */
 
 /** A `@db.rel.FK` entry as atscript-db's readable exposes it. */
@@ -31,6 +34,8 @@ export interface RefForeignKey {
 /** The table surface `checkRefs` resolves names against (`AtscriptDbReadable` satisfies it). */
 export interface RefTableSource {
   readonly foreignKeys?: ReadonlyMap<string, RefForeignKey>;
+  /** The annotated type: finds the caller's read grant on this very table. */
+  readonly type?: object;
   /** The FK a TO relation is backed by (atscript-db's `readable.foreignKeyOf`). */
   foreignKeyOf?(relationName: string): RefForeignKey | undefined;
 }
@@ -137,6 +142,8 @@ function outOfScope(fk: RefForeignKey): HttpError {
   return arbacHttpError(403, "ARBAC_REFERENCE_OUT_OF_SCOPE", { fields: fk.fields.join(", ") });
 }
 
+type PreImages = ReadonlyArray<Record<string, unknown> | null | undefined>;
+
 /** `ctx.rows[i]` sets `fk` in part only — its tuple is completed from the pre-image. */
 function needsPreImage(ctx: TDbWriteGuardContext, i: number, fk: RefForeignKey): boolean {
   const missing = fk.fields.filter((f) => readPath(ctx.rows[i], f) === undefined);
@@ -146,36 +153,32 @@ function needsPreImage(ctx: TDbWriteGuardContext, i: number, fk: RefForeignKey):
 }
 
 /**
- * The distinct FK tuples the write SETS: insert / replace rows carry them in
- * full; an update patch only when it touches the FK (a composite FK set in
- * part — by a patch, or a replace keeping the rest — is completed from the
- * pre-image). A null / absent part → no
- * reference, skipped. A plain object / array value (an operator shape) →
- * 403 (fail closed); scalars and class instances (a Mongo `ObjectId`, a
- * `Date`) are FK values.
+ * The FK tuple `rows[i]` SETS, `undefined` for none: an insert / replace row
+ * carries it in full; an update patch only when it touches the FK (a composite
+ * FK set in part — by a patch, or a replace keeping the rest — is completed
+ * from the pre-image). A null / absent part → no reference. A plain object /
+ * array value (an operator shape) → 403 (fail closed); scalars and class
+ * instances (a Mongo `ObjectId`, a `Date`) are FK values.
  */
-function referencedTuples(
+function referencedTuple(
   ctx: TDbWriteGuardContext,
+  i: number,
   fk: RefForeignKey,
-  pre: ReadonlyArray<Record<string, unknown> | null | undefined>,
-): unknown[][] {
+  pre: PreImages,
+): unknown[] | undefined {
+  const row = ctx.rows[i];
   const isPatch = isPatchAction(ctx.action);
-  const tuples = new Map<string, unknown[]>();
-  for (let i = 0; i < ctx.rows.length; i++) {
-    const row = ctx.rows[i];
-    if (isPatch && !fk.fields.some((f) => readPath(row, f) !== undefined)) continue;
-    const stored = needsPreImage(ctx, i, fk) ? pre[i] : undefined;
-    const source = !stored
-      ? row
-      : isPatch
-        ? { ...stored, ...row }
-        : replacePostImage(stored, row, ctx.keptFields(i));
-    const tuple = fk.fields.map((f) => readPath(source, f));
-    if (tuple.some((v) => v === null || v === undefined)) continue;
-    if (!tuple.every(isScalar)) throw outOfScope(fk);
-    tuples.set(stableKey(tuple), tuple);
-  }
-  return [...tuples.values()];
+  if (isPatch && !fk.fields.some((f) => readPath(row, f) !== undefined)) return undefined;
+  const stored = needsPreImage(ctx, i, fk) ? pre[i] : undefined;
+  const source = !stored
+    ? row
+    : isPatch
+      ? { ...stored, ...row }
+      : replacePostImage(stored, row, ctx.keptFields(i));
+  const tuple = fk.fields.map((f) => readPath(source, f));
+  if (tuple.some((v) => v === null || v === undefined)) return undefined;
+  if (!tuple.every(isScalar)) throw outOfScope(fk);
+  return tuple;
 }
 
 /** The target-row filter of `tuples` over `fk.targetFields`. */
@@ -202,12 +205,12 @@ interface TargetRefs {
  * One target type's check: every referenced row must be readable by the
  * caller there — ONE count over all of its FKs' references; on a shortfall
  * (or two FKs naming one row through different keys) each FK is re-counted
- * exactly so the error names the offending FK.
+ * exactly. Returns the offending FK.
  */
-async function assertTargetRefs(type: object, refs: TargetRefs[]): Promise<void> {
+async function unreadableRef(type: object, refs: TargetRefs[]): Promise<RefForeignKey | undefined> {
   const target = await evaluateTypeRead(type);
   const table = target?.table as RefCountTable | undefined;
-  if (!target || typeof table?.count !== "function") throw outOfScope(refs[0].fk);
+  if (!target || typeof table?.count !== "function") return refs[0].fk;
   const scope = effectiveScope(target.scopes).filter;
   if (refs.length > 1) {
     const keys = new Set<string>();
@@ -215,13 +218,75 @@ async function assertTargetRefs(type: object, refs: TargetRefs[]): Promise<void>
       for (const t of tuples) keys.add(`${fk.targetFields.join(",")}:${stableKey(t)}`);
     }
     const all = { $or: refs.map(({ fk, tuples }) => targetFilter(fk, tuples)) };
-    if ((await countInScope(table, all, scope)) === keys.size) return;
+    if ((await countInScope(table, all, scope)) === keys.size) return undefined;
   }
   for (const { fk, tuples } of refs) {
-    if ((await countInScope(table, targetFilter(fk, tuples), scope)) !== tuples.length) {
-      throw outOfScope(fk);
-    }
+    if ((await countInScope(table, targetFilter(fk, tuples), scope)) !== tuples.length) return fk;
   }
+  return undefined;
+}
+
+/** What a write sets of one enforced FK: the tuple of each row that has one. */
+interface SetRefs {
+  fk: RefForeignKey;
+  rows: Map<number, unknown[]>;
+}
+
+/** The first FK of `set` with a reference the caller cannot read — one check per target type. */
+async function firstUnreadable(set: readonly SetRefs[]): Promise<RefForeignKey | undefined> {
+  const byType = new Map<object, TargetRefs[]>();
+  for (const { fk, rows } of set) {
+    if (rows.size === 0) continue;
+    const type = fk.targetTypeRef?.() as object | undefined;
+    if (!type) return fk;
+    const tuples = new Map([...rows.values()].map((t) => [stableKey(t), t]));
+    getOrCreate(byType, type, () => []).push({ fk, tuples: [...tuples.values()] });
+  }
+  for (const [type, refs] of byType) {
+    const fk = await unreadableRef(type, refs);
+    if (fk) return fk;
+  }
+  return undefined;
+}
+
+/**
+ * `set` without the references an update / replace leaves as they are stored.
+ * Only values the caller can read: the FK's fields are visible under its own
+ * `query` grant on the written table, and that grant covers every row concerned
+ * — else a refusal would tell a wrong guess of a hidden value from a right one.
+ */
+async function withoutKeptRefs(
+  ctx: TDbWriteGuardContext,
+  set: readonly SetRefs[],
+  table: RefTableSource,
+): Promise<readonly SetRefs[]> {
+  const own = table.type && (await evaluateTypeRead(table.type));
+  const ownTable = own?.table as Partial<RefCountTable> | undefined;
+  if (!own || typeof ownTable?.count !== "function") return set;
+  const visibility = buildScopeVisibility(own.scopes, own.table);
+  const pre = await ctx.currentAll();
+  const kept = new Map<string, TScopeFilter>();
+  const rest = set.map(({ fk, rows }): SetRefs => {
+    if (!fk.fields.every((f) => isMetaFieldVisible(f, visibility))) return { fk, rows };
+    const changed = [...rows].filter(([i, tuple]) => {
+      const stored = pre[i];
+      const id = stored && ctx.filterFor(i);
+      if (!id || stableKey(fk.fields.map((f) => readPath(stored, f))) !== stableKey(tuple)) {
+        return true;
+      }
+      kept.set(stableKey(id), id);
+      return false;
+    });
+    return { fk, rows: new Map(changed) };
+  });
+  if (kept.size === 0) return set;
+  const ids = { $or: [...kept.values()] };
+  const readable = await countInScope(
+    ownTable as RefCountTable,
+    ids,
+    effectiveScope(own.scopes).filter,
+  );
+  return readable === kept.size ? rest : set;
 }
 
 /**
@@ -230,8 +295,10 @@ async function assertTargetRefs(type: object, refs: TargetRefs[]): Promise<void>
  * sets must reference rows the caller can read on the target table (its own
  * `query` grant there) — one count per target table — else 403
  * `Referenced row "<field>" is outside your scope`. No registered ARBAC
- * controller on the target, or no read grant there → 403 as well; so is a key
- * of `unknown` (set by a nested to-one object, not known before the write).
+ * controller on the target, or no read grant there → 403 as well. A reference
+ * an update / replace leaves as it is stored passes when the caller can read
+ * it ({@link withoutKeptRefs}, asked only before a refusal). A key
+ * of `unknown` (set by a nested to-one object, not known before the write) → 403.
  */
 export async function assertRefsInScope(
   ctx: TDbWriteGuardContext,
@@ -246,15 +313,20 @@ export async function assertRefsInScope(
   const pre = ctx.rows.some((_row, i) => fks.some((fk) => needsPreImage(ctx, i, fk)))
     ? await ctx.currentAll()
     : [];
-  const byType = new Map<object, TargetRefs[]>();
-  for (const fk of fks) {
-    const tuples = referencedTuples(ctx, fk, pre);
-    if (tuples.length === 0) continue;
-    const type = fk.targetTypeRef?.() as object | undefined;
-    if (!type) throw outOfScope(fk);
-    getOrCreate(byType, type, () => []).push({ fk, tuples });
+  const set = fks.map((fk): SetRefs => {
+    const rows = new Map<number, unknown[]>();
+    for (let i = 0; i < ctx.rows.length; i++) {
+      const tuple = referencedTuple(ctx, i, fk, pre);
+      if (tuple) rows.set(i, tuple);
+    }
+    return { fk, rows };
+  });
+  let refused = await firstUnreadable(set);
+  if (refused && hasPreImage(ctx.action)) {
+    const rest = await withoutKeptRefs(ctx, set, table);
+    if (rest !== set) refused = await firstUnreadable(rest);
   }
-  for (const [type, refs] of byType) await assertTargetRefs(type, refs);
+  if (refused) throw outOfScope(refused);
 }
 
 /**
