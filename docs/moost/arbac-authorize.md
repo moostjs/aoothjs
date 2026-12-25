@@ -80,7 +80,7 @@ The `code` on each body is what clients branch on and what a translator translat
 
 ### Errors of the user provider
 
-A `401` tells the client that the session is over, so it is answered only when the caller is unknown. In your own `ArbacUserProvider`, throw `UserAuthError("NOT_FOUND")` for a user that does not exist, and let every other error through:
+A `401` tells the client that the session is over, so it is answered only when the caller is unknown. In your own `ArbacUserProvider`, throw `UserAuthError("NOT_FOUND")` for a user that does not exist, and let every other error through. An error of `getUserId()` always means that nobody is signed in: it is a `401`, unless it is an `HttpError` of your own.
 
 ```ts
 import { ArbacUserProvider } from "@aooth/arbac-moost";

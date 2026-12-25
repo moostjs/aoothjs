@@ -1,6 +1,7 @@
 import { DbError, DbSpace } from "@atscript/db";
 import { clearDbSpaces, provideDbSpace, TableController } from "@atscript/moost-db";
 import { ValidatorError } from "@atscript/typescript/utils";
+import { HttpError } from "@moostjs/event-http";
 import { clearGlobalWooks, createLogger } from "moost";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -39,10 +40,39 @@ const errors: Array<[string, () => Error]> = [
   ["a plain error", () => new Error("app_users: ECONNREFUSED")],
 ];
 
-describe.each([
+const modes: Array<[string, boolean]> = [
   ["with the authorize interceptor", true],
   ["with the controller's own check alone", false],
-])("a failing role load on a DB controller, %s", (_, authorize) => {
+];
+
+// WHY: an app's own provider throws whatever it likes when no session is there.
+// As a 500 it kept the client from going to the sign-in page.
+describe.each(modes)("getUserId() that throws on a DB controller, %s", (_, authorize) => {
+  it.each([
+    ["a plain error", () => new Error("no session in app_users"), 401],
+    ["an HttpError of its own", () => new HttpError(402, "Pay first"), 402],
+  ] as Array<[string, () => Error, number]>)("%s", async (_name, error, status) => {
+    const arbac = new MoostArbac<object, object>();
+    arbac.registerRole({ id: "r", rules: [{ resource: "tasks", action: "*" }] });
+    const http = await bootArbacHttp({
+      arbac,
+      user: Object.assign(new FakeUserProvider("u1", ["r"]), {
+        getUserId: () => {
+          throw error();
+        },
+      }),
+      controllers: [TasksController],
+      authorize,
+    });
+    for (const path of ["/guarded-tasks/query", "/guarded-tasks/meta"]) {
+      const res = await request(http, "GET", path);
+      expect(res.status, res.text).toBe(status);
+      expect(res.text).not.toContain("app_users");
+    }
+  });
+});
+
+describe.each(modes)("a failing role load on a DB controller, %s", (_, authorize) => {
   it.each(errors)("%s is a neutral 500, its cause logged", async (_name, error) => {
     const logs: string[] = [];
     const arbac = new MoostArbac<object, object>();

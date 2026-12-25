@@ -35,12 +35,15 @@ class CountingUserProvider extends FakeUserProvider {
   failNextLoad: Error | undefined;
   override getUserId(): string {
     this.loads++;
+    return super.getUserId();
+  }
+  override getRoles(): string[] {
     const error = this.failNextLoad;
     if (error) {
       this.failNextLoad = undefined;
       throw error;
     }
-    return super.getUserId();
+    return super.getRoles();
   }
 }
 

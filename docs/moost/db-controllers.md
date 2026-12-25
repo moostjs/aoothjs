@@ -426,7 +426,7 @@ declare module "@aooth/arbac-moost" {
 }
 ```
 
-Credential attenuation conjoins scopes into one composite scope, so each custom field needs a conjunction rule registered with `MoostArbac.registerScopeFields` — see [Custom scope fields](/arbac/scopes#custom-scope-fields).
+Register every custom field with `MoostArbac.registerScopeFields`: a scope with an unknown key is refused with a `500` (the log names the key), because a misspelled `filter` would otherwise open the whole table — see [Custom scope fields](/arbac/scopes#custom-scope-fields).
 
 ## Relational filter predicates (`$some` / `$none`)
 

@@ -310,9 +310,9 @@ To combine two independent constraints restrict-only (a credential's narrowed vi
 
 ## Custom scope fields
 
-Apps may add their own keys to the scope type by declaration merging and read them from `useArbac().getScopes()` / `evaluate()` with their own union rule — typically "a scope without the field is unrestricted". The framework never reads them unless you register a rule, and hands them over untouched.
+Apps may add their own keys to the scope type by declaration merging and read them from `useArbac().getScopes()` / `evaluate()` with their own union rule — typically "a scope without the field is unrestricted". The framework never reads them unless you register a rule, and hands them over untouched. On an ARBAC DB controller every such key **must** be registered: an unknown key is a `500` there, because it could be a misspelled `filter`.
 
-Where two scope lists are **conjoined** into one composite scope — credential [attenuation](./attenuation), and the `$with` conjunctions it triggers — the algebra cannot guess a custom field's meaning. Register its rule once per field:
+The rule also says what the field means where two scope lists are **conjoined** into one composite scope — credential [attenuation](./attenuation), and the `$with` conjunctions it triggers : the algebra cannot guess it. Register the rule once per field:
 
 ```ts
 declare module "@aooth/arbac-moost" {

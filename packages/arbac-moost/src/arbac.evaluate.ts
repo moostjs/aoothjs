@@ -185,18 +185,35 @@ async function readUser<T>(read: () => T | Promise<T>): Promise<T> {
     return await read();
   } catch (error) {
     if (!(error instanceof UserAuthError && error.type === "NOT_FOUND")) throw error;
-    // The cause is logged, never echoed to the caller.
-    useLogger("arbac").warn(String(error));
-    throw arbacHttpError(401, "ARBAC_NOT_AUTHORIZED");
+    throw notAuthorized(error);
   }
+}
+
+/** The 401 of an unknown caller. The cause is logged, never echoed. */
+function notAuthorized(cause: unknown): HttpError {
+  useLogger("arbac").warn(String(cause));
+  return arbacHttpError(401, "ARBAC_NOT_AUTHORIZED");
 }
 
 function loadPrincipal(user: ArbacUserProvider): Promise<Principal> {
   return readUser(() => readPrincipal(user));
 }
 
+/**
+ * Who calls: an error of `getUserId()` means that nobody is signed in, a 401. An
+ * `HttpError` is the provider's own answer.
+ */
+async function readUserId(user: ArbacUserProvider): Promise<string> {
+  try {
+    return await user.getUserId();
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw notAuthorized(error);
+  }
+}
+
 async function readPrincipal(user: ArbacUserProvider): Promise<Principal> {
-  const userId = await user.getUserId();
+  const userId = await readUserId(user);
   // Restrict-only credential attenuation (the credential's typed
   // `@arbac.attenuate.*` root fields), sourced through the optional provider
   // hook so arbac-moost stays auth-agnostic. Only triggers the engine's
