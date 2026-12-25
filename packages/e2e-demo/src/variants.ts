@@ -58,7 +58,7 @@ export interface InviteMfaCtxOverrides {
  * knobs (pincode timers) live on `AuthWorkflowOpts` itself — this overlay
  * merges into the workflow opts before super().
  */
-export type AuthOptsVariantOverrides = Partial<Pick<AuthWorkflowOpts, "mfa">>;
+export type AuthOptsVariantOverrides = Partial<Pick<AuthWorkflowOpts, "mfa" | "deviceRecognition">>;
 
 /**
  * Login-flow resolver overrides. Mirrors the shape of the matching
@@ -408,6 +408,12 @@ export const LOGIN_VARIANTS: Record<string, LoginVariant> = {
   "lockout-temporary": {
     mfaCtx: { mfaMode: "disabled" },
     policy: { lockout: { mode: "temporary" } },
+  },
+  // A browser the user signed in from before gets past a lock that strangers
+  // caused.
+  "lockout-known-device": {
+    mfaCtx: { mfaMode: "disabled" },
+    authOpts: { deviceRecognition: { passLockout: true } },
   },
 };
 

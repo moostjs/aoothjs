@@ -21,6 +21,9 @@
  *   - temporary    → locks with a TIMED expiry (lockEnds > 0) and recovery
  *                    does not lift it early (it auto-expires).
  *
+ * `deviceRecognition.passLockout` has a case of its own: a browser that signed
+ * in before gets past the lock, and the lock stays for everybody else.
+ *
  * The admin-only vs self-service split is the load-bearing behavioral
  * difference (recovery-unlocks-or-not); temporary is distinguished from the
  * two permanent modes by lockEnds > 0 (asserted via `/__test/user`, so we
@@ -252,5 +255,48 @@ test.describe("Lockout posture (resolveLockout modes)", () => {
     expect(locked.account.lockEnds, "temporary → timed lock, not permanent").toBeGreaterThan(
       before,
     );
+  });
+
+  // Strangers lock the account from a browser of their own; the owner's browser
+  // signed in before.
+  test("WF-LOGIN-LOCKOUT-KNOWN-DEVICE: a browser that signed in before gets past the lock of strangers, which stays", async ({
+    page,
+    request,
+    browser,
+  }) => {
+    const { username, password } = USERS.alice;
+    const variant = "lockout-known-device";
+    const signIn = (p: Page) => p.getByRole("button", { name: "Sign in", exact: true }).click();
+    const fillIn = async (p: Page) => {
+      await p.goto(wfUrl(LOGIN_WF, variant));
+      await fillField(p, "username", username);
+      await fillField(p, "password", password);
+    };
+    await fillIn(page);
+    await signIn(page);
+    await readFinishEnvelope(page);
+
+    // Filled in before the lock: it lasts for a few seconds only.
+    await fillIn(page);
+    const stranger = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+    const strangersPage = await stranger.newPage();
+    await tripLockout(strangersPage, variant);
+    const locked = await readAccount(request, username);
+    expect(locked.account.locked, "3 wrong passwords trip the lock").toBe(true);
+
+    await signIn(page);
+    const envelope = (await readFinishEnvelope(page)) as { data?: { accessToken?: string } };
+    expect(envelope.data?.accessToken).toEqual(expect.any(String));
+    const after = await readAccount(request, username);
+    expect(after.account, "the lock is as the strangers left it").toMatchObject({
+      locked: true,
+      lockEnds: locked.account.lockEnds,
+    });
+
+    // The right password in a browser that is new.
+    await fillField(strangersPage, "password", password);
+    await signIn(strangersPage);
+    await expect(strangersPage.getByText("Account locked, please try again later")).toBeVisible();
+    await stranger.close();
   });
 });

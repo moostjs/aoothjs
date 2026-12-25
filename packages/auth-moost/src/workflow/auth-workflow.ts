@@ -34,6 +34,7 @@ import {
   generateMfaCode,
   generateTotpSecret,
   generateTotpUri,
+  type LockoutOverride,
   maskEmail,
   maskPhone,
   MAX_PASSKEYS,
@@ -408,6 +409,12 @@ type PinState = { pinNonce?: string; pinDigest?: string; pinExpire?: number };
 /** Sliding lifetime of a shadow failure counter (and of a shadow "permanent" lock). */
 const SHADOW_TTL_MS = 30 * 24 * 60 * 60_000;
 
+/** Key prefix of a known device's failed attempts (`deviceRecognition.passLockout`). */
+const DEVICE_FAIL_PREFIX = "device-fail:";
+
+/** `LockoutOverride` of an attempt that the device's own counter limits. */
+const COUNTED_ON_DEVICE = { countedElsewhere: true };
+
 /** Key prefix of an active shadow lock (kept longest by the default store). */
 const SHADOW_LOCK_PREFIX = "shadow-lock:";
 
@@ -428,11 +435,13 @@ const PASSKEY_OFFER_PAUSE_MS = 30 * 24 * 60 * 60_000;
  * Keys a flood of fresh failure counters must not push out of the default
  * store: ACTIVE shadow locks (evicting one would unmask exactly the handles an
  * attacker is probing), the code and magic-link counters (evicting one
- * would restore a code's attempt budget, or lift a resend wait), and the marks
- * of used passkey challenges (evicting one would let an answer be sent again).
+ * would restore a code's attempt budget, or lift a resend wait), the failed
+ * attempts of known devices (the same), and the marks of used passkey
+ * challenges (evicting one would let an answer be sent again).
  */
 const EVICT_LAST_PREFIXES = [
   SHADOW_LOCK_PREFIX,
+  DEVICE_FAIL_PREFIX,
   PIN_ATTEMPT_PREFIX,
   PIN_SPENT_PREFIX,
   CODE_SEND_PREFIX,
@@ -500,6 +509,7 @@ function mergeAuthWorkflowOpts(opts: Partial<AuthWorkflowOpts>): ResolvedAuthWor
       cookieName: opts.deviceRecognition?.cookieName ?? `${deviceTrust.cookieName}_seen`,
       ttlMs: opts.deviceRecognition?.ttlMs ?? 180 * 24 * 60 * 60_000,
       maxDevices: opts.deviceRecognition?.maxDevices ?? SEEN_DEVICES_DEFAULT_CAP,
+      passLockout: opts.deviceRecognition?.passLockout ?? false,
     },
     forms: { ...DEFAULT_FORMS, ...opts.forms },
   };
@@ -3093,12 +3103,16 @@ export class AuthWorkflow {
    * Judged as a password sign-in judges it (`UserService.assertCanSignIn`, on
    * a fresh read): an inactive or locked account is blocked, while a timed lock
    * that has lapsed is lifted instead, and the failed sign-in count starts over.
+   * `lockout`: of a run that may pass a lock ({@link runLockout}).
    */
-  protected async isAccountBlocked(user: UserCredentials): Promise<boolean> {
+  protected async isAccountBlocked(
+    user: UserCredentials,
+    lockout?: LockoutOverride,
+  ): Promise<boolean> {
     if (!user.account.active) return true;
     if (!user.account.locked) return false;
     try {
-      await this.users.assertCanSignIn(user.id);
+      await this.users.assertCanSignIn(user.id, undefined, lockout);
       return false;
     } catch (err) {
       if (err instanceof UserAuthError) return true;
@@ -3363,6 +3377,10 @@ export class AuthWorkflow {
     }
 
     const input = wf.resolveInput() as { username: string; password: string };
+    const device = await this.takeDeviceAttempt(
+      ctx,
+      async () => (await this.users.findByHandle(input.username))?.id,
+    );
 
     try {
       // Verify only: the login is stamped (`lastLogin`, failed count reset) by
@@ -3372,7 +3390,7 @@ export class AuthWorkflow {
       const result = await this.users.login(
         input.username,
         input.password,
-        this.lockoutOverride(ctx),
+        device ?? this.lockoutOverride(ctx),
         { recordLogin: false },
       );
       // First validated input passed → move off the cheap encapsulated start to
@@ -3381,14 +3399,18 @@ export class AuthWorkflow {
       // so an idle login form can't 410-GONE. Sticky for the rest of the run.
       swapStrategy("store");
       this.acceptProof(ctx); // a run may have started in that store (`stateRegistry()`)
-      await this.clearShadowLockout(input.username);
+      // It mirrors the account's count, which a known device leaves alone.
+      if (!device) await this.clearShadowLockout(input.username);
       delete ctx.passkey;
       await this.bindSignedInUser(ctx, result.user);
+      if (device) (ctx.trust ??= {}).passesLockout = true;
       // `prepare-semantic-flags` keeps this decision.
       ctx.isFirstLogin = result.firstLogin;
     } catch (err) {
       if (err instanceof UserAuthError) {
-        const locked = await this.failedLoginReadsLocked(ctx, err, input.username);
+        const locked = device
+          ? err.type === "LOCKED" && this.opts.lockoutDisclosure !== "generic"
+          : await this.failedLoginReadsLocked(ctx, err, input.username);
         throw this.throwPublic(ctx, wf, {
           formMessage: this.msg(locked ? "AOOTH_ACCOUNT_LOCKED" : "INVALID_CREDENTIALS"),
         });
@@ -3645,10 +3667,7 @@ export class AuthWorkflow {
 
   /** Count a failure in the handle's shadow counter; whether its shadow lock held already. */
   private async countShadowFailure(ctx: AuthWfCtx, handle: string): Promise<boolean> {
-    const { threshold, duration } = {
-      ...this.users.getConfig().lockout,
-      ...this.lockoutOverride(ctx),
-    };
+    const { threshold, duration } = this.lockoutOf(ctx);
     if (threshold <= 0) return false;
     const store = this.opts.lockoutShadowStore;
     const { fail: failKey, lock: lockKey } = this.shadowKeys(handle);
@@ -3666,6 +3685,47 @@ export class AuthWorkflow {
       await store.reset?.(failKey);
     }
     return false;
+  }
+
+  /**
+   * `deviceRecognition.passLockout`: take one attempt of the device that sent
+   * the request, BEFORE the password or code is checked — so parallel guesses
+   * get no more than `threshold` per `duration` either. Returns the lockout to
+   * check it with, or `undefined` for a stranger, whose attempts count on the
+   * account: no valid cookie of this user, no attempt left, or a lockout
+   * without an end (nobody but an administrator or a reset may lift that).
+   */
+  private async takeDeviceAttempt(
+    ctx: AuthWfCtx,
+    resolveUserId: () => Promise<string | undefined>,
+  ): Promise<LockoutOverride | undefined> {
+    const token = this.lockoutPass();
+    const { threshold, duration } = this.lockoutOf(ctx);
+    if (!token || threshold <= 0 || duration <= 0) return undefined;
+    const userId = await resolveUserId();
+    if (!userId || !(await this.users.verifySeenDevice(userId, token))) return undefined;
+    const store = this.opts.lockoutShadowStore;
+    const attempts = await store.hit(this.deviceFailKey(userId, token), duration);
+    // The right password of this run is among them.
+    const right = ctx.trust?.passesLockout ? 1 : 0;
+    return attempts - right <= threshold ? COUNTED_ON_DEVICE : undefined;
+  }
+
+  /** The recognition cookie of the request, with `deviceRecognition.passLockout` on. Not checked yet. */
+  private lockoutPass(): string | null | undefined {
+    const { passLockout, cookieName } = this.opts.deviceRecognition;
+    if (!passLockout || !this.users.hasDeviceTrustSecret()) return undefined;
+    return useCookies(current()).getCookie(cookieName);
+  }
+
+  /** With the user in it: a run can only start the count of its own account over. */
+  private deviceFailKey(userId: string, token: string): string {
+    return `${DEVICE_FAIL_PREFIX}${sha256url(`${userId}|${token}`)}`;
+  }
+
+  /** The lockout for the checks after the password of a run ({@link takeDeviceAttempt}). */
+  private runLockout(ctx: AuthWfCtx): LockoutOverride | undefined {
+    return ctx.trust?.passesLockout ? COUNTED_ON_DEVICE : undefined;
   }
 
   /**
@@ -4056,6 +4116,11 @@ export class AuthWorkflow {
    */
   protected lockoutOverride(ctx: AuthWfCtx): { duration: number } | undefined {
     return ctx.lockout && ctx.lockout.mode !== "temporary" ? { duration: 0 } : undefined;
+  }
+
+  /** The lockout of this run: the user service's, with {@link lockoutOverride}. */
+  private lockoutOf(ctx: AuthWfCtx): { threshold: number; duration: number } {
+    return { ...this.users.getConfig().lockout, ...this.lockoutOverride(ctx) };
   }
 
   /** {@link lockoutOverride} for a password entered again by a signed-in user (no `prepare-lockout` there). */
@@ -5924,7 +5989,8 @@ export class AuthWorkflow {
     if (ctx.passwordStamp !== undefined && ctx.passwordStamp !== (user.password.lastChanged ?? 0)) {
       throw this.httpError(410, "PASSWORD_CHANGED_SIGN_IN_AGAIN");
     }
-    if ((await this.isAccountBlocked(user)) || (await this.signInRevoked(ctx, user))) {
+    const blocked = await this.isAccountBlocked(user, this.runLockout(ctx));
+    if (blocked || (await this.signInRevoked(ctx, user))) {
       throw this.httpError(410, "SIGN_IN_AGAIN");
     }
     // A manage run that stepped up without a factor adds the FIRST one only.
@@ -6505,9 +6571,16 @@ export class AuthWorkflow {
     // Read before the check: one that is replaced meanwhile was not shown.
     const { mfa } = await this.users.getUser(ctx.subject);
     const app = mfa.methods.find((m) => m.name === "totp" && m.confirmed);
+    const device =
+      this.runLockout(ctx) && (await this.takeDeviceAttempt(ctx, async () => ctx.subject));
     try {
       await this.withStoreErrorTranslation(() =>
-        this.users.verifyMfa(ctx.subject, input.code, undefined, this.lockoutOverride(ctx)),
+        this.users.verifyMfa(
+          ctx.subject,
+          input.code,
+          undefined,
+          device ?? this.lockoutOverride(ctx),
+        ),
       );
       this.acceptProof(ctx);
       (ctx.otp ??= {}).verified = true;
@@ -6568,6 +6641,7 @@ export class AuthWorkflow {
       const { user, passkey } = await this.withStoreErrorTranslation(() =>
         this.users.loginWithPasskey(this.passkeyAnswer(input.passkey, asked), {
           recordLogin: false,
+          lockout: this.runLockout(ctx),
         }),
       );
       if (user.id !== userId) throw new UserAuthError("PASSKEY_INVALID");
@@ -7171,9 +7245,10 @@ export class AuthWorkflow {
 
   /**
    * Always-on device RECOGNITION — verify-or-mint the long-lived recognition
-   * cookie against the `seenDevices` ledger. Recognition is a notification
-   * suppressor ONLY (the notify-new-device gate reads `trust.recognized`); it
-   * never skips MFA — that is `deviceTrust`, which stays opt-in and strict.
+   * cookie against the `seenDevices` ledger. Recognition suppresses the
+   * notification (the notify-new-device gate reads `trust.recognized`) and, with
+   * `deviceRecognition.passLockout`, passes a lock; it never skips MFA — that is
+   * `deviceTrust`, which stays opt-in and strict.
    *
    * Deliberately a SEPARATE step from `check-trusted-device`: that step is
    * schema-gated on `deviceTrust.enabled && skipsMfa`, so recognition must
@@ -7441,7 +7516,7 @@ export class AuthWorkflow {
       // else `assertCanSignIn` reads it (an app override is consulted either way).
       const scope = takeSignInScope();
       const fresh = scope && (await this.users.getUserSnapshot(ctx.subject, scope));
-      const user = await this.users.assertCanSignIn(ctx.subject, fresh);
+      const user = await this.users.assertCanSignIn(ctx.subject, fresh, this.runLockout(ctx));
       const stale =
         (await this.signInRevoked(ctx, user)) ||
         (this.enrolmentSkipped(ctx) && this.hasUnprovenFactor(ctx, user));
@@ -7487,7 +7562,7 @@ export class AuthWorkflow {
     if (!ctx.loginRecorded || ctx.failedCountKept) {
       // Stamp branch — every sign-in of this version: genuinely async (store write).
       return Promise.resolve(hook)
-        .then(() => this.users.recordLogin(subject))
+        .then(() => this.stampLogin(ctx, subject))
         .then(() => {
           ctx.loginRecorded = true;
           delete ctx.failedCountKept;
@@ -7500,6 +7575,20 @@ export class AuthWorkflow {
     // no-op (house "no async on a sync-default @Step body" rule; mirrors the
     // fire* dispatcher steps below).
     return hook instanceof Promise ? hook.then(() => undefined) : undefined;
+  }
+
+  /**
+   * The failed attempts end with a complete sign-in: those of the account, or
+   * those of the device whose attempts did not count there.
+   */
+  private async stampLogin(ctx: AuthWfCtx, subject: string): Promise<void> {
+    if (!ctx.trust?.passesLockout) {
+      await this.users.recordLogin(subject);
+      return;
+    }
+    await this.users.recordLogin(subject, { keepFailedCount: true });
+    const token = this.lockoutPass();
+    if (token) await this.opts.lockoutShadowStore.reset?.(this.deviceFailKey(subject, token));
   }
 
   /**
@@ -7617,7 +7706,7 @@ export class AuthWorkflow {
     // Defense in depth (`check-can-sign-in` runs first in the bundled schema):
     // never a session for an account deactivated or locked meanwhile.
     try {
-      await this.users.assertCanSignIn(ctx.subject);
+      await this.users.assertCanSignIn(ctx.subject, undefined, this.runLockout(ctx));
     } catch (err) {
       if (err instanceof UserAuthError) throw this.httpError(403, "AOOTH_ACCOUNT_CANNOT_SIGN_IN");
       throw err;
