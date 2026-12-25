@@ -91,6 +91,9 @@ Choose for each customer:
 A new employee can get the address of one who has left. With `auto-link-if-verified` they land in the old account. Delete it, or change its user name, before.
 :::
 
+- **A public button beside the company providers,** such as "Continue with Google", can still bring an address of a company domain: somebody who has left Acme may have a private Google account with their old address. The default `emailMatch` asks them for a proof. Never use `auto-link-if-verified` for such a button, neither in its options nor through `trustEmailVerifiedFrom`: it would let them into the account that has this address.
+- **Capital letters in an address:** providers send `Ana@acme.example` as well as `ana@acme.example`. On a database that compares letters exactly, such as SQLite, the existing account is then not found, and a second one with a look-alike name can appear. Mark the columns of the user name and the address with `@normalize.lowercase`: [Upper and lower case](/user/find-users#lower-case).
+
 ## Find the right provider {#find}
 
 `OAuthController` has a route that sends the browser to the provider with this domain in its `emailDomains`:
