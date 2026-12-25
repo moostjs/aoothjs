@@ -1,3 +1,4 @@
+import { generateTotpCode } from "@aooth/user";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { prepareFederatedApp } from "./federated-utils";
@@ -65,6 +66,27 @@ describe("set up a second factor at the sign-in", () => {
     const res = await app.submit(form.body.wfs, answer(device, form));
     expect(res.status, bodyOf(res)).toBe(410);
     expect(res.body.code).toBe("SIGN_IN_AGAIN");
+  });
+
+  it("…in place of one that the policy dropped, and then the offer of a passkey", async () => {
+    knobs.policy = { mode: "required", availableTransports: ["totp"] };
+    knobs.offer = true;
+    const app = await boot();
+    const id = await app.seedUser("ann", PASSWORD);
+    await app.users.addMfaMethod(id, { name: "email", value: "ann@x.example", confirmed: true });
+    const mail = await app.login("ann", PASSWORD);
+    const { code } = knobs.delivered.at(-1) as { code: string };
+    const qr = await app.submit(mail.body.wfs, { formData: { code } });
+    expect(formOf(qr), bodyOf(qr)).toBe("EnrollTotpQrForm");
+    const { secret } = publicOf(qr).mfaEnroll;
+    const confirm = await app.submit(qr.body.wfs, { formData: {} });
+    const offer = await app.submit(confirm.body.wfs, {
+      formData: { code: generateTotpCode(secret) },
+    });
+    expect(formOf(offer), bodyOf(offer)).toBe("OfferPasskeyForm");
+    const device = new Authenticator();
+    expectSignedIn(await app.submit(offer.body.wfs, answer(device, offer)), id);
+    expect(await app.users.listPasskeys(id)).toHaveLength(1);
   });
 
   it("is only offered once the service is set up for it", async () => {

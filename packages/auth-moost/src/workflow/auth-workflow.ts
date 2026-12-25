@@ -5910,7 +5910,9 @@ export class AuthWorkflow {
       throw this.httpError(410, "SIGN_IN_AGAIN");
     }
     if ((ctx.otp?.verified && !this.enrolmentSkipped(ctx)) || ctx.mfa?.pinnedProof) {
-      if (ctx.mfa?.onlyDropped && (await this.offeredFactors(ctx, user, ctx.channel)).length > 0) {
+      // Not one that this run has set up itself.
+      const owed = ctx.mfa?.onlyDropped && !ctx.mfaEnroll?.done;
+      if (owed && (await this.offeredFactors(ctx, user, ctx.channel)).length > 0) {
         throw this.httpError(410, "SIGN_IN_AGAIN");
       }
       return;
