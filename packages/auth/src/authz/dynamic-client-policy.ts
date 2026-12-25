@@ -2,11 +2,11 @@ import { AuthorizeError } from "./authz-errors";
 import {
   type AuthenticateClientArgs,
   type ClientRedirectPolicy,
-  isLoopbackRedirectUri,
   type ResolvedClient,
 } from "./client-policy";
 import { verifyClientSecret } from "./client-secret";
 import { type DynamicClient, type DynamicClientStore } from "./dynamic-client-store";
+import { resolveSelfDescribedClient, type SelfDescribedClientGrant } from "./self-described-client";
 import type { TokenPolicy } from "./token-policy";
 import { type Clock, defaultClock } from "../utils/clock";
 
@@ -36,11 +36,6 @@ export interface DynamicClientPolicyOptions {
   clock?: Clock;
 }
 
-const DEFAULT_DYNAMIC_TOKEN_POLICY: TokenPolicy = {
-  kind: "dynamic-session",
-  ttl: 30 * 24 * 60 * 60_000, // 30 days
-};
-
 /**
  * Policy for RFC 7591 dynamically-registered clients (OAUTH.md R2) on the
  * `ClientRedirectPolicy` seam. `resolveClient` authorizes the client +
@@ -58,14 +53,12 @@ const DEFAULT_DYNAMIC_TOKEN_POLICY: TokenPolicy = {
  */
 export class DynamicClientPolicy implements ClientRedirectPolicy {
   private readonly store: DynamicClientStore;
-  private readonly tokenPolicy: TokenPolicy;
-  private readonly allowedScopes?: string[];
+  private readonly grant: SelfDescribedClientGrant;
   private readonly clock: Clock;
 
   constructor(opts: DynamicClientPolicyOptions) {
     this.store = opts.store;
-    this.tokenPolicy = opts.tokenPolicy ?? DEFAULT_DYNAMIC_TOKEN_POLICY;
-    this.allowedScopes = opts.allowedScopes;
+    this.grant = opts;
     this.clock = opts.clock ?? defaultClock;
   }
 
@@ -75,23 +68,7 @@ export class DynamicClientPolicy implements ClientRedirectPolicy {
     scope?: string;
   }): Promise<ResolvedClient> {
     const client = await this.requireClient(args.clientId);
-    if (!redirectAllowed(client, args.redirectUri)) {
-      throw new AuthorizeError(
-        "invalid_redirect",
-        "redirect_uri is not registered for this client",
-      );
-    }
-    const scope = this.grantScope(client, args.scope);
-    const tokenPolicy = structuredClone(this.tokenPolicy);
-    if (!client.grantTypes.includes("refresh_token")) delete tokenPolicy.refresh;
-    return {
-      clientId: client.clientId,
-      redirectUri: args.redirectUri,
-      accessToken: true,
-      tokenPolicy,
-      ...(client.clientName !== undefined && { clientName: client.clientName }),
-      ...(scope !== undefined && { scope }),
-    };
+    return resolveSelfDescribedClient(client, args, this.grant);
   }
 
   /**
@@ -138,44 +115,4 @@ export class DynamicClientPolicy implements ClientRedirectPolicy {
     if (!client) throw new AuthorizeError("invalid_client", "unknown client");
     return client;
   }
-
-  private grantScope(client: DynamicClient, requested: string | undefined): string | undefined {
-    if (!requested) return undefined;
-    let granted = requested.split(/\s+/u).filter(Boolean);
-    if (this.allowedScopes) granted = granted.filter((s) => this.allowedScopes!.includes(s));
-    if (client.scope !== undefined) {
-      const registered = new Set(client.scope.split(/\s+/u).filter(Boolean));
-      granted = granted.filter((s) => registered.has(s));
-    }
-    return granted.length > 0 ? granted.join(" ") : undefined;
-  }
-}
-
-/**
- * Exact match against the registered allowlist, with ONE relaxation: for a
- * loopback redirect the PORT is ignored (RFC 8252 §7.3 — native/CLI clients
- * bind an ephemeral port per run, so the AS MUST allow a variable port).
- * Scheme, host, path and query still must match a registered loopback entry
- * exactly; `https` entries never get the relaxation.
- */
-function redirectAllowed(client: DynamicClient, uri: string): boolean {
-  if (client.redirectUris.includes(uri)) return true;
-  if (!isLoopbackRedirectUri(uri)) return false;
-  let presented: URL;
-  try {
-    presented = new URL(uri);
-  } catch {
-    return false;
-  }
-  if (presented.hash !== "") return false;
-  return client.redirectUris.some((registered) => {
-    if (!isLoopbackRedirectUri(registered)) return false;
-    const reg = new URL(registered);
-    return (
-      reg.protocol === presented.protocol &&
-      reg.hostname === presented.hostname &&
-      reg.pathname === presented.pathname &&
-      reg.search === presented.search
-    );
-  });
 }
