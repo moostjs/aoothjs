@@ -1342,8 +1342,9 @@ export class AuthCredential<TPayload extends object = object> {
         expiresAt: refreshExpiresAt,
         kind: "refresh",
         metadata: oldRefreshState.metadata ?? undefined,
-        // Never the raw token at rest under `hashAtRest`.
-        parentCredentialId: this.hashAtRest ? fingerprint(oldRefreshToken) : oldRefreshToken,
+        // Never the token itself: a stateless token holds this state, so it
+        // would hold every token before it and grow with each refresh.
+        parentCredentialId: fingerprint(oldRefreshToken),
         sessionId: oldRefreshState.sessionId ?? undefined,
         ...(this.trackLastSeen === "refresh" && { lastSeenAt: now }),
       },
