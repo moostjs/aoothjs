@@ -122,6 +122,7 @@ function isAcceptableRedirectUri(uri: string): boolean {
  *
  * Normalization is allowed by RFC 7591 §2 (the server MAY replace requested
  * metadata with its own values) and is load-bearing for real connectors:
+ * `redirect_uris` keeps the acceptable ones, at least one, and
  * `grant_types` / `response_types` are INTERSECTED with what the server
  * supports (an unsupported grant is dropped from the echo — the 201 echo of
  * the narrowed set is the contract) rather than rejected, but the result must
@@ -146,27 +147,29 @@ export function validateClientRegistration(
   const maxUris = opts?.maxRedirectUris ?? DEFAULT_MAX_REDIRECT_URIS;
   const maxUriLength = opts?.maxRedirectUriLength ?? DEFAULT_MAX_REDIRECT_URI_LENGTH;
 
-  // redirect_uris — required, non-empty, every entry validated (THE open-redirect gate).
+  // redirect_uris — required, non-empty, only validated entries kept (THE open-redirect gate).
   if (req.redirect_uris === undefined) {
     throw new ClientRegistrationError("invalid_redirect_uri", "redirect_uris is required");
   }
-  const redirectUris = [...new Set(asStringArray(req.redirect_uris, "redirect_uris"))];
-  if (redirectUris.length === 0) {
+  const asked = [...new Set(asStringArray(req.redirect_uris, "redirect_uris"))];
+  if (asked.length === 0) {
     throw new ClientRegistrationError("invalid_redirect_uri", "redirect_uris must be non-empty");
+  }
+  // Those that will not do are left out (clients send `app://` next to a good one).
+  const redirectUris = asked.filter(
+    (uri) => uri.length <= maxUriLength && isAcceptableRedirectUri(uri),
+  );
+  if (redirectUris.length === 0) {
+    throw new ClientRegistrationError(
+      "invalid_redirect_uri",
+      "a redirect_uri must be an https URL with an explicit host or a loopback literal, without a fragment",
+    );
   }
   if (redirectUris.length > maxUris) {
     throw new ClientRegistrationError(
       "invalid_redirect_uri",
       `redirect_uris accepts at most ${maxUris} entries`,
     );
-  }
-  for (const uri of redirectUris) {
-    if (uri.length > maxUriLength || !isAcceptableRedirectUri(uri)) {
-      throw new ClientRegistrationError(
-        "invalid_redirect_uri",
-        "each redirect_uri must be an https URL with an explicit host or a loopback literal, without a fragment",
-      );
-    }
   }
 
   // token_endpoint_auth_method — "none" (public; PKCE is the binding) or

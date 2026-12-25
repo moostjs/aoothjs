@@ -135,6 +135,7 @@ interface TokenPolicy {
   payload?: Record<string, unknown>;
   refresh?: { ttl?: number; graceMs?: number };
   client?: { name?: string; host: string };
+  issuer?: string;
   reservation?: string;
 }
 ```
@@ -148,6 +149,7 @@ What the app gets. It is fixed when the user agrees.
 | `payload`     | none. [Fields of your own](/auth/credentials#keep-your-own-fields) in the token, for example to [take rights away](/arbac/attenuation). Must be JSON                                        |
 | `refresh`     | none: no refresh token. `{}` gives one for 30 days (`DEFAULT_AUTHZ_REFRESH_TTL_MS`). `graceMs` as in [`RefreshConfig`](./auth#refreshconfig). Ignored for an app without a `client_id`      |
 | `client`      | Leave it out: `/authorize` writes it, from the `clientName` and the `redirectUri` of the [policy](#clientredirectpolicy)                                                                    |
+| `issuer`      | Leave it out: `/authorize` writes it, for [`iss`](/moost/authz-discovery#iss) in the answer to the app                                                                                      |
 | `reservation` | Leave it out: written with the code, a handle of [`auth.reserveSession()`](./auth#authcredential-tpayload-extends-object-object). It makes the code void when the user signs out everywhere |
 
 ## Registration {#registration}
@@ -161,7 +163,7 @@ class DynamicClientRegistration {
 }
 ```
 
-Takes the body of a registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)), and throws a [`ClientRegistrationError`](#clientregistrationerror) for a wrong one.
+Takes the body of a registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)), leaves out what [cannot be registered](/moost/authz-connectors#registration), and throws a [`ClientRegistrationError`](#clientregistrationerror) for a wrong one.
 
 | Option              | Default                                                                                            |
 | ------------------- | -------------------------------------------------------------------------------------------------- |
@@ -390,6 +392,8 @@ The documents that tell an app [where to sign in](/moost/authz-discovery), as ob
 | `buildProtectedResourceMetadata`      | `resource`, `authorizationServers` | `scopesSupported`, `bearerMethodsSupported` (`["header"]`), `resourceName`                                                                                                    |
 | `buildWwwAuthenticateBearerChallenge` | nothing                            | `resourceMetadataUrl`, `error`, `errorDescription`, `scope`, `realm`                                                                                                          |
 
+The document of `buildAuthorizationServerMetadata` promises `iss` in the answers of `/authorize`. `AuthorizeController` sends it. A `/authorize` of your own has to do the same, with the same `issuer`.
+
 Values in the header are cleaned: control characters are removed and quotes escaped.
 
 ## Helpers
@@ -401,9 +405,12 @@ function tokenPolicyToIssueOptions(
   clientId: string | undefined,
   scope?: string,
 ): IssueOptions;
+function isResourceBelow(resource: unknown, addresses: readonly string[]): boolean;
 ```
 
-`tokenPolicyToIssueOptions()` turns a policy into the options of [`auth.issue()`](./auth#issueoptions-tpayload), for a `/token` route of your own. It writes the client into the token as `metadata.authzClientId`, `authzClientName` and `authzClientHost`, and the granted scope. Pass `sessionId: await auth.reservedSession(policy.reservation)` too, and refuse the code when that is `undefined`, before and after `issue()`: then the user has signed out everywhere meanwhile. In a refresh, compare the client in the `guard` of [`auth.refresh()`](./auth#authcredential-tpayload-extends-object-object), or one app can use the refresh token of another.
+`tokenPolicyToIssueOptions()` turns a policy into the options of [`auth.issue()`](./auth#issueoptions-tpayload), for a `/token` route of your own. It writes the client into the token as `metadata.authzClientId`, `authzClientName` and `authzClientHost`, and the granted scope. Pass `sessionId: await auth.reservedSession(policy.reservation)` too, and refuse the code when that is `undefined`, before and after `issue()`: then the user has signed out everywhere meanwhile. To end the tokens of a code that is used twice, call [`auth.linkReservation()`](./auth#authcredential-tpayload-extends-object-object) before `issue()`, with a hash of the code and its verifier. In a refresh, compare the client in the `guard` of [`auth.refresh()`](./auth#authcredential-tpayload-extends-object-object), or one app can use the refresh token of another.
+
+`isResourceBelow()` tells whether the parameter `resource` names [one of your servers](/moost/authz-tokens#resource): one of `addresses`, or an address below it. In a route of your own, refuse any other with `invalid_target`. Else a foreign server can get tokens of your app.
 
 ## Errors
 
@@ -416,16 +423,17 @@ class AuthorizeError extends Error {
 }
 ```
 
-| `AuthorizeErrorCode`  | When                                                                              |
-| --------------------- | --------------------------------------------------------------------------------- |
-| `invalid_request`     | a parameter is missing or wrong                                                   |
-| `invalid_redirect`    | the address to go back to is not allowed                                          |
-| `invalid_client`      | the client is unknown, or its secret is wrong                                     |
-| `unauthorized_client` | the client may not do this                                                        |
-| `invalid_grant`       | the code or refresh token is unknown, used, expired, or belongs to another client |
-| `invalid_target`      | `resource` differs from the first request, or came twice                          |
-| `access_denied`       | the user has refused                                                              |
-| `server_error`        | something else failed                                                             |
+| `AuthorizeErrorCode`        | When                                                                              |
+| --------------------------- | --------------------------------------------------------------------------------- |
+| `invalid_request`           | a parameter is missing or wrong                                                   |
+| `unsupported_response_type` | `response_type` is not `code`                                                     |
+| `invalid_redirect`          | the address to go back to is not allowed                                          |
+| `invalid_client`            | the client is unknown, or its secret is wrong                                     |
+| `unauthorized_client`       | the client may not do this                                                        |
+| `invalid_grant`             | the code or refresh token is unknown, used, expired, or belongs to another client |
+| `invalid_target`            | `resource` is not yours, differs from the first request, or came twice            |
+| `access_denied`             | the user has refused                                                              |
+| `server_error`              | something else failed                                                             |
 
 [`@aooth/login-client`](./login-client#authorizeerror) has another class of the same name.
 

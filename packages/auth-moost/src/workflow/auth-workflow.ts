@@ -8134,6 +8134,7 @@ export class AuthWorkflow {
             target: authzRedirectUrl(req.redirectUri, {
               error: "access_denied",
               state: req.clientState,
+              iss: req.tokenPolicy.issuer,
             }),
             reason: "authz-denied",
           },
@@ -8229,7 +8230,11 @@ export class AuthWorkflow {
         trigger: "immediate",
         action: {
           type: "redirect",
-          target: authzRedirectUrl(req.redirectUri, { code, state: req.clientState }),
+          target: authzRedirectUrl(req.redirectUri, {
+            code,
+            state: req.clientState,
+            iss: req.tokenPolicy.issuer,
+          }),
           reason: "authz-code",
         },
       },

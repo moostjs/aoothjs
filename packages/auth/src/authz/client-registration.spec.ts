@@ -82,6 +82,27 @@ describe("validateClientRegistration", () => {
     expect(rec.redirectUris).toHaveLength(4);
   });
 
+  // WHY: a client sends all addresses it may ever use at once, one of its own
+  // scheme among them, and was refused for that one.
+  it("leaves out a redirect_uri that will not do, while a good one remains", () => {
+    const rec = validateClientRegistration({
+      redirect_uris: [
+        "assistant://callback",
+        "https://assistant.example/callback",
+        "https://assistant.example/callback#x",
+        "http://assistant.example/callback",
+        `https://assistant.example/${"a".repeat(600)}`,
+        "http://localhost:8787/callback",
+      ],
+    });
+    expect(rec.redirectUris).toEqual([
+      "https://assistant.example/callback",
+      "http://localhost:8787/callback",
+    ]);
+    const none = { redirect_uris: ["assistant://callback", "nonsense"] };
+    expect(codeOf(() => validateClientRegistration(none))).toBe("invalid_redirect_uri");
+  });
+
   it("caps redirect_uris count and per-URI length (anonymous endpoint, rows stay small)", () => {
     const many = Array.from({ length: 6 }, (_, i) => `https://c.example/cb${i}`);
     expect(codeOf(() => validateClientRegistration({ redirect_uris: many }))).toBe(

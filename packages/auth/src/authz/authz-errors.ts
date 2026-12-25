@@ -8,17 +8,19 @@
 export type AuthorizeErrorCode =
   /** Missing or malformed parameter at `/authorize` or `/token`. */
   | "invalid_request"
+  /** `response_type` is not `code` (`/authorize`). */
+  | "unsupported_response_type"
   /** `redirect_uri` is not an allowed (loopback / registered) target. */
   | "invalid_redirect"
-  /** Code unknown / expired / already-redeemed, or PKCE verifier mismatch (`/token`). */
+  /** Code unknown / expired / already-redeemed, or another PKCE verifier or `redirect_uri` (`/token`). */
   | "invalid_grant"
   /** Unknown or unauthenticated client (Tier 2). */
   | "invalid_client"
   /** A known client used a grant/response it is not allowed (Tier 2). */
   | "unauthorized_client"
   /**
-   * RFC 8707: more than one `resource` value on a leg, or the `/token`
-   * `resource` differs from the one recorded at `/authorize`.
+   * RFC 8707: `resource` is not one of the server's own, came more than once, or
+   * differs at `/token` from the one recorded at `/authorize`.
    */
   | "invalid_target"
   /** The user declined the authorization (consent). */

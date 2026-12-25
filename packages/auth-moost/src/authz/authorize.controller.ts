@@ -10,6 +10,7 @@ import {
   type ClientRedirectPolicy,
   type DynamicClientRegistration,
   type IdTokenSigner,
+  isResourceBelow,
   NoopOidcClaimsResolver,
   type OidcClaimsResolver,
   type PendingAuthorizationStore,
@@ -64,6 +65,7 @@ interface TokenRequestBody {
   client_id?: string;
   client_secret?: string;
   refresh_token?: string;
+  redirect_uri?: string;
   resource?: string | string[];
 }
 
@@ -94,6 +96,7 @@ interface OidcDiscoveryDocument {
   scopes_supported: string[];
   code_challenge_methods_supported: string[];
   token_endpoint_auth_methods_supported: string[];
+  authorization_response_iss_parameter_supported: boolean;
 }
 
 /** RFC 7591 §3.2.1 registration response. Secret fields present iff a secret was issued. */
@@ -197,8 +200,10 @@ export class AuthorizeController {
    * Tier-2 signer's issuer; a SIGNER-LESS deployment that serves MCP connector
    * clients must **override** this (return `{origin}/auth`-style, byte-exact —
    * never derived from the Host header, which would let a request inject its
-   * host into a cacheable discovery document). `undefined` ⇒ the
-   * `oauth-authorization-server` endpoint 404s.
+   * host into a cacheable discovery document). It is also the `iss` of every
+   * answer to a client (RFC 9207), so the documents that the app serves itself
+   * must name the same one. `undefined` ⇒ the `oauth-authorization-server`
+   * endpoint 404s, and answers have no `iss`.
    */
   protected getIssuer(): string | undefined {
     return this.getIdTokenSigner()?.issuer;
@@ -226,6 +231,20 @@ export class AuthorizeController {
    */
   protected scopesSupported(): string[] | undefined {
     return undefined;
+  }
+
+  /**
+   * The addresses that a client may name as `resource` (RFC 8707): the servers
+   * that take the tokens of this app. Each covers itself and all below it
+   * (`isResourceBelow`). Any other `resource` is refused with
+   * `invalid_target`: a foreign server that names this app as its sign-in would
+   * get a token that works here. Default: the origin of {@link getIssuer}.
+   * **Override** when your API has another address, or when other apps share the
+   * origin.
+   */
+  protected ownResources(): string[] {
+    const issuer = this.getIssuer();
+    return issuer ? [new URL(issuer).origin] : [];
   }
 
   @Get("authorize")
@@ -268,20 +287,19 @@ export class AuthorizeController {
 
     // 2. Param checks — now we CAN fail soft to the validated client redirect so
     //    the client fails fast instead of waiting out its timeout.
-    if (responseType !== "code" || !codeChallenge || codeChallengeMethod !== "S256") {
+    if (responseType && responseType !== "code") {
+      return this.redirectError(resolved.redirectUri, "unsupported_response_type", state);
+    }
+    if (!responseType || !codeChallenge || codeChallengeMethod !== "S256") {
       return this.redirectError(resolved.redirectUri, "invalid_request", state);
     }
-    // RFC 8707: presence alone never errors — the single value is RECORDED on
-    // the grant (consistency-checked at /token, no audience enforcement in v1,
-    // OAUTH.md R4). Multiple values and oversized values are rejected rather
-    // than silently truncated — `@Query` resolves only the FIRST occurrence of
-    // a repeated param, so multiplicity is probed on the raw search params; a
-    // future audience-enforcement pass must never enforce a partial record.
-    if (resource !== undefined) {
-      const repeated = useUrlParams(current()).params().getAll("resource").length > 1;
-      if (repeated || resource.length > 2000) {
-        return this.redirectError(resolved.redirectUri, "invalid_target", state);
-      }
+    // RFC 8707: one `resource`, and one of ours. `@Query` gives the FIRST of
+    // several, so they are counted on the raw params.
+    if (
+      useUrlParams(current()).params().getAll("resource").length > 1 ||
+      this.refusesResource(resource)
+    ) {
+      return this.redirectError(resolved.redirectUri, "invalid_target", state);
     }
 
     // 3. Mint the browser-binding secret (AUTH-SERVER.md §6). It is recorded on
@@ -292,6 +310,8 @@ export class AuthorizeController {
     //    that initiated this request (the attacker's, in the takeover scenario).
     const binding = generateOpaqueToken();
 
+    const issuer = this.canonicalIssuer();
+
     // 4. Record the in-flight request; ALL authority (token policy, id_token
     //    intent, audience, granted scope) is fixed here, copied from the policy.
     const { handle, expiresAt } = await this.pending.create({
@@ -300,7 +320,7 @@ export class AuthorizeController {
       redirectUri: resolved.redirectUri,
       codeChallenge,
       ...(state !== undefined && { clientState: state }),
-      ...(resource !== undefined && { resource }),
+      ...(resource && { resource }),
       ...(resolved.scope !== undefined && { scope: resolved.scope }),
       ...(nonce !== undefined && { nonce }),
       ...(resolved.idToken !== undefined && { idToken: resolved.idToken }),
@@ -308,8 +328,9 @@ export class AuthorizeController {
       ...(resolved.audience !== undefined && { audience: resolved.audience }),
       tokenPolicy: {
         ...resolved.tokenPolicy,
-        // Shown in the list of sessions. It rides with the policy, which every
-        // store of grants and codes keeps whole.
+        // These two ride with the policy, which every store of grants and codes
+        // keeps whole. `client` is shown in the list of sessions.
+        ...(issuer !== undefined && { issuer }),
         ...(resolved.clientId !== undefined && {
           client: {
             ...(resolved.clientName !== undefined && { name: resolved.clientName }),
@@ -376,12 +397,21 @@ export class AuthorizeController {
 
     // Single-use: consume atomically — a reuse / double-redeem misses here.
     const row = await this.codes.consume(code);
+    // What only a holder of both the code and its verifier can present.
+    const proof = pkceChallengeFor(`${code}.${codeVerifier}`);
     if (!row) {
+      // Used twice, so somebody has copied both: what the first use got ends
+      // (OAuth 2.1). Not for the code alone: a stranger may have seen that.
+      if (this.auth.canEnumerateSessions) await this.auth.revokeSessionOf(proof);
       res.status = 400;
       return { error: "invalid_grant" };
     }
     // PKCE: the verifier must hash to the challenge bound at authorize time.
-    if (pkceChallengeFor(codeVerifier) !== row.codeChallenge) {
+    // OAuth 2.1: a `redirect_uri` is optional here, and never another one.
+    if (
+      pkceChallengeFor(codeVerifier) !== row.codeChallenge ||
+      (body.redirect_uri && body.redirect_uri !== row.redirectUri)
+    ) {
       res.status = 400;
       return { error: "invalid_grant" };
     }
@@ -405,18 +435,11 @@ export class AuthorizeController {
       return { error: "invalid_client" };
     }
 
-    // RFC 8707 consistency (OAUTH.md R4): when BOTH legs carry `resource`, they
-    // must match; one-sided presence is accepted (the recorded value stays on
-    // the grant for a future audience-enforcement pass). Multi-valued is
-    // rejected like at /authorize.
-    if (Array.isArray(body.resource)) {
-      res.status = 400;
-      return { error: "invalid_target" };
-    }
+    // RFC 8707: one of ours, as at /authorize, and the same when both name one.
+    const { resource } = body;
     if (
-      row.resource !== undefined &&
-      body.resource !== undefined &&
-      row.resource !== body.resource
+      this.refusesResource(resource) ||
+      (resource && row.resource !== undefined && resource !== row.resource)
     ) {
       res.status = 400;
       return { error: "invalid_target" };
@@ -463,6 +486,8 @@ export class AuthorizeController {
     const sessionId = await this.auth.reservedSession(reservation);
     if (sessionId === undefined) return this.invalidGrant(new AuthError("INVALID_TOKEN"));
 
+    await this.auth.linkReservation(reservation, proof);
+
     let accessToken: string | undefined;
     let expiresIn: number | undefined;
     let refreshToken: string | undefined;
@@ -487,7 +512,7 @@ export class AuthorizeController {
       });
     }
 
-    // They ended while the tokens were made: nobody gets these.
+    // They ended while the tokens were made, or the code came twice: nobody gets these.
     if ((await this.auth.reservedSession(reservation)) === undefined) {
       await this.auth.revokeSession(row.userId, sessionId);
       return this.invalidGrant(new AuthError("INVALID_TOKEN"));
@@ -537,6 +562,10 @@ export class AuthorizeController {
       res.status = 401;
       return { error: "invalid_client" };
     }
+    if (this.refusesResource(body.resource)) {
+      res.status = 400;
+      return { error: "invalid_target" };
+    }
 
     let issued: RefreshResult;
     let scope: string | undefined;
@@ -563,6 +592,24 @@ export class AuthorizeController {
       ...(scope !== undefined && { scope }),
       userId: issued.userId,
     };
+  }
+
+  /**
+   * Whether `resource` names a server that is not ours ({@link ownResources}).
+   * An empty parameter counts as missing (RFC 6749 3.1), and names nobody.
+   */
+  private refusesResource(resource: unknown): boolean {
+    if (!resource) return false;
+    const own = this.ownResources();
+    if (isResourceBelow(resource, own)) return false;
+    const refused = `Refused a token for the resource ${JSON.stringify(resource).slice(0, 200)}: `;
+    useLogger("aooth:auth", current()).warn(
+      refused +
+        (own.length > 0
+          ? `it is not below ${own.join(", ")}. If it is yours, add it in \`ownResources()\` of the AuthorizeController.`
+          : "no address is known to be yours. Override `getIssuer()` of the AuthorizeController, or `ownResources()`."),
+    );
+    return true;
   }
 
   /**
@@ -633,6 +680,7 @@ export class AuthorizeController {
       scopes_supported: ["openid", "email", "profile"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
+      authorization_response_iss_parameter_supported: true,
     };
   }
 
@@ -652,12 +700,11 @@ export class AuthorizeController {
   @Public()
   oauthServerMetadata(): AuthorizationServerMetadata | TokenError {
     const res = useResponse(current());
-    const rawIssuer = this.getIssuer();
-    if (!rawIssuer) {
+    const issuer = this.canonicalIssuer();
+    if (issuer === undefined) {
       res.status = 404;
       return { error: "not_found" };
     }
-    const issuer = canonicalizeIssuer(rawIssuer);
     return buildAuthorizationServerMetadata({
       issuer,
       ...(this.getDynamicClientRegistration() && {
@@ -746,11 +793,20 @@ export class AuthorizeController {
     return signer.jwks();
   }
 
-  /** Fail soft: 302 the validated client redirect with an `?error=` (+ echoed `state`). */
+  /** {@link getIssuer} as every document and answer spells it. */
+  private canonicalIssuer(): string | undefined {
+    const issuer = this.getIssuer();
+    return issuer ? canonicalizeIssuer(issuer) : undefined;
+  }
+
+  /** Fail soft: 302 the validated client redirect with an `?error=` (+ echoed `state`, `iss`). */
   protected redirectError(redirectUri: string, error: string, state: string | undefined): string {
     const res = useResponse(current());
     res.status = 302;
-    res.setHeader("Location", authzRedirectUrl(redirectUri, { error, state }));
+    res.setHeader(
+      "Location",
+      authzRedirectUrl(redirectUri, { error, state, iss: this.canonicalIssuer() }),
+    );
     return "";
   }
 }

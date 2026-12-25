@@ -66,6 +66,7 @@ export class ShopAuthorizeController extends AuthorizeController {
 1. In the common set-up, use `connectorPolicy` as the policy, and register `ShopAuthorizeController` instead of `AuthorizeController`.
 2. Add `AoothDynamicClient` to the list of `syncSchema()`, [with all your models in one call](./authz-tokens#stores).
 3. Add the [discovery documents](./authz-discovery). Without them no connector finds your server.
+4. Is your MCP server on another origin than `getIssuer()`? Add its address in [`ownResources()`](./authz-tokens#own-resources). Connectors get a token only for your own servers.
 
 ::: warning Set `PUBLIC_ORIGIN`, never read it from the request
 The documents are cached. If the address came from the `Host` header, a stranger could put their own server into them.
@@ -124,7 +125,7 @@ If there is only one such assistant, you can do without registration: enter it b
 
 The request must be JSON.
 
-- **Addresses:** up to 5, of at most 512 characters, with `https`. Programs on the user's computer may use `http://127.0.0.1`, `[::1]` or `localhost`, and there any port. All else must match exactly at the sign-in. Addresses such as `myapp://` are refused.
+- **Addresses:** up to 5, of at most 512 characters, with `https`. Programs on the user's computer may use `http://127.0.0.1`, `[::1]` or `localhost`, and there any port. All else must match exactly at the sign-in. Others, such as `myapp://`, are left out. An app without any good address is refused. The answer lists what was registered.
 - **`token_endpoint_auth_method`:** `none` (the default) or `client_secret_post`. The secret is in the answer once; your table has a hash. Anything else is refused.
 - **`grant_types`:** `authorization_code` is required. `refresh_token` counts if it is named, or if the app names none. The answer lists what you really support.
 - **`client_name`:** up to 128 characters, without control characters. It is text of a stranger. The [consent screen](./authz-consent) shows it next to the host.

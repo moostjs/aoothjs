@@ -30,9 +30,8 @@ export interface PendingAuthorization {
   /** The client's `state`, echoed back on the redirect so the client can correlate. */
   clientState?: string;
   /**
-   * RFC 8707 `resource` indicator from the authorize request. v1 records it
-   * (and checks `/token`-leg consistency) without audience enforcement — see
-   * OAUTH.md R4.
+   * RFC 8707 `resource` from the authorize request, one of the server's own.
+   * It goes on to the code, see `AuthCode.resource`.
    */
   resource?: string;
   /** Granted scope (space-joined) — `requested ∩ allowed`; drives the `id_token` profile claims. */

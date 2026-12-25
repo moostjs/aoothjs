@@ -24,9 +24,9 @@ export interface AuthCode {
   /** Granted scope (space-joined) — drives the `id_token` profile claims. */
   scope?: string;
   /**
-   * RFC 8707 `resource` indicator recorded at `/authorize`. The token endpoint
-   * checks consistency (a `/token`-leg `resource` must match) — no audience
-   * enforcement in v1 (OAUTH.md R4).
+   * RFC 8707 `resource` recorded at `/authorize`, one of the server's own
+   * (`isResourceBelow`). A `resource` at `/token` must be the same. The token
+   * itself is not limited to it.
    */
   resource?: string;
   /** OIDC `nonce` from the authorize request — echoed into the `id_token` (Tier 2). */

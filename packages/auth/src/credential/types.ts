@@ -290,6 +290,9 @@ export interface RefreshConfig {
    *   `expiresAt`, so the session has an absolute maximum lifetime regardless of
    *   activity.
    *
+   * Under `'none'` and `'always'` no access token outlives the refresh token,
+   * unless `issue()` got a lifetime for it and none for the refresh token.
+   *
    * Both `'sliding'` and `'always'` are **grace-tolerant** on stateful stores:
    * a benign re-presentation of the just-rotated token (multi-tab race, a
    * rotation response lost to a rolling deploy) within {@link rotationGraceMs}

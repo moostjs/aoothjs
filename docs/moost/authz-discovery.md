@@ -56,7 +56,12 @@ export class DiscoveryController {
 
 - The first address of each pair is the one of the standard: the path of the server comes at the end. Some connectors ask only for the second one, so serve both.
 - `issuer` must be the same text everywhere, without a slash at the end. Pass the same scopes as in `scopesSupported()` of your [controller](./authz-connectors), so that both documents say the same.
+- `resource` must be on the origin of your `getIssuer()`, or in [`ownResources()`](./authz-tokens#own-resources). Else the sign-in ends with `invalid_target`.
 - If you also [sign in other services](./authz-service-sso), add `jwksUri: "https://shop.example/auth/jwks"`.
+
+### Which server has answered {#iss}
+
+When the browser goes back to the app, the address has `iss` beside `code` or `error`: your `getIssuer()` ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)). An app that talks to several servers compares it with the `issuer` from the document, and so notices a foreign server that sends its users to yours. The document promises `iss`, and an app may refuse an answer without it or with another text. So **override `getIssuer()` in your controller, with the same text as `issuer` above**.
 
 ## The header {#challenge}
 
