@@ -215,6 +215,7 @@ export interface PasswordPolicyDef {
    */
   serialized?: string;
   description?: string;
+  /** What a refused password is told. Default: the `description`. */
   errorMessage?: string;
   /**
    * Message code of the policy's texts, for translation: `errorMessage` is
