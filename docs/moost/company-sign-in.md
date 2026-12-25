@@ -131,7 +131,7 @@ Do not add the customers to `ssoProviders` of the login form: every visitor coul
 :::
 
 ::: warning Another page can start the sign-in too
-The administrator of a company can lead a visitor who is not signed in through `/auth/oauth/start` into an account of that company, and wait for what they enter there. So show on every page who is signed in.
+The administrator of a company can lead a visitor who has no live session, also one whose access token has just run out, through `/auth/oauth/start` into an account of that company, and wait for what they enter there. So show on every page who is signed in.
 :::
 
 ## Keep the customers apart, with roles from groups {#roles}
@@ -188,6 +188,7 @@ export class CompanyLogin extends FederatedLoginService<User> {
 - **Never take the name of a role from the token.** With the list, a customer who names a group `admin` gets nothing.
 - **Each sign-in sets the roles anew.** Whatever you gave by hand is replaced. A change in the customer's directory counts from the next sign-in on.
 - **Accounts from before** need the id in `company` first. An account without it stays closed for the customer's provider. After the [proof](./oauth-linking#needs-link-interactive-account-completion) they get their roles at the next sign-in.
+- **When a person moves from one customer to another,** change `company`, and both the user name and the address column of the account. An address of the old company that stays there lets the old company still connect its own identity to the account. Also [disconnect](./oauth-linking#after-a-takeover) the old one.
 - **Entra ID** puts ids into `groups`, no names, and [leaves the claim out for users with more than 200 groups](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference#groups-overage-claim). Better let the customer create [app roles](https://learn.microsoft.com/en-us/entra/identity-platform/howto-add-app-roles-in-apps): they arrive in `roles`, with the names that you agreed on.
 - **Okta:** which claims an ID token has depends on the settings of the customer. Look at `profile.raw` of a first sign-in.
 - **The claim must be a list.** A single text is ignored here on purpose: `"shop-sales-guests".includes("shop-sales")` is true.

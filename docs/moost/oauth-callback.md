@@ -161,7 +161,9 @@ Or choose another address for the page, in the options of `OAuthProviderRegistry
 callbackPathTemplate: "/sign-in/:provider/callback",
 ```
 
-Keep `:provider` in it: without it the page cannot tell which provider somebody comes from. With several providers, one of them with `emailDomains`, such a template stops the server at the start with `INVALID_CONFIG`. With a single provider, let the page send its id.
+The page takes `provider` from the second-last part of its address, `at(-2)`. If `:provider` stands somewhere else in your template, change that line: for `/sign-in/:provider` it is `at(-1)`.
+
+Keep `:provider` in the template: without it the page cannot tell which provider somebody comes from. With several providers, one of them with `emailDomains`, such a template stops the server at the start with `INVALID_CONFIG`. With a single provider, let the page send its id.
 
 Another path does not work for Apple, whose `POST` arrives at the route of the controller. If you register `OAuthController` with a prefix, such as `["api/auth/oauth", OAuthController]`, the template for Apple is `/api/auth/oauth/:provider/callback`, and your page must be there.
 

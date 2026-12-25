@@ -95,7 +95,6 @@ const DEFAULT_SCOPES = ["openid", "email", "profile"];
 const DEFAULT_SIGNING_ALGS = ["RS256", "ES256"];
 const DEFAULT_CLOCK_TOLERANCE_SEC = 5;
 const DEFAULT_JWKS_CACHE_MS = 3_600_000;
-const DISCOVERY_TIMEOUT_MS = 10_000;
 
 /**
  * Generic OpenID Connect provider: authorization-code + PKCE, full discovery,
@@ -372,11 +371,7 @@ export class OidcProvider implements ConfigurableProvider {
     const doc = (await fetchJson(
       this.fetchFn,
       wellKnown,
-      // Anybody can start a sign-in: a provider that hangs must not hold the request.
-      {
-        headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-      },
+      { headers: { accept: "application/json" } },
       { label: "OIDC discovery", errorType: "JWKS_FAILED" },
     )) as OidcDiscoveryDocument;
     this.discoveryCache = this.validateDiscovery(doc);

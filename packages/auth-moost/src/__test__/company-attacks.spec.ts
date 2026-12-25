@@ -9,6 +9,7 @@ import {
   verifyState,
 } from "@aooth/idp";
 import { createHash } from "node:crypto";
+import type { AddressInfo } from "node:net";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import {
@@ -200,6 +201,33 @@ describe("GET /auth/oauth/start from a page of somebody else", () => {
       const res = await app.get(path, { cookie });
       expect(res.response!.headers.get("location")).toBe(target);
       expect(res.setCookies).toEqual([]);
+    }
+  });
+
+  // WHY: only a real socket refuses a header with letters outside of Latin-1.
+  it("goes to a path in any language, with and without a session", async () => {
+    const app = await prepareFederatedApp({ enableCookie: true, providers: [company("acme")] });
+    await app.seedUser(BOSS, "Password123!");
+    const cookie = cookiesOf((await app.login(BOSS, "Password123!")).setCookies);
+    await app.http.listen(0, "127.0.0.1");
+    const server = app.http.getHttpApp().getServer()!;
+    try {
+      const { port } = server.address() as AddressInfo;
+      for (const [redirect, target] of [
+        ["/заказы?q=ü&x=1", "/%D0%B7%D0%B0%D0%BA%D0%B0%D0%B7%D1%8B?q=%C3%BC&x=1"],
+        ["/bücher/%C3%BC", "/b%C3%BCcher/%C3%BC"],
+        ["/..//evil.example", "/..//evil.example"], // a path of this host
+      ]) {
+        const query = `domain=acme.example&redirect=${encodeURIComponent(redirect)}`;
+        const url = `http://127.0.0.1:${port}/auth/oauth/start?${query}`;
+        const signedIn = await fetch(url, { headers: { cookie }, redirect: "manual" });
+        expect(signedIn.status).toBe(302);
+        expect(signedIn.headers.get("location")).toBe(target);
+        const anonymous = await fetch(url, { redirect: "manual" });
+        expect((await stateIn(anonymous.headers.get("location")!)).redirect).toBe(redirect);
+      }
+    } finally {
+      server.close();
     }
   });
 

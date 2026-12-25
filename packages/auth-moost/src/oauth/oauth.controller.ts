@@ -102,7 +102,8 @@ export class OAuthController {
     const provider = this.registry.forEmailDomain(domain ?? "");
     let target = `${this.loginPath()}?error=oauth`;
     if (provider && !authz && useAuth().isAuthenticated()) {
-      target = this.screenRedirect(redirect);
+      // A header takes ASCII only. Not by `URL`: it makes `//evil.example` of `/..//evil.example`.
+      target = this.screenRedirect(redirect).replace(/[^\x21-\x7e]+/gu, encodeURIComponent);
     } else if (provider) {
       try {
         return await this.begin(provider.id, redirect, undefined, authz);

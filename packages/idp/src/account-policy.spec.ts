@@ -14,7 +14,7 @@ import {
   tokenFetch,
 } from "./providers/oidc-test-utils";
 import { OAuthProviderRegistry } from "./registry";
-import type { FederatedPolicy, IdentityProvider, NormalizedProfile } from "./types";
+import type { FederatedPolicy, FetchLike, IdentityProvider, NormalizedProfile } from "./types";
 
 // WHY: the administrator of a company can write any address into its directory
 // and call it verified. Without a limit, its sign-in could claim the account or
@@ -355,18 +355,21 @@ it("a column of the app that somebody has already is a refusal, not an error", a
 it("a provider that hangs is given up after 10 seconds", async () => {
   const real = AbortSignal.timeout.bind(AbortSignal);
   const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => real(10));
-  const provider = new OidcProvider({
-    issuer: "https://login.acme.example",
-    clientId: "app",
-    clientSecret: "secret",
-    fetch: (_url, init) =>
-      new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
-      }),
+  const issuer = "https://login.acme.example";
+  const app = { clientId: "app", clientSecret: "secret" };
+  const fetch: FetchLike = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  const start = new OidcProvider({ issuer, ...app, fetch }).authorizationUrl({
+    redirectUri: "x",
+    state: "s",
+    codeChallenge: "c",
   });
-  const args = { redirectUri: "x", state: "s", codeChallenge: "c" };
-  await expect(provider.authorizationUrl(args)).rejects.toMatchObject({ type: "JWKS_FAILED" });
-  expect(timeout).toHaveBeenCalledWith(10_000);
+  await expect(start).rejects.toMatchObject({ type: "JWKS_FAILED" });
+  const back = new OidcProvider({ issuer, ...app, fetch, discovery: discoveryDoc(issuer) });
+  await expect(back.exchange(EXCHANGE)).rejects.toMatchObject({ type: "EXCHANGE_FAILED" });
+  expect(timeout.mock.calls).toEqual([[10_000], [10_000]]);
   timeout.mockRestore();
 }, 2000);
 

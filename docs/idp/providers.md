@@ -147,6 +147,8 @@ The access token of the provider is thrown away after the sign-in, and nothing o
 | `jwks.cacheTtlMs`   | 1 hour         | how long keys are kept                                          |
 | `clock`             | the real one   | for tests                                                       |
 
+A request to a provider is given up after 10 seconds, one for its keys after 5, and the sign-in fails. An own `fetch` gets a `signal` for that: pass it on.
+
 `callbackPathTemplate` changes the [path of the callback](/moost/oauth-callback#not-found).
 
 ## A provider for tests {#fakeidentityprovider}
