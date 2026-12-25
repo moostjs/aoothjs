@@ -1200,6 +1200,21 @@ export class AuthCredential<TPayload extends object = object> {
   }
 
   /**
+   * Revoke the session that `token` belongs to: an access token, or a refresh
+   * token, also one that was replaced while the store still has its row. An
+   * unknown token is a no-op. On a store that can't enumerate only the token
+   * itself is revoked.
+   */
+  async revokeSessionOf(token: string): Promise<void> {
+    const found = await this.find(token);
+    if (found) {
+      const { key, state } = found;
+      await this.revokeSession(state.userId, this.sessionKeyOf({ ...state, token: key }));
+    }
+    await this.revoke(token);
+  }
+
+  /**
    * Revoke every session for the user EXCEPT `keepSessionId` ("log out
    * everywhere else"). Returns the number of distinct sessions revoked. No-op
    * (returns 0) for stores that can't enumerate.

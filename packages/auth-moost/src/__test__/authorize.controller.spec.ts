@@ -60,6 +60,7 @@ interface Harness {
     body: unknown;
     location: string | null;
     setCookies: string[];
+    cacheControl?: string | null;
   }>;
   auth: AuthCredential;
   pending: PendingAuthorizationStoreMemory;
@@ -82,6 +83,7 @@ function makeRequester(http: MoostHttp): Harness["request"] {
       status: response.status,
       body,
       location: response.headers.get("location"),
+      cacheControl: response.headers.get("cache-control"),
       setCookies: response.headers.getSetCookie(),
     };
   };
@@ -251,6 +253,7 @@ describe("AuthorizeController POST /auth/token", () => {
       form({ grant_type: "authorization_code", code, code_verifier: "verifier-abc" }),
     );
     expect(res.status).toBe(200);
+    expect(res.cacheControl).toBe("no-store"); // RFC 6749 5.1
     const body = res.body as { access_token: string; token_type: string; userId: string };
     expect(body.token_type).toBe("Bearer");
     expect(body.userId).toBe("u-1");
