@@ -602,6 +602,17 @@ const CONFIRM_FORMS = [
   "stepUpConfirm",
 ] as const;
 
+/** Refuses an app's form that cannot say that the user clicked, before anybody is on it. */
+function assertConfirmForms(forms: ResolvedAuthWorkflowOpts["forms"]): void {
+  for (const form of CONFIRM_FORMS) {
+    if (formProps(forms[form])?.has("confirmed")) continue;
+    throw new Error(
+      `forms.${form} needs the hidden field of ConfirmForm that says that the user clicked: ` +
+        "extend the bundled form, or add `confirmed: 'yes'` with `@meta.default 'yes'`.",
+    );
+  }
+}
+
 /** The fields of a form, by name. */
 function formProps(
   form: Parameters<typeof useAtscriptWf>[0],
@@ -853,6 +864,7 @@ export class AuthWorkflow {
     consentStore: ConsentStore,
   ) {
     this.opts = mergeAuthWorkflowOpts(opts);
+    assertConfirmForms(this.opts.forms);
     this.users = users;
     this.auth = auth;
     this.consentStore = consentStore;
@@ -2292,17 +2304,7 @@ export class AuthWorkflow {
    * page that resumes a saved run sends its `input` along, and a foreign page can
    * make it do so: that must not approve an app or sign somebody in.
    */
-  protected requireClick(
-    ctx: AuthWfCtx,
-    wf: ReturnType<typeof useAtscriptWf>,
-    form: (typeof CONFIRM_FORMS)[number],
-  ): void {
-    if (!formProps(this.opts.forms[form])?.has("confirmed")) {
-      throw new Error(
-        `forms.${form} needs the hidden field of ConfirmForm that says that the user clicked: ` +
-          "extend the bundled form, or add `confirmed: 'yes'` with `@meta.default 'yes'`.",
-      );
-    }
+  protected requireClick(ctx: AuthWfCtx, wf: ReturnType<typeof useAtscriptWf>): void {
     const sent = useWfState().input<{ formData?: { confirmed?: unknown } }>()?.formData;
     if (sent && sent.confirmed !== "yes") throw this.throwPublic(ctx, wf);
     wf.resolveInput();
@@ -5057,7 +5059,7 @@ export class AuthWorkflow {
       return undefined;
     }
     // Pauses on first arrival; the 'Continue' submit resumes here.
-    this.requireClick(ctx, wf, "stepUpConfirm");
+    this.requireClick(ctx, wf);
     addMfa.stepUpConfirmed = true;
     return undefined;
   }
@@ -5264,7 +5266,7 @@ export class AuthWorkflow {
       return undefined;
     }
     // Pauses on first arrival; the 'Remove' submit resumes here.
-    this.requireClick(ctx, wf, "removeMfaConfirm");
+    this.requireClick(ctx, wf);
     const methodName =
       this.policyFactors(ctx, user).find((e) => e.kind === target)?.methodName ?? target;
     await this.withStoreErrorTranslation(() =>
@@ -6728,7 +6730,7 @@ export class AuthWorkflow {
       throw this.throwPublic(ctx, wf, { formMessage: this.msg("SESSION_LIMIT_REACHED") });
     }
     // First arrival throws requireInput (pauses); the 'Login' submit resumes here.
-    this.requireClick(ctx, wf, "concurrencyLimit");
+    this.requireClick(ctx, wf);
     if (ctx.subject) await this.logoutOtherSessions(ctx.subject);
     return undefined;
   }
@@ -7256,7 +7258,7 @@ export class AuthWorkflow {
       });
       return undefined;
     }
-    this.requireClick(ctx, wf, "authzConsent"); // pause until the 'Authorize' submit
+    this.requireClick(ctx, wf); // pause until the 'Authorize' submit
     authz.approved = true;
     return undefined;
   }
@@ -7856,7 +7858,7 @@ export class AuthWorkflow {
     if (!ml?.sentAt || ml.confirmed) return undefined;
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.magicLinkConfirm);
     try {
-      this.requireClick(ctx, wf, "magicLinkConfirm");
+      this.requireClick(ctx, wf);
     } catch (err) {
       if (err instanceof StepRetriableError) {
         // Same lifetime as the link; same handle (no strategy swap) — not used up.
