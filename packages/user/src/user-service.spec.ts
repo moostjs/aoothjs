@@ -98,6 +98,40 @@ describe("UserService", () => {
     });
   });
 
+  // WHY: an empty field of an import or a seed (`createUser(name, row.password)`)
+  // must not make an account everybody can enter.
+  describe("an empty password", () => {
+    const refused = { type: "POLICY_VIOLATION", code: "AOOTH_USER_POLICY_VIOLATION" };
+
+    it("is refused by createUser, nothing is stored; without one an account is made as before", async () => {
+      await expect(svc.createUser("alice", "")).rejects.toMatchObject(refused);
+      expect(await svc.findByHandle("alice")).toBeNull();
+      const invited = await svc.createUser("alice");
+      expect(invited.password.isInitial).toBe(true);
+    });
+
+    it("is refused as a new password, without policies too", async () => {
+      const { id } = await createActiveUser(svc, "alice", "Password1");
+      await expect(svc.setPassword(id, "")).rejects.toMatchObject(refused);
+      await expect(svc.changePassword(id, "Password1", "")).rejects.toMatchObject(refused);
+      expect((await svc.login("alice", "Password1")).user.id).toBe(id);
+    });
+
+    it("never signs in, not even to an account stored with one", async () => {
+      const { id } = await createActiveUser(svc, "alice", "Password1");
+      const hash = await svc.getPasswordHasher().hash("");
+      await store.update(id, { set: { password: { hash } } });
+      const wrong = { type: "INVALID_CREDENTIALS" };
+      await expect(svc.login("alice", "")).rejects.toMatchObject(wrong);
+      await expect(svc.reauthenticate(id, "")).rejects.toMatchObject(wrong);
+      expect(await svc.verifyPassword(id, "")).toBe(false);
+      // It counts like any wrong password, and the account can get a new one.
+      expect((await svc.getUser(id)).account.failedLoginAttempts).toBe(2);
+      await svc.setPassword(id, "Password2");
+      expect((await svc.login("alice", "Password2")).user.id).toBe(id);
+    });
+  });
+
   describe("createUser", () => {
     it("should create a user with a system-generated password", async () => {
       const user = await svc.createUser("alice");

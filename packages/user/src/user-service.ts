@@ -213,6 +213,10 @@ export class UserService<T extends object = object> {
    * subject) and returned on the record, so callers can `auth.issue(user.id)`
    * without a re-read. Pass `id` via `extras` to override it.
    *
+   * Without `password` the account gets a random one nobody knows (an invite,
+   * a federated sign-in). An empty one throws `POLICY_VIOLATION`; the password
+   * policies are not checked here.
+   *
    * @param extras Optional partial user fields merged AFTER the base
    *   `UserCredentials` shape, so callers can populate consumer-specific
    *   required fields (e.g. `tenantId`) without subclassing the store.
@@ -226,6 +230,7 @@ export class UserService<T extends object = object> {
     password?: string,
     extras?: Partial<T>,
   ): Promise<UserCredentials & T> {
+    if (password === "") throw new UserAuthError("POLICY_VIOLATION");
     const pw = password ?? this.hasher.generatePassword();
     const hash = await this.hasher.hash(pw);
 
@@ -343,7 +348,7 @@ export class UserService<T extends object = object> {
     }
     const { user } = attempt;
 
-    if (await this.hasher.verify(password, user.password.hash)) {
+    if (await this.isPasswordOf(user, password)) {
       await this.releaseAttempt(user.id, attempt);
       await this.upgradeHash(user, password);
       const mfaRequired = this.hasConfirmedMfaMethods(user.mfa);
@@ -419,7 +424,7 @@ export class UserService<T extends object = object> {
   async verifyPassword(id: string, password: string): Promise<boolean> {
     const user = await this.store.findById(id);
     if (!user) throw new UserAuthError("NOT_FOUND");
-    return this.hasher.verify(password, user.password.hash);
+    return this.isPasswordOf(user, password);
   }
 
   /**
@@ -436,7 +441,7 @@ export class UserService<T extends object = object> {
     lockoutOverride?: Partial<LockoutConfig>,
   ): Promise<UserCredentials & T> {
     const attempt = await this.takeAttempt(id, lockoutOverride);
-    if (!(await this.hasher.verify(password, attempt.user.password.hash))) {
+    if (!(await this.isPasswordOf(attempt.user, password))) {
       return this.failAttempt(id, attempt, "INVALID_CREDENTIALS");
     }
     await this.releaseAttempt(id, attempt);
@@ -1252,8 +1257,17 @@ export class UserService<T extends object = object> {
   // ---- private helpers ----
 
   /**
+   * Whether `password` is the one of `user`. An empty one never is, also when
+   * the stored hash is of an empty text; it still takes the time of a check.
+   */
+  private async isPasswordOf(user: UserCredentials & T, password: string): Promise<boolean> {
+    return (await this.hasher.verify(password, user.password.hash)) && password !== "";
+  }
+
+  /**
    * The `password` patch of `newPassword` for `user`, after the checks every
-   * password write runs: the policies (`POLICY_VIOLATION`), then the current
+   * password write runs: the policies (`POLICY_VIOLATION`, also for an empty
+   * password when no policy refuses it), then the current
    * password and the history (`PASSWORD_IN_HISTORY`).
    */
   private async newPasswordData(
@@ -1266,6 +1280,7 @@ export class UserService<T extends object = object> {
         policies: policyResult.policies,
       });
     }
+    if (newPassword === "") throw new UserAuthError("POLICY_VIOLATION");
 
     // Check against current password + history in parallel
     const hashesToCheck = [user.password.hash, ...user.password.history].filter(Boolean);
