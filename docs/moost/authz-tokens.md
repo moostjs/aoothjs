@@ -96,6 +96,7 @@ grant_type=authorization_code&code=050777bf-…&code_verifier=dBjftJeZ…&client
 
 - **What an app gets was fixed at `/auth/authorize`.** Nothing that it sends here can change it. A new policy counts for the next sign-in.
 - **A code is used up at the first try,** also when the secret, the `code_verifier` or the `redirect_uri` was wrong. An app may leave `redirect_uri` out here.
+- **A code that comes twice, with the right `code_verifier`, ends the connection.** Somebody may have copied both from the app. Who has only the code can end nothing. An app that never got the first answer sends the user to sign in again. With JWT and encrypted tokens the second try is refused, and the connection goes on.
 - **PKCE with `S256` is required** for every app.
 - **A code ends with the connections of the user.** `auth.revokeAllForUser(id)`, `auth.revokeOtherSessions()`, a new password in the [flows](./workflows) or a disconnected provider account make every code void that is not redeemed yet: `invalid_grant`. You need no code for it. With JWT and encrypted tokens it holds [on this instance only](/auth/stores#what-ends-when).
 - The account is checked: a user who was deactivated, deleted or [locked by you](/user/lockout#lock-by-hand) since the click gets `invalid_grant`. A lock after wrong passwords does not count here, because a stranger can cause it. In a subclass of `AuthorizeController` with a constructor of its own, pass `users` on to `super()`, or this check is gone. Better have no constructor.

@@ -397,7 +397,12 @@ export class AuthorizeController {
 
     // Single-use: consume atomically — a reuse / double-redeem misses here.
     const row = await this.codes.consume(code);
+    // What only a holder of both the code and its verifier can present.
+    const proof = pkceChallengeFor(`${code}.${codeVerifier}`);
     if (!row) {
+      // Used twice, so somebody has copied both: what the first use got ends
+      // (OAuth 2.1). Not for the code alone: a stranger may have seen that.
+      if (this.auth.canEnumerateSessions) await this.auth.revokeSessionOf(proof);
       res.status = 400;
       return { error: "invalid_grant" };
     }
@@ -481,6 +486,8 @@ export class AuthorizeController {
     const sessionId = await this.auth.reservedSession(reservation);
     if (sessionId === undefined) return this.invalidGrant(new AuthError("INVALID_TOKEN"));
 
+    await this.auth.linkReservation(reservation, proof);
+
     let accessToken: string | undefined;
     let expiresIn: number | undefined;
     let refreshToken: string | undefined;
@@ -505,7 +512,7 @@ export class AuthorizeController {
       });
     }
 
-    // They ended while the tokens were made: nobody gets these.
+    // They ended while the tokens were made, or the code came twice: nobody gets these.
     if ((await this.auth.reservedSession(reservation)) === undefined) {
       await this.auth.revokeSession(row.userId, sessionId);
       return this.invalidGrant(new AuthError("INVALID_TOKEN"));

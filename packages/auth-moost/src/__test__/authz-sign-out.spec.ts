@@ -233,6 +233,48 @@ describe.each(Object.keys(stores))("a code that waits, sessions: %s", (store) =>
   });
 });
 
+// WHY: whoever has the code AND its verifier has copied them from the client, and
+// may have been first. The code alone is in the history of the browser.
+describe.each(Object.keys(stores))("a code that is presented twice, sessions: %s", (store) => {
+  const withWrongVerifier = ({ app }: Kit, code: string) =>
+    app.post("/auth/token", {
+      grant_type: "authorization_code",
+      code,
+      code_verifier: "guess",
+      client_id: "service",
+    });
+
+  it("ends what the first use got, and nothing else", async () => {
+    const kit = await boot(store);
+    const first = (await redeem(kit, await approve(kit))).body;
+    const code = await approve(kit);
+    const second = (await redeem(kit, code)).body;
+    expect(await redeem(kit, code)).toMatchObject(REFUSED);
+    // Tokens that hold their own state cannot be ended one session at a time.
+    const alive = !kit.auth.canEnumerateSessions;
+    expect((await kit.auth.validate(second.access_token)) !== null).toBe(alive);
+    expect(await kit.auth.validate(first.access_token)).not.toBeNull();
+    expect(await kit.auth.validate(kit.bearer.authorization.slice(7))).not.toBeNull();
+  });
+
+  it("not for a stranger without the verifier", async () => {
+    const kit = await boot(store);
+    const code = await approve(kit);
+    const { body } = await redeem(kit, code);
+    expect(await withWrongVerifier(kit, code)).toMatchObject(REFUSED);
+    expect(await kit.auth.validate(body.access_token)).not.toBeNull();
+  });
+});
+
+it("a code presented again while it is redeemed: nobody gets the tokens", async () => {
+  const kit = await boot();
+  const code = await approve(kit);
+  whileIssuing(kit, () => redeem(kit, code));
+  expect(await redeem(kit, code)).toMatchObject(REFUSED);
+  expect(await connections(kit)).toEqual([]);
+  expect((await redeem(kit, await approve(kit))).status).toBe(200);
+});
+
 describe("whoever ends the sign-ins, the code is void", () => {
   const ways: Record<string, (kit: Kit) => Promise<unknown>> = {
     "another server process": ({ elsewhere, id }) => elsewhere.revokeAllForUser(id),

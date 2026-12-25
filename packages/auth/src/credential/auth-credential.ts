@@ -689,6 +689,22 @@ export class AuthCredential<TPayload extends object = object> {
     return this.sessionKeyOf({ ...found.state, token: found.key });
   }
 
+  /**
+   * Let `secret` stand for a reserved session too, until the reservation
+   * expires: {@link revokeSessionOf} with it then ends what the reservation
+   * became. An OAuth code that is presented twice ends its tokens this way. Call
+   * it BEFORE `issue()`: a session ended in between takes its reservation along,
+   * and {@link reservedSession} tells. Does nothing on a store that cannot list
+   * sessions, where no session can be ended by itself.
+   */
+  async linkReservation(reservation: string, secret: string): Promise<void> {
+    if (!this.store.listForUser || !this.store.persistAs) return;
+    const state = (await this.find(reservation))?.state;
+    if (state?.kind !== RESERVED) return;
+    const ttl = state.expiresAt - this.clock.now();
+    await this.store.persistAs(this.keyOf(secret), state, ttl);
+  }
+
   async validate(accessToken: string): Promise<AuthContext<TPayload> | null> {
     let key = this.keyOf(accessToken);
     let state: (CredentialState & TPayload) | null | undefined = this.validated?.get(

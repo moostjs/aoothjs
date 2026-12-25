@@ -81,6 +81,37 @@ describe.each(stores.slice(0, 3))("a reserved session beside others (%s store)",
     expect(ended).not.toHaveBeenCalled();
   });
 
+  it("ends by a secret linked to it, with its tokens and nothing else", async () => {
+    const clock = fakeClock();
+    const ended = vi.fn();
+    const auth = new AuthCredential({
+      store: create(clock),
+      clock,
+      refresh: { ttl: 600_000 },
+      onSessionsEnded: ended,
+    });
+    const other = await auth.issue("alice");
+    const reservation = await auth.reserveSession("alice", 60_000);
+    const sessionId = await auth.reservedSession(reservation);
+    await auth.linkReservation(reservation, "secret");
+    await auth.linkReservation(other.accessToken, "no reservation");
+    const mine = await auth.issue("alice", { sessionId });
+    const { accessToken } = await auth.refresh(mine.refreshToken!);
+
+    expect(await auth.validate("secret")).toBeNull();
+    await expect(auth.refresh("secret")).rejects.toMatchObject({ type: "INVALID_TOKEN" });
+    expect(await auth.listSessions("alice", { kind: "*" })).toHaveLength(2);
+
+    await auth.revokeSessionOf("another secret");
+    await auth.revokeSessionOf("no reservation");
+    expect(ended).not.toHaveBeenCalled();
+    await auth.revokeSessionOf("secret");
+    expect(ended.mock.calls).toEqual([[{ userId: "alice", sessionId }]]);
+    expect(await auth.validate(accessToken)).toBeNull();
+    expect(await auth.reservedSession(reservation)).toBeUndefined();
+    expect(await auth.validate(other.accessToken)).not.toBeNull();
+  });
+
   // WHY: the revocation may list the user's rows before the tokens are written, and delete them
   // after. The reservation is still there then, so it looks again.
   it("tokens written while everything ends are gone, or their reservation is", async () => {
