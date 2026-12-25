@@ -167,7 +167,7 @@ interface ConnectedAccount {
 }
 ```
 
-`GET /auth/oauth/start` takes `domain`, `redirect` and `authz`. It answers with a `302` to the provider that has the domain in its [`emailDomains`](./idp#provideraccountpolicy), else to `/login?error=oauth`.
+`GET /auth/oauth/start` takes `domain`, `redirect` and `authz`. It answers with a `302` to the provider that has the domain in its [`emailDomains`](./idp#provideraccountpolicy), else to `/login?error=oauth`. Somebody who is signed in goes to `redirect` instead, unless there is an `authz`.
 
 Override `defaultRedirect()` for the page afterwards, `"/"` by default, and `loginPath()` for the sign-in page, `"/login"`.
 

@@ -157,7 +157,7 @@ protected override resolveOAuthErrorRedirect(ctx: AuthWfCtx, reason: string) {
 }
 ```
 
-The reasons are `provider-denied`, `state`, `csrf`, `exchange`, `denied`, `needs-link`, `already-linked` and `account-state`, and for a provider with [`emailDomains`](./company-sign-in#errors) also `email-unavailable` and `email-not-trusted`.
+The reasons are `provider-denied`, `state`, `csrf`, `exchange`, `denied`, `needs-link`, `already-linked`, `account-state`, `provider-mismatch` (the code came back at the page of another provider) and `account-exists` (somebody has a value that must be unique, from [`prepareUser()`](#signup)), and for a provider with [`emailDomains`](./company-sign-in#errors) also `email-unavailable` and `email-not-trusted`.
 
 ## Without cookies {#without-cookies}
 

@@ -13,14 +13,14 @@ Business customers want their people to use the company account in your app, and
 | The customer has                                                                                                                                                                                                                    | Do this                                                                                        |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Microsoft Entra ID, Okta, [AD FS since Windows Server 2016](https://learn.microsoft.com/en-us/windows-server/identity/ad-fs/overview/ad-fs-openid-connect-oauth-flows-scenarios), Keycloak, or another provider with OpenID Connect | [connect it directly](#set-up)                                                                 |
-| Google Workspace                                                                                                                                                                                                                    | use the [Google provider](#providers) with the domains of the customer                         |
+| Google Workspace                                                                                                                                                                                                                    | [connect it directly](#set-up), with the [issuer of Google](#providers)                        |
 | only SAML, or an IT department that insists on it                                                                                                                                                                                   | [put a bridge in between](./company-saml). For your app it is one more OpenID Connect provider |
 
 For a direct connection, ask the customer for four things: the _issuer_ (the address of their provider), a client id, a client secret, and the domains of their email addresses. Give them the redirect address `https://shop.example/auth/oauth/acme/callback`, with an id of your choice in place of `acme`.
 
 ## Set up a customer {#set-up}
 
-Start with the set-up for [Google](./oauth): the table of connected accounts, the registration, and the [callback page](./oauth-callback). Then each customer is one provider in `src/providers.ts`:
+Start with the set-up for [Google](./oauth): the table of connected accounts, the registration, and the [callback page](./oauth-callback). The page must send [`provider`](./oauth-callback#rules), or nobody gets in. Then each customer is one provider in `src/providers.ts`:
 
 ```ts
 import { OAuthProviderRegistry, OidcProvider } from "@aooth/idp";
@@ -55,7 +55,7 @@ Check that a domain belongs to the customer before you enter it, with a DNS reco
 :::
 
 - **Only the exact domain counts,** no subdomains and no patterns. Capital letters do not matter, and `müller.example` is the same as `xn--mller-kva.example`.
-- **One domain, one provider.** The same domain at two providers, an empty list, or something that is no domain stops the server at the start with `INVALID_CONFIG`.
+- **One domain, one provider.** The same domain at two providers, an empty list, `undefined`, or something that is no domain stops the server at the start with `INVALID_CONFIG`.
 
 The providers are read when the server starts. A new customer needs a restart.
 
@@ -63,7 +63,7 @@ The providers are read when the server starts. A new customer needs a restart.
 
 - **The ID token must have the address.** Aooth never asks the `userinfo` address of the provider. When it is missing, the customer has to add it to the ID token.
 - **Entra ID:** the issuer is `https://login.microsoftonline.com/<tenant id>/v2.0`, with the id of this customer. With `common`, `organizations` or `consumers` any tenant could name any address: together with `emailDomains` they fail at the start with `INVALID_CONFIG`, and without it nobody can sign in. Entra does [not say whether an address is verified](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference#payload-claims): inside of the domains, Aooth takes it as the word of the customer's administrator. A client secret [ends after 24 months at the latest](https://learn.microsoft.com/en-us/entra/identity-platform/how-to-add-credentials), and then nobody can sign in: note the date.
-- **Google Workspace:** use `GoogleProvider` with `emailDomains`. Aooth then also checks the [claim `hd`](https://developers.google.com/identity/openid-connect/openid-connect), which names the organization: enter its main domain too. A private Google account with a company address does not count.
+- **Google Workspace:** each customer needs a provider with an id of its own: `new OidcProvider({ id: "acme", issuer: "https://accounts.google.com", … })`. `GoogleProvider` always has the id `google`: with the domains of two customers in it, both would be one company for your app, and see each other's data. With `emailDomains` Aooth also checks the [claim `hd`](https://developers.google.com/identity/openid-connect/openid-connect), which names the organization: enter its main domain too. A private Google account with a company address does not count.
 - **All others:** when the provider says that an address is **not** verified, it does not count. That can be an employee who typed the address of a colleague.
 
 ## Who may come in {#accounts}
@@ -77,6 +77,8 @@ A person is recognized by `id` and by the `subject` that the provider gives them
 | counts                                           | no                | a new account, or refused without `allowSignup`                                                                          |
 
 Guests in the customer's directory are refused by this, because their address is outside. A new address from outside does not replace the proven one of a connected account either.
+
+**On the settings page,** only a user whose account has the address that the provider names can [connect it](./oauth-linking#connect). Everybody else ends at `/login?error=oauth`. Otherwise the administrator of Acme could connect an identity of Acme to the account of anybody who opens a link.
 
 Choose for each customer:
 
@@ -120,12 +122,16 @@ There are two ways to use it:
 | `redirect` | a path of your site for afterwards. Anything else becomes `/`                                                                                               |
 | `authz`    | only for a [sign-in for another app](./authorization-server): when your login page was opened with `?authz=…`, pass it on, or the user ends in your own app |
 
-An unknown domain leads to `/login?error=oauth`, and so does a provider that cannot be reached. A subclass changes that path with `loginPath()`.
+Somebody who is signed in goes straight to `redirect`, without a new sign-in. To change the account, they sign out first. An unknown domain leads to `/login?error=oauth`, and so does a provider that cannot be reached. A subclass changes that path with `loginPath()`.
 
 ::: warning A stranger can find out who your customers are
 Whoever tries `acme.example` sees whether it is a customer, and which provider they use. Nobody gets a list. If even that is too much, override `start()` in a subclass of `OAuthController` so that it always redirects to `/login`, and start the sign-in with a route of your own, under a name that nobody can guess: `return this.begin("acme", redirect, undefined)`.
 
 Do not add the customers to `ssoProviders` of the login form: every visitor could read the list there.
+:::
+
+::: warning Another page can start the sign-in too
+The administrator of a company can lead a visitor who is not signed in through `/auth/oauth/start` into an account of that company, and wait for what they enter there. So show on every page who is signed in.
 :::
 
 ## Keep the customers apart, with roles from groups {#roles}
@@ -161,12 +167,15 @@ export class CompanyLogin extends FederatedLoginService<User> {
     const outcome = await super.resolveUser(profile, {
       prepare: async () => ({ ...(await options?.prepare?.()), company }),
     });
-    if (!("userId" in outcome)) return outcome;
+    if (outcome.kind === "denied") return outcome;
 
-    const user = await users.getUser(outcome.userId);
+    const asksForProof = outcome.kind === "needs-link";
+    const user = await users.getUser(asksForProof ? outcome.candidateUserId : outcome.userId);
     if (user.company !== company) {
       return { kind: "denied" as const, reason: "signup-disabled" as const }; // of somebody else
     }
+    if (asksForProof) return outcome;
+
     const { groups, roles: appRoles } = profile.raw as { groups?: unknown; roles?: unknown };
     const names = [groups, appRoles].filter(Array.isArray).flat();
     const given = Object.keys(roles).filter((name) => names.includes(name));
@@ -178,7 +187,7 @@ export class CompanyLogin extends FederatedLoginService<User> {
 
 - **Never take the name of a role from the token.** With the list, a customer who names a group `admin` gets nothing.
 - **Each sign-in sets the roles anew.** Whatever you gave by hand is replaced. A change in the customer's directory counts from the next sign-in on.
-- **Accounts from before** need the id in `company` first. An account without it stays closed for the customer's provider.
+- **Accounts from before** need the id in `company` first. An account without it stays closed for the customer's provider. After the [proof](./oauth-linking#needs-link-interactive-account-completion) they get their roles at the next sign-in.
 - **Entra ID** puts ids into `groups`, no names, and [leaves the claim out for users with more than 200 groups](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference#groups-overage-claim). Better let the customer create [app roles](https://learn.microsoft.com/en-us/entra/identity-platform/howto-add-app-roles-in-apps): they arrive in `roles`, with the names that you agreed on.
 - **Okta:** which claims an ID token has depends on the settings of the customer. Look at `profile.raw` of a first sign-in.
 - **The claim must be a list.** A single text is ignored here on purpose: `"shop-sales-guests".includes("shop-sales")` is true.
@@ -243,14 +252,15 @@ A bridge is a server of your own that speaks SAML with the customer and OpenID C
 
 The browser ends at `/login?error=oauth`. [Write the reason to your log](./oauth#errors):
 
-| Reason              | Usual cause                                                                                                                                              |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `email-unavailable` | no address in the ID token                                                                                                                               |
-| `email-not-trusted` | the address is outside of `emailDomains`, or the provider says that it is not verified. For Google: no `hd` of these domains                             |
-| `denied`            | the person has no account, and `allowSignup` is off; an account without the right `company`                                                              |
-| `needs-link`        | an account has the address, and its owner did not prove it, or has [nothing to prove it with](./oauth-linking#needs-link-interactive-account-completion) |
-| `exchange`          | the client secret is wrong or has ended                                                                                                                  |
-| `account-state`     | the account is deactivated or locked in your app                                                                                                         |
+| Reason              | Usual cause                                                                                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `email-unavailable` | no address in the ID token                                                                                                                                                            |
+| `email-not-trusted` | the address is outside of `emailDomains`, or the provider says that it is not verified. On the settings page: it is not an address of this user. For Google: no `hd` of these domains |
+| `denied`            | the person has no account, and `allowSignup` is off; an account without the right `company`                                                                                           |
+| `needs-link`        | an account has the address, and its owner did not prove it, or has [nothing to prove it with](./oauth-linking#needs-link-interactive-account-completion)                              |
+| `provider-mismatch` | the callback page does not send [`provider`](./oauth-callback#rules), or the code came from another provider than the one that was asked: perhaps an attack                           |
+| `exchange`          | the client secret is wrong or has ended                                                                                                                                               |
+| `account-state`     | the account is deactivated or locked in your app                                                                                                                                      |
 
 If the browser never gets to the provider, look for `cannot start` in the log: the provider cannot be reached, or `issuer` is not written exactly as in [its document](/idp/providers#oidc). Without such a line, no provider has this domain.
 

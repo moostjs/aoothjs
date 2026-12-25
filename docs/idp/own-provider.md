@@ -89,7 +89,11 @@ new OAuthProviderRegistry({ baseUrl, stateSecret, providers: [new PartnerProvide
 
 To change only a detail of an OpenID Connect provider, extend `OidcProvider` and override `normalize()`.
 
-If your provider has its own rules for [who gets an account](./providers#account-settings), return them in the profile: `accountPolicy: { allowSignup: false }`. If it may vouch for some domains only, compare the address yourself, and set `emailVerified` by that.
+If your provider has its own rules for [who gets an account](./providers#account-settings), return them in the profile: `accountPolicy: { allowSignup: false }`.
+
+::: warning `emailDomains` is not checked for you
+Only the providers of Aooth compare the address with the list. In your own, compare it in `exchange()`, and return `emailVerified: false` for every address outside. Then also return `emailDomains` in `accountPolicy`: it refuses who has no verified address.
+:::
 
 ## Next steps
 

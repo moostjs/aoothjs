@@ -101,6 +101,7 @@ protected override resolveFederatedEmailTrust(ctx: AuthWfCtx, profile: Federated
 
 ## User names and addresses {#user-names}
 
+- **Build a name only from the verified address or from `subject`.** `displayName` and other claims are free text: a stranger can write the address of Ana there, before Ana has an account.
 - The name does not follow later changes at the provider. The address, name and picture in the table of the connected accounts are updated at each sign-in; use them only to show them.
 - The address is not written to your own email column. Return it from [`prepareUser()`](/moost/oauth#signup) if you want it there, and only when `emailVerified` is `true`.
 - An account without a password can get one by [recovery](/moost/recovery), if it has an address.
@@ -117,6 +118,8 @@ await logins.linkIdentity({
   profile,
 });
 ```
+
+Pass the whole `profile`, because the settings of its provider are in it. With [`emailDomains`](./providers#account-settings), a provider can be connected only if it vouches for the address, and the address is a user name or a stored address of `userId`: else it throws `OAuthError` with the type `EMAIL_NOT_TRUSTED`.
 
 If the provider account belongs to another user already, it throws `UserAuthError` with the type `ALREADY_EXISTS`. For the same user it changes nothing.
 
@@ -139,6 +142,7 @@ An `OAuthError` has a `type`. Users should see the same text for all of them.
 | `STATE_INVALID`, `STATE_EXPIRED` | the `state` is not from you, or older than ten minutes                                                                           |
 | `EXCHANGE_FAILED`                | the provider refused the code, or could not be reached                                                                           |
 | `JWKS_FAILED`                    | the keys or the settings of the provider could not be read. Nobody gets in meanwhile. Watch this one: it is an outage, no attack |
+| `EMAIL_NOT_TRUSTED`              | [`linkIdentity()`](#link): the provider does not vouch for the address, or it is not one of this user                            |
 | `ID_TOKEN_INVALID`               | the ID token failed [a check](./providers#checks)                                                                                |
 
 ## Next steps

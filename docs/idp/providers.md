@@ -114,6 +114,8 @@ new OidcProvider({
 
 With `emailDomains`, who is not connected yet is refused if the address is missing, outside of the domains, or not verified. If the provider does not say whether it is verified, an address inside counts. [Company Sign-In](/moost/company-sign-in#accounts) has all cases, and what is special about Entra ID and Google Workspace.
 
+The key `emailDomains` with an empty list or with `undefined` stops the server at the start with `INVALID_CONFIG`, so that a missing environment variable does not open the door.
+
 `providers.forEmailDomain("partner.example")` gives the provider that has the domain.
 
 ## What is checked {#checks}

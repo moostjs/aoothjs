@@ -85,6 +85,7 @@ import { AsWfForm } from "@atscript/vue-wf";
 import { api } from "./api"; // createAuthedFetch()
 
 const { code, state, error } = Object.fromEntries(new URLSearchParams(location.search));
+const provider = decodeURIComponent(location.pathname.split("/").at(-2) ?? ""); // …/google/callback
 const types = createDefaultTypes();
 const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
 </script>
@@ -93,7 +94,7 @@ const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders }
   <AsWfForm
     path="/auth/trigger"
     name="auth/login/flow"
-    :input="{ code, state, error }"
+    :input="{ provider, code, state, error }"
     :fetch="api"
     :types="types"
     :components="components"
@@ -102,7 +103,8 @@ const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders }
 ```
 
 - No `persistToken` here ([forms.md](forms.md#the-page)). Same host as the server, with cookies: the way there and back needs the cookie `aooth_oauth`, for ten minutes, also when `enableCookie` is `false`.
-- By hand: `{ "wfid": "auth/login/flow", "input": { "formData": { "code", "state" } } }` (or `error`), then forms as usual, then go to `next.action.target`. On `401` refresh and send the same once more; on `403 AOOTH_SESSION_REQUIRED` do not.
+- By hand: `{ "wfid": "auth/login/flow", "input": { "formData": { "provider", "code", "state" } } }` (or `error`), then forms as usual, then go to `next.action.target`. On `401` refresh and send the same once more; on `403 AOOTH_SESSION_REQUIRED` do not.
+- **Always send `provider`, from the address of the page itself:** the server then refuses a code of one provider with the `state` of another. A provider with `emailDomains` lets nobody in without it. Keep `:provider` in a `callbackPathTemplate`.
 - `404`? The path begins with `/auth/`: the proxy of the development server and the production server must answer a `GET` with the front end. Or set `callbackPathTemplate` in the registry (not for Apple, whose `POST` goes to `OAuthController` and is sent on to the page).
 - Target: `/`, or `redirect` in the `formData` of the action `sso` (a path of your site).
 - With `enableCookie: false` the tokens are in `data`, and there is no redirect.
@@ -121,9 +123,11 @@ const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders }
 A business customer brings an own provider. With OpenID Connect (Entra ID, Okta, Keycloak): one `OidcProvider` per customer. Only SAML: a bridge in between, Keycloak or Ory Polis; for the app it is an `OidcProvider` too. Aooth has no SAML. Complete code and the settings of Keycloak: https://aooth.moost.org/moost/company-sign-in
 
 - **Always set `emailDomains`,** with domains that are proven to belong to the customer. Else the provider of one customer can claim the account or the address of somebody at another one.
+- Google Workspace: one `OidcProvider({ id: "acme", issuer: "https://accounts.google.com", … })` per customer. `GoogleProvider` has the fixed id `google`: two customers in it are one company.
+- On the settings page only a user whose account has the address can connect such a provider.
 - Who gets in: `allowSignup: true` everybody whom the customer lets in; `false` only people with an account, who prove it once, or are connected at once with `emailMatch: "auto-link-if-verified"`; `false` and `"create-separate"` only who is connected already.
-- Which provider: `GET /auth/oauth/start?domain=acme.example&redirect=/orders` of `OAuthController`, public. It is the link for the portal of the customer, and the target of a field "Company email" (send only the domain). Pass `authz` on if the login page got one. Unknown domain or provider down: `/login?error=oauth`. A stranger who guesses a domain learns that it is a customer. No customers in `ssoProviders`: everybody sees that list.
-- Keep the customer in a column of the user (`company`), set it in `prepare` in a subclass of `FederatedLoginService`, and refuse an account of another customer or of none. In `afterLogin(ctx)` compare it with `ctx.oauth?.provider`: else a password from "Forgot password" goes on working after the person has left.
+- Which provider: `GET /auth/oauth/start?domain=acme.example&redirect=/orders` of `OAuthController`, public. It is the link for the portal of the customer, and the target of a field "Company email" (send only the domain). Pass `authz` on if the login page got one. Unknown domain or provider down: `/login?error=oauth`. With a live session it goes straight to `redirect`. A stranger who guesses a domain learns that it is a customer. No customers in `ssoProviders`: everybody sees that list.
+- Keep the customer in a column of the user (`company`), set it in `prepare` in a subclass of `FederatedLoginService`, and refuse an account of another customer or of none, also the `candidateUserId` of `needs-link`. In `afterLogin(ctx)` compare it with `ctx.oauth?.provider`: else a password from "Forgot password" goes on working after the person has left.
 - Roles: translate `groups` or `roles` of `profile.raw` with a list per customer, at each sign-in. Never use a name from the token as a role. Check `Array.isArray()`: `includes()` on a text finds parts of names.
 - Only the ID token is read, never `userinfo`. The issuer of Entra ID has the tenant id, not `common`.
 - Providers are fixed at the start of the server.
