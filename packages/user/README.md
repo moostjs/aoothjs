@@ -1,13 +1,13 @@
 <p align="center">
   <a href="https://aooth.moost.org">
-    <img src="https://aooth.moost.org/logo.svg" alt="aoothjs" width="120" />
+    <img src="https://aooth.moost.org/logo.svg" alt="Aooth" width="120" />
   </a>
 </p>
 
 <h1 align="center">@aooth/user</h1>
 
 <p align="center">
-  User credential primitives for aoothjs — password hashing, MFA (TOTP, codes, backup codes), lockout, policy engine, and pluggable storage.
+  Accounts, passwords, second factors and locks for TypeScript servers. Works with or without Moost.
 </p>
 
 <p align="center">
@@ -19,19 +19,41 @@
 ## Install
 
 ```bash
-pnpm add @aooth/user
+npm install @aooth/user
 ```
+
+## Example
+
+```ts
+import { ppHasMinLength, UserAuthError, UserService, UserStoreMemory } from "@aooth/user";
+
+const users = new UserService(new UserStoreMemory(), {
+  password: { policies: [ppHasMinLength(12)] },
+});
+
+const ana = await users.createUser("ana", "correct horse battery staple");
+await users.activateAccount(ana.id); // a new account is not active
+
+try {
+  const { user, mfaRequired } = await users.login("ana", "correct horse battery staple");
+  console.log(user.id, mfaRequired);
+} catch (error) {
+  if (!(error instanceof UserAuthError)) throw error;
+  console.log("Wrong name or password"); // the same text for every reason
+}
+```
+
+`UserStoreMemory` is for tests. `@aooth/user/atscript-db` keeps the users in SQL or MongoDB, or you write a store of your own. This package makes no sessions: that is [`@aooth/auth`](https://www.npmjs.com/package/@aooth/auth).
 
 ## Documentation
 
-Full docs, API reference, and recipes: **https://aooth.moost.org/user/**
-
-- [Quick start](https://aooth.moost.org/guide/quick-start)
-- [`UserService`](https://aooth.moost.org/user/service)
-- [Password + policy](https://aooth.moost.org/user/password)
-- [MFA](https://aooth.moost.org/user/mfa)
+- [Quick Start](https://aooth.moost.org/guide/quick-start)
+- [UserService](https://aooth.moost.org/user/service)
+- [Password rules](https://aooth.moost.org/user/policy)
+- [Authenticator apps](https://aooth.moost.org/user/mfa)
+- [Locks](https://aooth.moost.org/user/lockout)
 - [Stores](https://aooth.moost.org/user/stores)
-- [API reference](https://aooth.moost.org/api/user)
+- [API](https://aooth.moost.org/api/user)
 
 ## License
 

@@ -1,168 +1,134 @@
-# @aooth/user
+# Users: accounts, passwords, locks
 
-## Quick start
+`UserService` of `@aooth/user`: create accounts, check passwords, lock, change. It works without Moost. In a Moost app the flows ([workflows.md](workflows.md)) call it; use it in your own code for seeds, admin routes and settings.
 
-```atscript
-// src/app-user.as
-import { AoothUserCredentials } from '@aooth/user/atscript-db/model'
+Related: [password.md](password.md) (rules, hashing) · [mfa.md](mfa.md) (second factor, codes, devices) · [user-stores.md](user-stores.md).
 
-@db.table 'users'
-export interface AppUser extends AoothUserCredentials {
-    // id (PK / @meta.id — the token subject), username (the one base login
-    // handle, @db.index.unique), and version are inherited from the base. The
-    // base has NO email/phone — to enable login/recovery by a secondary handle,
-    // declare your OWN field, index it @db.index.unique, and tag it
-    // @aooth.user.email / @aooth.user.phone (see recovery-and-handles.md).
-    @db.index.unique 'email_idx'
-    @aooth.user.email
-    email?: string
-
-    tenantId: string
-}
-```
+## Set up
 
 ```ts
-import { DbSpace } from "@atscript/db";
-import { syncSchema } from "@atscript/db/sync";
-import { BetterSqlite3Driver, SqliteAdapter } from "@atscript/db-sqlite";
-import {
-  UserService,
-  UserAuthError,
-  ppHasMinLength,
-  ppHasUpperCase,
-  ppHasNumber,
-} from "@aooth/user";
-import { type AuthUserTable, UsersStoreAtscriptDb } from "@aooth/user/atscript-db";
-import { AppUser } from "./app-user.as";
+import { ppHasMinLength, UserService, UserStoreMemory } from "@aooth/user";
 
-const db = new DbSpace(() => new SqliteAdapter(new BetterSqlite3Driver("./app.db")));
-await syncSchema(db, [AppUser]);
-
-const store = new UsersStoreAtscriptDb<{ email?: string }>({
-  table: db.getTable(AppUser) as unknown as AuthUserTable<{ email?: string }>,
+const store = new UserStoreMemory<{ email?: string }>(undefined, { handleFields: ["email"] });
+export const users = new UserService(store, {
+  password: { policies: [ppHasMinLength(12)] },
+  emailField: "email", // UsersStoreAtscriptDb finds it by @aooth.user.email
 });
+```
 
-const svc = new UserService(store, {
-  password: {
-    pepper: process.env.PASSWORD_PEPPER ?? "",
-    historyLength: 5,
-    policies: [ppHasMinLength(10), ppHasUpperCase(), ppHasNumber()],
-  },
-  lockout: { threshold: 5, duration: 15 * 60_000 },
-});
+| Option                                            | Default                                                                                                                                           |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `password.policies`                               | none                                                                                                                                              |
+| `password.historyLength`                          | `0` (the current password is always refused)                                                                                                      |
+| `password.maxAgeMs`                               | `0`: does not expire                                                                                                                              |
+| `password.pepper`, `scryptN`/`R`/`P`, `keyLength` | [password.md](password.md)                                                                                                                        |
+| `lockout`                                         | 10 tries, 15 minutes. **In an object that you pass, a missing field is `0`**: `{ threshold: 5 }` locks for good, `threshold: 0` is off. Give both |
+| `deviceTrust.secret`                              | not set. Needed for trusted and known devices                                                                                                     |
+| `emailField`                                      | found by the store, unless you pass `handleFields` to it                                                                                          |
+| `clock`                                           | `Date.now` (a function)                                                                                                                           |
 
-await svc.createUser("alice", "Strong-Pass-1!", { email: "alice@example.com" });
-await svc.activateAccount("alice");
+## Rules
 
-try {
-  const { user, mfaRequired } = await svc.login("alice", "Strong-Pass-1!");
-} catch (e) {
-  if (e instanceof UserAuthError && e.type === "LOCKED") {
-    console.warn("locked until", e.details?.lockEnds);
+- **`id` everywhere, a login name only in `login()`, `findByHandle()`, `findByIdentifier()`.** The `id` is what sessions and permissions point to.
+- **Check values of a request body for `typeof x === "string"`** before you pass them on. A name that is no text belongs to nobody, a password that is no text is wrong or refused.
+- **`createUser()` makes an inactive account.** Call `activateAccount(id)`, else sign-in fails with `INACTIVE`, which the flow shows as "wrong password".
+- **`createUser()` checks no rules** and accepts a user name that is the address of somebody else. For values from a form: call `checkPolicies(password)` first, and allow only names such as `/^[a-z][a-z0-9._-]{2,29}$/` (no `@`, no `+`, no digit in front). `username` is looked up first, so such a name takes over the address.
+- `extras` of `createUser()` replaces whole fields: with `{ account: {…} }` give all of `account`. Pass required columns, `roles` too.
+- **Never pass a request body to `update()`**: it writes `roles`, `account` and `mfa` too. Pick the columns by name.
+- **One answer for every refusal of a sign-in.** `login()` throws `NOT_FOUND`, `INACTIVE`, `LOCKED` or `INVALID_CREDENTIALS`; a stranger may not see which one.
+- **`UserService` knows nothing about sessions.** After `setPassword`, `changePassword`, `deactivateAccount`, `deleteUser` or `lockAccount` call `auth.revokeAllForUser(id)` ([auth.md](auth.md)). The bundled flows do it.
+- `verifyPassword()` counts nothing and ignores locks: never behind a route. Use `reauthenticate()`.
+- The record has the password hash, the TOTP secret and device tokens: never send `user` or `user.mfa` to a browser.
+- Delete connected provider accounts yourself: `federatedStore.deleteAllForUser(id)`.
+
+## Methods
+
+| Method                                                                                         | Does                                                                                                                                                                           |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `createUser(name, password?, extras?)`                                                         | New inactive account, returns the user. Without a password: a random one that nobody knows, `password.isInitial: true`                                                         |
+| `activateAccount(id, { verifiedEmail? }?)`, `deactivateAccount(id)`, `deleteUser(id)`          |                                                                                                                                                                                |
+| `update(id, patch)`                                                                            | Objects are merged, lists replaced                                                                                                                                             |
+| `getUser(id)`                                                                                  | Throws `NOT_FOUND`                                                                                                                                                             |
+| `getUserSnapshot(id, scope)`                                                                   | The same, read once per `scope` object (the event context) until the next write through the service                                                                            |
+| `findByHandle(name)`                                                                           | `username`, then the email and phone columns. For sign-in and recovery. `null` for nobody                                                                                      |
+| `findByIdentifier(value)`                                                                      | Also by `id`. For admin search, never for a sign-in                                                                                                                            |
+| `storedHandle(user, typed)`                                                                    | The column of the user that really equals `typed`, else `undefined`                                                                                                            |
+| `login(name, password, lockout?, { recordLogin? }?)`                                           | `{ user, mfaRequired, firstLogin }`                                                                                                                                            |
+| `recordLogin(id, { keepFailedCount? }?)`                                                       | Sets `lastLogin`, count of failures to 0                                                                                                                                       |
+| `assertCanSignIn(id, fresh?)`                                                                  | The checks of `login()` without a password. Throws `INACTIVE`, `LOCKED`                                                                                                        |
+| `reauthenticate(id, password, lockout?)`                                                       | Password again before something important. Counts wrong ones                                                                                                                   |
+| `changePassword(id, old, next, repeated?, lockout?)`                                           | Checks the old one. Drops trusted devices. Returns the time                                                                                                                    |
+| `setPassword(id, next, expectedLastChanged?)`                                                  | Without the old one, checks rules and history, not who is calling. The third argument writes only over that password (`user.password.lastChanged`), else `INVALID_CREDENTIALS` |
+| `isPasswordExpired(user, now?)`, `checkPolicies(password, data?)`, `getTransferablePolicies()` | [password.md](password.md)                                                                                                                                                     |
+| `lockAccount(id, reason, duration?)`                                                           | Without `duration` the lock does not end                                                                                                                                       |
+| `unlockAccount(id)`, `getLockStatus(user.account)`                                             |                                                                                                                                                                                |
+| `setVerifiedEmail(id, email)`                                                                  | Notes an address that the user has proven. Not a login name                                                                                                                    |
+| `getCorrespondenceEmail(user)`                                                                 | Address for notices: `account.verifiedEmail`, then a confirmed `email` factor, then the column `emailField`. May be overridden with an async method: `await` it                |
+| `onUserWrite((id) => …)`                                                                       | After every write through this service. Returns the function that ends it                                                                                                      |
+| `revokeInvitation(id)`                                                                         | Withdraws an open invite and deletes the account ([invites.md](invites.md))                                                                                                    |
+
+## Sign-in of your own
+
+```ts
+import { UserAuthError } from "@aooth/user";
+import { users } from "./users";
+
+export async function signIn(name: unknown, password: unknown) {
+  const wrong = { error: "Wrong name or password" };
+  if (typeof name !== "string" || typeof password !== "string") return wrong;
+  try {
+    const { user, mfaRequired } = await users.login(name, password, undefined, {
+      recordLogin: false,
+    });
+    if (mfaRequired) return { next: "code" }; // keep user.id on the server: mfa.md
+    await users.recordLogin(user.id);
+    return { userId: user.id }; // now auth.issue(user.id)
+  } catch (error) {
+    if (error instanceof UserAuthError) return wrong;
+    throw error; // the database is down: 500
   }
 }
 ```
 
-## Invariants
+- Without `recordLogin: false`, `login()` writes `lastLogin` at once. Use it when a code or a new password still has to follow.
+- After a sign-in without `login()` (a link, a provider) call `assertCanSignIn(id)`, ask for the second factor if `getAvailableMfaMethods(user.mfa)` is not empty, and call `recordLogin(id)` at the end.
+- Limit attempts per address too ([rate-limit.md](rate-limit.md)): the lock does not stop one password that is tried on many names.
 
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0   | **The stable surrogate `id` is the token subject and the key for ALL reads-by-identity + writes** (`getUser`/`update`/`setPassword`/lock/MFA/trusted-device). The ONE handle entry point is `login(handle, …)` → `findByHandle` (`username` first, then the configured secondary handle fields in order — whatever the wiring resolved from `@aooth.user.email`/`@aooth.user.phone`, never `$or`). `findByIdentifier` (`id`→`username`→ those same secondary handles) is for admin/recovery only — never login. `useAuth().getUserId()` returns this `id`. See [recovery-and-handles.md](./recovery-and-handles.md). |
-| 1   | **`createUser` mints `id: randomUUID()`** on the base record (the model's `@db.default.uuid` is a fallback for direct inserts only). `extras.id` overrides. `create` throws `ALREADY_EXISTS` on a duplicate `username` **or** any configured handle-field value (mirrors the DB unique index). (`user-service.ts`.)                                                                                                                                                                                                                                                                                                  |
-| 2   | **`extras` shallow-merges over the base record.** Top-level keys (`account`, `mfa`, `password`, `id`) are wholesale replaced when present in `extras` — pass nested objects with every required sub-field if you intend to override.                                                                                                                                                                                                                                                                                                                                                                                 |
-| 3   | **No bundled backup-code API.** There is no `generateBackupCodes` / `consumeBackupCode` service method and no `generateBackupCodePlaintext` export, and the base `UserCredentials` has **no** `backupCodes` field — compose recovery codes yourself: declare your own `backupCodes?: string[]` column on your user model, hash with `hashMfaCode`, store via `users.update(...)`, verify with `verifyMfaCode`.                                                                                                                                                                                                       |
-| 4   | **`verifyMfa` and `login` share `failedLoginAttempts`.** Total tries across both factors = `lockout.threshold`, not `2 × threshold`. A successful password followed by repeated bad TOTPs locks the account — and re-entering the password does NOT reset the count while a second factor is due (it resets when the sign-in completes). Both count the attempt in one CAS BEFORE checking the credential and give it back when right → parallel guesses stay within the threshold.                                                                                                                                  |
-| 5   | **`account.lockEnds: 0` means permanent lock**, not "no lock". Expiration is `lockEnds > 0 && lockEnds < now`. `lockAccount(id, reason)` (no `duration`) produces a permanent lock.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| 6   | **Pepper is irrecoverable.** Lose `password.pepper` → every stored hash becomes unverifiable. Store it in env / secret manager, never in the DB.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| 7   | **`PasswordPolicy.transferable` is `serialized !== undefined`.** Only `definePasswordPolicy({ rule, args })` (and the `ppHas*` factories built on it) produce `serialized`. A raw `{ rule: fn }` or a call without `args` is backend-only and silently won't ship via `getTransferablePolicies()`. `rule` is function-only.                                                                                                                                                                                                                                                                                          |
-| 8   | **`@db.patch.strategy 'merge'`** lives in the shipped `AoothUserCredentials` `.as` model on `password`, `account`, `mfa`, `trustedDevices?`, `seenDevices?`. Re-declaring any of these sub-objects in an extending interface without the annotation flips that field to wholesale replace and breaks the partial-update contract.                                                                                                                                                                                                                                                                                    |
-| 9   | **`UserStoreMemory` reads (`findById`/`findByHandle`/`findByIdentifier`) return a `structuredClone`** — mutating the returned object does not affect storage. Treat real-store callers the same way: don't assume references are persistent.                                                                                                                                                                                                                                                                                                                                                                         |
-| 10  | **`MFA_REQUIRED` is never thrown by `@aooth/user`.** The type is in the union for higher layers (`@aooth/auth`, `@aooth/auth-moost`) — `UserService.login` returns `{ mfaRequired: boolean }` and lets the caller decide.                                                                                                                                                                                                                                                                                                                                                                                            |
-| 11  | **`deviceTrust.secret` is mandatory for trusted-device AND seen-device APIs.** `issueTrustedDevice` / `verifyTrustedDevice` / `issueSeenDevice` / `verifySeenDevice` throw a plain `Error` (not `UserAuthError`) when the config key is unset; probe with the non-throwing `hasDeviceTrustSecret()`. The trust HMAC binds `userId\|raw\|ip` (verify must pass the same `ip` you issued with); the seen-device HMAC is domain-separated (`seen\|userId\|raw`, never IP-bound) — the two token kinds are never interchangeable.                                                                                        |
-| 12  | **`verifyTotpCode` rejects mismatched-length submissions** before reaching `timingSafeEqual` (which requires equal-length buffers). It then walks the entire `[-window..window]` window unconditionally so an early match doesn't return faster than a late one. (`mfa/totp.ts:43`.)                                                                                                                                                                                                                                                                                                                                 |
-| 13  | **`account.verifiedEmail` is correspondence-only — NEVER a login handle.** No uniqueness, never used for account resolution; it records inbox proof so security notices reach users without email-MFA. Recipient chain = `getCorrespondenceEmail(user)`: `config.emailField` column → `verifiedEmail` → confirmed email-MFA. See [user-service.md § Correspondence email](./user-service.md#correspondence-email); workflow capture points: [workflows.md](./workflows.md) invariant 19.                                                                                                                             |
+## Locks
 
-## Key imports
+- One count for wrong passwords and wrong TOTP codes together. A try is counted before it is checked, so parallel requests get no extra ones. The count starts over after a complete sign-in, or when a lock ends.
+- A locked account throws `LOCKED` with `details.lockEnds` (`0`: does not end), also for the right password. A lock ends no sessions.
+- A stranger who knows the name can lock an account. Keep a `duration`.
+- A reset by an administrator does not lift a lock: call `unlockAccount(id)`.
 
-```ts
-// Service + error
-import { UserService, UserAuthError } from "@aooth/user";
+## Email and phone as login names
 
-// Stores
-import { UserStore, UserStoreMemory } from "@aooth/user";
-import {
-  UsersStoreAtscriptDb,
-  type AuthUserTable,
-  type UserCredentialsRow,
-} from "@aooth/user/atscript-db";
+```atscript
+@aooth.user.email
+@db.index.unique
+email?: string.email
 
-// .as model (literal-file export — load via .as-aware bundler / `asc`)
-import { AoothUserCredentials } from "@aooth/user/atscript-db/model.as";
-
-// Password
-import {
-  PasswordHasher,
-  PasswordPolicy,
-  normalizePolicies,
-  ppHasMinLength,
-  ppHasUpperCase,
-  ppHasLowerCase,
-  ppHasNumber,
-  ppHasSpecialChar,
-  ppMaxRepeatedChars,
-} from "@aooth/user";
-
-// MFA primitives
-import {
-  generateTotpSecret,
-  generateTotpUri,
-  generateTotpCode,
-  verifyTotpCode,
-  generateMfaCode,
-  hashMfaCode,
-  verifyMfaCode,
-} from "@aooth/user";
-
-// Utilities
-import { maskEmail, maskPhone, maskMfaValue, setAtPath } from "@aooth/user";
-
-// Types
-import type {
-  UserCredentials,
-  PasswordData,
-  AccountData,
-  MfaData,
-  MfaMethod,
-  UserServiceConfig,
-  PasswordConfig,
-  LockoutConfig,
-  PasswordPolicyDef,
-  PasswordPolicyEvalFn,
-  PasswordPolicyContext,
-  PasswordPolicyInstance,
-  UserStoreUpdate,
-  DeepPartial,
-  UserAuthErrorType,
-  LoginResult,
-  LockStatus,
-  PolicyCheckResult,
-  TransferablePolicy,
-  MfaMethodInfo,
-  TotpConfig,
-  TrustedDeviceRecord,
-} from "@aooth/user";
+@aooth.user.phone
+@db.index.unique
+phone?: string
 ```
 
-## References — load only what's needed
+- Without `@db.index.unique` the column is not used (log: `the email handle is DISABLED`): then recovery by email sends nothing. One column for each of the two.
+- Letters must match exactly: store and compare addresses in lower case.
+- Send mail to the stored address, never to the typed one: `storedHandle(user, typed)`. A database can take two different addresses for the same.
+- Whoever may write these columns, `username` or `roles` owns the sign-in. Never put them into `allowedFields` of a role; ask for a code first ([recovery-and-signup.md](recovery-and-signup.md)).
 
-| Domain             | File                                     | When                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ------------------ | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| First contact      | [getting-started.md](getting-started.md) | Install, hello-world with `UserStoreMemory`, switch to `UsersStoreAtscriptDb`, test patterns (`FAST_SCRYPT`, injectable `clock`), `UserAuthError` handling                                                                                                                                                                                                                                                      |
-| `UserService`      | [user-service.md](./user-service.md)     | Every public method (`createUser`, `getUser`, `login`, `verifyPassword`, `changePassword`, `setPassword`, `deleteUser`, `update`, `activate*`, `lock*`, `unlock*`, `getLockStatus`, `checkPolicies`, MFA methods, `verifyTotpSetupCode`, `verifyMfa`, `isPasswordExpired`, trusted-device APIs, seen-device recognition ledger, `setVerifiedEmail` / `getCorrespondenceEmail`), config defaults, login sequence |
-| Password subsystem | [password.md](./password.md)             | `PasswordHasher` scrypt params + hash-string format, pepper warning, history rotation, `generatePassword()` guarantees, `PasswordPolicy` + `definePasswordPolicy` (function rules, serialized client form), built-in factories table, `getTransferablePolicies()`, custom policies, `PolicyCheckResult` shape                                                                                                   |
-| MFA                | [mfa.md](./mfa.md)                       | TOTP primitives + constant-time verification + window, otpauth URI for QR, `verifyTotpSetupCode` enroll-confirm + `EnrollConfirmForm.qrCode` → `AsQrCode`, `generateMfaCode` / `hashMfaCode` / `verifyMfaCode` for email/SMS challenges, backup-codes-not-bundled note, trusted-device tokens (HMAC, IP binding, `deviceTrust.secret`)                                                                          |
-| Stores             | [user-stores.md](./user-stores.md)       | `UserStore<T>` abstract contract (5 methods), `UserStoreMemory<T>` features + `structuredClone` isolation, writing a custom store (`ALREADY_EXISTS` on conflict, deep-merge `set`, atomic `inc`, `false` for no-row), `UserStoreUpdate` examples, `UsersStoreAtscriptDb` wiring + `AuthUserTable` cast, `isConflict`                                                                                            |
+## Errors
 
-## See also
+`UserAuthError` has `type`, `code`, `message`, `details`. Compare `type`.
 
-Source: https://github.com/moostjs/aoothjs/tree/main/packages/user. Roadmap: https://github.com/moostjs/aoothjs/blob/main/TODO.md.
+| `type`                                                            | Status | Notes                                                                             |
+| ----------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------- |
+| `NOT_FOUND`                                                       | 404    |                                                                                   |
+| `ALREADY_EXISTS`, `CAS_EXHAUSTED`                                 | 409    | the second one: others kept writing, try again                                    |
+| `INACTIVE`, `LOCKED`                                              | 403    | `details`: `reason`, `lockEnds`                                                   |
+| `INVALID_CREDENTIALS`, `MFA_INVALID`                              | 400    | `details.lockEnds` only when this try locked the account                          |
+| `MFA_NOT_CONFIGURED`, `PASSWORDS_MISMATCH`, `PASSWORD_IN_HISTORY` | 400    |                                                                                   |
+| `POLICY_VIOLATION`                                                | 422    | `details.policies`: every rule. Also for an empty password or one that is no text |
+
+In Moost, `@Intercept(userAuthErrorInterceptor)` of `@aooth/auth-moost` on a controller answers with these. Not on a route that signs in, and not globally: `404` and `403` tell who has an account.

@@ -1,275 +1,156 @@
-# Privilege Factories
+---
+description: Give a role permissions for a database table - read, insert, update, delete and actions, one policy with several parts, and how to deny safely.
+---
 
-This page answers: _how do I bundle related rules into a named, parameterizable unit I can reuse across roles?_ It documents `definePrivilege()`, the curated `allowTable*` family and `defineTableAccess()` from [`@aooth/arbac`](https://github.com/moostjs/aoothjs/tree/main/packages/arbac).
+# Permissions for a Table
 
-A _privilege_ is a function that returns an array of `TArbacRule[]` — exactly the shape `defineRole().use(...)` expects. You can hand-write one, or use `definePrivilege()` to keep generics flowing cleanly.
-
-## `definePrivilege()` — the double-call pattern
+A table with an [ARBAC controller](/moost/db-controllers) has a REST API, and each request needs a permission. These functions give them, so that you do not have to know the names of the actions:
 
 ```ts
-function definePrivilege<TUserAttrs extends object, TScope extends object>(): <
-  TArgs extends unknown[],
->(
-  factory: (...args: TArgs) => TArbacRule<TUserAttrs, TScope>[],
-) => (...args: TArgs) => TPrivilegeFunction<TUserAttrs, TScope>;
+import { allowTableOps, allowTableRead, defineRole } from "@aooth/arbac";
+import type { ArbacDbScope } from "@aooth/arbac-moost";
+import { Order } from "./shop.as";
 
-type TPrivilegeFunction<TUserAttrs, TScope> = () => TArbacRule<TUserAttrs, TScope>[];
+type Attrs = { region: string };
+type OrderScope = ArbacDbScope<typeof Order>;
+
+const ownRegion = (user: Attrs) => ({ filter: { region: user.region } });
+
+// Sees and changes the orders of the own region, never deletes one
+export const sales = defineRole<Attrs, ArbacDbScope>()
+  .id("sales")
+  .use(allowTableOps<Attrs, OrderScope>("orders", ["read", "update"], { scope: ownRegion }))
+  .build();
+
+// Sees all orders
+export const finance = defineRole<Attrs, ArbacDbScope>()
+  .id("finance")
+  .use(allowTableRead("orders"))
+  .build();
 ```
 
-Two layers of currying:
+`"orders"` is the [resource](/moost/arbac-authorize#which-names-a-route-has) of the controller: the text in its `@ArbacResource("orders")`.
 
-1. The **first** call, `definePrivilege<Attrs, Scope>()`, _binds the generics_. It returns a factory-builder.
-2. The **second** call, `.(factory)`, accepts your rule-emitting function `(...args) => TArbacRule[]` and returns a curried wrapper `(...args) => TPrivilegeFunction`.
+| Function                                                                        | Allows                                                                       |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `allowTableRead("orders", { scope })`                                           | to read                                                                      |
+| `allowTableOps("orders", ["read", "insert"], { scope })`                        | what is in the list: `read`, `meta`, `insert`, `update`, `replace`, `remove` |
+| `allowTableWrite("orders", { scope })`                                          | everything above, **reading included**                                       |
+| `allowTableAction("orders", "ship", { scope })`                                 | one [action of your own](/moost/db-actions), or a list of them               |
+| [`defineTableAccess("orders", { … })`](#definetableaccess-one-policy-per-table) | several of these, each with a scope of its own                               |
+| [`denyTableOps("orders", ["remove"])`](#deny-an-operation)                      | takes operations away                                                        |
 
-The whole point of the double call is to pin `TUserAttrs` and `TScope` once so every rule the factory emits is type-checked against them.
+The scope counts for all operations of the call. Without one, every row is allowed. A wrong operation in the list throws at the start.
 
-::: warning Don't forget the first `()`
-Writing `definePrivilege(factory)` instead of `definePrivilege<A, S>()(factory)` defeats generic pinning — you'll get `unknown` inside the scope callback. The first call is empty by design.
+::: danger Do not put two calls for one table next to each other
+`allowTableRead("orders", { scope: ownRegion })` together with `allowTableWrite("orders")` opens the whole table, also for reading: the second call allows to read too, without a scope, and [scopes add up](./concepts#the-universe-sentinel). Use one call, or `defineTableAccess`.
 :::
 
-### Minimal example
+## Which request needs what
+
+| Request                     | Action                          | Operation      |
+| --------------------------- | ------------------------------- | -------------- |
+| `GET /orders/query`         | `query`                         | `read`         |
+| `GET /orders/pages`         | `pages`                         | `read`         |
+| `GET /orders/one/1`         | `getOne`                        | `read`         |
+| `GET /orders/one?id=1`      | `getOneComposite`               | `read`         |
+| `GET /orders/geo`           | `geo`                           | `read`         |
+| `GET /orders/meta`          | `meta`                          | `read`, `meta` |
+| `GET /orders/meta/form/…`   | `metaForm`                      | `read`, `meta` |
+| `POST /orders`              | `insert`                        | `insert`       |
+| `PATCH /orders`             | `update`                        | `update`       |
+| `PUT /orders`               | `replace`                       | `replace`      |
+| `DELETE /orders/1`          | `remove`                        | `remove`       |
+| `DELETE /orders?id=1`       | `removeComposite`               | `remove`       |
+| `POST /orders/actions/ship` | `ship`, the name in `@DbAction` |                |
+
+A `403` names the action and the resource that were missing. The action stands in the log and in the rules, the operation is only for the functions above.
+
+The lists are exported too, for functions of your own: `TABLE_OP_ACTIONS`, `TABLE_READ_ACTIONS` and `TABLE_WRITE_ACTIONS`.
+
+## Only insert {#allowtableops}
 
 ```ts
-import { definePrivilege, defineRole } from "@aooth/arbac";
-
-type Attrs = { dept: string };
-type Scope = { dept: string };
-
-const canManageUsers = definePrivilege<Attrs, Scope>()((scope: (a: Attrs, id: string) => Scope) => [
-  { resource: "users", action: "read", scope },
-  { resource: "users", action: "update", scope },
-]);
-
-const manager = defineRole<Attrs, Scope>()
-  .id("manager")
-  .use(canManageUsers((a) => ({ dept: a.dept })))
-  .build();
+allowTableOps("orders", ["insert", "meta"]);
 ```
 
-What just happened:
+A form asks the server for its fields. `meta` allows that without allowing to read the orders.
 
-- `canManageUsers` is `(scope) => TPrivilegeFunction`. Call it once per role with the scope callback you want attached to all the rules it emits.
-- `.use(canManageUsers((a) => ({ dept: a.dept })))` invokes the privilege function immediately and splices its two rules into the role.
+## Different limits for reading and writing {#definetableaccess-one-policy-per-table}
 
-### Parameter shapes are arbitrary
-
-Privileges can take whatever arguments make sense. Pass a resource name, a list of actions, a scope, a tenant ID — anything:
-
-```ts
-const canActOnDocs = definePrivilege<Attrs, Scope>()((tenantId: string, actions: string[]) =>
-  actions.map((action) => ({
-    resource: `docs.${tenantId}`,
-    action,
-    scope: (a: Attrs) => ({ dept: a.dept }),
-  })),
-);
-
-defineRole<Attrs, Scope>()
-  .id("docs-editor")
-  .use(canActOnDocs("acme", ["read", "update"]))
-  .build();
-```
-
-The double-call wrapper preserves the parameter tuple as `TArgs`, so the caller-facing API is fully typed.
-
-## The `allowTable*` family
-
-[`@aooth/arbac`](https://github.com/moostjs/aoothjs/blob/main/packages/arbac/src/db-privileges.ts) ships curated factories that bake in the action vocabulary `AsDbController` exposes for `@atscript/db` models. They save you from memorizing — or misspelling — those action names.
-
-The vocabulary is exported as constants — `TABLE_READ_ACTIONS`, `TABLE_WRITE_ACTIONS`, `TABLE_META_ACTIONS` and the op → actions map `TABLE_OP_ACTIONS` — for custom privileges and `deny(...)` loops:
-
-```ts
-import { TABLE_READ_ACTIONS, TABLE_WRITE_ACTIONS } from "@aooth/arbac";
-
-TABLE_READ_ACTIONS; // query, pages, getOne, getOneComposite, geo, meta, metaForm
-TABLE_WRITE_ACTIONS; // insert, update, replace, remove, removeComposite
-```
-
-All helpers return `TPrivilegeFunction<TUserAttrs, TScope>` — i.e. they slot directly into `.use(...)`.
-
-| Helper                                                | Emits                                   | Use when                                            |
-| ----------------------------------------------------- | --------------------------------------- | --------------------------------------------------- |
-| `allowTableRead(resource, opts?)`                     | 7 rules — one per read action           | Granting read-only access to a table.               |
-| `allowTableWrite(resource, opts?)`                    | 12 rules — both read and write          | Granting full CRUD to a table.                      |
-| `allowTableOps(resource, ops, opts?)`                 | The actions of the listed operations    | Granting a CRUD subset (insert-only, no remove, …). |
-| `allowTableAction(resource, name \| string[], opts?)` | One rule per action name                | Granting a single action, or an arbitrary subset.   |
-| `defineTableAccess(resource, def)`                    | Read / write / action rules, one policy | Different scopes per side of the same table.        |
-
-::: warning `allowTableRead` grants `/geo`
-`geo` is in the read set, so every role built on `allowTableRead` / `allowTableWrite` / `allowTableOps(…, ["read"])` reaches the table's `/geo` endpoint under the same scope. A role that must not run geo searches needs `.deny(resource, "geo")`.
-:::
-
-### Signatures
-
-```ts
-function allowTableRead<TUserAttrs extends object, TScope extends object>(
-  resource: string,
-  opts?: { scope?: (attrs: TUserAttrs, userId: string) => TScope | null | undefined },
-): TPrivilegeFunction<TUserAttrs, TScope>;
-
-function allowTableWrite<TUserAttrs extends object, TScope extends object>(
-  resource: string,
-  opts?: { scope?: (attrs: TUserAttrs, userId: string) => TScope | null | undefined },
-): TPrivilegeFunction<TUserAttrs, TScope>;
-
-function allowTableAction<TUserAttrs extends object, TScope extends object>(
-  resource: string,
-  action: string | readonly string[],
-  opts?: { scope?: (attrs: TUserAttrs, userId: string) => TScope | null | undefined },
-): TPrivilegeFunction<TUserAttrs, TScope>;
-```
-
-`opts.scope`, when provided, is attached to **every** generated rule. Omit it for unrestricted access. A scope returning `null` / `undefined` makes the rule admit nothing for that user ([details](./builder#a-scope-that-returns-null-undefined-admits-nothing)).
-
-### Examples
-
-```ts
-import { defineRole, allowTableRead, allowTableWrite, allowTableAction } from "@aooth/arbac";
-
-type Attrs = { dept: string };
-type Scope = { dept: string };
-
-// Read-only over a table, bounded to the caller's department.
-defineRole<Attrs, Scope>()
-  .id("reader")
-  .use(allowTableRead("articles", { scope: (a) => ({ dept: a.dept }) }))
-  .build();
-
-// Full CRUD, bounded.
-defineRole<Attrs, Scope>()
-  .id("editor")
-  .use(allowTableWrite("articles", { scope: (a) => ({ dept: a.dept }) }))
-  .build();
-
-// Just one action.
-defineRole<Attrs, Scope>().id("publisher").use(allowTableAction("articles", "publish")).build();
-
-// A subset of actions.
-defineRole<Attrs, Scope>()
-  .id("moderator")
-  .use(allowTableAction("comments", ["hide", "remove"]))
-  .build();
-```
-
-::: tip `allowTableAction(r, 'x')` ≡ `allowTableAction(r, ['x'])`
-The helper accepts either a single string or an array of strings. A single name is treated as a one-element array; there is no special behavior for the scalar form.
-:::
-
-### `allowTableOps`
-
-Grant a subset of table operations under one scope ([signature](/api/arbac#allowtableops)):
-
-```ts
-import { allowTableOps, defineRole } from "@aooth/arbac";
-
-// A lead-capture form: create rows and render the form, nothing else.
-defineRole<Attrs, Scope>()
-  .id("lead-intake")
-  .use(allowTableOps("leads", ["insert", "meta"]))
-  .build();
-
-// Read + edit, but never remove.
-defineRole<Attrs, Scope>()
-  .id("curator")
-  .use(allowTableOps("articles", ["read", "update"], { scope: (a) => ({ dept: a.dept }) }))
-  .build();
-```
-
-| Op        | Handler actions                                                          |
-| --------- | ------------------------------------------------------------------------ |
-| `read`    | `query`, `pages`, `getOne`, `getOneComposite`, `geo`, `meta`, `metaForm` |
-| `meta`    | `meta`, `metaForm`                                                       |
-| `insert`  | `insert`                                                                 |
-| `update`  | `update`                                                                 |
-| `replace` | `replace`                                                                |
-| `remove`  | `remove`, `removeComposite`                                              |
-
-`meta` exists for **write-only principals**: a form UI loads `/meta` (and `/meta/form/:name`) to render, so an insert-only role without `read` needs `meta` to show the form. Overlapping ops don't duplicate rules; an unknown op throws at definition time.
-
-## `defineTableAccess` — one policy per table
-
-Real apps rarely give a table one scope for everything: reads get a projection, writes get an `allowedFields` whitelist, and both share a row filter. Hand-building that from `allowTableRead` + `allowTableOps` + `allowTableAction` repeats the filter three times and lets the copies drift. `defineTableAccess` takes the shared part once ([signature](/api/arbac#definetableaccess)):
+`defineTableAccess` takes what all parts share once, and adds to it for each part:
 
 ```ts
 import { defineRole, defineTableAccess } from "@aooth/arbac";
 import type { ArbacDbScope } from "@aooth/arbac-moost";
-import { Task } from "./task.as";
+import { Order } from "./shop.as";
 
-type Attrs = { tenantId: string };
+type Attrs = { region: string };
 
-const editor = defineRole<Attrs>()
-  .id("editor")
+export const sales = defineRole<Attrs, ArbacDbScope>()
+  .id("sales")
   .use(
-    defineTableAccess<Attrs, ArbacDbScope<typeof Task>>("tasks", {
-      // Shared by every part: row filter + read projection.
-      scope: (a) => ({ filter: { tenantId: a.tenantId }, projection: { internalNotes: 0 } }),
+    defineTableAccess<Attrs, ArbacDbScope<typeof Order>>("orders", {
+      // For every part: the rows, and the hidden column
+      scope: (user) => ({
+        filter: { region: user.region },
+        projection: { margin: 0 },
+      }),
       read: true,
       write: {
-        ops: ["insert", "update"],
-        scope: (a) => ({ allowedFields: ["title", "status"], set: { tenantId: a.tenantId } }),
+        ops: ["update"],
+        scope: () => ({ allowedFields: ["customer", "total"] }),
       },
-      actions: { names: ["archive"], scope: () => ({ filter: { status: "done" } }) },
+      actions: {
+        names: ["ship"],
+        scope: () => ({ filter: { status: "paid" } }), // of the own region, and paid
+      },
     }),
   )
   .build();
 ```
 
-| Part      | Accepts                              | Grants                                                                        |
-| --------- | ------------------------------------ | ----------------------------------------------------------------------------- |
-| `scope`   | `(attrs, userId) => scope`           | Nothing by itself — the base every part's scope builds on.                    |
-| `read`    | `true` \| `{ scope }`                | The read actions (`geo` included).                                            |
-| `write`   | `true` \| ops[] \| `{ ops?, scope }` | `true` / no `ops` = insert, update, replace, remove. The list may add `meta`. |
-| `actions` | names[] \| `{ names, scope }`        | The named `@DbAction`s.                                                       |
+| Part      | Value                                  | Allows                                                                           |
+| --------- | -------------------------------------- | -------------------------------------------------------------------------------- |
+| `read`    | `true`, or `{ scope }`                 | to read                                                                          |
+| `write`   | `true`, a list, or `{ ops, scope }`    | the operations in the list. `true`, or no `ops`: insert, update, replace, remove |
+| `actions` | a list of names, or `{ names, scope }` | your own actions                                                                 |
 
-How a part's scope merges over the shared one:
+The scope of a part and the shared one become one scope:
 
-| Key                                                                                           | Merge                                                                                                                                                                                                                                                  |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `filter`, `check`                                                                             | **Conjoined** (`$and`) — a part can only narrow the shared rows, never replace them. The WITH CHECK is `(shared.check ?? shared.filter) ∧ (part.check ?? part.filter)`, so a part's `check` (even `check: {}`) never widens the shared filter's check. |
-| Everything else (`projection`, `allowedFields`, `set`, `controls`, `with`, `nestedWrites`, …) | The part's value when it sets the key, else the shared one. Arrays are not merged.                                                                                                                                                                     |
+- `filter` and `check`: both must hold. A part can only narrow the rows.
+- Every other key, such as `projection` or `allowedFields`: the one of the part, if it has the key. Lists are not merged.
+- If one of the two functions returns `null`, the part allows nothing.
 
-A shared or part scope that returns `null` / `undefined` denies that part's rules for the user — the composition admits nothing.
-
-An action listed by an earlier part (`read` → `write` → `actions`) is not repeated by a later one — e.g. `write: ["update", "meta"]` next to `read: true` keeps `meta` under the read scope.
-
-::: tip Pin the generics
-`defineTableAccess`'s scope callbacks don't infer `TScope` — one part returning only `{ allowedFields }` would otherwise narrow the scope type for all of them. Pass `<Attrs, Scope>` explicitly, or call it inside a `defineRole<Attrs, Scope>().use(...)`, which supplies both.
+::: warning A hidden column can still be written
+`projection` limits only what is read. Without `allowedFields`, Ana could set the margin of an order that she never gets to see. [Limit What Is Written](/moost/db-write) has all rules for writes.
 :::
 
-## Composing privileges in a role
-
-`.use()` accepts any number of privilege functions, so you can chain them:
+## Deny an operation
 
 ```ts
-const finance = defineRole<Attrs, Scope>()
-  .id("finance")
-  .use(allowTableWrite("invoices", { scope: (a) => ({ dept: a.dept }) }))
-  .use(allowTableRead("reports", { scope: (a) => ({ dept: a.dept }) }))
-  .use(allowTableAction("reports", "export"))
-  .deny("invoices", "delete")
+import { allowTableOps, denyTableOps, defineRole } from "@aooth/arbac";
+
+const intern = defineRole()
+  .id("intern")
+  .use(denyTableOps("orders", ["remove"]))
   .build();
 ```
 
-All the rules end up flat in `finance.rules` in declaration order. The engine applies its own deny-wins precedence at evaluation time.
+Whoever has this role cannot delete orders, whatever other roles they have. If you only want a role that cannot delete, leave `remove` out of its list: that needs no deny.
 
-## When to write a custom privilege
+::: danger Do not write `.deny("orders", "delete")`
+There is no action `delete`, and no error tells you: everybody can go on deleting. `.deny("orders", "remove")` is not enough either, because `DELETE /orders?id=1` is another action. `denyTableOps` knows all of them:
 
-Reach for `definePrivilege()` whenever you find yourself repeating the same `(resource, action, scope)` triple across two or more roles. Typical candidates:
+- `remove` denies both ways to delete.
+- `update` denies `PATCH` and `PUT`, as both change a row. `replace` denies only `PUT`.
+- A wrong name throws at the start.
+:::
 
-- A "moderator" privilege that grants `flag`, `hide`, `remove` on a comments-like resource.
-- A "tenant-bounded" privilege that wraps any other privilege with a tenant filter scope.
-- A privilege parameterised by a resource ID prefix.
+`read` includes the search by place, `/geo`. For a role that may read, but not search by place, add `.deny("orders", "geo")`.
 
-Custom privileges nest fine — a privilege can itself call `allowTableRead(...)` and return that array spread into its own output. The outer privilege still emits `TArbacRule[]`, so there is nothing special to do.
+## Next steps
 
-## Gotchas
-
-- **The first `()` is mandatory.** `definePrivilege<A, S>()(factory)`. Forgetting it silently loses generics.
-- **`opts.scope` is attached to every rule.** For different scopes per side of a table use `defineTableAccess`; for anything else compose several `allowTableOps(...)` / `allowTableAction(...)` calls.
-- **Never spread two filters together.** Combine a shared and a narrower filter with `conjoinScopeFilters` (what `defineTableAccess` does) — `{ ...a, ...b }` lets `b` replace a key of `a` and widens access.
-- **Privileges are not first-class objects in the engine.** They are pure factories that emit `TArbacRule[]`. The engine never sees the privilege as a unit — only its rules. Don't expect to introspect "which privilege contributed this rule" at runtime.
-
-## Next
-
-- [Scope Merging](./scopes) — how to UNION the scopes that come back from multi-role evaluations and turn them into a single filter expression.
-- [Codegen](./codegen) — emit `Resource` / `Action` TS unions from a roles array so `resource: string` becomes a typed literal.
+- [Tables with Permissions](/moost/db-controllers): the controller, and everything a scope can hold
+- [Users with Several Roles](./several-roles)
+- [Reuse Rules](./reuse)

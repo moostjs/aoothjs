@@ -1,73 +1,57 @@
-# ARBAC
+---
+description: Permissions by role - what a user may do, and in a table which rows and columns they see. What each page of this area covers.
+---
 
-This section answers: _what does Aooth's authorization layer actually do, and which package gives me which piece of it?_ It covers `@aooth/arbac-core` (the zero-dependency engine) and `@aooth/arbac` (the batteries-included layer of builders, privilege factories, scope mergers, and codegen).
+# Permissions
 
-## What ARBAC is
-
-ARBAC stands for **Advanced** (or **Attribute-aware**) Role-Based Access Control. It keeps the familiar RBAC shape — _a role grants permission to perform an action on a resource_ — and adds three things that classic RBAC libraries leave to userland:
-
-1. **Wildcard matching.** A single rule can target many resources or actions via `*` (single dotted segment) and `**` (cross-segment) patterns.
-2. **Dynamic scopes.** An _allow_ rule may attach a `scope(userAttrs, userId)` callback whose return value is treated as a _data-level filter_ by the calling code. The engine never inspects the scope object — it just collects scopes from every matching allow rule into a UNION so the caller can OR them into a SQL/Mongo filter.
-3. **Deny-wins precedence.** A matching `deny` rule on any of the user's roles vetoes every `allow` rule — regardless of specificity. There is no precedence weighting.
-
-Together those three turn classic RBAC ("can Alice read articles?") into ARBAC ("can Alice read articles, _and which articles_?"). The engine answers both questions in one `evaluate()` call.
-
-## The package split
-
-Two packages, one engine. The split is deliberate — the engine is tiny and has no dependencies, so you can embed it anywhere; the second package is where the ergonomics live.
-
-| Package                                                                                 | Role                                                                                                                                                                                                                       |
-| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@aooth/arbac-core`](https://github.com/moostjs/aoothjs/tree/main/packages/arbac-core) | The evaluation engine. `class Arbac`, `arbacPatternToRegex`, and the rule/role/eval-result types. Zero dependencies.                                                                                                       |
-| [`@aooth/arbac`](https://github.com/moostjs/aoothjs/tree/main/packages/arbac)           | Re-exports everything from `arbac-core`, then layers on `defineRole()`, `definePrivilege()`, the `allowTable*` family, scope-merge utilities, and the `aoothjs-arbac-codegen` CLI. Single dependency: `@aooth/arbac-core`. |
-
-::: tip In practice
-Almost every consumer installs `@aooth/arbac` only — it re-exports the core API, so you never need to import from `arbac-core` directly. The split exists so the engine stays embeddable.
-:::
-
-## Where to start
-
-| If you want to…                                                | Read                                    |
-| -------------------------------------------------------------- | --------------------------------------- |
-| Understand the vocabulary and the allow/deny algorithm         | [Mental Model](./concepts)              |
-| Use the engine directly with hand-rolled `TArbacRole` literals | [Core Engine](./core)                   |
-| Build roles with a chainable, generic-aware API                | [Builder API](./builder)                |
-| Bundle related rules into reusable named units                 | [Privilege Factories](./privileges)     |
-| UNION scopes from multiple roles at query time                 | [Scope Merging](./scopes)               |
-| Mint scoped tokens (PAT / CI) that can only narrow authority   | [Credential Attenuation](./attenuation) |
-| Generate TypeScript types from a roles array                   | [Codegen](./codegen)                    |
-
-## Where the framework glue lives
-
-`@aooth/arbac` is framework-agnostic. The Moost-specific layer — `@ArbacAuthorize`, the `useArbac()` composable, role-aware `AsDbController`, and the `ArbacDbScope` shape that ties projections + filters + Uniquery controls together — lives in `@aooth/arbac-moost`. See [Moost Integration → ARBAC Authorize](/moost/arbac-authorize).
-
-This section stays in the framework-agnostic layer. Everything you read here works the same whether you embed the engine in an Express app, a CLI, or a Moost project.
-
-## The 30-second example
+A role says what its users may do. For a table it also says with which rows and columns. You write the roles in one place, and the routes ask them for every request.
 
 ```ts
-// minimal
-import { Arbac, defineRole } from "@aooth/arbac";
+import { allowTableRead, defineRole } from "@aooth/arbac";
+import type { ArbacDbScope } from "@aooth/arbac-moost";
+import { Order } from "./shop.as";
 
-const editor = defineRole<{ dept: string }, { dept: string }>()
-  .id("editor")
-  .allow("articles", "read")
-  .allow("articles", "update", (attrs) => ({ dept: attrs.dept }))
-  .deny("articles", "publish")
+type Attrs = { region: string }; // what the roles read about a user
+
+export const sales = defineRole<Attrs>()
+  .id("sales")
+  .use(
+    allowTableRead<Attrs, ArbacDbScope<typeof Order>>("orders", {
+      scope: (user) => ({
+        filter: { region: user.region }, // rows: only the own region
+        projection: { margin: 0 }, // columns: all except the margin
+      }),
+    }),
+  )
   .build();
-
-const arbac = new Arbac();
-arbac.registerRole(editor);
-
-const result = await arbac.evaluate(
-  { resource: "articles", action: "update" },
-  { id: "u1", roles: ["editor"], attrs: { dept: "sales" } },
-);
-// → { allowed: true, scopes: [{ dept: 'sales' }] }
 ```
 
-Three things to notice already, before moving on to the [Mental Model](./concepts):
+Ana works in sales for the North. She gets the orders of the North without their margin, and a `403` for every attempt to change one. The controller of the table has no line of code for this.
 
-- The role declares **what** the user may do (read, update) and **on which data** (the scope filter).
-- The engine returns _one boolean and an array of scopes_. The caller decides how to apply them to a query.
-- A subsequent `.deny('articles', 'publish')` would not be cancelled by any number of `.allow()` calls on the same resource/action.
+What no role allows is refused. The [Quick Start](/guide/quick-start) has this role in a running app.
+
+There are two packages. `@aooth/arbac` has the roles and the decision, and works in any Node.js program. `@aooth/arbac-moost` checks the routes and tables of a Moost app. ARBAC stands for _attribute-aware role-based access control_: roles that can read attributes of the user, such as the region.
+
+## Roles
+
+- [How a Permission Is Decided](./concepts): rules, patterns, and why a "deny" always wins
+- [Write a Role](./builder)
+- [Permissions for a Table](./privileges): read, write, delete, and which request needs what
+- [Reuse Rules](./reuse) in several roles
+- [Users with Several Roles](./several-roles): what they may do together, which can be more than you expect
+
+## In a Moost app
+
+- [Protect Routes](/moost/arbac-authorize) and [Check a Permission in Code](/moost/check-in-code)
+- [Tables with Permissions](/moost/db-controllers): everything a scope can limit
+- [Roles and Attributes of a User](/moost/atscript): where they come from
+
+## Special cases
+
+- [Tokens with Fewer Rights](./attenuation), for scripts and to see the app as another role
+- [Apply Scopes in Your Own Code](./scopes), without the ready controllers
+- [Your Own Scope Fields](./custom-scope-fields)
+- [Use the Engine Alone](./core), without Moost
+- [Generate Types](./codegen) from your roles
+
+Every function is listed in the API pages: [@aooth/arbac](/api/arbac), [@aooth/arbac-moost](/api/arbac-moost).

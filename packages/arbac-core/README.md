@@ -1,17 +1,17 @@
 <p align="center">
   <a href="https://aooth.moost.org">
-    <img src="https://aooth.moost.org/logo.svg" alt="aoothjs" width="120" />
+    <img src="https://aooth.moost.org/logo.svg" alt="Aooth" width="120" />
   </a>
 </p>
 
 <h1 align="center">@aooth/arbac-core</h1>
 
 <p align="center">
-  Zero-dependency RBAC engine — role evaluation with resource/action pattern matching, scope merging, and a minimal public API for framework integrators.
+  The engine of <code>@aooth/arbac</code>: decides whether a user may do an action, and returns the scopes. No dependencies.
 </p>
 
 <p align="center">
-  <a href="https://aooth.moost.org/arbac/"><strong>Documentation →</strong></a>
+  <a href="https://aooth.moost.org/arbac/core"><strong>Documentation →</strong></a>
 </p>
 
 ---
@@ -19,18 +19,16 @@
 ## Install
 
 ```bash
-pnpm add @aooth/arbac-core
+npm install @aooth/arbac-core
 ```
 
-Most apps want [`@aooth/arbac`](../arbac) (builder API, privilege factories, scope utilities) or [`@aooth/arbac-moost`](../arbac-moost) (Moost integration) instead of consuming the core engine directly.
+Most apps want [`@aooth/arbac`](https://www.npmjs.com/package/@aooth/arbac), which has everything from here and a builder for roles, or [`@aooth/arbac-moost`](https://www.npmjs.com/package/@aooth/arbac-moost) for Moost.
 
 ## Documentation
 
-Full docs and API reference: **https://aooth.moost.org/arbac/**
-
+- [The engine](https://aooth.moost.org/arbac/core)
 - [Concepts](https://aooth.moost.org/arbac/concepts)
-- [Core engine](https://aooth.moost.org/arbac/core)
-- [API reference](https://aooth.moost.org/api/arbac-core)
+- [API](https://aooth.moost.org/api/arbac-core)
 
 ## License
 

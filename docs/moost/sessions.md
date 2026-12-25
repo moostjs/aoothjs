@@ -1,105 +1,187 @@
-# Sessions
+---
+description: Routes for the page "where am I signed in" - list the sessions of a user with device and place, end one or all others, and decide who may see the sessions of somebody else.
+---
 
-Exposes the [`@aooth/auth` session APIs](../auth/sessions) over HTTP: a mountable `SessionsController` for the "active sessions" screen, the `useAuth()` session facade for writing your own controller, and the "this device" identity that ties a `SessionInfo` to the current request.
+# Active Sessions Page
 
-Everything here needs a **stateful** credential store (Memory / Redis / atscript-db) — a stateless JWT store can't enumerate sessions, so the endpoints return `[]`. See [auth · Sessions](../auth/sessions).
-
-## "This device" — `useAuth().getSessionId()`
+`SessionsController` has the routes for a page where a user sees every device and can sign it out. Register it next to `AuthController`:
 
 ```ts
-getSessionId(): string | undefined;
+import { AuthController, SessionsController } from "@aooth/auth-moost";
+
+app.registerControllers(AuthController, SessionsController, SignIn);
 ```
 
-Returns the `sessionId` of the token family that authenticated **this** request (from `AuthContext.sessionId`), or `undefined` when unauthenticated. Use it to flag the caller's own row `current: true` and as the `keepSessionId` for "log out everywhere else".
+| Route                               | What it does                              | Action    |
+| ----------------------------------- | ----------------------------------------- | --------- |
+| `GET /auth/sessions`                | the own sessions, the newest first        | `read`    |
+| `DELETE /auth/sessions/:sessionId`  | ends one of them: `{ "ok": true }`        | `revoke`  |
+| `DELETE /auth/sessions?others=true` | ends all but this one: `{ "revoked": 2 }` | `revoke`  |
+| `GET /auth/sessions/of/:userId`     | the sessions of **another** user          | `readAny` |
 
-## The session facade — `useAuth()`
+A session in the list:
 
-Self-scoped wrappers over the configured `AuthCredential`, for writing your own controller. Each resolves the current user via `getUserId()`:
-
-```ts
-const auth = useAuth();
-await auth.listSessions({ enrich }); // SessionInfo[] | EnrichedSession[] for the current user
-await auth.revokeSession(sessionId); // revoke one of the current user's sessions
-await auth.revokeOtherSessions(); // log out everywhere else; keeps current; returns count
-```
-
-`revokeOtherSessions()` throws `HttpError(401)` if there is no current session to keep. These require the auth guard to have run on the request (it stashes the credential the facade reads); calling them off-request throws `HttpError(500)`.
-
-## `SessionsController` — batteries-included REST
-
-Optional, opt-in by registration. Mount it (or a subclass) alongside `AuthController`:
-
-```ts
-import { SessionsController } from "@aooth/auth-moost";
-
-app.registerControllers(AuthController, SessionsController);
-```
-
-All routes live under the `auth.sessions` ARBAC resource — **not** `@Public()`. The auth guard rejects anonymous callers with 401, and ARBAC gates each action; grant a user the feature with `allow("auth.sessions", "*")`.
-
-| Method + path                       | ARBAC action | Effect                                                |
-| ----------------------------------- | ------------ | ----------------------------------------------------- |
-| `GET /auth/sessions`                | `read`       | The caller's own sessions; own row flagged `current`. |
-| `GET /auth/sessions/of/:userId`     | `readAny`    | Another user's sessions (admin oversight).            |
-| `DELETE /auth/sessions/:sessionId`  | `revoke`     | Revoke one of the caller's sessions.                  |
-| `DELETE /auth/sessions?others=true` | `revoke`     | Log out everywhere else, keep current.                |
-
-### Filtering by kind — `?kind=`
-
-Both reads return ordinary interactive sessions by default; credentials minted with a `kind` (e.g. `"cli-session"`, `"pat"` — see [Credentials](../auth/credentials)) are left out. Pick other kinds with `?kind=`:
-
-| Query                       | Returns                                |
-| --------------------------- | -------------------------------------- |
-| _(none)_                    | ordinary sessions                      |
-| `?kind=cli-session`         | CLI sessions only                      |
-| `?kind=session,cli-session` | ordinary sessions **and** CLI sessions |
-| `?kind=*`                   | every kind                             |
-
-A comma-separated list is the list form — a repeated `?kind=a&kind=b` is refused by the HTTP layer. Values are trimmed and empty ones ignored; a list with nothing left returns the default set.
-
-A bare `DELETE /auth/sessions` (no `?others=true`) is a **400** — ending your _current_ device's session is what `POST /auth/logout` is for (it revokes this session's whole token family by `sessionId`). To end a _specific_ other device use `DELETE /auth/sessions/:sessionId`; to end every other device use `?others=true`. Grant ordinary users `read` + `revoke` (own sessions) and reserve the separate `readAny` action for admins who inspect other users.
-
-## Capturing IP / User-Agent — `resolveIssueMetadata`
-
-`SessionInfo.metadata` is only as rich as what login stored. `AuthWorkflow` captures it via an overridable hook on every `issue()` call:
-
-```ts
-protected resolveIssueMetadata(ctx: AuthWfCtx): CredentialMetadata | undefined {
-  return { ip: this.resolveClientIp(), userAgent: this.resolveUserAgent() };
+```json
+{
+  "sessionId": "01a2ab90-…",
+  "userId": "04477cc0-…",
+  "createdAt": 1798174715307,
+  "expiresAt": 1798180715307,
+  "metadata": { "ip": "203.0.113.7", "userAgent": "Mozilla/5.0 …" },
+  "current": true
 }
 ```
 
-The default records IP + User-Agent (and returns `undefined` outside an HTTP context, e.g. unit tests). Override it to add a `label`, trim PII, etc. Rotation carries metadata forward, so login-time capture is enough. See [Workflows](./workflows).
+`current` marks the device in front of the user. [List and End Sessions](/auth/sessions#what-a-session-tells-you) explains the fields. The sign-in records address and browser, and a refresh keeps them.
 
-## Read-time enrichment — `SessionEnricherProvider`
+The sessions must be in a database, Redis or memory. With JWT the list is empty, and the `DELETE` routes answer as usual but end nothing.
 
-`SessionsController` maps each row through an injectable `SessionEnricherProvider` (default: identity — aooth ships no UA/geo dependency). Subclass + replace to add `device` / `browser` / `os` / `location`:
+## Who may use the routes {#permissions}
+
+All need a sign-in. In an app with [permissions](./arbac-authorize), give a role the resource `auth.sessions`:
 
 ```ts
-import { SessionEnricherProvider } from "@aooth/auth-moost";
+import { defineRole } from "@aooth/arbac";
 
-@Injectable() // SINGLETON
-class MyEnricher extends SessionEnricherProvider {
-  override enrich(s: SessionInfo): EnrichedSession {
-    return {
-      ...s,
-      browser: parseUA(s.metadata?.userAgent).browser,
-      location: geoip(s.metadata?.ip),
-    };
+export const user = defineRole()
+  .id("user")
+  .allow("auth.sessions", "read")
+  .allow("auth.sessions", "revoke")
+  .build();
+```
+
+::: warning Do not allow `*`
+`.allow("auth.sessions", "*")` includes `readAny`. Every user then sees when, where and with which browser all others signed in. Give `readAny` only to a role such as `admin`.
+:::
+
+Without permissions in the app, everybody may see and end the own sessions, and nobody those of others: `403 AOOTH_SESSIONS_NOT_ALLOWED`. To let your support see them, override the check:
+
+```ts
+// src/sessions.controller.ts
+import { SessionsController, useAuth } from "@aooth/auth-moost";
+import { Controller, Inherit } from "moost";
+import { isSupport } from "./support"; // your own rule
+
+@Inherit()
+@Controller("auth")
+export class ShopSessionsController extends SessionsController {
+  protected override resolveReadAnyPermission() {
+    return isSupport(useAuth().getUserId());
   }
 }
-app.setReplaceRegistry(createReplaceRegistry([SessionEnricherProvider, MyEnricher]));
 ```
 
-## DOs and DON'Ts
+No route ends the sessions of somebody else. Write your own for it, with `auth.revokeAllForUser(userId)`.
 
-- Mount `SessionsController` only when you want the bundled endpoints — registration is the opt-in; aooth never mounts it implicitly. Otherwise use the `useAuth()` facade and write your own.
-- Gate `readAny` separately from `read` — grant cross-user visibility to admins only.
-- Back the credential store with a **stateful** store, or every endpoint returns `[]`. Adopting the atscript-db store also means you must override `WfTriggerProvider.wfStateSecret()` with [`deriveWfStateSecret`](../api/auth-moost#derivewfstatesecret) — it has no secret to HKDF-derive from. See [Workflows](./workflows).
-- Keep enrichment in `SessionEnricherProvider` — don't bake a UA/geo dependency into the auth layer.
+## Keep scripts out {#only-the-person}
 
-## See also
+A personal access token, or the token of another app, may use these routes like the user. A leaked script token could sign its owner out everywhere. This interceptor lets only the person in:
 
-- [auth · Sessions](../auth/sessions) — the underlying `listSessions` / `revokeSession` / `sessionId` / `trackLastSeen` model.
-- [AuthGuard & useAuth](./auth-guard) — the rest of the `useAuth()` surface and how the guard populates context.
-- [`@aooth/auth-moost` API reference](../api/auth-moost) — `SessionsController`, `SessionEnricherProvider`, `deriveWfStateSecret`, and the facade signatures.
+```ts
+// src/sessions.controller.ts
+import { SessionsController, useAuth } from "@aooth/auth-moost";
+import { HttpError } from "@moostjs/event-http";
+import {
+  Controller,
+  defineBeforeInterceptor,
+  Inherit,
+  Intercept,
+  TInterceptorPriority,
+} from "moost";
+
+const personOnly = defineBeforeInterceptor(() => {
+  if (useAuth().getAuthContext()?.kind !== "session") {
+    throw new HttpError(403, "Sign in to do this");
+  }
+}, TInterceptorPriority.AFTER_GUARD);
+
+@Inherit()
+@Controller("auth")
+@Intercept(personOnly)
+export class ShopSessionsController extends SessionsController {}
+```
+
+## Show tokens of scripts and apps {#kinds}
+
+The list has only sign-ins. Ask for other [kinds](/auth/api-tokens#kinds-of-tokens) with `kind`:
+
+| Query                       | Shows                         |
+| --------------------------- | ----------------------------- |
+| none                        | sign-ins                      |
+| `?kind=pat`                 | only this kind                |
+| `?kind=session,cli-session` | both, as one list with commas |
+| `?kind=*`                   | everything                    |
+
+A repeated `?kind=a&kind=b` counts only the first one.
+
+::: warning `?others=true` ends them too
+It ends the tokens of **every** kind, also those that the page does not show, so scripts and connected apps of the user stop working. [How to keep them](/auth/api-tokens#list-and-end-them).
+:::
+
+## Names for device and place {#device-names}
+
+Turn the raw text into names with a class of your own, and put it in place of `SessionEnricherProvider`:
+
+```ts
+// src/device-names.ts
+import type { EnrichedSession, SessionInfo } from "@aooth/auth";
+import { humanizeUserAgent, SessionEnricherProvider } from "@aooth/auth-moost";
+import { Injectable } from "moost";
+
+@Injectable()
+export class DeviceNames extends SessionEnricherProvider {
+  override enrich(session: SessionInfo): EnrichedSession {
+    return { ...session, device: humanizeUserAgent(session.metadata?.userAgent) };
+  }
+}
+```
+
+```ts
+app.setReplaceRegistry(createReplaceRegistry([SessionEnricherProvider, DeviceNames]));
+```
+
+Do this before `app.init()`; a further call adds to the pairs that are [there already](./setup). `humanizeUserAgent()` gives a text such as `Chrome on macOS`. The fields are `device`, `browser`, `os`, `location` and `geo`. The method may be `async`.
+
+The sign-in records what `resolveIssueMetadata()` of your [sign-in class](./flow-setup) returns. Override it to store less, or a `label`.
+
+## Your own routes {#your-own-routes}
+
+`useAuth()` has the same functions for the user of the request:
+
+```ts
+// src/devices.controller.ts
+import { useAuth } from "@aooth/auth-moost";
+import { Get, Post } from "@moostjs/event-http";
+import { Controller } from "moost";
+
+@Controller("devices")
+export class DevicesController {
+  @Get("")
+  async list() {
+    const auth = useAuth();
+    const sessions = await auth.listSessions();
+    return sessions.map((s) => ({ since: s.createdAt, here: s.sessionId === auth.getSessionId() }));
+  }
+
+  @Post("sign-out-others")
+  async signOutOthers() {
+    return { ended: await useAuth().revokeOtherSessions() };
+  }
+}
+```
+
+## Errors
+
+| Answer                           | When                                                                                                                           |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `400 LOGOUT_OTHERS_REQUIRED`     | `DELETE /auth/sessions` without `?others=true`. To end this session, use [`POST /auth/logout`](./controllers#post-auth-logout) |
+| `401 NO_CURRENT_SESSION`         | the token belongs to no session, so there is none to keep                                                                      |
+| `403 AOOTH_SESSIONS_NOT_ALLOWED` | the sessions of somebody else, without the right to see them                                                                   |
+
+An unknown session id, or the one of another user, is `{ "ok": true }` and ends nothing.
+
+## Next steps
+
+- [Limit Sessions per User](/auth/session-limit)
+- [Sign-Out, Refresh and Status](./controllers)
+- [Trusted and Known Devices](./devices)

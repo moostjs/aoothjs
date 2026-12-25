@@ -1,67 +1,83 @@
-# `@aooth/arbac-core` API Reference
+---
+description: Every export of @aooth/arbac-core - the class Arbac with evaluate() and attenuate, the types of roles and rules, and arbacPatternToRegex.
+---
 
-Complete export reference for `@aooth/arbac-core` — the zero-dep ARBAC engine. See the [ARBAC Conceptual Guide](/arbac/) for narrative documentation. All exports come from `packages/arbac-core/src/index.ts` (re-exports `arbac`, `types`, `utils`).
+# @aooth/arbac-core
 
-## Classes
+The permission engine alone, without dependencies. [`@aooth/arbac`](./arbac) exports all of it again and adds the functions that write roles, so you rarely install this package yourself. Guides: [How a Permission Is Decided](/arbac/concepts) and [Use the Engine Alone](/arbac/core).
 
-### `Arbac<TUserAttrs extends object, TScope extends object>`
+## `Arbac<TUserAttrs, TScope>` {#arbac-tuserattrs-extends-object-tscope-extends-object}
 
-```ts
-class Arbac<TUserAttrs extends object, TScope extends object> {
-  registerRole(role: TArbacRole<TUserAttrs, TScope>): this;
-  registerResource(resource: string): this;
-  evaluate<T extends string | undefined>(
-    res: { resource: string; action: string },
-    user: {
-      id: T;
-      roles: string[];
-      attrs: TUserAttrs | ((id: T) => TUserAttrs | Promise<TUserAttrs>);
-      attenuate?: { roles?: string[]; attrs?: Partial<TUserAttrs>; allowUnheldRoles?: boolean };
-    },
-  ): Promise<TArbacEvalResult<TScope>>;
-}
-```
-
-Per-resource pre-compiled ARBAC evaluator. Deny rules win absolutely; allow scopes are unioned into `scopes: TScope[]`. The empty-object `{}` element is the "universe sentinel" — interpret as "no restriction". `evaluate` auto-registers the resource. When `user.attenuate` is supplied (the credential-claims bridge), the policy is evaluated **twice** — once with the user's full authority, once with the attenuated roles/attrs — and the OUTCOMES are intersected: `allowed` only if both passes allow, with the attenuated pass's scopes returned as `credScopes` for restrictive conjunction downstream. `attenuate.roles` is intersected with the user's roles; with `allowUnheldRoles: true` it is evaluated as given ("view as" — the outcome is still intersected with the full-authority pass, so it never widens; unregistered role ids are dropped silently). Omitting `attenuate` is a single evaluation, byte-for-byte the non-attenuated behavior. See [Core Engine](/arbac/core), [Mental Model](/arbac/concepts), and [Scopes](/arbac/scopes) for the conjunction helpers.
-
-## Functions
-
-### `arbacPatternToRegex`
+Holds the roles, and answers whether a user may do something. Both type parameters are objects of your own: the attributes of a user, and the scope that a rule returns.
 
 ```ts
-function arbacPatternToRegex(input: string): RegExp;
+const arbac = new Arbac<TUserAttrs, TScope>();
 ```
 
-Glob-to-regex compiler. `**` → `.*` (cross-dot), `*` → `[^.]*` (within-segment), anchored. Hard-codes `.` as the segment separator. See [Core Engine](/arbac/core).
+| Method                       | What it does                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------ |
+| `registerRole(role)`         | adds a role. One with the same `id` is replaced. Returns the instance          |
+| `registerResource(resource)` | prepares a resource name. `evaluate()` does it by itself. Returns the instance |
+| `evaluate(res, user)`        | the answer, a promise                                                          |
+
+### `evaluate(res, user)` {#evaluate}
+
+```ts
+evaluate(
+  res: { resource: string; action: string },
+  user: {
+    id: string | undefined;
+    roles: string[];
+    attrs: TUserAttrs | ((userId) => TUserAttrs | Promise<TUserAttrs>);
+    attenuate?: { roles?: string[]; attrs?: Partial<TUserAttrs>; allowUnheldRoles?: boolean };
+  },
+): Promise<TArbacEvalResult<TScope>>;
+```
+
+- A deny of one role wins over the allows of all roles.
+- `attrs` as a function runs at most once for each call, and only when a rule with a scope matches.
+- A role that is not registered adds nothing. The log warns once about each name.
+- A scope function that returns `null` or `undefined` adds nothing. If no other rule allows the action, it is refused.
+- A scope function must not be `async`: its promise throws.
+
+| Field of `attenuate` | Meaning                                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `roles`              | only these of the user's roles count. `[]` refuses everything. Left out: all roles                                                          |
+| `attrs`              | these values replace the attributes of the user                                                                                             |
+| `allowUnheldRoles`   | `true` also takes roles that the user does not have, for a [preview](/arbac/attenuation#view-as-—-previewing-a-role-the-user-does-not-hold) |
+
+Both must allow the action: the user with all roles, and the limited view. The answer then has two lists of scopes, and a row must fit both. [Tokens with Fewer Rights](/arbac/attenuation#without-moost) shows how to combine them.
+
+For subclasses, `roles`, `resources`, `evalRoleForResource()` and `evaluateForRoles()` are `protected`.
 
 ## Types
 
-### `TArbacEvalResult<TScope>`
+### `TArbacEvalResult<TScope>` {#tarbacevalresult}
 
 ```ts
 interface TArbacEvalResult<TScope> {
   allowed: boolean;
-  scopes?: TScope[]; // present only when allowed === true
-  credScopes?: TScope[]; // attenuated evaluations only — the credential-side scope union
+  scopes?: TScope[]; // one for each rule that allows. {} means: no limit
+  credScopes?: TScope[]; // the scopes of the limited view, only with `attenuate`
 }
 ```
 
-Result of `Arbac.evaluate`. `scopes` is a UNION — callers OR-merge the array. `allowed: false` never carries `scopes`. `credScopes` appears only when `evaluate` ran with `user.attenuate`: it is the attenuated pass's own scope union, to be **conjoined** (ANDed) with `scopes` — never additively merged. See [Core Engine](/arbac/core).
+When `allowed` is `false`, both lists are missing.
 
-### `TArbacRole<TUserAttrs, TScope>`
+### `TArbacRole<TUserAttrs, TScope>` {#tarbacrole}
 
 ```ts
 interface TArbacRole<TUserAttrs, TScope> {
   id: string;
   name?: string;
   description?: string;
-  rules: Array<TArbacRule<TUserAttrs, TScope>>;
+  rules: TArbacRule<TUserAttrs, TScope>[];
 }
 ```
 
-Named container of rules. Identified by `id` (registration idempotent — same id overwrites). See [Mental Model](/arbac/concepts).
+[`defineRole()`](./arbac#definerole) builds one.
 
-### `TArbacRule<TUserAttrs, TScope>`
+### `TArbacRule<TUserAttrs, TScope>` {#tarbacrule}
 
 ```ts
 type TArbacRule<TUserAttrs, TScope> =
@@ -69,38 +85,20 @@ type TArbacRule<TUserAttrs, TScope> =
       resource: string;
       action: string;
       scope?: (userAttrs: TUserAttrs, userId: string) => TScope | null | undefined;
-      effect?: never;
-    } // allow (implicit)
-  | { resource: string; action: string; effect: "deny"; scope?: never }; // deny — cannot carry scope
+    }
+  | { resource: string; action: string; effect: "deny" };
 ```
 
-Discriminated union by presence of `effect`. Allow rules implicitly default to allow; their `scope` fn returns a `TScope` the caller treats as a data filter — or `null` / `undefined`, which the scope layer drops so the rule admits nothing. `deny` rules cannot carry a scope. See [Core Engine](/arbac/core).
+A rule without `effect` allows. A deny has no scope: it is for everything.
 
-::: warning Advanced — internal cache shapes
-The two types below (`TArbacCompiledRule` and `TArbacRoleForResource`) are only useful when introspecting `Arbac` internals or building a custom evaluator. App code does not construct these.
-:::
+### `TArbacCompiledRule`, `TArbacRoleForResource` {#compiled-types}
 
-### `TArbacCompiledRule<TUserAttrs, TScope>`
+The prepared form of a rule and of a role, for a subclass that overrides `evaluateForRoles()`.
+
+## `arbacPatternToRegex(pattern)` {#arbacpatterntoregex}
 
 ```ts
-type TArbacCompiledRule<TUserAttrs, TScope> = Omit<
-  TArbacRule<TUserAttrs, TScope>,
-  "resource" | "effect" | "_resourceRegex"
-> & {
-  _actionRegex: RegExp;
-};
+function arbacPatternToRegex(input: string): RegExp;
 ```
 
-Internal cache shape — what `evalRoleForResource` pushes into a role's per-resource `allow` / `deny` arrays. `resource` and `effect` are dropped (already implied by the bucket), and only `_actionRegex` survives onto compiled rules (`_resourceRegex` is attached to the source rule object during pre-compilation, but is not part of the compiled shape). **Don't freeze rule literals before registration** — the engine mutates them to attach `_resourceRegex` / `_actionRegex`. See [Core Engine](/arbac/core).
-
-### `TArbacRoleForResource<TUserAttrs, TScope>`
-
-```ts
-interface TArbacRoleForResource<TUserAttrs, TScope> {
-  id: string;
-  allow: Array<TArbacCompiledRule<TUserAttrs, TScope>>;
-  deny: Array<TArbacCompiledRule<TUserAttrs, TScope>>;
-}
-```
-
-Pre-filtered allow/deny lists for a `(resource, role)` pair, cached in `resources[resourceId][roleId]`. See [Core Engine](/arbac/core).
+The regular expression for a [pattern](/arbac/concepts#wildcard-matching) of a rule: `*` is any text without a dot, `**` any text. It must match the whole name.

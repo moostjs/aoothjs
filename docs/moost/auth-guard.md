@@ -1,162 +1,171 @@
-# AuthGuard & `useAuth`
+---
+description: Every route asks for a sign-in unless you open it - read the user in a handler, know the 401 answers, accept only bearer tokens on one route, and protect a WebSocket.
+---
 
-This page answers: _how does `authGuardInterceptor` decide who's authenticated, what does it stash on the event chain, and how do I read it back inside a handler?_
+# Require a Signed-In User
 
-## `authGuardInterceptor(opts?)`
+Install the guard once, for the whole app. From then on every route needs a sign-in, also one that you add tomorrow:
 
 ```ts
 import { authGuardInterceptor } from "@aooth/auth-moost";
 
-app.applyGlobalInterceptors(authGuardInterceptor({ cookie: { secure: false } }));
+app.applyGlobalInterceptors(authGuardInterceptor());
 ```
 
-A factory that returns a `defineBeforeInterceptor` at `TInterceptorPriority.GUARD`. The factory call is the resolution point: `resolveAuthOptions(opts)` runs **once** and the resolved options are stashed on every event slot the interceptor sees. All later `useAuth()` calls read from that slot.
-
-### Event-kind contract
-
-The guard is **HTTP-only**. On non-HTTP events (WF, CLI, WS) it is a no-op.
-
-Workflow child events started with `start({ eventContext: current() })` still see the parent HTTP event's `AuthContext` through Moost's `parent` chain — so `useAuth()` inside a `@Step` reads the original HTTP request's user.
-
-### Token extraction precedence
-
-| If…                                                                                           | Then…                                 |
-| --------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `enableBearer && Authorization: Bearer <t>` is present                                        | Bearer wins.                          |
-| `enableBearer` is true but no bearer header, `enableCookie` is true, access cookie is present | Cookie wins.                          |
-| Both transports disabled                                                                      | No token; treated as unauthenticated. |
-
-The same precedence is reused by [`useAuth().extractToken()`](#useauth-extracttoken-token-undefined) so workflow finalize steps can re-read whatever the guard actually accepted.
-
-### Public-route handling
-
-Method-level then class-level `authPublic` metadata is consulted. On `@Public()` routes:
-
-| Scenario      | Behavior                                                             |
-| ------------- | -------------------------------------------------------------------- |
-| No token      | `setAuthContext(ctx, null)`, return. Handler runs with null context. |
-| Invalid token | Same null behavior — never throws on a public route.                 |
-| Valid token   | `setAuthContext(ctx, authContext)` and continue.                     |
-
-### Protected routes
-
-| Scenario      | Behavior                                                       |
-| ------------- | -------------------------------------------------------------- |
-| No token      | 401 `"Unauthorized"`, `code: "AOOTH_AUTH_REQUIRED"`            |
-| Invalid token | 401 `"Invalid credential"`, `code: "AOOTH_CREDENTIAL_INVALID"` |
-| Valid token   | `setAuthContext(ctx, authContext)` and continue                |
-
-::: warning The guard never auto-refreshes
-Even if the access token is expired but the refresh cookie is fresh, the guard returns 401. The refresh exchange is a separate REST endpoint — see [REST Controllers](./controllers).
-:::
-
-::: warning 403 is NOT the auth guard's concern
-Authorization (and 403s) are owned by [`arbacAuthorizeInterceptor`](./arbac-authorize). The auth guard answers "do I know who you are?" only.
-:::
-
-## `AuthGuarded(opts)` — per-controller sugar
-
-`AuthGuarded(opts)` is sugar for `@Intercept(authGuardInterceptor(opts))`. Use it when you want to attach the guard to one controller instead of globally — for example, mounting a private admin sub-app at a different cookie path.
+[Wire the App](./setup) shows where this line stands. Open what everybody may see with `@Public()`:
 
 ```ts
-@Controller("admin")
-@AuthGuarded({ cookie: { name: "admin_session", path: "/admin" } })
-class AdminController {
-  @Get("dashboard")
-  dashboard() {
-    /* ... */
+// src/shop.controller.ts
+import { Public, useAuth, UserId } from "@aooth/auth-moost";
+import { Get } from "@moostjs/event-http";
+import { Controller } from "moost";
+
+@Controller("shop")
+export class ShopController {
+  @Get("me")
+  me(@UserId() userId: string) {
+    return { userId };
+  }
+
+  @Get("hours")
+  @Public()
+  hours() {
+    return { open: "9:00", close: "18:00" };
+  }
+
+  @Get("greeting")
+  @Public()
+  greeting() {
+    return useAuth().isAuthenticated() ? "Welcome back" : "Hello";
   }
 }
 ```
 
-## `useAuth()` — the composable
+- `@UserId()` gives the id of the signed-in user.
+- `@Public()` works on a method and on a class. It also switches off the [permission check](./arbac-authorize) of the route. The guard still looks for a token there, so `greeting()` knows who is signed in.
 
-`useAuth()` is a `defineWook` returning an `AuthBindings` object memoized per event. Every call after the first one in the same event returns the same instance.
+::: warning Signed in is not the same as allowed
+The guard answers "who is it?". What the user may do is up to the [permissions](./arbac-authorize), or to your own code. In an app with permissions, `me()` needs one too, else it is a `403`.
+:::
+
+## Where the token comes from
+
+The guard takes the token from `Authorization: Bearer …`, else from the cookie `aooth_session`. [Cookies and CSRF](./cookies) explains the flags, and [Options](./config#authoptions) lists all settings.
+
+| The request has                                                     | Protected route                | Public route        |
+| ------------------------------------------------------------------- | ------------------------------ | ------------------- |
+| no token                                                            | `401 AOOTH_AUTH_REQUIRED`      | nobody is signed in |
+| a token that is wrong, has expired or was ended                     | `401 AOOTH_CREDENTIAL_INVALID` | nobody is signed in |
+| a wrong bearer token and a good cookie                              | `401 AOOTH_CREDENTIAL_INVALID` | nobody is signed in |
+| another scheme, such as `Authorization: Basic …`, and a good cookie | the cookie counts              | the cookie counts   |
+| a token, while the session store is down                            | `500`                          | `500`               |
+
+An address that no route has is a `401` too for somebody who is not signed in, not a `404`.
+
+A refresh token opens nothing. The guard never refreshes a session by itself: the client does that, in the browser with [`createAuthedFetch()`](/auth/client).
+
+## The user and the session in a handler {#useauth}
+
+`useAuth()` works in every handler, interceptor and flow step of a request:
+
+| Call                                                           | Gives                                                                                                         |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `isAuthenticated()`                                            | `true` or `false`                                                                                             |
+| `getUserId()`                                                  | the id, or a `401 AOOTH_NOT_AUTHENTICATED`                                                                    |
+| `getAuthContext()`                                             | `userId`, `kind`, `sessionId`, `expiresAt` and [your own fields](/auth/credentials) of the session, or `null` |
+| `getSessionId()`                                               | the session of this request, to mark "this device"                                                            |
+| `listSessions()`, `revokeSession(id)`, `revokeOtherSessions()` | the [sessions of this user](./sessions#your-own-routes)                                                       |
+
+On a public route, call `isAuthenticated()` before the last three: without a token they are a `500`. If no guard is installed at all, `getAuthContext()` is `null` and `options` is a `500`. The [API](/api/auth-moost#useauth) has the rest, for example how to write the cookies yourself.
+
+In a step of a [flow](./workflows), this is the user of the request that is running now, not of the one that started the flow.
+
+## Only the person, not a script {#kinds}
+
+Personal access tokens, command line tools and other apps pass the guard too. Before something that only the person may do, check the kind:
 
 ```ts
 import { useAuth } from "@aooth/auth-moost";
+import { HttpError } from "@moostjs/event-http";
 
-const auth = useAuth();
-auth.isAuthenticated();         // boolean
-auth.getAuthContext();          // AuthContext | null
-auth.getUserId();               // string  — throws 401 if null
-auth.options;                   // ResolvedAuthOptions — throws 500 if no guard
-auth.extractToken();            // string | undefined
-auth.writeCookies(issueResult); // set Set-Cookie headers
-auth.clearCookies();            // clear both cookies
-auth.buildLoginResponse(uid, issue);    // AuthLoginResponse
-auth.buildFinishedCookies(issue);       // WfFinishedResponse["cookies"]
-auth.cookieAttrs(extra?);       // raw cookie attrs (CookieSetSerialized)
-```
-
-### `getAuthContext<TPayload>(): AuthContext<TPayload> | null`
-
-Returns the stashed context or `null`. Generic so you can type the credential's payload (its typed root fields surface FLAT on the context — no `claims` container):
-
-```ts
-const ctx = useAuth().getAuthContext<{ tenantId?: string }>();
-if (ctx) {
-  const tenant = ctx.tenantId;
+export function requirePerson(): string {
+  const session = useAuth().getAuthContext();
+  if (session?.kind !== "session") throw new HttpError(403, "Sign in to do this");
+  return session.userId;
 }
 ```
 
-### `getUserId(): string`
+[Kinds of tokens](/auth/api-tokens#kinds-of-tokens) says what each may do on the routes of Aooth.
 
-Returns the resolved user id, or **throws `HttpError(401, "Not authenticated")`** (`code: "AOOTH_NOT_AUTHENTICATED"`) when no context. The `@UserId()` parameter decorator delegates to this method.
+## Other options for one route {#authguarded}
 
-### `isAuthenticated(): boolean`
-
-Non-throwing boolean version of `getUserId()`. Use it when a handler accepts both anonymous and authenticated callers.
-
-### `options` (getter): `ResolvedAuthOptions`
-
-Returns the resolved options object stashed by the factory. **Throws `HttpError(500)`** when no `authGuardInterceptor(opts)` has run on the chain — a configuration error, not a runtime fallback. Workflows depend on this for `auth.buildFinishedCookies(...)` to know the cookie name / path / Secure flag.
-
-::: warning `useAuth().options` throws 500 outside the guard chain
-This is intentional. The package treats "the guard never ran" as a deployment bug, not a runtime condition. If you need the auth options inside a non-HTTP event, attach `authGuardInterceptor` to a parent HTTP event (workflows naturally inherit it through Moost's `parent` chain).
-:::
-
-### `extractToken(): string | undefined`
-
-Same Bearer-wins precedence as the guard. Returns the raw token string, or `undefined` when no token is present at all.
-
-### `writeCookies(issue: IssueResult)` / `clearCookies()`
-
-Writes (or clears) the `aooth_session` + `aooth_refresh` `Set-Cookie` headers. **No-op when `enableCookie === false`.** Cookies are session cookies unless `cookie.persistent` / `refreshCookie.persistent` is set — then `Max-Age` follows the carried token's expiry and is renewed on every write ([persistent cookies](./config#persistent-cookies-stay-signed-in)). The refresh cookie is written with a narrow path scoped to `AuthController`'s actual `refresh` route — auto-derived from Moost's route table at boot so it follows any mount prefix. See [Config Reference](./config) for the rationale and override.
-
-### `buildLoginResponse(userId, issue): AuthLoginResponse`
-
-Constructs the JSON body used by the workflow `issue` step and `/auth/refresh`. Token fields (`accessToken`, `refreshToken`) are **populated only when `exposeTokensInBody` is on** — default `!enableCookie`, so with the default cookie transport the body carries `userId` and the two `expiresAt` timestamps and nothing else. It does not follow `enableBearer`, which only controls whether requests may authenticate with `Authorization: Bearer`. See [Config](./config#authoptions).
-
-### `buildFinishedCookies(issue): WfFinishedResponse["cookies"]`
-
-Builds the `cookies` map that goes into the workflow `WfFinished` envelope. Used by the workflows' finalize step variants that need to attach cookies via the raw envelope path (auto-login on login / invite / recovery / signup):
+`@AuthGuarded(options)` changes the guard for a method or a class. What you leave out stays as in the global guard, field by field. This route is for scripts and does not accept the cookie, so no page of another site can call it for your user:
 
 ```ts
-useWfFinished().set({
-  type: "data",
-  value: envelope,
-  cookies: auth.buildFinishedCookies(issue),
-});
+import { AuthGuarded, UserId } from "@aooth/auth-moost";
+import { Post } from "@moostjs/event-http";
+import { Controller } from "moost";
+
+@Controller("import")
+export class ImportController {
+  @Post("orders")
+  @AuthGuarded({ enableCookie: false })
+  importOrders(@UserId() userId: string) {
+    return { importedBy: userId };
+  }
+}
 ```
 
-### `cookieAttrs(extra?)`
+::: warning A cookie name of its own protects nothing
+`@AuthGuarded({ cookie: { name: "admin_session" } })` reads another cookie, but accepts any valid token of your app in it, and the sign-in of Aooth never sets it. To keep people out of an admin area, use [permissions](./arbac-authorize).
+:::
 
-Returns the raw cookie attributes object (`{ httpOnly, secure, sameSite, domain, path }`). Useful when you want to set a custom cookie with the same SameSite / Secure / Domain as the auth cookies (e.g. a CSRF token cookie).
+In an app without a global guard, `@AuthGuarded()` installs it for one class or method. Everything else is then open, and the routes of [`AuthController`](./controllers) need it too.
 
-## When `useAuth()` runs without a guard
+## WebSockets and other events {#websocket}
 
-The four scenarios you can hit:
+The guard checks HTTP requests. A WebSocket starts as one, so the guard protects the route with `@Upgrade()`: without a session the connection is refused with a `401`. After that nobody asks again.
 
-| Scenario                                                                                | Outcome                                               |
-| --------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Handler is on a route covered by a global `authGuardInterceptor(opts)`                  | All methods work.                                     |
-| Handler is on a route with `@AuthGuarded(opts)` only                                    | All methods work.                                     |
-| Handler is on a route with **no** auth guard at all, calls `useAuth().getAuthContext()` | Returns `null` (no context was set).                  |
-| Same, but calls `useAuth().options`                                                     | **Throws `HttpError(500)`** — fail-loud config error. |
+```ts
+// src/chat.ts
+import { AuthCredential } from "@aooth/auth";
+import { useAuth } from "@aooth/auth-moost";
+import { Upgrade } from "@moostjs/event-http";
+import { Message, WooksWs, WsError } from "@moostjs/event-ws";
+import { useHeaders } from "@wooksjs/event-http";
+import { Controller } from "moost";
 
-## See also
+@Controller("chat")
+export class ChatController {
+  constructor(
+    private ws: WooksWs,
+    private auth: AuthCredential,
+  ) {}
 
-- [REST Controllers](./controllers) — the `/auth/logout` / `/auth/refresh` / `/auth/status` / `/auth/trigger` endpoints all consume `useAuth()` internally.
-- [Decorators](./decorators) — `@Public()`, `@UserId()`, `@AuthGuarded()`.
-- [Config Reference](./config) — `AuthOptions` field-by-field.
+  @Upgrade("")
+  connect() {
+    const { origin } = useHeaders();
+    if (origin !== "https://shop.example") throw new WsError(403, "Unknown origin");
+    return this.ws.upgrade();
+  }
+
+  @Message("say", "room")
+  async say() {
+    const session = await this.auth.validate(useAuth().extractToken() ?? "");
+    if (!session) throw new WsError(401, "Sign in again");
+    return { from: session.userId };
+  }
+}
+```
+
+- `useAuth()` in a message gives the user who **opened** the connection, also hours after the sign-out. The call of `validate()` finds that out. It also refuses once the access token has expired: the client then refreshes and connects again.
+- Check `Origin`. Any page may open a WebSocket to your server, and the browser may send the cookie with it.
+- With `@Public()` on the upgrade route, everybody can send messages.
+
+More, such as closing the open connections of a user, is in [Authentication of WebSockets](https://moost.org/wsapp/auth). A command of a command line app has no guard either.
+
+## Next steps
+
+- [Protect Routes](./arbac-authorize) with permissions
+- [Sign-Out, Refresh and Status](./controllers)
+- [Limit Requests](./rate-limit)

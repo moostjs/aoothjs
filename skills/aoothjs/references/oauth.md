@@ -1,93 +1,119 @@
-# Federated login (OAuth2 / OIDC) — @aooth/auth-moost wiring
+# Google, GitHub, Apple in a Moost app
 
-The Moost integration of [`@aooth/idp`](idp.md): federated login is **merged into `auth/login/flow`** (no separate OAuth workflow, no OAuth login route). The login form offers the configured providers; one click bounces through the provider and re-enters the SAME login tail (MFA/consent/concurrency) as a password login. Core verification + `resolveUser` live in `@aooth/idp`; the `(provider, subject) → userId` store lives in `@aooth/user`.
+A button on the sign-in form; who comes back goes through the rest of the [sign-in](workflows.md#sign-in): second factor, terms, session limit. The package `@aooth/idp`, its policy and other providers: [idp.md](idp.md).
 
-## Quick start
+**Decide first who gets an account: `policy.allowSignup` is `true` by default.** Then everybody with a Google account gets an account and a session, also when the sign-up flow is off.
+
+## Set-up
+
+1. At the provider, register the redirect address exactly: `https://shop.example/auth/oauth/google/callback`. It is a **page of your front end**.
+2. Add the table `AoothFederatedIdentity` to the one list of `syncSchema()`.
+3. Create the providers, name the button, register:
 
 ```ts
-import { OAuthController, FEDERATED_IDENTITY_STORE_TOKEN } from "@aooth/auth-moost";
+// src/providers.ts
 import { FederatedLoginService, GoogleProvider, OAuthProviderRegistry } from "@aooth/idp";
 import { FederatedIdentityStoreAtscriptDb } from "@aooth/user/atscript-db";
+import { AoothFederatedIdentity } from "@aooth/user/atscript-db/federated-model.as";
+import { db, users } from "./db";
 
-const registry = new OAuthProviderRegistry({
-  baseUrl: env.PUBLIC_URL, // redirect_uri = baseUrl + /auth/oauth/:provider/callback
-  stateSecret: env.OAUTH_STATE_SECRET,
-  providers: [new GoogleProvider({ clientId, clientSecret })],
-  policy: {
-    emailMatch: "require-interactive-link",
-    allowSignup: true,
-    trustEmailVerifiedFrom: ["google"],
-  },
+export const providers = new OAuthProviderRegistry({
+  baseUrl: "https://shop.example",
+  stateSecret: process.env.OAUTH_SECRET ?? "", // openssl rand -base64 32, the same on all instances
+  providers: [
+    new GoogleProvider({
+      clientId: process.env.GOOGLE_ID ?? "",
+      clientSecret: process.env.GOOGLE_SECRET ?? "",
+    }),
+  ],
+  policy: { allowSignup: false },
 });
-const federatedStore = new FederatedIdentityStoreAtscriptDb({ table: federatedTable });
-app.setProvideRegistry(
-  createProvideRegistry(
-    [AuthCredential, () => authCredential],
-    [UserService, () => userService],
-    [OAuthProviderRegistry, () => registry], // concrete → class token
-    [
-      FederatedLoginService,
-      () =>
-        new FederatedLoginService({
-          users: userService,
-          federated: federatedStore,
-          policy: registry.policy,
-        }),
-    ],
-    [FEDERATED_IDENTITY_STORE_TOKEN, () => federatedStore], // ABSTRACT → STRING token
-  ),
-);
-app.registerControllers(OAuthController); // + AuthController, your AuthWorkflow subclass
-// Offer providers on the login form: resolveAlternateCredentials → ssoProviders: { id, label, icon? }[]
+
+export const accounts = new FederatedIdentityStoreAtscriptDb({
+  table: db.getTable(AoothFederatedIdentity),
+});
+
+export const providerLogin = new FederatedLoginService({
+  users,
+  federated: accounts,
+  policy: providers.policy,
+});
 ```
-
-## Invariants
-
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | **Federated login is `auth/login/flow`, not a separate workflow.** The login form's `AsSsoProviders` button fires the data-carrying `sso` action → `AuthWorkflow.beginSso` ends the wf with a 302 to the provider. An inbound callback POSTs `{ code, state }` to `/auth/trigger` STARTING `auth/login/flow`; `init-login` sees the `state` and routes to `sso-callback`.                                                                                                                                                                                                                                                                                     |
-| 2   | **STATELESS — no flow store.** PKCE verifier + OIDC nonce are DERIVED from a non-secret `seed` carried in the signed `state` (double-submitted in a Lax httpOnly CSRF cookie) and RE-DERIVED at the callback. Nothing secret in the URL; any pod completes a callback another started. There is NO flow store and no `/start` route.                                                                                                                                                                                                                                                                                                                          |
-| 3   | **Only ONE abstract store binds under a STRING token:** `FederatedIdentityStore` under `FEDERATED_IDENTITY_STORE_TOKEN` (class-reference ctor injection auto-instantiates a body-less abstract class instead → provide under the string). Concrete `OAuthProviderRegistry` / `FederatedLoginService` bind by class reference.                                                                                                                                                                                                                                                                                                                                 |
-| 4   | **`redirect_uri` (`baseUrl` + `/auth/oauth/:provider/callback`) is YOUR route**, not a backend one (for GET-callback providers). In a SPA it reads `code`/`state` and POSTs them into `/auth/trigger` as the START `input.formData` of `auth/login/flow`. `<AsWfForm :input>` wraps the object as `input.formData`, so pass `{ code, state }` (NOT nested `{ formData }`). Register the same `:components` map as the login page (a federated login can land on MFA/consent/prove-control forms).                                                                                                                                                             |
-| 13b | **`form_post` providers (Apple) → server `POST :provider/callback` bounce.** Apple POSTs the callback cross-site (`response_mode=form_post`), which a static SPA page can't read. The `OAuthController` adds `POST /auth/oauth/:provider/callback` that 303-redirects {code,state,error} to the SAME GET SPA callback URL — byte-identical downstream. DUMB adapter (verifies nothing; 404s unknown provider; echoes ONLY code/state/error). POST route + SPA GET route share the path, never collide. Lax CSRF cookie isn't sent on the cross-site POST (not read here) — it rides the later same-origin `/auth/trigger` XHR where `sso-callback` checks it. |
-| 5   | **`sso-callback` order is security-load-bearing:** verifyState(HS256) → CSRF double-submit (`safeEqual(cookie.seed, state.random)`) → RE-DERIVE verifier from `state.random` → `provider.exchange` (verified ID token) → resolveUser → **ACCOUNT-STATE GATE (locked/inactive; a lapsed timed lock is lifted, count reset — like a password sign-in)** → set `ctx.subject`. The gate runs BEFORE subject is set (a blocked account never binds one); every pre-subject failure halts on `{ break: !ctx.subject }`.                                                                                                                                             |
-| 6   | **`needs-link` → `prove-control` step (NOT a direct issue).** resolveUser `needs-link` (verified email matches an existing account) stashes `ctx.pendingLink` WITHOUT `ctx.subject`. The schema gates `prove-control` on `!!ctx.pendingLink && !ctx.subject` BEFORE the `{ break: !ctx.subject }`. Proof passes → `linkIdentity` → set subject → shared login tail.                                                                                                                                                                                                                                                                                           |
-| 7   | **needs-link proof modes:** account has a real password → `ProveControlForm` (re-enter; username bound server-side from the candidate). Passwordless → `ProveControlOtpForm`, code to the account's **OWN confirmed email/SMS channel, NEVER the provider-supplied email** (circular). `resend` action re-sends to the same channel, gated by `pincodeResendTimeoutMs` cooldown (armed on every dispatch via `pending.resendAllowedAt`). `cancel`/wrong proof → generic terminal/inline error.                                                                                                                                                                |
-| 8   | **Every failure collapses to ONE benign redirect terminal** (`finishOAuth` → `resolveOAuthErrorRedirect`, default `loginUrl?error=oauth`). No oracle distinguishing CSRF vs expiry vs unknown-provider vs exchange-failure vs denied/needs-link-cancel. needs-link discloses ONLY a masked account hint.                                                                                                                                                                                                                                                                                                                                                      |
-| 9   | **Federated login reuses the login tail by `@Step` id** — SAME MFA/consent/concurrency/issue gates as a password login. The forced-password-change branch never fires for a federated login (`isPasswordInitial` is set only in the `credentials` step, which the federated path skips). `ctx.oauth` is the flow discriminator (`{ provider, outcome?, isNew?, redirect? }`; `outcome` includes `'interactively-linked'`).                                                                                                                                                                                                                                    |
-| 10  | **`identities` / `link` / `unlink` are `@Public()` self-scoped** (like `logout`/`status`): identity from `useAuth().getUserId()` (401 anon), never a param. `GET /auth/oauth/identities` lists the caller's connected accounts (`listForUser`, projected — drops `id`/`userId`, keeps `(provider, subject)` for unlink). `link`'s `userId` rides the SIGNED state. `link` / `unlink` take an interactive session only: any other token → `403 AOOTH_SESSION_REQUIRED`.                                                                                                                                                                                        |
-| 11  | **`unlink` (DELETE `:provider/:subject`) guards the last credential** — refuses if removing it leaves no other federated identity AND `password.isInitial` → 409; else unlink + `revokeAllForUser`. 404 (not 403) for an identity owned by another user. Returns 200 (the moost default for a body-returning DELETE). After unlink the session is revoked — UIs do optimistic local removal (a re-fetch would 401).                                                                                                                                                                                                                                           |
-| 12  | **Library default finishes login with a `redirect` envelope** (session + trusted-device cookie ride the finish-envelope `cookies` map / Set-Cookie). The trusted-device cookie MUST be on the envelope, NOT `useResponse().setCookie` — the wf-outlet ignores response-context cookies on a redirect finish. A cookieless SPA opts out: override `resolveRedirect` to return `undefined` when `ctx.oauth` is set so the finish carries `data.accessToken`.                                                                                                                                                                                                    |
-| 13  | **`oauthCsrfCookieAttrs` takes `maxAgeSec`** (seconds) and emits a unit-explicit `maxAge: "<n>s"` — spread its result into `setCookie` as is (a bare-number `maxAge` is read as seconds by wooks). **`AsSsoProviders` `icon`** is a CSS class applied verbatim from server context → invisible to the static extractor → must be safelisted + the icon collection installed (consumer-owned).                                                                                                                                                                                                                                                                 |
-
-**needs-link is bound to the callback's browser:** `prove-control` needs the `aooth_oauth` cookie the callback came with (10 min) on every request; otherwise nothing is linked and the run ends in `finishOAuth` (`?error=oauth`).
-
-## Key imports
 
 ```ts
-import {
-  OAuthController,
-  OAuthRuntime,
-  FEDERATED_IDENTITY_STORE_TOKEN,
-  OAUTH_CSRF_COOKIE,
-  oauthCsrfCookieAttrs,
-  isSafeRelativeRedirect,
-  resolveOAuthRedirect,
-} from "@aooth/auth-moost";
-import type { ConnectedAccount, AuthWfOAuthState } from "@aooth/auth-moost";
-// core (provider/registry/service) — from @aooth/idp; the store — from @aooth/user. See idp.md.
-// NO OAuthFlowStore / OAUTH_FLOW_STORE_TOKEN / OAuthFlowTransaction — the round-trip is stateless.
+// in the sign-in class
+protected override async resolveAlternateCredentials(ctx: AuthWfCtx) {
+  return {
+    ...(await super.resolveAlternateCredentials(ctx)),
+    ssoProviders: [{ id: "google", label: "Google", icon: "i-simple-icons:google" }],
+  };
+}
 ```
 
-## References
+```ts
+// in main.ts, on top of the wiring of getting-started.md
+import { FEDERATED_IDENTITY_STORE_TOKEN, OAuthController } from "@aooth/auth-moost";
+import { FederatedLoginService, OAuthProviderRegistry } from "@aooth/idp";
+import { accounts, providerLogin, providers } from "./providers";
 
-| Domain         | File                             | When                                                                          |
-| -------------- | -------------------------------- | ----------------------------------------------------------------------------- |
-| Federated core | [idp.md](idp.md)                 | provider clients, ID-token verification, `resolveUser`/`linkIdentity`, policy |
-| User stores    | [user-stores.md](user-stores.md) | the `FederatedIdentityStore` contract (`@aooth/user`)                         |
-| Workflows      | [workflows.md](workflows.md)     | the shared login tail the federated leg re-enters; `prove-control` step       |
-| Moost wiring   | [moost.md](moost.md)             | app bootstrap, DI, `@Public`, `AuthWorkflow` subclassing                      |
+app.setProvideRegistry(
+  createProvideRegistry(
+    [OAuthProviderRegistry, () => providers],
+    [FederatedLoginService, () => providerLogin],
+    [FEDERATED_IDENTITY_STORE_TOKEN, () => accounts],
+  ),
+);
+app.registerControllers(OAuthController);
+```
 
-## See also
+A missing id, secret or `stateSecret` stops the server at the start.
 
-Docs: https://aooth.moost.org/moost/oauth · Source: https://github.com/moostjs/aoothjs/tree/main/packages/auth-moost
+## New accounts
+
+- Active at once, no password. Required columns come from `prepareUser()` ([recovery-and-signup.md](recovery-and-signup.md#self-signup)); a missing one is a `500` and no account. `roles` is empty: they may do nothing until you give a role. In an app without permissions they may do everything.
+- **The user name is the address if the provider says it is verified**, else `google:<subject>`. It is then also a name for "Forgot password".
+- A provider that marks addresses as verified without a check (a directory of a partner) could make `ceo@shop.example`. For it set `usernameStrategy` in the policy and `resolveFederatedEmailTrust(ctx, profile)` in the sign-in class: `checked.has(ctx.oauth?.provider ?? "") && super.resolveFederatedEmailTrust(ctx, profile)`, with a list of providers that do check.
+- One company only: extend `FederatedLoginService`, check the claim (`profile.raw.hd` for Google, not the end of the address) in `resolveUser(profile, options)`, return `{ kind: "denied", reason: "signup-disabled" }` or `super.resolveUser(profile, options)`. Pass `options` on: it has your `prepareUser()`.
+
+## The callback page
+
+```vue
+<script setup lang="ts">
+import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atscript/vue-aooth";
+import { createDefaultTypes } from "@atscript/vue-form";
+import { AsWfForm } from "@atscript/vue-wf";
+import { api } from "./api"; // createAuthedFetch()
+
+const { code, state, error } = Object.fromEntries(new URLSearchParams(location.search));
+const types = createDefaultTypes();
+const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
+</script>
+
+<template>
+  <AsWfForm
+    path="/auth/trigger"
+    name="auth/login/flow"
+    :input="{ code, state, error }"
+    :fetch="api"
+    :types="types"
+    :components="components"
+  />
+</template>
+```
+
+- No `persistToken` here ([forms.md](forms.md#the-page)). Same host as the server, with cookies: the way there and back needs the cookie `aooth_oauth`, for ten minutes, also when `enableCookie` is `false`.
+- By hand: `{ "wfid": "auth/login/flow", "input": { "formData": { "code", "state" } } }` (or `error`), then forms as usual, then go to `next.action.target`. On `401` refresh and send the same once more; on `403 AOOTH_SESSION_REQUIRED` do not.
+- `404`? The path begins with `/auth/`: the proxy of the development server and the production server must answer a `GET` with the front end. Or set `callbackPathTemplate` in the registry (not for Apple, whose `POST` goes to `OAuthController` and is sent on to the page).
+- Target: `/`, or `redirect` in the `formData` of the action `sso` (a path of your site).
+- With `enableCookie: false` the tokens are in `data`, and there is no redirect.
+- **Every failure ends at `/login?error=oauth`. Show one text.** The reason goes to `resolveOAuthErrorRedirect(ctx, reason)`: log it there.
+
+## Connected accounts
+
+- The address belongs to a user already: the user proves it with the password, or with a code to the confirmed factor. No code to write; forms `proveControl`, `proveControlOtp`. Other rules: `emailMatch` in [idp.md](idp.md#policy).
+- Settings page: a **navigation** (no `fetch`) to `GET /auth/oauth/google/link?redirect=/settings`. `GET /auth/oauth/identities` lists, `DELETE /auth/oauth/:provider/:subject` disconnects and **ends all sessions**. `409 LAST_SIGN_IN_METHOD` when there is no password.
+- **The link route asks for no password:** one minute at an unlocked laptop connects a stranger's account for good. Override `link()` in a subclass of `OAuthController`, and ask for a fresh sign-in: https://aooth.moost.org/moost/oauth-linking#connect
+- It works only in the live session that started it: `401` or `403 AOOTH_SESSION_REQUIRED` otherwise. The owner gets a `security-alert` with `reason: "account-linked"`, through `deliver()`.
+- **A new password disconnects nothing.** After a theft, and when you delete a user: `accounts.deleteAllForUser(userId)`.
+
+Docs: https://aooth.moost.org/moost/oauth

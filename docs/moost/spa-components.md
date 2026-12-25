@@ -1,143 +1,202 @@
-# SPA Components
+---
+description: Render the sign-in, sign-up, invite and recovery forms in Vue or React - the set-up, the four special fields, links from mails, and a page per flow.
+---
 
-The bundled `AuthWorkflow` forms are **server-driven** atscript types — the server decides which form to render at each pause and ships it as an annotated schema. Your SPA renders them with `<AsWfForm>` from `@atscript/vue-wf` and registers a small set of companion Vue components by name. This page covers the **aooth-side contract**: which component-name strings the bundled forms emit, and how to wire them. The component packages themselves (`@atscript/vue-wf`, `@atscript/vue-aooth`, `@atscript/vue-form`) are documented in the [atscript-ui](https://ui.atscript.dev) docs.
+# Render the Forms
 
-## The contract: `@ui.form.component '<Name>'`
+The server decides which form comes next, and sends it to the browser. One component draws them all, for Vue and for React. You write one page, and use it for every flow.
 
-Three bundled form fields carry a `@ui.form.component '<Name>'` annotation naming a Vue component. `<AsForm>` (inside `<AsWfForm>`) resolves that **string** against the `:components` map you pass — so **the string in the `.as` schema MUST match a key in your `:components` map**, or the field falls back to the default renderer.
+## Set it up
 
-| Form field                         | `@ui.form.component` | Component (`@atscript/vue-aooth`) | Renders                                                             |
-| ---------------------------------- | -------------------- | --------------------------------- | ------------------------------------------------------------------- |
-| `WithInlineConsentForm.consents`   | `AsConsentArray`     | `AsConsentArray`                  | one checkbox per pending consent; self-hides when none pending      |
-| `SetPasswordForm.passwordRules`    | `AsPasswordRules`    | `AsPasswordRules`                 | live password-policy fulfillment dots, re-evaluated per keystroke   |
-| `EnrollConfirmForm.qrCode`         | `AsQrCode`           | `AsQrCode`                        | scannable TOTP `otpauth://` QR + the base32 secret for manual entry |
-| `LoginCredentialsForm.ssoProvider` | `AsSsoProviders`     | `AsSsoProviders`                  | one-click SSO provider buttons; self-hides when none configured     |
+::: code-group
 
-All four components come from `@atscript/vue-aooth` (an external SPA package), not from any `@aooth/*` package.
-
-## Minimum wiring
-
-```vue
-<script setup lang="ts">
-import { AsWfForm, AsWfFinish, type WfFinished } from "@atscript/vue-wf";
-import { createDefaultTypes } from "@atscript/vue-form";
-import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atscript/vue-aooth";
-
-const types = createDefaultTypes();
-// Keys here MUST match the `@ui.form.component '<Name>'` strings in the bundled forms.
-const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
-</script>
-
-<template>
-  <AsWfForm
-    path="/auth/trigger"
-    name="auth/login/flow"
-    :types="types"
-    :components="components"
-    :navigate="navigate"
-    @finished="onFinished"
-    @error="onError"
-  />
-</template>
+```bash [Vue]
+npm install @atscript/vue-wf @atscript/vue-form @atscript/vue-aooth @atscript/ui-fns qrcode
 ```
 
-- **`path`** — the `/auth/trigger` endpoint (the `AuthController` route the workflow runs behind).
-- **`name`** — the workflow id to start: `auth/login/flow`, `auth/invite/start`, `auth/recovery/flow`, or `auth/signup/flow`.
-- **`:types`** — the built-in field renderers from `@atscript/vue-form`.
-- **`:components`** — the aooth companion components, keyed by the names the forms emit.
-
-## `AsQrCode` — TOTP enrollment {#asqrcode-totp-enrollment}
-
-During MFA enrollment, the `EnrollConfirmForm.qrCode` field carries the `otpauth://` provisioning URI (built from the secret + your `totpIssuer` opt) and `@ui.form.component 'AsQrCode'`. `AsQrCode` renders it as a scannable SVG **and** extracts the base32 secret from the URI to show for manual entry (its `manualSecret` prop defaults on) — so there is no separate "manual secret" field. The user scans/enters it in their authenticator, then submits the 6-digit code, which the server verifies via `UserService.verifyTotpSetupCode`.
-
-`AsQrCode` has an optional peer dependency on `qrcode` for the SVG render — install it in the SPA if you want the visual QR (without it, the manual secret still renders).
-
-## `AsConsentArray` — pending consents
-
-When `ConsentStore.getPendingConsents(subject)` returns descriptors (the arg is the stable user id), the workflow transports them (via `@wf.context.pass`) to whichever form the user is currently on, and the inline `consents: string[]` field renders one checkbox per descriptor through `AsConsentArray`. The field **self-hides** when nothing is pending — no `@ui.form.fn.hidden` needed. Submitted ids are validated server-side against the pending set (the authoritative whitelist). In the browser the required-consent rule blocks the form's submit; a component of your own reuses it as `consentRule(consents)` from `@atscript/vue-aooth` (pass it in `useAsField({ rules })`). See [Workflows — consent collection](./workflows#consent-collection).
-
-## `AsPasswordRules` — live policy readout
-
-On `SetPasswordForm`, the phantom `passwordRules` field renders fulfillment dots that re-evaluate on every keystroke against `data.newPassword`, using the **same transferable policy functions** the server enforces (shipped to the client via `UserService.getTransferablePolicies()`). A component of your own evaluates them the same way with `evaluatePasswordPolicies(policies, password, t?)` from `@atscript/vue-aooth`. See [Password Policies](/user/policy).
-
-## `AsSsoProviders` — federated login buttons {#asssoproviders-federated-login}
-
-When you offer federated providers (`resolveAlternateCredentials().ssoProviders`), the login form's `LoginCredentialsForm.ssoProvider` field renders them through `AsSsoProviders`: a one-click picker that paints each provider as a button labelled with its `text` ("Continue with Google", in the user's language), applies the provider's `icon` class verbatim, and on click both selects the id and fires the field's **data-carrying** `sso` action — there is no separate submit button, and the field **self-hides** when no providers are configured. The selected provider rides the partial submit and `AuthWorkflow.beginSso` turns it into the provider 302. See [Federated Login](./oauth#the-login-form-s-sso-button).
-
-The `icon` is a CSS class **you own**: because the icon strings arrive from server context, a UnoCSS-style static extractor never sees them in source — safelist each one and install the matching icon collection (the demo wires `i-simple-icons:google` via a second `presetIcons` + a `safelist` entry). The component-API details (props, `secondary` chips, the "or" divider) live in the [`@atscript/vue-aooth` docs](https://ui.atscript.dev).
-
-## Cross-flow alt-action links {#cross-flow-alt-actions}
-
-The bundled forms' **cross-flow navigation** actions — login's `signup` ("Don't have an account? **Sign up**") and `magicLink`, the signup form's `backToLogin` ("Already have an account? **Sign in**"), and recovery's `backToLogin` ("Remembered your password? **Sign in**") — render as **pushed-down, centered "text + link" affordances below the submit button**, rather than inline above it. Three `@atscript/vue-aooth` / `@atscript/vue-form` annotations on the `ui.action` field drive this:
-
-| Annotation                                             | Effect                                                                                                            |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `@ui.form.pushDown`                                    | Moves the action into its own grid **below** the submit button (`def.pushDownFields`) instead of inline above it. |
-| `@ui.form.attr 'text', '…'`                            | Renders leading text before the link → `text [link]` (e.g. "Don't have an account? Sign up").                     |
-| `@ui.form.attr 'align', 'left' \| 'center' \| 'right'` | Aligns the text+link row. The bundled cross-flow links use `center`.                                              |
-
-`@atscript/moost-wf` serializes all three over the workflow round-trip, so a server-driven `<AsWfForm>` renders them identically. The `text`/`align` attrs apply only to the standalone `ui.action` button (the `AsAction` component) — not to the inline-on-input action variant (e.g. login's `forgotPassword`, which sits in the password field's footer). The annotation **semantics** are owned by the [atscript-ui docs](https://ui.atscript.dev); the bundled forms only declare them. To restyle or relabel, replace the form via `opts.forms.<slot>` and keep/adjust the annotations (action **ids** stay the routing contract — see [Workflows](./workflows)).
-
-## Recover page — carry `?username=` {#recover-page}
-
-Login's `forgotPassword` action redirects to your recover page with what the user typed as their username: `/recover?username=<typed>` (the page is `resolveAlternateCredentials().recoveryUrl`, `/recover` by default). Pass the value on the **trigger path**, and the recovery email field starts with it:
-
-```vue
-<script setup lang="ts">
-import { computed } from "vue";
-import { useRoute } from "vue-router";
-import { AsWfForm } from "@atscript/vue-wf";
-
-// `types` and `components` as in the setup above
-const route = useRoute();
-const q = computed(() => (typeof route.query.username === "string" ? route.query.username : ""));
-</script>
-
-<template>
-  <AsWfForm
-    :path="'/auth/trigger?username=' + encodeURIComponent(q)"
-    name="auth/recovery/flow"
-    :types="types"
-    :components="components"
-  />
-</template>
+```bash [React]
+npm install @atscript/react-wf @atscript/react-form @atscript/react-aooth @atscript/ui-fns qrcode
 ```
 
-- The field stays **editable**; nothing is looked up or sent until the user submits, so the first form does not tell whether the account exists.
-- Pass it on the path, **never through `:input`**: the start input does not reach the email form.
-- The field takes the value only when it is an email address: a non-email username (or an empty `username=`) leaves it empty.
-- A replacement identifier form (`opts.forms.recoveryEmailIdentifier`) keeps the prefill with the same annotation on its field: `@ui.form.fn.value '(_, _d, ctx) => ctx.public?.defaults?.email'`. How a step's form starts from its context: [atscript-ui docs](https://ui.atscript.dev/workflows/context).
+:::
 
-## Magic-link resume — `initialToken`
+`qrcode` draws the code for the authenticator app. Without it, the user can only type the secret. For the styles, see the installation for [Vue](https://ui.atscript.dev/guide/installation) or [React](https://ui.atscript.dev/guide/installation-react).
 
-`auth/recovery/flow` and `auth/invite/start` finish their first leg by emailing a URL carrying a `wfs=<token>` (and, for invites, a `uid=<userId>`). Route that into your workflow page and pass it as `:initial-token` so `<AsWfForm>` resumes the paused state instead of starting fresh:
-
-```vue
-<AsWfForm path="/auth/trigger" :name="wfId" :initial-token="initialToken" ... />
-```
-
-For a re-clicked invite link whose state row has already been evicted, fall through to `GET /auth/invite/post-redemption?uid=<userId>` and hand the returned `WfFinished` to `<AsWfFinish>` for envelope-shape parity — "already accepted", or "link already used" when the invitee set the password through the link but the run continues elsewhere; on a `404` keep showing the original error (the route answers unknown and still-pending, unused ids alike). See [REST Controllers — post-redemption](./controllers#get-auth-invite-post-redemption).
-
-An invite link answers `410` when the invite was cancelled, **replaced by a newer one**, or already used to set the password — branch on the body's `code` (`INVITE_CANCELLED` / `INVITE_REPLACED` / `INVITE_LINK_USED`) to tell the invitee to use their latest link, or to sign in. Past the password the run continues under a new token, so an invite page passes `persist-token="session"` and drops the link from its URL on `@link-used` (`<AsWfForm :initial-token="link" persist-token="session" @link-used="dropLink" />`): the token lives per tab in `sessionStorage`, a reload continues the run, and the token never reaches the URL or the history — see [Invites — once the password is set](./invites#after-the-password). With `inviteUsername: 'choose'` the first pause is `InviteChooseUsernameForm`; with `inviteDelivery: 'return-link'` the issuer's response carries `data.inviteLink` to display. See [Invites](./invites).
-
-## Custom config per request — variant headers
-
-To pick a server-side workflow preset per request, send a custom header via `:fetch-options` and re-key the form so it remounts when the choice changes:
+Call this once, where your front end starts:
 
 ```ts
-const fetchOptions = computed(() =>
-  variant.value ? { headers: { "x-wf-variant": variant.value } } : undefined,
-);
+// src/ui/main.ts
+import { installDynamicResolver } from "@atscript/ui-fns";
+
+installDynamicResolver();
 ```
 
-The server reads the header in its `AuthWorkflow` subclass (e.g. in an `@Injectable("FOR_EVENT")` constructor) to merge a variant config. Reference: [`packages/e2e-demo/src/ui/pages/WfPage.vue`](https://github.com/moostjs/aoothjs/blob/main/packages/e2e-demo/src/ui/pages/WfPage.vue).
+::: danger Without this line the forms lose texts and conditions
+Everything that a form computes is then missing: "Code sent to a…@shop.example", the QR code, the rules of a password. The [consent screen](./authz-consent) for other apps does not say **who** wants access. Fields that should be hidden appear. With server-side rendering, the server needs the line too.
+:::
 
-## Replacing a bundled form keeps the component string
+## The page {#page}
 
-If you swap a bundled form via `opts.forms.<slot>` (typically `extends` the bundled one), keep the `@ui.form.component '<Name>'` annotation on the field if you want the companion widget — the `:components` registration is keyed on the **string**, not the form class.
+::: code-group
 
-## See also
+```vue [Vue]
+<!-- src/ui/FlowPage.vue -->
+<script setup lang="ts">
+import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atscript/vue-aooth";
+import { createDefaultTypes } from "@atscript/vue-form";
+import { AsWfForm, type WfFinished } from "@atscript/vue-wf";
+import { computed } from "vue";
+import { useRoute, useRouter } from "vue-router";
 
-- [Workflows](./workflows) — the server side that emits these forms.
-- [Atscript Models](./atscript) — the bundled form catalogue + their annotations.
-- [atscript-ui docs](https://ui.atscript.dev) — `<AsWfForm>`, `<AsWfFinish>`, and the `@atscript/vue-aooth` component APIs.
+const { path = "/auth/trigger" } = defineProps<{ flow: string; path?: string }>();
+const types = createDefaultTypes();
+const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
+
+const route = useRoute();
+const router = useRouter();
+const query = computed(() => route.query as { wfs?: string; authz?: string });
+
+function dropLink() {
+  const { wfs: _used, ...rest } = route.query;
+  router.replace({ query: rest });
+}
+function finished(end: unknown) {
+  const { data, next, message } = end as WfFinished<{ userId?: string }>;
+  if (data?.userId && !next && !message) router.push("/"); // signed in
+}
+</script>
+
+<template>
+  <AsWfForm
+    :key="flow"
+    :path="path"
+    :name="flow"
+    :types="types"
+    :components="components"
+    :navigate="(url: string) => void router.push(url)"
+    :input="query.authz && !query.wfs ? { authz: query.authz } : undefined"
+    :initial-token="query.wfs"
+    :persist-token="query.authz ? undefined : 'session'"
+    @link-used="dropLink"
+    @finished="finished"
+  />
+</template>
+```
+
+```tsx [React]
+// src/ui/flow-page.tsx
+import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atscript/react-aooth";
+import { createDefaultTypes } from "@atscript/react-form";
+import { AsWfForm, type WfFinished } from "@atscript/react-wf";
+import { useNavigate, useSearchParams } from "react-router";
+
+const types = createDefaultTypes();
+const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
+
+export function FlowPage({ flow, path = "/auth/trigger" }: { flow: string; path?: string }) {
+  const navigate = useNavigate();
+  const [query, setQuery] = useSearchParams();
+  const wfs = query.get("wfs") ?? undefined;
+  const authz = query.get("authz");
+
+  function dropLink() {
+    query.delete("wfs");
+    setQuery(query, { replace: true });
+  }
+  function finished(end: unknown) {
+    const { data, next, message } = end as WfFinished<{ userId?: string }>;
+    if (data?.userId && !next && !message) navigate("/"); // signed in
+  }
+
+  return (
+    <AsWfForm
+      key={flow}
+      path={path}
+      name={flow}
+      types={types}
+      components={components}
+      navigate={(url) => navigate(url)}
+      input={authz && !wfs ? { authz } : undefined}
+      initialToken={wfs}
+      persistToken={authz ? undefined : "session"}
+      onLinkUsed={dropLink}
+      onFinished={finished}
+    />
+  );
+}
+```
+
+:::
+
+| Option         | For                                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `flow`         | the id of the [flow](./workflows): `auth/login/flow`, `auth/recovery/flow`, `auth/signup/flow` or `auth/invite/start` |
+| `path`         | `/auth/trigger`. The two flows for signed-in users have [routes of their own](./workflows)                            |
+| `components`   | the four special fields, see below                                                                                    |
+| `navigate`     | your router, for the pages of your app. Addresses of other sites are opened by the browser                            |
+| `input`        | what the flow gets at the start. `authz` is needed for [signing in other apps](./authorization-server#set-up)         |
+| `initialToken` | the token `wfs` from a [link in a mail](#links)                                                                       |
+| `persistToken` | a reload goes on where the user was. The token is kept for this tab only                                              |
+| `finished`     | a sign-in ends without a target, unless [the server names one](./login). Then the page decides                        |
+
+::: danger Never combine `input` with a token
+When the component has a token, from a link or from `persistToken`, it sends `input` as the **answer** to the form that is open. So data from the address of the page answers a question that the user has not read yet, and a foreign page can write that address. The bundled forms that only ask for a click [refuse such an answer](./forms#forms), your own steps may not. That is why the page above sets `input` only without `wfs`, and `persistToken` only without `authz`.
+:::
+
+If your app has [no cookies](./cookies#tokens-in-the-body), `finished` gets the tokens too, as `data.accessToken` and `data.refreshToken`. The two flows for signed-in users need `:fetch="api"`, your [`createAuthedFetch()`](/auth/client), so that an expired token is refreshed first. All other options are on [ui.atscript.dev](https://ui.atscript.dev/workflows/client).
+
+## The special fields {#components}
+
+A form names the component of such a field as a text. The **key** in `components` must be exactly this text:
+
+| Key               | Shows                                                                     | In                                                                 |
+| ----------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `AsPasswordRules` | the [rules for a password](/user/policy), ticked off while the user types | `SetPasswordForm`, `ChangePasswordForm`                            |
+| `AsConsentArray`  | a box for each open [consent](./consents). Hidden when there is none      | `SetPasswordForm`, `AskEmailForm`, `AskPhoneForm`, `TermsBumpForm` |
+| `AsQrCode`        | the QR code of the authenticator app, and the secret to type              | `EnrollTotpQrForm`                                                 |
+| `AsSsoProviders`  | the buttons ["Continue with Google"](./oauth). Hidden when there is none  | `LoginCredentialsForm`                                             |
+
+If a key is missing, the user gets an ordinary field instead, which is of no use here. Each of these forms can appear during a sign-in, so use the same list on every page, also on the [callback page](./oauth-callback).
+
+To draw a field yourself, put your own component under the same key. In a [form of your own](./forms), keep the annotation `@ui.form.component` on the field. The [UI docs](https://ui.atscript.dev/forms/aooth-components) describe the options of the four.
+
+## A page for each flow {#routes}
+
+These addresses are the defaults of the server:
+
+| Address    | Flow                 | Who sends people there                                                                                                                      |
+| ---------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/login`   | `auth/login/flow`    | most flows at their end, and [other apps](./authorization-server). Change it with [`loginUrl`](./config#authworkflowopts) and `loginPath()` |
+| `/recover` | `auth/recovery/flow` | "Forgot password?" on the login form                                                                                                        |
+| `/signup`  | `auth/signup/flow`   | "Sign up", once you [allow it](./signup)                                                                                                    |
+| yours      | `auth/invite/start`  | your administrators, and the [link in the mail](./invite-accept)                                                                            |
+
+## Links in mails {#links}
+
+A link has the token of its run in the address, `?wfs=…`. The page above passes it as `initialToken`, and takes it out of the address when the server has answered. Which page a link opens is set in [`buildMagicLinkUrl`](./flow-setup#trigger).
+
+For an invite link that was used already, ask [another route](./invite-accept#used-link) what happened, and show the answer with `<AsWfFinish>`.
+
+## Fill in the name for a forgotten password {#recover-page}
+
+"Forgot password?" goes to `/recover?username=ana@shop.example`, with what the user has typed. Pass it on in the **path**, and the field starts with it:
+
+```ts
+const path = `/auth/trigger?username=${encodeURIComponent(username)}`;
+```
+
+It works only for an email address. Nothing is looked up before the user sends the form, so it tells nobody who has an account. In `input` the value has no effect.
+
+## A button of your own {#actions}
+
+Buttons such as "Resend code" are part of the form. To fire one from outside, for example "Cancel" in the frame of a dialog, see [Host-fired actions](https://ui.atscript.dev/workflows/client#host-fired-actions).
+
+::: warning The browser must not choose the rules
+Do not let a header or a field of the page select a variant of a flow on the server, such as "without a second factor". Everybody can send it. Decide on the server, from the host name or the [account](./flow-policies).
+:::
+
+## Next steps
+
+- [Sign-In Flows](./workflows): the same without components, over HTTP
+- [Replace a Form](./forms)
+- [Messages and Languages](./messages)

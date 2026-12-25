@@ -1,142 +1,182 @@
-# @aooth/arbac & @aooth/arbac-core
+# Permissions: roles, routes, checks in code
 
-## Quick start
+`@aooth/arbac` (roles, engine) and `@aooth/arbac-moost` (routes, tables). Table controllers and everything a scope can hold: [db-controllers.md](db-controllers.md). Tokens with fewer rights, own scope fields, scopes in your own code: [scopes.md](scopes.md).
+
+## How it is decided
+
+1. Role names that are not registered are ignored (one warning). No known role: refused.
+2. **A deny wins, always**, however exact the allow is.
+3. Without a rule that allows: refused.
+4. The scopes of all rules that allow are added up (union). **A rule without a scope, or a scope `{}`, allows everything**, and makes the limits of the other rules void.
+
+- `*` matches within one part of a dotted name, `**` anything. `.allow("**", "*")` leaves out actions with a dot. Case counts.
+- No inheritance of roles, no priorities. Conditions go into the scope function.
+
+## Write a role
 
 ```ts
-import {
-  Arbac,
-  defineRole,
-  allowTableRead,
-  mergeScopeFilters,
-  unionProjections,
-} from "@aooth/arbac";
+// src/roles.ts
+import { defineRole, defineTableAccess } from "@aooth/arbac";
+import { type ArbacDbScope, MoostArbac } from "@aooth/arbac-moost";
+import type { Order } from "./shop.as";
 
-type Attrs = { dept: string };
-type Scope = { dept: string };
+type Attrs = { region?: string | null };
 
-const manager = defineRole<Attrs, Scope>()
-  .id("manager")
-  .name("Department Manager")
-  .use(allowTableRead("articles", { scope: (a) => ({ dept: a.dept }) }))
-  .allow("comments", "moderate")
-  .deny("articles", "publish")
+const sales = defineRole<Attrs, ArbacDbScope>()
+  .id("sales")
+  .use(
+    defineTableAccess<Attrs, ArbacDbScope<typeof Order>>("orders", {
+      // For every part. `null`: this rule allows nothing
+      scope: (user) =>
+        user.region ? { filter: { region: user.region }, projection: { margin: 0 } } : null,
+      read: true,
+      write: { ops: ["update"], scope: () => ({ allowedFields: ["customer", "total"] }) },
+      actions: { names: ["ship"], scope: () => ({ filter: { status: "paid" } }) },
+    }),
+  )
+  .allow("reports", "monthly") // a route of your own
   .build();
 
-const arbac = new Arbac<Attrs, Scope>();
-arbac.registerRole(manager);
-
-const user = { id: "u1", roles: ["manager"], attrs: { dept: "sales" } };
-
-const r = await arbac.evaluate({ resource: "articles", action: "query" }, user);
-// r = { allowed: true, scopes: [{ dept: "sales" }] }
-
-const denied = await arbac.evaluate({ resource: "articles", action: "publish" }, user);
-// denied = { allowed: false }   // no `scopes` key
-
-// Caller merges the scopes UNION-style:
-mergeScopeFilters([{ dept: "sales" }, { dept: "marketing" }]);
-// → { dept: { $in: ["sales", "marketing"] } }
-
-unionProjections({ name: 1, email: 1 }, { secret: 0 });
-// → { secret: 0 }   // includes cover the universe minus `secret`
+export const arbac = new MoostArbac<Attrs, ArbacDbScope>();
+arbac.registerRole(sales); // before the server starts; the same id replaces the role
 ```
 
-## Invariants
+| Function                                                  | Gives                                                                                                         |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `allowTableRead(res, { scope }?)`                         | all reads                                                                                                     |
+| `allowTableOps(res, ops, { scope }?)`                     | operations of the list: `read`, `meta`, `insert`, `update`, `replace`, `remove`                               |
+| `allowTableWrite(res, { scope }?)`                        | all writes **and all reads**                                                                                  |
+| `allowTableAction(res, name or names, { scope }?)`        | row actions (`@DbAction`)                                                                                     |
+| `defineTableAccess(res, { scope, read, write, actions })` | parts with a scope each                                                                                       |
+| `denyTableOps(res, ops)`                                  | takes operations away from everybody with the role                                                            |
+| `definePrivilege<Attrs, Scope>()((…args) => rules)`       | your own function for `.use()`; note the two calls. A rule is `{ resource, action, scope?, effect?: "deny" }` |
 
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | **Deny wins, period.** The engine runs the deny pass before the allow pass and short-circuits on the first match. No specificity weighting — a wildcard `deny` voids an exact-match `allow`. Caller-side ordering of `.allow()` / `.deny()` in a role does not change this.                                                                                                                                                                                                                                                         |
-| 2   | **Empty resolved roles → `{ allowed: false }` with NO `scopes` key.** `allowed: false` never carries `scopes` (not even `[]`). Conversely, `allowed: true` always carries `scopes` (possibly `[{}]`). Branch on `if (r.allowed)` and trust the discriminator.                                                                                                                                                                                                                                                                       |
-| 3   | **Universe sentinel `{}`.** An allow rule with NO `scope` fn pushes `{}` into the `scopes` array. Callers MUST interpret a `{}` element as "no restriction" — i.e. it widens the UNION to cover everything.                                                                                                                                                                                                                                                                                                                         |
-| 4   | **Scopes are UNION at the caller layer.** The engine concatenates every matching allow rule's scope into `scopes: TScope[]`. More roles = broader access (additive RBAC). Use `mergeScopeFilters` / `unionProjections` / `unionControlsPolicy` to fold the array into a single filter / projection / gate.                                                                                                                                                                                                                          |
-| 5   | **`userId` is stringified before scope fns.** The engine calls `rule.scope(userAttrs, String(user.id))`. Numeric IDs become strings inside scope callbacks; type them as `string` in your factories.                                                                                                                                                                                                                                                                                                                                |
-| 6   | **Rule order in `.build()` is preserved.** The builder pushes rules in call order; `.use(p1, p2)` splices each privilege's rules in-line. Order doesn't affect deny-wins, but it is observable when inspecting the emitted `TArbacRole`.                                                                                                                                                                                                                                                                                            |
-| 7   | **`.id()` is required.** Calling `.build()` without `.id()` throws `"Role id is required. Call .id() before .build()."`. The last `.id(x)` call wins.                                                                                                                                                                                                                                                                                                                                                                               |
-| 8   | **`definePrivilege` is a double-call factory.** First `()` binds `<TUserAttrs, TScope>`; second `(factory)` accepts `(...args) => TArbacRule[]`. Forgetting the first `()` defeats generic pinning and types collapse to `unknown`.                                                                                                                                                                                                                                                                                                 |
-| 9   | **No `scope` key is emitted when scope is omitted.** `.allow(r, a)` produces `{ resource, action }` — `scope` is absent, not `undefined`. Code that checks `'scope' in rule` is meaningful.                                                                                                                                                                                                                                                                                                                                         |
-| 10  | **`getProjectionMode` throws on mixed 1/0 in ONE projection.** A single projection `{a: 1, b: 0}` is rejected. ACROSS projections (`unionProjections({a:1}, {b:0})`) the mix is legal and well-defined.                                                                                                                                                                                                                                                                                                                             |
-| 11  | **Empty filter / empty projection = universal grant.** In any merge, `{}` short-circuits: `mergeScopeFilters([..., {}, ...]) === undefined`, `unionProjections(..., {}, ...) === {}`. Treat `{}` as "no constraint", not "match nothing".                                                                                                                                                                                                                                                                                           |
-| 11b | **Empty-scope rule (`normalizeScopes`).** Denied → `undefined`; allowed w/o `scopes` list → `[{}]`; a `scope` fn returning `undefined`/`null` contributes nothing (the type is `(attrs, userId) => TScope \| null \| undefined` on `.allow`, `allowTable*`, every `defineTableAccess` part — use it as "this user gets nothing from this rule", e.g. a missing tenant attr); allowed but nothing left (`scopes: []`) → `undefined` (deny). Normalize before `effectiveScope` — its empty list is the union identity (unrestricted). |
-| 12  | **`unionControlsPolicy` returns `{}` if ANY input scope omits `controls` entirely.** Silent-on-everything = full grant. Only when every scope opts into a `controls` map does per-key merging kick in.                                                                                                                                                                                                                                                                                                                              |
-| 13  | **CLI codegen needs runnable JS, not TS, for `--roles`.** `aoothjs-arbac-codegen --roles dist/roles.mjs ...` — build your roles file first, then run codegen as a `pretsc` step or against `dist/`.                                                                                                                                                                                                                                                                                                                                 |
-| 14  | **`allowTableAction(r, 'x')` ≡ `allowTableAction(r, ['x'])`.** Single name and `[name]` are interchangeable; both emit one rule per name with the same shared scope.                                                                                                                                                                                                                                                                                                                                                                |
-| 15  | **Action `*` matches anything WITHOUT a dot.** Single `*` is single-segment (`[^.]*`); use `**` for dotted actions like `db.read`. Same rule applies to resource patterns. The `.` separator is hard-coded in `arbacPatternToRegex`.                                                                                                                                                                                                                                                                                                |
-| 16  | **`.use()` accepts a mix of typed-scope privileges in one call — per-privilege scopes can be mixed.** A single `.use(...)` call accepts `ArbacDbScope<typeof Task>`, `ArbacDbScope<typeof Comment>`, etc., each carrying its own scope shape. The role-level `TScope` pin (`defineRole<Attrs, ArbacDbScope>()`) is upper-bound documentation of evaluate-time shape, not a structural assignability gate on each privilege.                                                                                                         |
+Rules:
 
-## Key imports
+- **One call per table and role.** `allowTableRead(…, { scope })` next to `allowTableWrite(…)` without a scope opens the table for reading.
+- In `defineTableAccess` the `filter` and `check` of a part and the shared ones must both hold; of every other key (`projection`, `allowedFields` …) the part's wins. `write: true` = insert, update, replace, remove.
+- **A missing attribute: return `null`, never put it into a filter.** `{ shop: null }` finds the rows without a shop, `{}` finds all.
+- **A scope function must not be `async`**: every request with it is a `500`. Load what it needs with the attributes of the user.
+- **A key that nobody knows is a `500`** on table controllers, `@DbAction` and `useArbacDbScope()`. Register own keys with `registerScopeFields()` ([scopes.md](scopes.md#own-scope-fields)).
+- TypeScript checks the keys of a scope only with the types at each function, `allowTableRead<Attrs, ArbacDbScope<typeof Order>>(…)`. **No type checks column names**: a misspelled `projection: { margn: 0 }` hides nothing (one line in the log). Prefer lists with `1`: they also hide columns that you add later. `0` and `1` in one projection are a `500`.
+- `projection` limits reading only. Writes need `allowedFields`.
+- Deny seldom. `.deny("orders", "delete")` denies nothing: the actions are `remove` and `removeComposite`. Use `denyTableOps`: `remove` covers both, `update` covers `PATCH` and `PUT`.
+- Never combine two filters with spread; use `conjoinScopeFilters(a, b)`.
+- Do not freeze roles.
+
+| Request                                              | Action                                               | Operation      |
+| ---------------------------------------------------- | ---------------------------------------------------- | -------------- |
+| `GET /query`, `/pages`, `/one/:id`, `/one?…`, `/geo` | `query`, `pages`, `getOne`, `getOneComposite`, `geo` | `read`         |
+| `GET /meta`, `/meta/form/…`                          | `meta`, `metaForm`                                   | `read`, `meta` |
+| `POST`, `PATCH`, `PUT`                               | `insert`, `update`, `replace`                        | the same       |
+| `DELETE /:id`, `DELETE ?…`                           | `remove`, `removeComposite`                          | `remove`       |
+| `POST /actions/<name>`                               | the name in `@DbAction`                              |                |
+
+A form that only inserts needs `["insert", "meta"]`.
+
+## Several roles
+
+**Rows and columns add up separately.** `sales` (own region, all columns) with `support` (all rows, one column) reads all columns of all rows. Hide the same columns in all roles of a table, or give one role per person, or make a second controller with its own resource: `@TableController(Order, { prefix: "support-orders", canonical: false }) @ArbacResource("support-orders")`.
+
+| Key                                         | Together                                                                                                                                        |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `filter`, `check`, `projection`, `controls` | what one role allows. A role **without** the key lifts the limit                                                                                |
+| `allowedFields`                             | the lists added up. A role without a list adds nothing, so a second role can make a user write **less**: give all writing roles a list, or none |
+| `set`                                       | all values; the role later in the user's list wins                                                                                              |
+| `nestedWrites`                              | added up                                                                                                                                        |
+| `checkRefs`                                 | only when every role asks for it                                                                                                                |
+| `with`                                      | of the roles that name the relation                                                                                                             |
+
+A role takes part only if it allows the action.
+
+Test without a server: `effectiveScope(normalizeScopes(await arbac.evaluate({ resource, action }, { id, roles, attrs }))!)`. Mistakes in a scope show at the first request, not at the start: try each role with one allowed and one refused request.
+
+## Roles and attributes of the user
+
+- `@arbac.role` marks the column with the role names (one; `AoothArbacUserCredentials` has it on `roles`), `@arbac.attribute` the columns that scopes may read. An empty column is `null` on SQL.
+- `AtscriptArbacUserProvider` reads them once per request ([getting-started.md](getting-started.md#wiring)); a role that changes counts from the next request. Options: `super(User, table, { extraSelect: ["username"], cache })`; override `extractAttrs(user)`, `extractRoles(user)`.
+- It finds the id by `@arbac.userId`, then `@db.table.preferredId.uniqueIndex`, then `@meta.id`. With a preferred id on the user table everybody gets a `403`: mark the id with `annotate User { @arbac.userId id }`.
+- Roles in a table of their own: extend `AoothUserCredentials`, put `@arbac.role @db.rel.from` on `roles: UserRole[]`, and `@arbac.userId` on the column of `UserRole` with the role name. You write these rows yourself.
+- Cache over requests: `new ArbacUserRecordCache({ ttlMs: 5_000 })` (from `@aooth/arbac-moost/atscript`), passed as `cache`, with `users.onUserWrite((id) => cache.invalidate(id))`. It hears only `UserService` in this process: a role taken away otherwise works up to `ttlMs` longer.
+- A provider without Atscript extends `ArbacUserProvider`: `getUserId()`, `getRoles(id)`, `getAttrs(id)`. An error in `getUserId()` is a `401`; `new UserAuthError("NOT_FOUND")` in the others is a `401`, any other error a `500`.
+
+## Protect routes
+
+`app.applyGlobalInterceptors(authGuardInterceptor(), arbacAuthorizeInterceptor)`. Then a route that no role allows is a `403`, also one that you add later. **Without the global interceptor `@ArbacResource` does nothing** on your own controllers, and a route that you add to a table controller is open.
 
 ```ts
-// Engine (zero-dep — re-exported by @aooth/arbac)
-import { Arbac, arbacPatternToRegex } from "@aooth/arbac";
-import type {
-  TArbacRole,
-  TArbacRule,
-  TArbacEvalResult,
-  TArbacCompiledRule,
-  TArbacRoleForResource,
-} from "@aooth/arbac";
+import { ArbacAction, ArbacResource, useArbac } from "@aooth/arbac-moost";
+import { Get } from "@moostjs/event-http";
+import { Controller } from "moost";
 
-// Builder
-import { defineRole } from "@aooth/arbac";
-import type { RoleBuilder } from "@aooth/arbac";
-
-// Privilege factories
-import {
-  definePrivilege,
-  allowTableRead,
-  allowTableWrite,
-  allowTableOps,
-  allowTableAction,
-  defineTableAccess,
-  TABLE_READ_ACTIONS,
-  TABLE_WRITE_ACTIONS,
-  TABLE_OP_ACTIONS,
-} from "@aooth/arbac";
-import type { TPrivilegeFunction } from "@aooth/arbac";
-
-// Scope merging
-import {
-  mergeScopeFilters,
-  unionProjections,
-  restrictProjection,
-  getProjectionMode,
-  isFieldAllowed,
-  unionControlsPolicy,
-} from "@aooth/arbac";
-import type { ControlGate, TProjection, TProjectionMode, TScopeFilter } from "@aooth/arbac";
-
-// DB scope algebra — every facet's union / conjunction rule, once
-import {
-  effectiveScope, // additive union of a scope list (filter, check, projection, controls, …), memoized
-  conjoinScopes, // restrict-only conjunction (attenuation); { fields } = custom scope field rules
-  DB_SCOPE_KEYS, // built-in scope keys; any other key is custom and needs a TScopeFieldRule
-  applyScopeFieldFilters, // fold custom fields' rowFilter into each scope's filter (arbac-moost does it per evaluation)
-  ScopeFieldConfigError, // thrown by conjoinScopes for a custom field without a rule
-  conjoinRowPolicies, // { filter, check } conjunction (defineTableAccess parts)
-  normalizeScopes, // evaluation outcome → scopes | undefined (deny) — the empty-scope rule
-  unionOutcomes,
-} from "@aooth/arbac";
-
-// NOTE: `ArbacDbScope` (the shape consumed by `AsArbacDbController`) is exported from
-// `@aooth/arbac-moost`, not from this package. The merge utilities above operate on
-// its `filter` / `projection` / `controls` fields.
-
-// Codegen — library API
-import { extractResourceActions, generateResourceTypes } from "@aooth/arbac";
-import type { TCodegenOptions, TResourceActionMap } from "@aooth/arbac";
-
-// Codegen — CLI is installed via `bin`: `aoothjs-arbac-codegen`
+@Controller("reports")
+@ArbacResource("reports")
+export class ReportsController {
+  @Get("monthly")
+  @ArbacAction("read")
+  async monthly() {
+    const { allowed } = await useArbac().evaluate({ resource: "reports", action: "margins" });
+    return allowed ? { total: 1380, margin: 406 } : { total: 1380 };
+  }
+}
 ```
 
-## References — load only what's needed
+- Resource: `@ArbacResource` on the method, on the class, `@Id` of the class, class name. Action: `@ArbacAction` on the method, `@DbAction` name, `@ArbacAction` on the class, `@Id` of the method, method name. The path does not count.
+- `@Public()` (from `@aooth/auth-moost`) switches off sign-in **and** permission. The ready routes of table controllers still ask the roles; own routes on such a controller are open then.
+- No permission for "everybody signed in": give a common role in `extractRoles()`.
+- Each step of a flow is checked by itself: the same `@ArbacResource` and `@ArbacAction` on the flow and on every step, or `@Public()`.
+- `401` nobody signed in (`ARBAC_NOT_AUTHORIZED`), `403` no role allows it (`ARBAC_INSUFFICIENT_PRIVILEGES`), `500` roles cannot be loaded or a role has a mistake (log).
+- WebSocket messages and commands are checked too. A refused message answers `{ code: 500, message: "Internal Error" }`.
+- `@ArbacAuthorize()` installs the check for one class or method, in an app that must not have it globally.
 
-| Domain           | File                                     | When                                                                                                                                                                                                 |
-| ---------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| First contact    | [getting-started.md](getting-started.md) | Install, smallest end-to-end example, vocabulary table (role/rule/resource/scope/universe sentinel), `*` vs `**` wildcard matching with examples                                                     |
-| Engine + builder | [builder.md](./builder.md)               | `Arbac` class lifecycle, `defineRole().id/.name/.describe/.allow/.deny/.use/.build`, `definePrivilege` double-call pattern, `allowTable*` / `allowTableOps` / `defineTableAccess`, action vocabulary |
-| Scope merging    | [scopes.md](./scopes.md)                 | `mergeScopeFilters` (`$in` optimization + `$or` fallback), `unionProjections` truth table, `restrictProjection`, `unionControlsPolicy`, `ArbacDbScope` shape                                         |
-| Codegen          | [codegen.md](./codegen.md)               | `extractResourceActions`, `generateResourceTypes`, the `aoothjs-arbac-codegen` CLI, build-step (`pretsc`) wiring, wildcard handling, sample output                                                   |
+Permissions of the bundled parts:
 
-## See also
+| Rule                                                                       | For                                                                                 |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `.allow("auth.change-password", "self")`, `.allow("auth.add-mfa", "self")` | own password, own second factor                                                     |
+| `.allow("auth.sessions", "read")`, `"revoke"`                              | own sessions                                                                        |
+| `.allow("auth.sessions", "readAny")`                                       | the sessions of **every** user                                                      |
+| `.allow("auth.invite", "start")`                                           | invite. **Set `invitableRoles` first**: without it this gives any role, `admin` too |
+| `.allow("auth.invite", "assign:sales")`                                    | give the role `sales`, with `invitableRoles` set                                    |
 
-Reference docs: https://aooth.moost.org/arbac/. Source: https://github.com/moostjs/aoothjs.
+Never `"*"` on `auth.sessions` or `auth.invite`.
+
+## In a handler
+
+- `useArbac().evaluateOrThrow({ resource, action })`: `403 ARBAC_FORBIDDEN`. Without names: the permission of the route.
+- **A scope does nothing by itself.** In a route of your own apply it: `const scope = await useArbacDbScope<typeof Order>()`, then `table.findMany({ filter: scope.filter(own) })`; columns and writes: [db-controllers.md](db-controllers.md#own-routes). Never take only `getScopes()[0]`.
+- `const { userId, effectiveRoles, roles, attrs } = await useArbac().principal<Attrs>()`. Decide by `effectiveRoles`, never by `roles`: a token with fewer rights still has all of them there. Better ask for a permission.
+
+## Audit log
+
+Nothing is written by itself. Two interceptors with priority `TInterceptorPriority.BEFORE_ALL` (`defineAfterInterceptor`, `defineErrorInterceptor`) see all requests, refused ones too. Record only `current().get(eventTypeKey) === "http"`: interceptors also run for each step of a flow. Unknown addresses arrive as resource `Moost` without an action. Sign-ins come from `afterLogin()`, wrong passwords from a `UserService` subclass. Never save the typed name or the query string. Recipe: <https://aooth.moost.org/moost/audit>.
+
+## Types from the roles
+
+`npx aoothjs-arbac-codegen --roles src/role-list.ts --output src/generated/permissions.ts` writes `Resource`, `Action`, `ResourceActionMap`. The file exports the built roles as `roles` or by default, and must load in plain Node.js (22.18 for TypeScript, no `.as` import, `import type` for types). Names with a wildcard are left out; a resource with only such actions gets `string`. From code: `generateResourceTypes(extractResourceActions(roles))`.
+
+## Without Moost
+
+```ts
+import { Arbac, defineRole, effectiveScope, normalizeScopes } from "@aooth/arbac";
+
+type Attrs = { region: string };
+type Scope = { filter?: { region: string } };
+
+const arbac = new Arbac<Attrs, Scope>();
+arbac.registerRole(
+  defineRole<Attrs, Scope>()
+    .id("sales")
+    .allow("orders", "read", (user) => ({ filter: { region: user.region } }))
+    .build(),
+);
+
+export async function ordersFilter(user: { id: string; roles: string[]; attrs: Attrs }) {
+  const answer = await arbac.evaluate({ resource: "orders", action: "read" }, user);
+  const scopes = normalizeScopes(answer);
+  if (!scopes) throw new Error("Not allowed"); // your 403
+  return effectiveScope(scopes).filter; // undefined: all rows
+}
+```
+
+`attrs` may be a function `(id) => attrs`, also async. Use resource names from a fixed list, never one per row.

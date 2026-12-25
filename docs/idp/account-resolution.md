@@ -1,128 +1,143 @@
-# Account Resolution & Linking
+---
+description: Google says who somebody is - which account do they get? Known, new, or the one with the same address; user names, trust in an email address, and the settings that let strangers in.
+---
 
-Once a provider returns a verified `NormalizedProfile`, `FederatedLoginService` maps it to one of your users. This is the security-critical heart of federated login — getting the account-matching policy wrong is a classic account-takeover vector — so the defaults are conservative.
+# Which Account a Sign-In Gets
 
-## `FederatedLoginService.resolveUser`
+`resolveUser()` takes the checked profile of a provider and answers with one of your accounts:
 
 ```ts
-import { FederatedLoginService } from "@aooth/idp";
+import { FederatedLoginService, type NormalizedProfile } from "@aooth/idp";
+import { FederatedIdentityStoreMemory, UserService, UserStoreMemory } from "@aooth/user";
 
-const svc = new FederatedLoginService({
-  users, // a concrete @aooth/user UserService
-  federated, // a FederatedIdentityStore (below)
-  policy, // a FederatedPolicy (below) — optional, safe defaults applied
+const users = new UserService(new UserStoreMemory());
+const logins = new FederatedLoginService({
+  users,
+  federated: new FederatedIdentityStoreMemory(),
+  policy: { allowSignup: false },
 });
 
-const outcome = await svc.resolveUser(profile);
+export const accountOf = (profile: NormalizedProfile) => logins.resolveUser(profile);
 ```
 
-`resolveUser` returns a **discriminated outcome** so the caller (the Moost [`auth/login/flow`](../moost/oauth) `sso-callback` step) can branch cleanly:
+In a Moost app the sign-in flow calls it, and you give only the [policy](#policy).
 
-| `outcome.kind` | When                                                               | Carries           |
-| -------------- | ------------------------------------------------------------------ | ----------------- |
-| `linked`       | `(provider, subject)` is already linked.                           | `userId`          |
-| `created`      | No match → a fresh account was created, **activated**, and linked. | `userId`, `isNew` |
-| `auto-linked`  | Email matched an existing account and policy auto-linked it.       | `userId`          |
-| `needs-link`   | Email matched, but proof-of-control is required before linking.    | `candidateUserId` |
-| `denied`       | `signup-disabled` (no match, signup off) or `email-unavailable`.   | `reason`          |
+| Question, in this order                         | Answer                                                                 | `kind`                               |
+| ----------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------ |
+| Is this provider account connected with a user? | that user                                                              | `linked`                             |
+| Does a user have this email address?            | the user must [prove](/moost/oauth-linking) that it is the same person | `needs-link`, with `candidateUserId` |
+| the same, with `auto-link-if-verified`          | that user, connected from now on                                       | `auto-linked`                        |
+| Neither, and `allowSignup` is on                | a new account, active and without a password                           | `created`                            |
+| Neither, and it is off                          | nobody                                                                 | `denied`                             |
 
-The resolution order is: **(1)** known `(provider, subject)` → `linked`; **(2)** email match via `users.findByHandle(profile.email)` — the account must hold that very address (case aside), a look-alike a loose collation lets through is no match → governed by policy; **(3)** otherwise create. Every resolved outcome (`linked` / `created` / `auto-linked`) refreshes the row's display snapshot and stamps `lastLoginAt` via `touchLogin`.
+A user "has" an address if it is their user name, or stands in the column with [`@aooth.user.email`](/guide/atscript-db#email-and-phone). How strictly the letters are compared is up to your database: SQLite does not find `ana@shop.example` for `Ana@shop.example`.
 
-Two deliberate behaviors on a fresh `created`:
+If your user table has columns that every row needs, `roles` for example, pass them for a new account: `resolveUser(profile, { prepare: () => ({ roles: [] }) })`. In Moost that is [`prepareUser()`](/moost/oauth#signup).
 
-- **The new account is activated.** `UserService.createUser` defaults to `active: false`; a federated signup auto-activates it — the IdP vouching for the identity _is_ the activation.
-- **The provider email is NOT promoted to the account login handle.** The verified email is stored on the federated row; promoting it to the unique `email`/`username` handle is a gated concern for the workflow layer, not this service. This avoids a reverse auto-claim and email-uniqueness collisions.
+`resolveUser()` does not look whether the account is locked or deactivated, and asks for no second factor. The flow in Moost does both afterwards. [Without Moost](./without-moost) you do it.
 
-Account-state gating (`active`/`locked`), MFA, consent, and enrollment are **not** done here — they run as the login-workflow tail after the resolved `userId` is set (the Moost integration).
+## The policy {#policy}
 
-## `FederatedPolicy` — the account-matching knob
+| Field                    | Default                                              | Meaning                                                                          |
+| ------------------------ | ---------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `allowSignup`            | `true`                                               | who is unknown gets an account                                                   |
+| `emailMatch`             | `"require-interactive-link"`                         | what happens when a user has the address already                                 |
+| `trustEmailVerifiedFrom` | `[]`                                                 | ids of the providers for `auto-link-if-verified`. It has no other effect         |
+| `usernameStrategy`       | the address if it is verified, else `google:110169…` | the user name of a new account. If it is taken, the account gets the second form |
+
+::: danger `allowSignup` is on by default
+Everybody with a Google account can then create an account in your app. The switch for [sign-up with a password](/moost/signup) does not change that. Set `false` if people come by invitation, or [check the organization](/moost/oauth#one-company).
+:::
+
+## The same address: three ways {#email-match}
+
+- **`"require-interactive-link"`** asks for a proof. Keep it if you are not sure.
+- **`"create-separate"`** ignores the address and makes a second account. The two never meet, unless the user [connects them](/moost/oauth-linking#connect).
+- **`"auto-link-if-verified"`** connects without a question, if the provider is in `trustEmailVerifiedFrom` and says that the address is verified. In all other cases it asks for the proof.
+
+::: danger `auto-link-if-verified` can hand an account to an attacker
+Somebody creates an account with the address of Ana, and a password of their own. Later Ana signs in with Google, and lands **in this account**. The password of the attacker goes on working, and they read all that Ana does.
+
+So use it only if nobody can have an address that they did not prove:
+
+- Accounts are made by [sign-up](/moost/signup), which sends a code, by an [invite](/moost/invites), or by your own staff. An account where the user simply typed an address breaks the rule.
+- The column with `@aooth.user.email` counts like the user name. Users must not write it themselves, in a profile form for example, before a code has confirmed the new address.
+:::
+
+## Trust in an address {#email-trust}
+
+Google and Apple check who owns an address. A directory of a partner company perhaps does not, and still says `email_verified: true`. Then its administrator can make up a user `ceo@shop.example`. If nobody has this address yet, the new account gets three things that look proven:
+
+- the user name `ceo@shop.example`, which is a name for the sign-in and for "forgot password"
+- `account.verifiedEmail`, the address for security notices
+- `emailVerified: true` in `prepareUser()`, from which your code may derive a role
+
+`trustEmailVerifiedFrom` does not prevent that. For such a provider, set two things. The user names, in the policy:
 
 ```ts
-interface FederatedPolicy {
-  emailMatch?: "create-separate" | "auto-link-if-verified" | "require-interactive-link";
-  allowSignup?: boolean; // default true
-  usernameStrategy?: (p: NormalizedProfile) => string; // default: the email when emailVerified, else `${provider}:${subject}`
-  trustEmailVerifiedFrom?: string[]; // default []
+import type { FederatedPolicy, NormalizedProfile } from "@aooth/idp";
+
+const checksAddresses = new Set(["google", "apple"]);
+
+export const policy: FederatedPolicy = {
+  usernameStrategy: ({ provider, subject, email, emailVerified }: NormalizedProfile) =>
+    checksAddresses.has(provider) && emailVerified && email ? email : `${provider}:${subject}`,
+};
+```
+
+And the other two, in your [sign-in class](/moost/flow-setup) of a Moost app:
+
+```ts
+protected override resolveFederatedEmailTrust(ctx: AuthWfCtx, profile: FederatedProfileSnapshot) {
+  const checked = checksAddresses.has(ctx.oauth?.provider ?? "");
+  return checked && super.resolveFederatedEmailTrust(ctx, profile);
 }
 ```
 
-`emailMatch` (default **`require-interactive-link`**) decides what happens when a federated login matches an existing local account **by email**:
+## User names and addresses {#user-names}
 
-- **`require-interactive-link`** (default, safest) — never silently merge. `resolveUser` returns `needs-link` with the matched `candidateUserId`; the caller must prove control before linking. The bundled Moost wiring handles this with a [`prove-control` step](../moost/oauth#needs-link-interactive-account-completion) — re-enter the account's password, or (passwordless) verify an OTP sent to the account's OWN confirmed channel.
-- **`auto-link-if-verified`** — link automatically, but **only** when `profile.emailVerified === true` **and** `profile.provider` is in `trustEmailVerifiedFrom`. A deliberate security downgrade; if the conditions are not met it falls back to `needs-link` (never a silent duplicate).
-- **`create-separate`** — ignore the email match entirely and create a fresh account.
+- The name does not follow later changes at the provider. The address, name and picture in the table of the connected accounts are updated at each sign-in; use them only to show them.
+- The address is not written to your own email column. Return it from [`prepareUser()`](/moost/oauth#signup) if you want it there, and only when `emailVerified` is `true`.
+- An account without a password can get one by [recovery](/moost/recovery), if it has an address.
 
-`allowSignup: false` (invite-only) makes an unmatched identity return `denied` instead of creating an account.
+## Connect an account yourself {#link}
 
-> **Only add a provider to `trustEmailVerifiedFrom` if it owns and strictly verifies the email and never recycles the `sub`↔email binding.** Generic/custom OIDC issuers should stay out by default.
-
-## Interactive linking — `linkIdentity`
-
-Completes a `needs-link` outcome (or a "connect account" action) by attaching `(provider, subject)` to an **already-authenticated** user:
+After you made sure who the user is, for example by their password:
 
 ```ts
-await svc.linkIdentity({ provider: "google", subject: "sub-9", userId, profile });
-```
-
-It is idempotent when the identity is already that user's, and throws `UserAuthError('ALREADY_EXISTS')` when the identity is linked to a **different** user — the confused-deputy / account-injection guard. The CSRF / state↔session binding that proves the request truly speaks for `userId` is the controller's responsibility (the Moost integration).
-
-## The account-linking table — `FederatedIdentityStore`
-
-The one new piece of persistent state, exported from [`@aooth/user`](../user/). It maps a provider account `(provider, subject)` to a user `id`, with a display snapshot refreshed on each login:
-
-```ts
-import { FederatedIdentityStore, FederatedIdentityStoreMemory } from "@aooth/user";
-import { FederatedIdentityStoreAtscriptDb } from "@aooth/user/atscript-db";
-```
-
-- `FederatedIdentityStoreMemory` — in-memory reference impl for tests.
-- `FederatedIdentityStoreAtscriptDb` — `@atscript/db`-backed; the shipped `AoothFederatedIdentity` `.as` model declares the compound-unique `(provider, subject)` index.
-
-The owning `userId` is a **plain indexed column, not a hard FK** — `@aooth/user` can't know your concrete user table. GDPR cleanup is an explicit `FederatedIdentityStore.deleteAllForUser(userId)`, not a DB cascade. See [User — Stores](../user/stores) for the store contract and the API reference for the full method surface.
-
-## The registry — `OAuthProviderRegistry`
-
-Holds the configured providers + the policy + shared verification config, resolves a provider by id, and builds the fixed `redirect_uri`:
-
-```ts
-import { OAuthProviderRegistry, GoogleProvider } from "@aooth/idp";
-
-const registry = new OAuthProviderRegistry({
-  baseUrl: process.env.PUBLIC_URL!, // redirect_uri = baseUrl + callback path
-  stateSecret: process.env.AOOTH_OAUTH_STATE_SECRET!, // signs the state JWT
-  providers: [new GoogleProvider({ clientId, clientSecret })],
-  policy: { emailMatch: "require-interactive-link", trustEmailVerifiedFrom: ["google"] },
-  // shared, injected into each provider unless it set its own: clockToleranceSec, jwks, clock, fetch
+await logins.linkIdentity({
+  provider: profile.provider,
+  subject: profile.subject,
+  userId, // from the session, never from the request
+  profile,
 });
-
-registry.require("google"); // → provider, or throws OAuthError('UNKNOWN_PROVIDER')
-registry.redirectUri("google"); // → `${baseUrl}/auth/oauth/google/callback`
 ```
 
-Shared config is injected into each provider that opts in (a provider's own constructor value always wins). The Moost integration DI-binds this registry; here it is a plain object.
+If the provider account belongs to another user already, it throws `UserAuthError` with the type `ALREADY_EXISTS`. For the same user it changes nothing.
 
-## PKCE & signed state {#pkce-signed-state}
+## Where the connections are {#the-account-linking-table-federatedidentitystore}
 
-The browser-bounce primitives (used by the [`OAuthController`](../moost/oauth)):
+In production, `FederatedIdentityStoreAtscriptDb` from `@aooth/user/atscript-db` keeps them in a [table](/moost/oauth#_2-the-table-and-the-providers); `FederatedIdentityStoreMemory` is for tests. A provider account belongs to at most one user. When you delete a user, call `deleteAllForUser(userId)`.
 
-```ts
-import { createPkcePair, generateNonce, signState, verifyState } from "@aooth/idp";
+## State and PKCE {#pkce-signed-state}
 
-const { verifier, challenge } = createPkcePair(); // S256
-const state = await signState({ random, provider: "google", redirect: "/home" }, secret);
-const payload = await verifyState(state, secret); // throws STATE_EXPIRED / STATE_INVALID
-```
-
-`signState` produces a compact HS256 JWT binding `random` + `provider` + `redirect` (and optionally the PKCE `verifier`, OIDC `nonce`, a server-side `handle`, or the initiating `userId` for `/link`). `verifyState` pins `HS256` and is tamper-evident.
+`providers.signState()` and `verifyState()` protect the way to the provider and back, for ten minutes. In a Moost app you never call them. [Use It Without Moost](./without-moost) shows how they work together.
 
 ## Errors {#errors}
 
-`OAuthError` carries a stable `type` (RFC §8 taxonomy) with benign default messages so a controller can fail soft without leaking CSRF-vs-expiry:
+An `OAuthError` has a `type`. Users should see the same text for all of them.
 
-`UNKNOWN_PROVIDER` · `INVALID_CONFIG` · `STATE_INVALID` · `STATE_EXPIRED` · `PROVIDER_DENIED` · `EXCHANGE_FAILED` · `JWKS_FAILED` · `ID_TOKEN_INVALID` · `EMAIL_UNAVAILABLE`.
+| `type`                           | What happened                                                                                                                    |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `INVALID_CONFIG`                 | an option is missing, a key cannot be read, or the `issuer` is not the one that the provider names                               |
+| `UNKNOWN_PROVIDER`               | no provider with this id                                                                                                         |
+| `STATE_INVALID`, `STATE_EXPIRED` | the `state` is not from you, or older than ten minutes                                                                           |
+| `EXCHANGE_FAILED`                | the provider refused the code, or could not be reached                                                                           |
+| `JWKS_FAILED`                    | the keys or the settings of the provider could not be read. Nobody gets in meanwhile. Watch this one: it is an outage, no attack |
+| `ID_TOKEN_INVALID`               | the ID token failed [a check](./providers#checks)                                                                                |
 
-## See also
+## Next steps
 
-- [Providers](./providers) — where the verified `NormalizedProfile` comes from.
-- [User — Stores](../user/stores) · [User — Credentials Model](../user/credentials) — the `FederatedIdentityStore` and the user record.
-- [API reference](/api/idp) — full signatures.
+- [Connect Provider Accounts](/moost/oauth-linking)
+- [Use It Without Moost](./without-moost)
+- [API](/api/idp)

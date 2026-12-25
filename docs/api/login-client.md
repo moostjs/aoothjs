@@ -1,66 +1,81 @@
-# `@aooth/login-client` API Reference
+---
+description: Every export of @aooth/login-client - authorize() signs a user in through the browser and returns a token to a command line tool, with an example, all options and all errors.
+---
 
-Complete export reference for `@aooth/login-client`. See [Authorization Server](/moost/authorization-server) for the server half this package talks to — Tier 1 (CLI loopback) is the primary use case. Every public symbol lives in `packages/login-client/src/index.ts`. Zero runtime dependencies — Node built-ins + global `fetch` only.
+# @aooth/login-client
 
-## Functions
+Signs a user in to a command line tool. It opens the browser, waits on a free port of `127.0.0.1`, and exchanges the code for a token. It has no dependencies and needs Node.js 18 or newer. Guide, with the server side: [Sign In from a CLI](/moost/authz-cli).
 
-### `authorize`
-
-```ts
-async function authorize(opts: AuthorizeOptions): Promise<AuthorizeResult>;
+```bash
+npm install @aooth/login-client
 ```
 
-The package's single entry point: obtains a token from an aoothjs authorization server by driving the user through a **browser login** and catching the redirect on a one-shot ephemeral **loopback** HTTP server (`127.0.0.1`, random port — the `gh auth login` pattern). Generates `state` + a PKCE S256 challenge, opens (or surfaces) the authorize URL, awaits the callback, verifies `state`, exchanges the code at `tokenUrl`, and optionally confirms the token against `statusUrl`. Throws `AuthorizeError` on every failure path. Also reusable as a generic "Sign in with the main app" hatch — only the `redirect_uri` differs; the flow is identical.
+```js
+import { authorize, AuthorizeError } from "@aooth/login-client";
 
-## Types
-
-### `AuthorizeOptions`
-
-```ts
-interface AuthorizeOptions {
-  authorizeUrl: string; // the server's GET /auth/authorize URL
-  tokenUrl: string; // the server's POST /auth/token URL
-  clientId?: string; // registered client id; OMIT for a public/loopback client (PKCE is the binding)
-  scope?: string[]; // joined with spaces into the `scope` param
-  openBrowser?: boolean; // default true; false for headless/SSH — pair with onUrl
-  onUrl?: (url: string) => void; // ALWAYS invoked with the authorize URL (fallback print)
-  statusUrl?: string; // optional GET confirmation with the bearer (e.g. /auth/status)
-  timeoutMs?: number; // callback wait — default 300_000 (5 min)
-  signal?: AbortSignal; // abort the wait early (e.g. SIGINT)
+try {
+  const { accessToken, userId } = await authorize({
+    authorizeUrl: "https://shop.example/auth/authorize",
+    tokenUrl: "https://shop.example/auth/token",
+    statusUrl: "https://shop.example/auth/status",
+    onUrl: (url) => console.log(`If no browser opens, open this address:\n${url}`),
+  });
+  console.log(`Signed in as ${userId}`);
+  // Keep `accessToken` in the keychain, or in a file that only this user can read
+} catch (error) {
+  if (!(error instanceof AuthorizeError)) throw error;
+  console.error(`Sign-in failed: ${error.code}`);
+  process.exitCode = 1;
 }
 ```
 
-`onUrl` fires even when `openBrowser` is `true`, so a CLI can always print a "or open this URL" fallback line. On a `statusUrl` 200, the helper adopts its `userId` when the token response did not carry one; a non-200 throws `status_check_failed`. **Don't send `clientId` for a Tier 1 loopback login** — the server rejects a spurious `client_id` on a code minted for a public loopback client.
+::: warning The token is not stored
+`authorize()` only returns it. It can do all that the user can do, so write it to a file with the mode `0600`, never into the folder of a project.
+:::
 
-### `AuthorizeResult`
-
-```ts
-interface AuthorizeResult {
-  accessToken: string; // send as `Authorization: Bearer <accessToken>`
-  expiresIn?: number; // seconds, as reported by the token endpoint
-  idToken?: string; // OIDC id_token when the server is a Tier-2 OIDC provider (opaque here)
-  userId?: string; // from the token response or the statusUrl confirmation
-}
-```
-
-### `AuthorizeError`
+## `authorize(opts)` {#authorize}
 
 ```ts
-class AuthorizeError extends Error {
-  readonly code: AuthorizeErrorCode;
-  constructor(code: AuthorizeErrorCode, message: string);
-}
+function authorize(opts: AuthorizeOptions): Promise<AuthorizeResult>;
 ```
 
-Every `authorize()` failure throws this — branch on `.code`, not the message.
+One sign-in. It creates `state` and the PKCE pair itself, and checks that the answer belongs to them.
 
-### `AuthorizeErrorCode`
+### `AuthorizeOptions` {#authorizeoptions}
 
-```ts
-type AuthorizeErrorCode =
-  | "provider_denied" // callback carried ?error= (e.g. the user declined)
-  | "state_mismatch" // callback state ≠ generated state (CSRF / instance mismatch)
-  | "exchange_failed" // POST /token failed (non-2xx, network, malformed body)
-  | "timeout" // no callback before timeoutMs (or `signal` aborted)
-  | "status_check_failed"; // statusUrl confirmation returned non-200
-```
+| Option         | Default   | Meaning                                                                                                                                                         |
+| -------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `authorizeUrl` | required  | `GET /auth/authorize` of your server                                                                                                                            |
+| `tokenUrl`     | required  | `POST /auth/token` of your server                                                                                                                               |
+| `onUrl`        | none      | is called with the address of the sign-in, before the browser opens                                                                                             |
+| `openBrowser`  | `true`    | `false` only calls `onUrl`                                                                                                                                      |
+| `statusUrl`    | none      | is asked with the new token, to check it. `GET /auth/status` also tells the `userId`                                                                            |
+| `scope`        | none      | a list of scopes to ask for                                                                                                                                     |
+| `timeoutMs`    | 5 minutes | how long to wait for the browser                                                                                                                                |
+| `signal`       | none      | an `AbortSignal` to stop earlier                                                                                                                                |
+| `clientId`     | none      | only for a server that knows your tool by an id. With the [policy for command line tools](/moost/authz-cli#the-server) leave it out, or the exchange is refused |
+
+The browser must run on the same computer as the tool.
+
+### `AuthorizeResult` {#authorizeresult}
+
+| Field         | Meaning                                                          |
+| ------------- | ---------------------------------------------------------------- |
+| `accessToken` | send it as `Authorization: Bearer <accessToken>`                 |
+| `expiresIn`   | seconds until it expires, if the server tells it                 |
+| `idToken`     | an identity token, if the server sent one. It is **not** checked |
+| `userId`      | from the answer of the server, or from `statusUrl`               |
+
+If the server also sends a refresh token, it is dropped. When the token has expired, sign in again.
+
+## `AuthorizeError` {#authorizeerror}
+
+An `Error` with a `code` of the type `AuthorizeErrorCode`:
+
+| `code`                | What happened                                                                                                              |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `provider_denied`     | the server sent an error back, for example because the user clicked "Deny"                                                 |
+| `state_mismatch`      | the answer belongs to another sign-in                                                                                      |
+| `exchange_failed`     | the server refused the code, answered without a token, or could not be reached. Also when `signal` stops it at this moment |
+| `timeout`             | no answer within `timeoutMs`, or `signal` stopped the wait                                                                 |
+| `status_check_failed` | `statusUrl` did not answer with a success                                                                                  |
