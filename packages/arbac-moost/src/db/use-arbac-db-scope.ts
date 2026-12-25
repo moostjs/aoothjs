@@ -111,7 +111,8 @@ export interface ArbacDbScopeHelpers<T = unknown> {
  * `@DbAction` handlers that query the table directly. Resolves the event's
  * scopes once (the ones the authorize interceptor cached, else an ARBAC
  * evaluation of the current resource/action) — a deny, or an allowed
- * evaluation with no scope left, throws 403.
+ * evaluation with no scope left, throws 403; a scope with a key nobody
+ * registered (`MoostArbac.registerScopeFields`) is a neutral 500.
  *
  * @example
  * ```ts

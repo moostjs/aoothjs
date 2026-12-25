@@ -164,9 +164,10 @@ export async function resolveRequestScopes(): Promise<ArbacDbScope[]> {
         }),
   );
   if (!scopes) throw insufficientPrivileges(arbac.resource, arbac.action);
+  // On a plain controller too: whoever asks here (`useArbacDbScope()`) reads DB scopes.
+  await refuseUnknownScopeKeys(scopes, arbac.resource, arbac.action);
   const { instance } = requireControllerContext(ctx);
   if (isDbController(instance)) {
-    await refuseUnknownScopeKeys(scopes, arbac.resource, arbac.action);
     checkProjectionFields(scopes, readableOf(instance), arbac.resource, arbac.action);
   }
   if (fromInterceptor === undefined) arbac.setScopes(scopes);

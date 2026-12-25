@@ -27,8 +27,9 @@ export class MoostArbac<TUserAttrs extends object, TScope extends object> extend
 
   /**
    * Register the custom (declaration-merged) fields of the scopes. An ARBAC DB
-   * controller refuses a scope with a key that is neither built in nor
-   * registered (a generic 500, the details logged).
+   * controller, and `useArbacDbScope()` on any controller, refuses a scope with
+   * a key that is neither built in nor registered (a generic 500, the details
+   * logged).
    *
    * `conjoin` is used wherever two scope lists are conjoined into one composite
    * scope (credential attenuation, and the `with` sub-scopes it builds). A
@@ -109,8 +110,8 @@ export class MoostArbac<TUserAttrs extends object, TScope extends object> extend
     this.warnedFields.add(field);
     console.warn(
       `[arbac] Scope field "${field}" has no rule registered with registerScopeFields: ` +
-        "it reaches only your own code, and a DB controller or an attenuated request that " +
-        "gets it fails with 500.",
+        "it reaches only your own code, and a DB controller, useArbacDbScope() or an attenuated " +
+        "request that gets it fails with 500.",
     );
   };
 

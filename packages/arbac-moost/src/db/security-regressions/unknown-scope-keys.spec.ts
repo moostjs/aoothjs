@@ -22,6 +22,7 @@ import { ArbacAction, ArbacResource } from "../../arbac.decorator";
 import { MoostArbac } from "../../moost-arbac";
 import { AsArbacDbController } from "../as-arbac-db-controller";
 import { AsArbacJsonValueHelpController } from "../as-arbac-value-help-controller";
+import { useArbacDbScope } from "../use-arbac-db-scope";
 import { RpTask, RpUser } from "./fixtures/rel-fixtures.as";
 import { createSpace, type Harness, one, seed, send } from "./relations-harness";
 
@@ -62,6 +63,12 @@ class AppController {
   @ArbacAction("query")
   scopes() {
     return useArbac().getScopes();
+  }
+
+  @Get("filter")
+  @ArbacAction("query")
+  async filter() {
+    return (await useArbacDbScope()).filter();
   }
 }
 
@@ -174,6 +181,34 @@ describe("where a scope of a DB controller is read", () => {
   });
 });
 
+// WHY: `filter()` answered `{}` for `{ dept }` — "no restriction" for the query of the app's own.
+describe.each([true, false])(
+  "useArbacDbScope() on a plain controller, authorize %s",
+  (authorize) => {
+    it("refuses a key nobody registered, each time", async () => {
+      const key = `team${authorize}`;
+      const http = await bootAs(
+        role(allowTableRead("tasks", { scope: () => ({ [key]: "sales" }) })),
+        { authorize },
+      );
+      await expectNeutral500(http, "GET", "/app/filter");
+      await expectNeutral500(http, "GET", "/app/filter");
+      expect(logs.join("\n")).toContain(`has the key "${key}"`);
+    });
+
+    it("reads a registered key and a filter", async () => {
+      const arbac = new MoostArbac<object, AnyScope>().registerScopeFields({
+        teams: listFieldRule("teams", "tenant"),
+      });
+      const scope = () => ({ teams: ["a"], filter: { id: 1 } });
+      const http = await bootAs(role(allowTableRead("tasks", { scope })), { arbac, authorize });
+      const res = await send(http, "GET", "/app/filter");
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ $and: [{ id: 1 }, { tenant: { $in: ["a"] } }] });
+    });
+  },
+);
+
 describe("what goes on", () => {
   it("a registered key, and a key without a value", async () => {
     const arbac = new MoostArbac<object, AnyScope>().registerScopeFields({
@@ -187,7 +222,7 @@ describe("what goes on", () => {
     expect(res.body.map((r: { id: number }) => r.id)).toEqual([1, 3]);
   });
 
-  it("any scope outside of the DB controllers", async () => {
+  it("any scope outside of the DB controllers that no DB helper reads", async () => {
     const http = await bootAs(role(allowTableRead("tasks", { scope: () => ({ dept: "sales" }) })));
     const res = await send(http, "GET", "/app/scopes");
     expect(res.status).toBe(200);

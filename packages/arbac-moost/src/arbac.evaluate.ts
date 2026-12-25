@@ -458,9 +458,10 @@ export function isDbController(controller: object): boolean {
 }
 
 /**
- * Refuse a grant on a DB controller whose scope (or a `with` sub-scope) has a
- * key that is neither built in nor registered: such a key restricts nothing,
- * so `{ dept }` or a misspelled `{ filtr }` would open the whole table. A
+ * Refuse a grant read as a DB scope (on a DB controller, or by
+ * `useArbacDbScope()`) with a key — also in a `with` sub-scope — that is
+ * neither built in nor registered: such a key restricts nothing, so `{ dept }`
+ * or a misspelled `{ filtr }` would open the whole table. A
  * neutral 500 ({@link asServerError}), like the conjunction's.
  */
 export async function refuseUnknownScopeKeys(
@@ -477,8 +478,8 @@ export async function refuseUnknownScopeKeys(
   asServerError(() => {
     throw new ScopeFieldConfigError(
       key,
-      `The scope for resource "${resource}", action "${action}" has the key "${key}", which a DB ` +
-        "controller does not know: ignoring it would open the table. Restrict rows with `filter`, " +
+      `The scope for resource "${resource}", action "${action}" has the key "${key}", which nobody ` +
+        "registered: ignoring it would open the table. Restrict rows with `filter`, " +
         "or register a key of your own with MoostArbac.registerScopeFields(" +
         `{ ${key}: { conjoin: (a, b) => ..., rowFilter: (value) => ... } }).`,
     );
