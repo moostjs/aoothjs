@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { type AuthDeliveryPayload, AuthWorkflow } from "../workflow/auth-workflow";
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
+import { useAuth } from "../auth.composables";
 import {
   FlowWorkflow,
   issueInvite,
@@ -16,6 +17,8 @@ import {
 // accounts, with any role, and have the app send the mail.
 
 let allowed: boolean | undefined;
+/** The roles each user may give; `undefined`: the bundled rule. */
+let grantable: Record<string, string[]> | undefined;
 const codes: string[] = [];
 const asked: Array<string | undefined> = [];
 
@@ -26,6 +29,9 @@ const asked: Array<string | undefined> = [];
 class InviteWorkflow extends FlowWorkflow {
   protected override deliver(payload: AuthDeliveryPayload): void {
     if ("code" in payload) codes.push(String(payload.code));
+  }
+  protected override getAvailableRoles() {
+    return grantable ? grantable[useAuth().getUserId()] : super.getAvailableRoles();
   }
   protected override async resolveInvitePermission(ctx: AuthWfCtx): Promise<boolean> {
     if (allowed === undefined) {
@@ -39,6 +45,7 @@ class InviteWorkflow extends FlowWorkflow {
 beforeEach(() => {
   codes.length = 0;
   allowed = undefined;
+  grantable = undefined;
   asked.length = 0;
 });
 
@@ -78,6 +85,30 @@ describe("who may issue an invite in an app without ARBAC", () => {
     expect(await app.submit(wfs, form, headers)).toMatchObject(REFUSED);
     expect(app.emails).toEqual([]);
     expect(await app.users.findByHandle("new@example.test")).toBeNull();
+  });
+
+  // WHY: the roles were read when the form was opened, and its token does not expire.
+  it("an open form gives no roles that its submitter may not give now", async () => {
+    allowed = true;
+    const { app, id: boss, headers } = await boot();
+    const manager = await app.seedUser("manager@example.test", "Password123!");
+    const { accessToken } = await app.auth.issue(manager);
+    grantable = { [boss]: ["sales", "finance"], [manager]: ["sales"] };
+    const { wfs } = (await app.start("auth/invite/start", headers)).body;
+    const form = { formData: { email: "new@example.test", roles: ["finance"] } };
+
+    // another inviter with the boss's form
+    const foreign = { authorization: `Bearer ${accessToken}` };
+    expect(await app.submit(wfs, form, foreign)).toMatchObject(REFUSED);
+    // the boss after losing the role
+    const again = (await app.start("auth/invite/start", headers)).body.wfs;
+    grantable[boss] = ["sales"];
+    const later = await app.submit(again, form, headers);
+    expect(JSON.stringify(later.body)).toContain("Invalid role");
+    expect(await app.users.findByHandle("new@example.test")).toBeNull();
+
+    grantable[boss] = ["finance"];
+    expect((await app.submit(later.body.wfs, form, headers)).body).toEqual({ sent: true });
   });
 
   it("the invitee's link needs neither", async () => {

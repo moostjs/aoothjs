@@ -211,7 +211,7 @@ describe("AuthWorkflow construction (WF-AUTH-UNIFIED-002)", () => {
     // the box. This preserves the legacy "no whitelist" behaviour
     // (getAvailableRoles returns undefined), with prepare-available-roles
     // warning once so the fail-open default is never silent (TODO #1).
-    expect(opts.invitableRoles).toEqual([]);
+    expect(opts.invitableRoles).toBeUndefined();
     expect(opts.allowAnyInviteRole).toBe(false);
 
     // Cross-flow pincode infra — defaults must match
@@ -853,6 +853,12 @@ describe("AuthWorkflow invite role whitelist (TODO #1 — getAvailableRoles defa
   it("unset invitableRoles → getAvailableRoles() returns undefined (legacy no-whitelist)", async () => {
     const roles = await settle(makeWorkflow({}).exposeGetAvailableRoles());
     expect(roles).toBeUndefined();
+  });
+
+  it("an empty invitableRoles lets nobody assign a role — it is a closed whitelist", async () => {
+    const wf = makeWorkflow({ invitableRoles: [] });
+    expect(await settle(wf.exposeGetAvailableRoles())).toEqual([]);
+    expect(wf.exposeInviteWhitelistIsOpen()).toBe(false);
   });
 
   it("invitableRoles set but ARBAC unreachable → universe verbatim (CLOSED, never fail-open)", async () => {

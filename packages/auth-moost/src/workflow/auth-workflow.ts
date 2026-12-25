@@ -447,7 +447,7 @@ function mergeAuthWorkflowOpts(opts: Partial<AuthWorkflowOpts>): ResolvedAuthWor
   return {
     autoLoginOnInvite: opts.autoLoginOnInvite ?? true,
     autoLoginOnRecover: opts.autoLoginOnRecover ?? false,
-    invitableRoles: opts.invitableRoles ?? [],
+    invitableRoles: opts.invitableRoles,
     allowAnyInviteRole: opts.allowAnyInviteRole ?? false,
     inviteDelivery: opts.inviteDelivery ?? "outlet-email",
     ...(opts.inviteLinkUrl && { inviteLinkUrl: opts.inviteLinkUrl }),
@@ -1034,7 +1034,7 @@ export class AuthWorkflow {
    * consumer hook.
    *
    * Default behaviour is driven by {@link AuthWorkflowOpts.invitableRoles}:
-   * - **configured** → that universe intersected with the CURRENT inviter's
+   * - **configured** (an empty list: no role at all) → that universe intersected with the CURRENT inviter's
    *   ARBAC grants (`auth.invite` / `assign:<role>`), so an inviter can only
    *   delegate roles they may themselves assign. If ARBAC is unreachable the
    *   universe is returned verbatim — still a CLOSED whitelist, never fail-open.
@@ -1048,7 +1048,7 @@ export class AuthWorkflow {
    */
   protected getAvailableRoles(): Promise<string[] | undefined> | string[] | undefined {
     const universe = this.opts.invitableRoles;
-    if (universe.length === 0) return undefined;
+    if (!universe) return undefined;
     return this.filterInvitableRolesByArbac(universe);
   }
 
@@ -1106,7 +1106,7 @@ export class AuthWorkflow {
   protected inviteWhitelistIsOpen(): boolean {
     return (
       !this.opts.allowAnyInviteRole &&
-      this.opts.invitableRoles.length === 0 &&
+      this.opts.invitableRoles === undefined &&
       this.getAvailableRoles === AuthWorkflow.prototype.getAvailableRoles
     );
   }
@@ -3071,6 +3071,8 @@ export class AuthWorkflow {
   @ArbacAction("start")
   async initInviteAdmin(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     await this.requireInviter(ctx);
+    // The form belongs to who opened it: `admin-form` refuses anybody else.
+    (ctx.admin ??= {}).invitedBy = useAuth().getUserId();
     ctx.autoLogin = this.opts.autoLoginOnInvite;
     const startFormData = useWfState().input<{ formData?: Record<string, unknown> }>()?.formData;
     const app = await this.resolveInviteContext(ctx, startFormData);
@@ -4013,7 +4015,7 @@ export class AuthWorkflow {
   /**
    * Admin-side invite form. Pauses for `InviteForm`; binds `ctx.email` +
    * `ctx.admin.roles`. Server-side enforces the `availableRoles` whitelist
-   * (populated by `prepare-available-roles`) and, via {@link effectiveInviteRoles},
+   * (asked again here: the form may have been open for days) and, via {@link effectiveInviteRoles},
    * ignores any submitted roles when `resolveAdminForm` set `collectRoles:false`.
    * Calls `duplicateInviteCheck` to decide whether to reject duplicates. The
    * whitelist also covers the roles a pending invite keeps: on `'resend'`, and
@@ -4025,12 +4027,18 @@ export class AuthWorkflow {
   @ArbacAction("start")
   async adminForm(@WorkflowParam("context") ctx: AuthWfCtx): Promise<unknown> {
     await this.requireInviter(ctx);
+    // Its app context and roles are those of the user who opened it.
+    const opener = ctx.admin?.invitedBy;
+    if (opener !== undefined && opener !== useAuth().getUserId()) {
+      throw aoothHttpError(403, "AOOTH_INVITE_NOT_ALLOWED");
+    }
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.invite);
     const resend = wf.resolveAction() === "resend";
     const { email, roles, ...extra } = wf.resolveInput() as {
       email: string;
       roles?: string[];
     } & Record<string, unknown>;
+    if (ctx.adminForm?.collectRoles) await this.prepareAvailableRoles(ctx);
     const parsed = this.effectiveInviteRoles(ctx, roles ?? []);
     const refuseUnavailableRoles = (picked: string[]): void => {
       if (!Array.isArray(ctx.admin?.availableRoles)) return;
