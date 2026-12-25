@@ -6,6 +6,8 @@ import {
   HandleStateStrategy,
   MoostWf,
   normalizeWfId,
+  type WfMintTokenOptions,
+  type WfMintTokenResult,
   type WfOutlet,
   type WfOutletTokenConfig,
   type WfOutletTriggerConfig,
@@ -595,6 +597,21 @@ export class WfTriggerProvider {
     const name = token.slice(0, i);
     if (!Object.hasOwn(strategies, name)) return null;
     return strategies[name].retrieve(token.slice(i + 1));
+  }
+
+  /**
+   * Start a flow on the server, without a request, up to its first form, and
+   * return the token that continues it on a trigger route: a link made by a
+   * script, a job or an administrator. Nothing is sent; deliver the token
+   * yourself. `token` is `undefined` when the flow ended without a form.
+   *
+   * The run waits in {@link storeStrategy}, so with a table the token works
+   * once and deleting its row withdraws it. The access lists of the routes do
+   * not apply here, but where the token is used: list the flow there under
+   * `resumeOnly`, so that nobody else can start it.
+   */
+  mint(options: Omit<WfMintTokenOptions, "state">): Promise<WfMintTokenResult> {
+    return this.wf.mint({ ...options, state: { ...this.stateRegistry(), default: "store" } });
   }
 
   /**

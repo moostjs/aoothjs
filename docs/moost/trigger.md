@@ -144,6 +144,40 @@ A flow for people who are **not** signed in needs `@Public()` on the class. Put 
 
 How to write conditions, loops and links is in the [Moost docs](https://moost.org/wf/).
 
+## A link that you make yourself {#mint}
+
+A script that sets up the first account, or an administrator who helps somebody, needs a link and has no form to start from. `mint()` starts the flow on the server and returns the token at its first form:
+
+```ts
+// src/setup-link.ts
+import { WfTriggerProvider } from "@aooth/auth-moost";
+import { Injectable } from "moost";
+
+@Injectable()
+export class SetupLinks {
+  constructor(private trigger: WfTriggerProvider) {}
+
+  async create(shop: string) {
+    const { token } = await this.trigger.mint({
+      wfid: "shop/setup",
+      context: { shop }, // the state that the flow starts with
+      ttl: 24 * 60 * 60_000, // the link ends after a day
+    });
+    if (!token) throw new Error("The flow ended without a form");
+    return `https://shop.example/setup?wfs=${token}`;
+  }
+}
+```
+
+The page of the link sends `{ "wfs": "<the token>" }` to a trigger route, as with every other flow.
+
+- **Write the flow into `resumeOnly` of that route,** never into `allow`. The lists do not count for `mint()`, so nobody else can start the flow and choose the state.
+- With a [table](./flow-setup#state) the link works once. Without `storeStrategy()` the state is in the token, and the link works again and again until it ends.
+- Nothing is sent. Deliver the link yourself, and do not write it into a log.
+- `expiresAt` in the result is the end of the link in milliseconds. Without `ttl` the `defaultTtl` of your table counts.
+
+For invites and forgotten passwords you need none of this: the bundled flows make [their links](./magic-link-flow) themselves.
+
 ## Limit it {#rate-limit}
 
 `/auth/trigger`, `/auth/change-password` and `/auth/add-mfa` have [a limit](./rate-limit-bundled) already, also when you override them. A new route has none until you write [`@RateLimit`](./rate-limit). Never leave it out where a step sends mail or checks a secret.
