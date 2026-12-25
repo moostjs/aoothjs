@@ -30,6 +30,7 @@ import { clearGlobalWooks, Controller, getMoostInfact, useControllerContext } fr
 import { bootArbacHttp } from "../../__testing__/arbac-http";
 import { request, type TestResponse } from "../../__testing__/http";
 import { FakeUserProvider } from "../../__testing__/user-provider";
+import type { ArbacUserProvider } from "../../user.provider";
 import { useArbac } from "../../arbac.composables";
 import { ArbacAction, ArbacResource } from "../../arbac.decorator";
 import { MoostArbac } from "../../moost-arbac";
@@ -354,7 +355,12 @@ export interface IssueApp {
  */
 export async function bootIssues(
   roles: string[],
-  opts: { authorize?: boolean; fields?: TScopeFieldRules<ArbacDbScope> } = {},
+  opts: {
+    authorize?: boolean;
+    fields?: TScopeFieldRules<ArbacDbScope>;
+    /** Instead of the fake one that holds `roles`. */
+    user?: ArbacUserProvider;
+  } = {},
 ): Promise<IssueApp> {
   clearGlobalWooks();
   // Fresh controller singletons: a delegating view runs its source's route
@@ -366,7 +372,7 @@ export async function bootIssues(
   const user = new FakeUserProvider("u1", roles);
   const http = await bootArbacHttp({
     arbac,
-    user,
+    user: opts.user ?? user,
     controllers: [
       IssuesController,
       ToolsController,

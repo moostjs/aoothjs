@@ -1,6 +1,7 @@
 import { AuthCredential } from "@aooth/auth";
 import { current, eventTypeKey, key } from "@wooksjs/event-core";
 import type { EventContext } from "@wooksjs/event-core";
+import { useRequest } from "@wooksjs/event-http";
 import {
   defineBeforeInterceptor,
   Intercept,
@@ -50,6 +51,9 @@ function guardOfRoute(cc: ControllerContext): TInterceptorDef | undefined {
  *
  * Of several guards on one route the nearest one with options counts: that of
  * the method, of the controller, then the global one ({@link AuthGuarded}).
+ *
+ * A request whose body is still on its way is checked again once the body is
+ * in, before the handler gets it (not when the handler reads it as a stream).
  *
  * Never auto-refreshes — refresh is a separate REST endpoint.
  *
@@ -161,16 +165,15 @@ async function validateToken(
   // Stash the instance so the `useAuth()` session facade (listSessions /
   // revokeSession / revokeOtherSessions) can reach the configured store.
   setAuthCredential(ctx, credential);
-  const authContext = await credential.validate(token);
-  if (!authContext) {
-    if (isPublic) {
-      setAuthContext(ctx, null);
-      return;
-    }
-    throw aoothHttpError(401, "AOOTH_CREDENTIAL_INVALID");
-  }
-
-  setAuthContext(ctx, authContext);
+  const check = async () => {
+    const authContext = await credential.validate(token);
+    if (!authContext && !isPublic) throw aoothHttpError(401, "AOOTH_CREDENTIAL_INVALID");
+    setAuthContext(ctx, authContext);
+  };
+  await check();
+  // A client may hold its body back for minutes: the session at the moment the
+  // body is in counts.
+  useRequest(ctx).onLateBody(check);
 }
 
 /**

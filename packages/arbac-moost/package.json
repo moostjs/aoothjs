@@ -96,6 +96,7 @@
     "@moostjs/event-http": "catalog:",
     "@uniqu/core": "catalog:",
     "@wooksjs/event-core": "catalog:",
+    "@wooksjs/event-http": "catalog:",
     "moost": "catalog:"
   }
 }

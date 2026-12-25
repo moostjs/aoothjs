@@ -29,6 +29,7 @@ export class ShopController {
 - `@Public()` also switches off the permission check. A user who is signed in is still known.
 - **Signed in is not allowed**: what the user may do is up to permissions or your code.
 - The token comes from `Authorization: Bearer`, else from the cookie. A wrong bearer token is a `401` also with a good cookie. An unknown address is a `401` for somebody not signed in. A store that is down is a `500`.
+- A slow body: when it is in, the session is checked and the roles are read again before the handler gets it (guard and `arbacAuthorizeInterceptor`). Not for streams (`@BodyStream()`, `@FormParts()`, `@UploadedFile()`, a proxy): there call `auth.validate(token)` (null = ended) and `useArbac().refresh()` + `evaluateOrThrow()` before you keep the result. Read scopes in the handler, not in a parameter.
 - The guard never refreshes: the client does ([client.md](client.md)).
 - **Only the person, not a script or another app**: `useAuth().getAuthContext()?.kind === "session"`, else `403`.
 - `@AuthGuarded(options)` on a class or method: its options win there, what it leaves out comes from the global guard. `{ enableCookie: false }` makes a route for scripts only. A cookie name of its own protects nothing: the token of any user is accepted.

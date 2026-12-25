@@ -5,6 +5,7 @@ import { Authenticate } from "@moostjs/event-http";
 import { defineBeforeInterceptor, TInterceptorPriority, useLogger } from "moost";
 
 import {
+  authorizeWithBody,
   evaluateArbac,
   handlerArbacIds,
   insufficientPrivileges,
@@ -45,7 +46,7 @@ export const arbacAuthorizeInterceptor: TAuthGuardDef = Object.assign(
     // ARBAC `prepareRequest` (no grant of its own) — it authorizes there.
     if (delegatesToArbacPrepareRequest(controller, method)) return undefined;
 
-    return authorize(ctx, resource, action);
+    return authorizeWithBody(ctx, () => authorize(ctx, resource, action));
   }, TInterceptorPriority.GUARD),
   { __authTransports: {} },
 );

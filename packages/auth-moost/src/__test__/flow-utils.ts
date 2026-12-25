@@ -259,6 +259,8 @@ export interface PrepareFlowOpts extends AuthOptions {
 export type FlowResponse = HarnessResponse;
 
 export interface PreparedFlowApp {
+  /** For the tests that need a real socket. */
+  http: MoostHttp;
   moost: Moost;
   /** Emails the workflow paused on (`outletEmail`), oldest first. */
   emails: CapturedEmail[];
@@ -396,6 +398,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
     post("/auth/trigger", { wfs, input }, headers);
 
   return {
+    http,
     moost,
     emails: FlowTriggerProvider.emails,
     savedStates: FlowTriggerProvider.store.saved,

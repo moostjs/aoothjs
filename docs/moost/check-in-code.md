@@ -34,7 +34,7 @@ export class ReportsController {
 
 - `evaluateOrThrow()` answers `403` with the code `ARBAC_FORBIDDEN`. The [other errors](./arbac-authorize#what-the-client-gets) are the same as for a route.
 - Leave out the names to ask for the permission of the route itself.
-- Roles and attributes are [read once per request](./atscript#per-event-memoization). If the handler itself changes the roles of the caller, that counts from the next request on.
+- Roles and attributes are [read once per request](./atscript#per-event-memoization). If the handler itself changes the roles of the caller, that counts from the next request on, or after `useArbac().refresh()`.
 
 ## Use the scope of the route {#scopes}
 

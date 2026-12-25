@@ -343,6 +343,9 @@ importers:
       '@wooksjs/event-core':
         specifier: 'catalog:'
         version: 0.8.28
+      '@wooksjs/event-http':
+        specifier: 'catalog:'
+        version: 0.8.28(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.28)(wooks@0.8.28)
       moost:
         specifier: 'catalog:'
         version: 0.7.35

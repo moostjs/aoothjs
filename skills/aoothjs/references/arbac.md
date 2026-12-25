@@ -143,7 +143,7 @@ Never `"*"` on `auth.sessions` or `auth.invite`.
 
 ## In a handler
 
-- `useArbac().evaluateOrThrow({ resource, action })`: `403 ARBAC_FORBIDDEN`. Without names: the permission of the route.
+- `useArbac().evaluateOrThrow({ resource, action })`: `403 ARBAC_FORBIDDEN`. Without names: the permission of the route. The user is read once per request; `refresh()` first reads the roles again.
 - **A scope does nothing by itself.** In a route of your own apply it: `const scope = await useArbacDbScope<typeof Order>()`, then `table.findMany({ filter: scope.filter(own) })`; columns and writes: [db-controllers.md](db-controllers.md#own-routes). Never take only `getScopes()[0]`.
 - `const { userId, effectiveRoles, roles, attrs } = await useArbac().principal<Attrs>()`. Decide by `effectiveRoles`, never by `roles`: a token with fewer rights still has all of them there. Better ask for a permission.
 

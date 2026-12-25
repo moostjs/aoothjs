@@ -58,15 +58,16 @@ app.setReplaceRegistry(createReplaceRegistry([ArbacUserProviderToken, CurrentUse
 
 Asks for permissions in a handler or an interceptor. Guide: [Check a Permission in Code](/moost/check-in-code).
 
-| Member                   | Type                                    | Meaning                                                               |
-| ------------------------ | --------------------------------------- | --------------------------------------------------------------------- |
-| `evaluate(opts?)`        | `Promise<{ allowed, scopes?, userId }>` | asks, and leaves the decision to you                                  |
-| `evaluateOrThrow(opts?)` | the same                                | throws a `403` with the code `ARBAC_FORBIDDEN` when it is not allowed |
-| `principal()`            | `Promise<ArbacPrincipal>`               | the user, read once for each request                                  |
-| `getScopes()`            | `TScope[] \| undefined`                 | the scopes that the check of this route has found                     |
-| `setScopes(scopes)`      | `void`                                  | replaces them, `undefined` removes them                               |
-| `resource`, `action`     | `string`                                | the names that the check uses for this handler                        |
-| `isPublic`               | `boolean`                               | whether the handler or its class has `@Public()`                      |
+| Member                   | Type                                    | Meaning                                                                          |
+| ------------------------ | --------------------------------------- | -------------------------------------------------------------------------------- |
+| `evaluate(opts?)`        | `Promise<{ allowed, scopes?, userId }>` | asks, and leaves the decision to you                                             |
+| `evaluateOrThrow(opts?)` | the same                                | throws a `403` with the code `ARBAC_FORBIDDEN` when it is not allowed            |
+| `principal()`            | `Promise<ArbacPrincipal>`               | the user, read once for each request                                             |
+| `refresh()`              | `void`                                  | forgets what was read in this request, so the next question reads the user again |
+| `getScopes()`            | `TScope[] \| undefined`                 | the scopes that the check of this route has found                                |
+| `setScopes(scopes)`      | `void`                                  | replaces them, `undefined` removes them                                          |
+| `resource`, `action`     | `string`                                | the names that the check uses for this handler                                   |
+| `isPublic`               | `boolean`                               | whether the handler or its class has `@Public()`                                 |
 
 `evaluate`, `evaluateOrThrow`, `getScopes` and `setScopes` take the type of the scope: `evaluate<ArbacDbScope>()`.
 

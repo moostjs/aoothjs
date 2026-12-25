@@ -2,6 +2,7 @@ import { DB_SCOPE_KEYS, ScopeFieldConfigError } from "@aooth/arbac";
 import type { TScopeFieldRules } from "@aooth/arbac";
 import { UserAuthError } from "@aooth/user";
 import { HttpError } from "@moostjs/event-http";
+import { useRequest } from "@wooksjs/event-http";
 import type { EventContext } from "@wooksjs/event-core";
 import { cached, current, eventTypeKey, key } from "@wooksjs/event-core";
 import {
@@ -21,6 +22,7 @@ import { isClassMethod } from "./db/helpers";
 import type { VisibilityTableSource } from "./db/visibility";
 import type { RefTableSource } from "./db/write-refs";
 import { MoostArbac } from "./moost-arbac";
+import { userRecordsKey } from "./user-records";
 import { ArbacUserProvider, ArbacUserProviderToken } from "./user.provider";
 import { arbacHttpError } from "./messages";
 
@@ -342,6 +344,28 @@ export function startArbacHandlerChain(ctx: EventContext): void {
   if (!isHttpEvent(ctx)) return;
   if (ctx.hasOwn(principalKey)) ctx.setOwn(principalKey, undefined);
   if (ctx.hasOwn(outcomesKey)) ctx.setOwn(outcomesKey, undefined);
+}
+
+/** Forget who calls and what was evaluated in this event (`useArbac().refresh()`). */
+export function restartArbac(ctx: EventContext): void {
+  startArbacHandlerChain(ctx);
+  if (ctx.has(userRecordsKey)) ctx.set(userRecordsKey, undefined);
+}
+
+/**
+ * Run `authorize`, and again with fresh roles when the body of the request comes
+ * in later: a client can hold it back for minutes, and rights may change meanwhile.
+ */
+export async function authorizeWithBody(
+  ctx: EventContext,
+  authorize: () => Promise<void>,
+): Promise<void> {
+  await authorize();
+  if (!isHttpEvent(ctx)) return;
+  useRequest(ctx).onLateBody(() => {
+    restartArbac(ctx);
+    return authorize();
+  });
 }
 
 /**

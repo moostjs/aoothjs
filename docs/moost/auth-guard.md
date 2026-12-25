@@ -60,6 +60,31 @@ The guard takes the token from `Authorization: Bearer …`, else from the cookie
 | another scheme, such as `Authorization: Basic …`, and a good cookie | the cookie counts              | the cookie counts   |
 | a token, while the session store is down                            | `500`                          | `500`               |
 
+### When the body comes in late {#slow-body}
+
+A client can send its body slowly, for minutes. When the body is in, the guard looks at the session again, and the [permission check](./arbac-authorize) reads the roles again, before your handler or the table gets the data. So a right that was taken away meanwhile is gone. Read [scopes](./check-in-code#scopes) inside the handler: a parameter of the handler that reads them runs before the body is in.
+
+::: warning Uploads that you read as a stream
+With `@BodyStream()`, `@FormParts()`, `@UploadedFile()` or a [proxy](https://moost.org/webapp/proxy), your code works while the body still arrives, so nobody asks again. If that matters, ask before you keep the result:
+
+```ts
+import { AuthCredential } from "@aooth/auth";
+import { useAuth } from "@aooth/auth-moost";
+import { useArbac } from "@aooth/arbac-moost";
+import { HttpError } from "@moostjs/event-http";
+
+export async function checkAgain(auth: AuthCredential) {
+  const session = await auth.validate(useAuth().extractToken() ?? "");
+  if (!session) throw new HttpError(401);
+  const arbac = useArbac();
+  arbac.refresh(); // read the roles again
+  await arbac.evaluateOrThrow(); // the permission of this route
+}
+```
+:::
+
+### Unknown addresses and refresh tokens
+
 An address that no route has is a `401` too for somebody who is not signed in, not a `404`.
 
 A refresh token opens nothing. The guard never refreshes a session by itself: the client does that, in the browser with [`createAuthedFetch()`](/auth/client).

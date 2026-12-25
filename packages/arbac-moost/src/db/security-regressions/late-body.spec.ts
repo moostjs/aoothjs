@@ -1,0 +1,121 @@
+import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
+import { once } from "node:events";
+import { type IncomingMessage, request } from "node:http";
+import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+
+import { AtscriptArbacUserProvider } from "../../atscript/auto-provider";
+import {
+  bootIssues,
+  createIssueSpace,
+  type IssueApp,
+  type IssueSpace,
+} from "./issue-actions-harness";
+
+// WHY: a client can hold the body of its request back for minutes. The roles
+// that count are those of the moment the body is in, also where a handler
+// authorizes by itself (`prepareRequest`) and calls another one.
+
+const field = (name: string) => ({ metadata: new Map([[name, true]]), type: {} });
+const UserType = {
+  metadata: new Map(),
+  type: {
+    kind: "object",
+    props: new Map([
+      ["id", field("meta.id")],
+      ["roles", field("arbac.role")],
+    ]),
+  },
+} as never as TAtscriptAnnotatedType;
+
+let roles: string[];
+
+/** The bundled provider: one read of the user per request. */
+class UserProvider extends AtscriptArbacUserProvider<{ id: string; roles: string[] }> {
+  constructor() {
+    super(UserType, { findOne: () => Promise.resolve({ id: "u1", roles }) });
+  }
+  override getUserId() {
+    return "u1";
+  }
+}
+
+let space: IssueSpace;
+let app: IssueApp;
+beforeAll(async () => {
+  space = await createIssueSpace();
+});
+afterAll(() => space.close());
+beforeEach(() => space.seed());
+afterEach(() => app.http.getHttpApp().getServer()!.close());
+
+/** Runs `change` while the body of the request is on its way. */
+async function whileHeld(path: string, body: unknown, change: () => void) {
+  app = await bootIssues([], { user: new UserProvider() });
+  await app.http.listen(0, "127.0.0.1");
+  const { port } = app.http.getHttpApp().getServer()!.address() as AddressInfo;
+  const headers = { "content-type": "application/json" };
+  const req = request({ host: "127.0.0.1", port, path, method: "POST", headers });
+  const answer = once(req, "response") as Promise<[IncomingMessage]>;
+  const json = JSON.stringify(body);
+  req.write(json.slice(0, 3));
+  await sleep(60);
+  change();
+  req.end(json.slice(3));
+  const [res] = await answer;
+  await res.toArray();
+  return res.statusCode;
+}
+
+const closed = async () =>
+  Object.entries(await space.statuses())
+    .filter(([, status]) => status === "closed")
+    .map(([id]) => Number(id));
+
+describe("roles that change while the body is on its way", () => {
+  const CLOSE_ALL = { query: { q: "" } };
+
+  it("an action of the view's source: goes through while nothing changes", async () => {
+    roles = ["board-reader", "triage-eu"];
+    expect(await whileHeld("/board/delegated-actions/close", CLOSE_ALL, () => {})).toBe(201);
+    expect(await closed()).toEqual([1, 2, 4]);
+  });
+
+  it("an action of the view's source: takes the rows of the new scope only", async () => {
+    roles = ["board-reader", "triage-eu"];
+    const status = await whileHeld("/board/delegated-actions/close", CLOSE_ALL, () => {
+      roles = ["board-reader", "triage-us"];
+    });
+    expect(status).toBe(201);
+    expect(await closed()).toEqual([3, 4, 5]);
+  });
+
+  it("an action of the view's source: refused once the role is gone", async () => {
+    roles = ["board-reader", "triage-eu"];
+    const status = await whileHeld("/board/delegated-actions/close", CLOSE_ALL, () => {
+      roles = ["board-reader"];
+    });
+    expect(status).toBe(403);
+    expect(await closed()).toEqual([4]);
+  });
+
+  it("an action of the view's source: refused once the view is out of reach", async () => {
+    roles = ["board-reader", "triage-eu"];
+    const status = await whileHeld("/board/delegated-actions/close", CLOSE_ALL, () => {
+      roles = ["triage-eu"];
+    });
+    expect(status).toBe(403);
+    expect(await closed()).toEqual([4]);
+  });
+
+  it("an action takes the rows of the new scope only", async () => {
+    roles = ["triage-eu"];
+    const body = { ids: [{ id: 1 }] };
+    const status = await whileHeld("/issues/actions/close", body, () => {
+      roles = ["triage-us"];
+    });
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(await closed()).toEqual([4]);
+  });
+});

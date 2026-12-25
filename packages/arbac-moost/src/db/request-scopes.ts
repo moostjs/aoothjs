@@ -23,6 +23,7 @@ import type { Moost, TConsoleBase } from "moost";
 
 import { useArbac } from "../arbac.composables";
 import {
+  authorizeWithBody,
   evaluateArbacCached,
   insufficientPrivileges,
   isDbController,
@@ -277,7 +278,7 @@ export async function prepareArbacRequest(
     return;
   }
   if (ctx.endpoint === "delegatedAction") {
-    await authorizeDelegatedQueryTarget();
+    await authorizeWithBody(current(), authorizeDelegatedQueryTarget);
     return;
   }
   if (READ_ENDPOINTS.has(ctx.endpoint) && !resolved()?.readBack && underWriteHandler()) {

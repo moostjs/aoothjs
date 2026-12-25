@@ -1,8 +1,9 @@
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import type { EventContext } from "@wooksjs/event-core";
-import { defineWook, key } from "@wooksjs/event-core";
+import { current } from "@wooksjs/event-core";
 import { Injectable } from "moost";
 
+import { userRecordsKey } from "../user-records";
 import { ArbacUserProvider } from "../user.provider";
 import { uniqueStrings } from "./role-list";
 
@@ -230,23 +231,15 @@ function getArbacProjection(type: TAtscriptAnnotatedType): Record<string, 1> {
   return projection;
 }
 
-// Per-event slot keyed by the provider instance. Multiple providers (e.g.
-// admin handlers that probe multiple user types in one event) get isolated
-// caches, while repeated `getRoles + getAttrs` for the same id share one
-// fetch. The provider class itself stays SINGLETON so it inherits the base
-// `ArbacUserProvider`'s scope metadata.
-// Cache holds heterogeneous provider types — erase to `unknown` at the slot
-// level and re-narrow per-instance inside `fetchRecord`.
-type FetchCache = WeakMap<object, Map<string, Promise<unknown>>>;
-const fetchCacheKey = key<FetchCache | undefined>("aooth.arbacFetchCache");
-const useFetchCache = defineWook((ctx: EventContext): FetchCache => {
-  let cache = ctx.has(fetchCacheKey) ? ctx.get(fetchCacheKey) : undefined;
-  if (!cache) {
-    cache = new WeakMap();
-    ctx.set(fetchCacheKey, cache);
-  }
-  return cache;
-});
+// One fetch per event, provider instance and user id: `getRoles` and `getAttrs`
+// share it. Several providers in one event (e.g. admin handlers that probe
+// several user types) stay apart. The provider class itself stays SINGLETON so
+// it inherits the base `ArbacUserProvider`'s scope metadata.
+function eventRecords(ctx: EventContext = current()) {
+  let records = ctx.has(userRecordsKey) ? ctx.get(userRecordsKey) : undefined;
+  if (!records) ctx.set(userRecordsKey, (records = new WeakMap()));
+  return records;
+}
 
 /** Options of {@link AtscriptArbacUserProvider}. */
 export interface AtscriptArbacUserProviderOptions {
@@ -344,7 +337,7 @@ export class ArbacUserRecordCache {
  * inherited from the base `ArbacUserProvider` by infact, so the decorator
  * must be re-applied here. SINGLETON is the right scope: there is no
  * per-instance state worth scoping per event. Per-event memoization is
- * provided via a wooks-slot cache keyed by `this` — see `useFetchCache` above.
+ * provided via a wooks-slot cache keyed by `this` — see `eventRecords` above.
  *
  * Consumers extend this class, implement `getUserId()` (typically reading
  * the JWT subject from the auth composable), inject their atscript-db
@@ -457,7 +450,7 @@ export abstract class AtscriptArbacUserProvider<
    * process do not collide.
    */
   private fetchRecord(userId: string): Promise<T | null> {
-    const ctxCache = useFetchCache();
+    const ctxCache = eventRecords();
     let perProvider = ctxCache.get(this) as Map<string, Promise<T | null>> | undefined;
     if (!perProvider) {
       perProvider = new Map<string, Promise<T | null>>();

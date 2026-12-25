@@ -148,7 +148,7 @@ export class CurrentUser extends AtscriptArbacUserProvider<User> {
 
 ## One read per request {#per-event-memoization}
 
-Roles and attributes are read once per request, however often they are asked for. The next request reads them again, so a changed role counts at once. To save these reads, [cache the user record](./user-cache).
+Roles and attributes are read once per request, however often they are asked for. The next request reads them again, so a changed role counts at once. They are also read again when the [body of a request comes in late](./auth-guard#slow-body), and after `useArbac().refresh()`. To save these reads, [cache the user record](./user-cache).
 
 ## Without an Atscript model
 

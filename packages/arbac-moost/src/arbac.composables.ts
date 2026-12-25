@@ -7,6 +7,7 @@ import {
   handlerArbacIds,
   loadCurrentPrincipal,
   requireControllerContext,
+  restartArbac,
   setArbacScopes,
 } from "./arbac.evaluate";
 import type { VisibilityTableSource } from "./db/visibility";
@@ -100,6 +101,12 @@ interface ArbacBindings {
    * Decide on `effectiveRoles` (or `evaluate()`), never on `roles`.
    */
   principal: <TUserAttrs extends object = object>() => Promise<ArbacPrincipal<TUserAttrs>>;
+  /**
+   * Forget the roles, attributes and outcomes loaded for this request: the next
+   * `evaluate()` reads the user again. For work that takes long, before its
+   * result is kept (a streamed upload).
+   */
+  refresh: () => void;
   resource: string;
   action: string;
   isPublic: boolean;
@@ -201,6 +208,7 @@ export const useArbac = (_ctx?: EventContext): ArbacBindings => {
     evaluate,
     evaluateOrThrow,
     principal,
+    refresh: () => restartArbac(ctx),
     resource,
     action,
     isPublic,
