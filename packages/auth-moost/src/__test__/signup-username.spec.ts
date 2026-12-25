@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import type { AuthDeliveryPayload } from "../workflow/auth-workflow";
 import type { AuthWorkflowOpts } from "../workflow/auth-workflow.opts";
-import { OwnSignupForm } from "./fixtures/signup-username.as";
+import { AgreeSignupForm, OwnSignupForm } from "./fixtures/signup-username.as";
 import {
   type FlowResponse,
   FlowWorkflow,
@@ -139,6 +139,14 @@ describe("signup with a username of one's own (collectUsername: true)", () => {
     });
     await finish(app, await enterCode(app, atCode));
     expect((await app.users.findByHandle(EMAIL))?.username).toBe("carol");
+  });
+
+  it("leaves an optional field of the app's own form alone", async () => {
+    collectUsername = false;
+    const app = await boot({ forms: { signup: AgreeSignupForm } });
+    const res = await submitForm(app, { email: EMAIL });
+    expect(errorsOf(res)).toBeUndefined();
+    expect(formOf(res)).toBe("PincodeForm");
   });
 
   it("requires one and refuses a name that is taken or not allowed, on the field", async () => {

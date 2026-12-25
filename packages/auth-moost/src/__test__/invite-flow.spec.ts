@@ -365,7 +365,8 @@ class Grantable extends FlowWorkflow {
   }
   protected override prepareUser(): Record<string, unknown> {
     Grantable.prepared++;
-    return { tenantId: `t-${Grantable.prepared}` };
+    // `roles`: a user table that requires the column needs it for a new account.
+    return { roles: [], tenantId: `t-${Grantable.prepared}` };
   }
 }
 

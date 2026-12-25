@@ -9,7 +9,7 @@ import {
 import { Controller, Inherit, Injectable } from "moost";
 
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
-import { FlowWorkflow, type PreparedFlowApp, prepareFlowApp } from "./flow-utils";
+import { CLICK, FlowWorkflow, type PreparedFlowApp, prepareFlowApp } from "./flow-utils";
 
 // F120: a password change must end the session it was made from. The new pair
 // is minted under a fresh session id, so the pre-change access + refresh
@@ -357,7 +357,7 @@ describe("an authorize-initiated login paused on consent across a password chang
     expect(res.body.inputRequired?.context?.public?.authz).toBeDefined();
     await app.users.setPassword(userId, NEW_PASSWORD);
 
-    const approved = await app.submit(res.body.wfs, { formData: {} }, { cookie });
+    const approved = await app.submit(res.body.wfs, CLICK, { cookie });
     expect(JSON.stringify(approved.body)).not.toContain("code=");
     expect(approved.body.message?.level).toBe("error");
   });

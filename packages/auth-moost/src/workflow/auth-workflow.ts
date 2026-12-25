@@ -264,6 +264,7 @@ type AuthDeliveryPayloadOf =
       kind: "new-device-notice";
       channel: "email";
       recipient: string;
+      /** Browser and system by the `User-Agent`, e.g. `Chrome on macOS`; the caller can fake it. */
       deviceLabel?: string;
       loginAt: number;
     }
@@ -590,6 +591,22 @@ export function haversineKm(
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+/** The slots of `forms` that hold a `ConfirmForm`. */
+const CONFIRM_FORMS = [
+  "authzConsent",
+  "concurrencyLimit",
+  "magicLinkConfirm",
+  "removeMfaConfirm",
+  "stepUpConfirm",
+] as const;
+
+/** The fields of a form, by name. */
+function formProps(
+  form: Parameters<typeof useAtscriptWf>[0],
+): Map<string, { optional?: boolean }> | undefined {
+  return (form.type as { props?: Map<string, { optional?: boolean }> }).props;
 }
 
 /** Trim + de-duplicate role identifiers submitted via the admin invite form. */
@@ -1096,10 +1113,10 @@ export class AuthWorkflow {
 
   /**
    * Build the extras dict merged into the freshly-created user row. Runs for
-   * EVERY new-account path: password-signup and invite-accept merge it at
-   * `createUser` time (the `create-user` step), and a first-time federated
-   * login applies it from `sso-callback` (post-create `users.update`). Default:
-   * `{}`. Override to populate e.g. a required `tenantId` from request context.
+   * EVERY new-account path, before the account is written: password-signup,
+   * invite and a first-time federated login. Default: `{}`. Override to
+   * populate e.g. a required `tenantId` from request context, and `roles` when
+   * the user table requires them. An error it throws leaves no account.
    * Signup and invite write the email to the `emailField` column of the
    * `UserService` config themselves, unless the result has that key; `null`
    * keeps it empty.
@@ -2034,7 +2051,8 @@ export class AuthWorkflow {
    * capture is correspondence-only: it never promotes the address to a login
    * handle and never resolves accounts by it. Override to exclude providers
    * whose claim should not be taken at face value (e.g. an internal OIDC
-   * issuer that stamps `email_verified` on unverified directory entries).
+   * issuer that stamps `email_verified` on unverified directory entries):
+   * `ctx.oauth.provider` names the one the profile came from.
    */
   protected resolveFederatedEmailTrust(
     _ctx: AuthWfCtx,
@@ -2260,7 +2278,7 @@ export class AuthWorkflow {
     return {
       resolveInput: (opts) =>
         stamped(() => {
-          this.fillHiddenFields(ctx);
+          this.fillHiddenFields(ctx, type);
           return wf.resolveInput(opts);
         }, useWfState().input<{ formData?: unknown }>()?.formData === undefined),
       resolveAction: () => stamped(() => wf.resolveAction()),
@@ -2269,19 +2287,47 @@ export class AuthWorkflow {
   }
 
   /**
+   * Go on only after a click on the submit button of a `ConfirmForm`, which sends
+   * `confirmed`. Any other form data is no answer: the form is shown again. A
+   * page that resumes a saved run sends its `input` along, and a foreign page can
+   * make it do so: that must not approve an app or sign somebody in.
+   */
+  protected requireClick(
+    ctx: AuthWfCtx,
+    wf: ReturnType<typeof useAtscriptWf>,
+    form: (typeof CONFIRM_FORMS)[number],
+  ): void {
+    if (!formProps(this.opts.forms[form])?.has("confirmed")) {
+      throw new Error(
+        `forms.${form} needs the hidden field of ConfirmForm that says that the user clicked: ` +
+          "extend the bundled form, or add `confirmed: 'yes'` with `@meta.default 'yes'`.",
+      );
+    }
+    const sent = useWfState().input<{ formData?: { confirmed?: unknown } }>()?.formData;
+    if (sent && sent.confirmed !== "yes") throw this.throwPublic(ctx, wf);
+    wf.resolveInput();
+  }
+
+  /**
    * `consents` and `rememberDevice` are required fields the bundled forms mostly
    * hide: a client may leave out what its form does not show (same conditions as
-   * in `forms.as`). A shown one stays required — no answer is not a "no".
+   * in `forms.as`). A shown one stays required — no answer is not a "no". An
+   * app's own form may have an optional field of that name: it is left alone.
    */
-  private fillHiddenFields(ctx: AuthWfCtx): void {
+  private fillHiddenFields(ctx: AuthWfCtx, form: Parameters<typeof useAtscriptWf>[0]): void {
     const envelope = useWfState().input<{ formData?: unknown }>();
     if (!envelope?.formData || typeof envelope.formData !== "object") return;
     const { consents, trust, newPasswordRequired } = ctx.public ?? {};
     const consentsShown = !!consents?.pending?.length && consents.decidedAt === undefined;
     const trustShown = !!trust?.optIn && !newPasswordRequired;
+    const props = formProps(form);
+    const required = (name: string) => {
+      const prop = props?.get(name);
+      return prop !== undefined && !prop.optional;
+    };
     envelope.formData = {
-      ...(!consentsShown && { consents: [] }),
-      ...(!trustShown && { rememberDevice: false }),
+      ...(!consentsShown && required("consents") && { consents: [] }),
+      ...(!trustShown && required("rememberDevice") && { rememberDevice: false }),
       ...envelope.formData,
     };
   }
@@ -3664,12 +3710,14 @@ export class AuthWorkflow {
   @Public()
   prepareDeviceTrust(@WorkflowParam("context") ctx: AuthWfCtx): undefined | Promise<undefined> {
     const apply = (policy: NonNullable<AuthWfCtx["deviceTrust"]>): undefined => {
-      // For everybody, not only for the user who ticks "Remember this device".
       if (policy.enabled && !this.users.hasDeviceTrustSecret()) {
-        throw new Error(
+        // Off for everybody: the box is not offered, the second factor is always asked for.
+        useLogger("aooth:auth", current()).error(
           "resolveDeviceTrust() has `enabled: true`, but UserService has no secret to sign the " +
-            "device cookies with: pass `deviceTrust: { secret }` in its config.",
+            "device cookies with, so no device is trusted: pass `deviceTrust: { secret }` in its config.",
         );
+        ctx.deviceTrust = { ...policy, enabled: false };
+        return undefined;
       }
       ctx.deviceTrust = policy;
       return undefined;
@@ -4183,6 +4231,11 @@ export class AuthWorkflow {
       }
       if (existing) {
         const patch = admin.resend ? { account } : { ...fields, account };
+        // Nobody picked roles: an empty list is what `prepareUser` gives a new
+        // account of a table that requires the column, not a wish to take them away.
+        if ("roles" in patch && Array.isArray(patch.roles) && patch.roles.length === 0) {
+          delete patch.roles;
+        }
         try {
           refreshed = await this.withStoreErrorTranslation(() =>
             this.users.refreshInvitation(existing.id, patch as DeepPartial<UserCredentials>),
@@ -4995,7 +5048,8 @@ export class AuthWorkflow {
       delete mfa.method;
       return undefined;
     }
-    wf.resolveInput(); // pauses on first arrival; the 'Continue' submit resumes here
+    // Pauses on first arrival; the 'Continue' submit resumes here.
+    this.requireClick(ctx, wf, "stepUpConfirm");
     addMfa.stepUpConfirmed = true;
     return undefined;
   }
@@ -5201,7 +5255,8 @@ export class AuthWorkflow {
       ctx.aborted = true;
       return undefined;
     }
-    wf.resolveInput(); // pauses on first arrival; the 'Remove' submit resumes here
+    // Pauses on first arrival; the 'Remove' submit resumes here.
+    this.requireClick(ctx, wf, "removeMfaConfirm");
     const methodName =
       this.policyFactors(ctx, user).find((e) => e.kind === target)?.methodName ?? target;
     await this.withStoreErrorTranslation(() =>
@@ -6664,7 +6719,8 @@ export class AuthWorkflow {
       }
       throw this.throwPublic(ctx, wf, { formMessage: this.msg("SESSION_LIMIT_REACHED") });
     }
-    wf.resolveInput(); // first arrival throws requireInput (pauses); the 'Login' submit resumes here
+    // First arrival throws requireInput (pauses); the 'Login' submit resumes here.
+    this.requireClick(ctx, wf, "concurrencyLimit");
     if (ctx.subject) await this.logoutOtherSessions(ctx.subject);
     return undefined;
   }
@@ -7076,10 +7132,12 @@ export class AuthWorkflow {
   async notifyNewDevice(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     const recipient = ctx.notice?.email;
     if (!recipient) return undefined;
+    const deviceLabel = humanizeUserAgent(this.resolveUserAgent());
     await this.dispatch({
       kind: "new-device-notice",
       channel: "email",
       recipient,
+      ...(deviceLabel !== undefined && { deviceLabel }),
       loginAt: Date.now(),
     });
     return undefined;
@@ -7190,7 +7248,7 @@ export class AuthWorkflow {
       });
       return undefined;
     }
-    wf.resolveInput(); // pause until the 'Authorize' submit
+    this.requireClick(ctx, wf, "authzConsent"); // pause until the 'Authorize' submit
     authz.approved = true;
     return undefined;
   }
@@ -7790,7 +7848,7 @@ export class AuthWorkflow {
     if (!ml?.sentAt || ml.confirmed) return undefined;
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.magicLinkConfirm);
     try {
-      wf.resolveInput();
+      this.requireClick(ctx, wf, "magicLinkConfirm");
     } catch (err) {
       if (err instanceof StepRetriableError) {
         // Same lifetime as the link; same handle (no strategy swap) — not used up.
@@ -8007,7 +8065,7 @@ export class AuthWorkflow {
     if (!safeEqual(cookieSeed, payload.random)) return this.finishOAuth(ctx, "csrf");
 
     // Before the exchange: after a silent refresh the client may send the callback again.
-    if (payload.userId) this.requireLinkSession(payload.userId, payload.session);
+    if (payload.userId) await this.requireLinkSession(payload.userId, payload.session);
 
     // Re-derive the PKCE verifier + OIDC nonce from the signed-state seed — the
     // SAME pair `beginSso` built the authorize request from (no flow store). The
@@ -8068,7 +8126,22 @@ export class AuthWorkflow {
     }
 
     // ── login mode — resolve the verified profile to a user ──
-    const outcome = await federated.resolveUser(profile);
+    // A new account gets the columns of the app when it is created, the SAME way
+    // password-signup / invite-accept do. A federated profile may carry no
+    // email; `prepareUser.email` is optional.
+    const outcome = await federated.resolveUser(profile, {
+      prepare: async () => {
+        // A trust rule tells the providers apart by `ctx.oauth.provider`.
+        ctx.oauth = { provider: profile.provider, outcome: "created", isNew: true, redirect };
+        return this.prepareUser({
+          email: profile.email,
+          roles: [],
+          ...(profile.email !== undefined && {
+            emailVerified: await this.resolveFederatedEmailTrust(ctx, profile),
+          }),
+        });
+      },
+    });
     // `denied` is a genuine terminal — no account to proceed into / signup refused.
     if (outcome.kind === "denied") return this.finishOAuth(ctx, "denied");
     // `needs-link` — a verified profile whose email matches an EXISTING local
@@ -8104,24 +8177,6 @@ export class AuthWorkflow {
     // A freshly federated account is a first login (drives `extra-step`).
     if (outcome.kind === "created") {
       ctx.isFirstLogin = true;
-      // Provision it the SAME way password-signup / invite-accept do: run the
-      // shared `prepareUser` hook and write its result onto the new row, so a
-      // first-time SSO user lands with the app-required columns (roles, tenant
-      // defaults, …) instead of a bare account. `resolveUser` already created +
-      // activated + linked the row, so this is the post-create extras pass —
-      // mirroring the invite `create-user` step's follow-up `users.update`. A
-      // federated profile may carry no email; `prepareUser.email` is optional.
-      const extras =
-        (await this.prepareUser({
-          email: profile.email,
-          roles: [],
-          ...(profile.email !== undefined && {
-            emailVerified: await this.resolveFederatedEmailTrust(ctx, profile),
-          }),
-        })) ?? {};
-      if (Object.keys(extras).length > 0) {
-        await this.users.update(outcome.userId, extras);
-      }
     }
 
     // Seed channel state from the resolved user so the shared enrolment / MFA /
@@ -8135,12 +8190,21 @@ export class AuthWorkflow {
   }
 
   /**
-   * A link is finished only in the live interactive session that started it, else
-   * refused as `GET /auth/oauth/:provider/link` is: 401 without a session, 403 in another.
+   * A link is finished only while the interactive session that started it is alive,
+   * else refused as `GET /auth/oauth/:provider/link` is: 401 without a session, 403
+   * in another. A callback without a credential (the access token ended while the
+   * user was at the provider) counts when the store still lists that session; the
+   * CSRF cookie has proven the browser. A store that lists none (JWT) answers 401:
+   * the client refreshes and sends the callback again.
    */
-  private requireLinkSession(userId: string, session: string | undefined): void {
+  private async requireLinkSession(userId: string, session: string | undefined): Promise<void> {
+    const auth = useAuth();
+    if (!auth.getAuthContext() && this.auth.canEnumerateSessions) {
+      const live = await this.auth.listSessions(userId);
+      if (live.some(({ sessionId }) => safeEqual(linkSessionMark(sessionId), session))) return;
+    }
     const current = requireSessionUserId();
-    const sessionId = useAuth().getSessionId();
+    const sessionId = auth.getSessionId();
     if (current !== userId || !sessionId || !safeEqual(linkSessionMark(sessionId), session)) {
       throw aoothHttpError(403, "AOOTH_SESSION_REQUIRED");
     }

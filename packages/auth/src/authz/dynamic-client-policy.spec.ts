@@ -187,14 +187,16 @@ describe("DynamicClientPolicy", () => {
     await policy.resolveClient({ clientId: client.clientId, redirectUri: BASE.redirectUris[0] });
     await policy.authenticateClient({ clientId: client.clientId });
     expect((await store.get(client.clientId))!.lastUsedAt).toBeUndefined();
-    await policy.onCodeRedeemed(client.clientId);
+    await policy.authenticateClient({ clientId: client.clientId, codeRedeemed: true });
     expect((await store.get(client.clientId))!.lastUsedAt).toBeDefined();
   });
 
   it("a failing stamp never fails the token request", async () => {
     const { store, client, policy } = await setup();
     store.touch = () => Promise.reject(new Error("db down"));
-    await expect(policy.onCodeRedeemed(client.clientId)).resolves.toBeUndefined();
+    await expect(
+      policy.authenticateClient({ clientId: client.clientId, codeRedeemed: true }),
+    ).resolves.toBeUndefined();
   });
 
   it("authenticateClient: existence is the check (fail closed when GC'd); a spurious secret is ignored", async () => {

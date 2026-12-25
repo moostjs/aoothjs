@@ -83,9 +83,8 @@ describe("CompositeClientPolicy — dynamic slot (3-way dispatch by client_id ow
     await expect(
       Promise.resolve(three.authenticateClient({ clientId: dynClient.clientId })),
     ).resolves.toBeUndefined();
-    await three.onCodeRedeemed(dynClient.clientId);
+    await three.authenticateClient({ clientId: dynClient.clientId, codeRedeemed: true });
     expect((await store.get(dynClient.clientId))?.lastUsedAt).toBeDefined();
-    await three.onCodeRedeemed("svc"); // the static registry keeps no use
   });
 
   it("a static client_id routes to the registered policy even when the dynamic store has the same id (static-first, no shadowing)", async () => {

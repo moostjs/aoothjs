@@ -277,13 +277,13 @@ export class CredentialStoreRedis<
     const setKey = this.userKey(userId);
     const tokens = await this.redis.smembers(setKey);
     if (tokens.length === 0) return 0;
-    const keys = tokens.map((t) => this.tokenKey(t));
-    const removed = await this.redis.del(...keys);
+    // One `DEL` per key: on a Redis Cluster the keys of one command must share a slot.
+    const removed = await Promise.all(tokens.map((t) => this.redis.del(this.tokenKey(t))));
     // Prune just the tokens we revoked rather than `del(setKey)` — a
     // concurrent `persist` may have added a fresh token to the set between
     // `smembers` and this point, and we don't want to orphan it.
     await this.redis.srem(setKey, ...tokens);
-    return removed;
+    return removed.reduce((sum, n) => sum + n, 0);
   }
 
   async listForUser(

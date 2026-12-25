@@ -116,10 +116,15 @@ export function enforceRelationGates(
   vis: MetaVisibility | undefined,
 ): void {
   if (!vis?.scopes || names.size === 0) return;
-  enforceControlsPolicy(effectiveScope(vis.scopes).controls, { $with: [...names.keys()] });
+  enforceControlsPolicy(effectiveScope(vis.scopes).controls, { $with: withEntries(names) });
   for (const [name, nested] of names) {
     if (nested.size > 0) enforceRelationGates(nested, visibleRelation(name, vis));
   }
+}
+
+/** The names as `$with` entries, nested: a whitelist gate names a deeper relation by its path. */
+function withEntries(names: RelationNameTree): WithEntry[] {
+  return [...names].map(([name, nested]) => ({ name, controls: { $with: withEntries(nested) } }));
 }
 
 /** A `$with` entry as parsed by uniquery: `{ name, filter?, controls? }`. */

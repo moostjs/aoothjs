@@ -230,7 +230,7 @@ export class UserService<T extends object = object> {
     password?: string,
     extras?: Partial<T>,
   ): Promise<UserCredentials & T> {
-    if (password === "") throw new UserAuthError("POLICY_VIOLATION");
+    if (password != null && !isPasswordText(password)) throw new UserAuthError("POLICY_VIOLATION");
     const pw = password ?? this.hasher.generatePassword();
     const hash = await this.hasher.hash(pw);
 
@@ -966,7 +966,8 @@ export class UserService<T extends object = object> {
    * {@link confirmMfaMethod} does (no need to call that one too).
    *
    * Throws: NOT_FOUND if user missing; MFA_NOT_CONFIGURED if no unconfirmed
-   * totp method; MFA_INVALID on wrong code.
+   * totp method, so also for a second submit after the right code; MFA_INVALID
+   * on wrong code.
    */
   async verifyTotpSetupCode(id: string, code: string, config?: TotpConfig): Promise<void> {
     // Checked on the row the write is based on: a secret set meanwhile was not verified.
@@ -1269,22 +1270,24 @@ export class UserService<T extends object = object> {
 
   /**
    * Whether `password` is the one of `user`. An empty one never is, also when
-   * the stored hash is of an empty text; it still takes the time of a check.
+   * the stored hash is of an empty text, nor one that is no text (a JSON body
+   * can hold anything); it still takes the time of a check.
    */
   private async isPasswordOf(user: UserCredentials & T, password: string): Promise<boolean> {
-    return (await this.hasher.verify(password, user.password.hash)) && password !== "";
+    return (await this.hasher.verify(password, user.password.hash)) && isPasswordText(password);
   }
 
   /**
    * The `password` patch of `newPassword` for `user`, after the checks every
    * password write runs: the policies (`POLICY_VIOLATION`, also for an empty
-   * password when no policy refuses it), then the current
+   * password when no policy refuses it, and for one that is no text), then the current
    * password and the history (`PASSWORD_IN_HISTORY`).
    */
   private async newPasswordData(
     user: UserCredentials & T,
     newPassword: string,
   ): Promise<PasswordData> {
+    if (typeof newPassword !== "string") throw new UserAuthError("POLICY_VIOLATION");
     const policyResult = await this.checkPolicies(newPassword, user.password);
     if (!policyResult.passed) {
       throw new UserAuthError("POLICY_VIOLATION", policyResult.errors.join("; "), {
@@ -1522,6 +1525,11 @@ const NO_ACCOUNT_ID = "00000000-0000-4000-8000-000000000000";
 
 /** `lockReason` of a lock tripped by failed attempts. */
 const ATTEMPT_LOCK_REASON = "Too many login attempts";
+
+/** Whether `value` can be a password: a text that is not empty. */
+function isPasswordText(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
 
 /** Whether the account is locked by failed attempts (not by an admin). */
 function isAttemptLock(account: UserCredentials["account"]): boolean {

@@ -1,5 +1,5 @@
 import { FederatedIdentityStoreMemory, UserService, UserStoreMemory } from "@aooth/user";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { FederatedLoginService } from "./federated-login-service";
 import type { FederatedPolicy, NormalizedProfile } from "./types";
 
@@ -100,6 +100,35 @@ describe("resolveUser — new account (branch 3)", () => {
     if (out.kind !== "created") throw new Error("expected created");
     const user = await users.getUser(out.userId);
     expect(user.username).toBe("google:sub-1");
+  });
+});
+
+describe("resolveUser — the app's fields of a new account", () => {
+  // WHY: written afterwards, a table with a required column refused the account.
+  it("are written with the account, also under the fallback username", async () => {
+    await users.createUser("taken");
+    const create = vi.spyOn(users, "createUser");
+    const prepare = vi.fn(() => ({ tenantId: "t1" }));
+    const out = await svc({ usernameStrategy: () => "taken" }).resolveUser(profile(), { prepare });
+    if (out.kind !== "created") throw new Error(`expected created, got ${out.kind}`);
+    expect(await users.getUser(out.userId)).toMatchObject({ tenantId: "t1" });
+    expect(create.mock.calls.map(([, , extras]) => extras)).toEqual([
+      { tenantId: "t1" },
+      { tenantId: "t1" },
+    ]);
+    expect(prepare).toHaveBeenCalledTimes(1);
+  });
+
+  it("are asked for a new account only; an error leaves nothing behind", async () => {
+    const create = vi.spyOn(users, "createUser");
+    const prepare = vi.fn(() => Promise.reject(new Error("tenant service down")));
+    await expect(svc().resolveUser(profile(), { prepare })).rejects.toThrow("tenant service down");
+    expect(create).not.toHaveBeenCalled();
+    expect(await fed.find("google", "sub-1")).toBeNull();
+
+    await svc().resolveUser(profile());
+    expect((await svc().resolveUser(profile(), { prepare })).kind).toBe("linked");
+    expect(prepare).toHaveBeenCalledTimes(1);
   });
 });
 

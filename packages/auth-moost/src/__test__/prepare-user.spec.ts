@@ -52,7 +52,12 @@ class PrepareWorkflow extends FlowWorkflow {
         }),
         redirectUri: () => "https://app.test/callback",
       },
-      federated: { resolveUser: async () => ({ kind: "created", userId: federatedUser }) },
+      federated: {
+        resolveUser: async (_: unknown, opts: { prepare: () => Promise<unknown> }) => {
+          await opts.prepare();
+          return { kind: "created", userId: federatedUser };
+        },
+      },
     } as unknown as OAuthRuntime);
   }
 }

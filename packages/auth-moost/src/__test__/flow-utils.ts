@@ -439,6 +439,9 @@ export async function pauseOnForcedPasswordChange(
 }
 
 /** Valid input for the set-password form (new password `NewPassword456!`). */
+/** What the submit button of a form that only asks to go on sends (`ConfirmForm`). */
+export const CLICK = { formData: { confirmed: "yes" } };
+
 export const setPasswordInput = {
   formData: { newPassword: "NewPassword456!", confirmPassword: "NewPassword456!", consents: [] },
 };

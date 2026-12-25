@@ -19,6 +19,7 @@ export { AuthorizeError, type AuthorizeErrorCode } from "./authz-errors";
 export {
   isLoopbackRedirectUri,
   LoopbackClientPolicy,
+  type AuthenticateClientArgs,
   type ClientRedirectPolicy,
   type LoopbackClientPolicyOptions,
   type ResolvedClient,

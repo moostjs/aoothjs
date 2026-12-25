@@ -51,4 +51,4 @@ export type { OAuthProviderRegistryOptions } from "./registry";
 
 // Federated-login core
 export { FederatedLoginService } from "./federated-login-service";
-export type { FederatedLoginServiceDeps } from "./federated-login-service";
+export type { FederatedLoginServiceDeps, ResolveUserOptions } from "./federated-login-service";

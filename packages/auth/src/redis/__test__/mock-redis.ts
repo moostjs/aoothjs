@@ -39,6 +39,8 @@ export class MockRedis implements RedisLike {
 
   async del(...keys: string[]): Promise<number> {
     this.ops.push({ cmd: "del", args: keys });
+    // As a Redis Cluster does with keys of several slots.
+    if (keys.length > 1) throw new Error("CROSSSLOT Keys in request don't hash to the same slot");
     let n = 0;
     for (const k of keys) {
       if (this.kv.delete(k)) n++;

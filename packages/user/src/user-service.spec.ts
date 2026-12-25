@@ -100,6 +100,27 @@ describe("UserService", () => {
 
   // WHY: an empty field of an import or a seed (`createUser(name, row.password)`)
   // must not make an account everybody can enter.
+  // WHY: a password often comes straight from a JSON body. As text an object is
+  // "[object Object]", so a stored one would open the account to that text.
+  describe("a password that is no text", () => {
+    for (const value of [{}, ["Password1"], 12345678, true] as unknown as string[]) {
+      it(`is not stored and never matches: ${JSON.stringify(value)}`, async () => {
+        const refused = { type: "POLICY_VIOLATION" };
+        await expect(svc.createUser("bob", value)).rejects.toMatchObject(refused);
+        const { id } = await createActiveUser(svc, "alice", "Password1");
+        await expect(svc.setPassword(id, value)).rejects.toMatchObject(refused);
+        await expect(svc.changePassword(id, "Password1", value)).rejects.toMatchObject(refused);
+
+        const { id: carol } = await createActiveUser(svc, "carol", String(value));
+        const wrong = { type: "INVALID_CREDENTIALS" };
+        await expect(svc.login("carol", value)).rejects.toMatchObject(wrong);
+        await expect(svc.reauthenticate(carol, value)).rejects.toMatchObject(wrong);
+        expect(await svc.verifyPassword(carol, value)).toBe(false);
+        await expect(svc.login("carol", String(value))).resolves.toBeDefined();
+      });
+    }
+  });
+
   describe("an empty password", () => {
     const refused = { type: "POLICY_VIOLATION", code: "AOOTH_USER_POLICY_VIOLATION" };
 

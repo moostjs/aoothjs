@@ -61,6 +61,11 @@ class AppController {
   plain() {
     return who();
   }
+  @Get("bearer")
+  @AuthGuarded({ enableBearer: false })
+  noBearer() {
+    return who();
+  }
 }
 
 async function boot(guard: AuthOptions = {}) {
@@ -120,6 +125,17 @@ describe("@AuthGuarded(opts) under a global guard", () => {
       cookie: "admin_session",
     });
     expect(await get("/admin/plain", { my_session: tokens.ordinary })).toBe(401);
+  });
+
+  // WHY: an option that has nothing to do with the cookie made the route look
+  // for the default cookie: a 401 for everybody who was signed in.
+  it("what its options leave out comes from the global guard", async () => {
+    const { get, tokens } = await boot({ cookie: { name: "my_session", domain: "x.test" } });
+    expect(await get("/app/bearer", { my_session: tokens.ordinary })).toEqual({
+      userId: "ordinary",
+      cookie: "my_session",
+    });
+    expect(await get("/app/bearer", { aooth_session: tokens.ordinary })).toBe(401);
   });
 
   it("works with a global ARBAC interceptor, which needs the user before the route's guard runs", async () => {

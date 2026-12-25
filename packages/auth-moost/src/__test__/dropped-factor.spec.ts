@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { AuthDeliveryPayload } from "../workflow/auth-workflow";
 import type { AuthWfCtx, AuthWfMfaPolicy, MfaTransport } from "../workflow/auth-workflow.ctx";
 import {
+  CLICK,
   type FlowResponse,
   FlowWorkflow,
   prepareFlowApp,
@@ -276,7 +277,7 @@ it("pinned-address: a sign-in link to that inbox still asks for the old factor",
   const atForm = await app.submit(started.body.wfs, { action: "magicLink" });
   await app.submit(atForm.body.wfs, { formData: { identifier: HANDLE } });
   const landing = await app.submit(app.emails.at(-1)!.token, {});
-  const res = await app.submit(landing.body.wfs, { formData: {} });
+  const res = await app.submit(landing.body.wfs, CLICK);
   expect(formOf(res), JSON.stringify(res.body).slice(0, 300)).toBe("MfaCodeForm");
 });
 

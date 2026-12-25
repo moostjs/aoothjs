@@ -20,7 +20,8 @@ function hasWildcard(s: string): boolean {
  * @param options.includeWildcards - If false (default), skip entries containing `*` or `**`
  */
 export function extractResourceActions(
-  roles: TArbacRole<unknown, unknown>[],
+  // `any`: roles of every user attributes and scope, `unknown` refuses typed ones
+  roles: readonly TArbacRole<any, any>[],
   options?: { includeWildcards?: boolean },
 ): TResourceActionMap {
   const includeWildcards = options?.includeWildcards ?? false;

@@ -268,6 +268,8 @@ const disabledFor = (action: string, ids: number[]) => ({
   statusCode: 409,
   action,
   ids: ids.map((id) => ({ id })),
+  code: "ACTION_DISABLED",
+  params: { action },
   error: "Conflict",
 });
 

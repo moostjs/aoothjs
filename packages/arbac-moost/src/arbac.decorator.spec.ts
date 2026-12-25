@@ -396,7 +396,7 @@ describe("arbac authorize: an unknown caller is 401, any other failure is a serv
 
   const dbDown = () => Promise.reject(new Error("connect ECONNREFUSED db.internal:5432"));
 
-  it.each(["getUserId", "getRoles", "getAttrs"] as const)(
+  it.each(["getRoles", "getAttrs"] as const)(
     "a database error in %s answers a neutral 500 and logs the cause",
     async (method) => {
       // WHY: a 401 reads as "session over": clients would send signed-in people
@@ -409,6 +409,17 @@ describe("arbac authorize: an unknown caller is 401, any other failure is a serv
     },
   );
 
+  it("an error in getUserId answers 401 and logs the cause", async () => {
+    // WHY: it only says who is calling. An app's own provider throws whatever it
+    // likes when nobody is signed in, and the client must find its sign-in page.
+    const getUserId = () => Promise.reject(new Error("no session for key k1"));
+    const res = await callGated({ provider: { getUserId } });
+    expect(res.status).toBe(401);
+    expect(res.body).toMatchObject({ code: "ARBAC_NOT_AUTHORIZED" });
+    expect(res.text).not.toContain("k1");
+    expect(res.logs.join("\n")).toContain("no session for key k1");
+  });
+
   it("an error in a role's scope function answers a neutral 500 and logs the cause", async () => {
     const res = await callGated({
       scope: () => {
@@ -420,7 +431,7 @@ describe("arbac authorize: an unknown caller is 401, any other failure is a serv
     expect(res.logs.join("\n")).toContain("scope bug");
   });
 
-  it.each(["getUserId", "getRoles", "getAttrs"] as const)(
+  it.each(["getRoles", "getAttrs"] as const)(
     'UserAuthError("NOT_FOUND") from %s answers 401 ARBAC_NOT_AUTHORIZED',
     async (method) => {
       const unknownUser = () => Promise.reject(new UserAuthError("NOT_FOUND", "no user u1"));

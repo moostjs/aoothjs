@@ -6,6 +6,7 @@ import type { AuthDeliverySkip } from "../workflow/auth-workflow";
 import type { AuthWfCtx, AuthWfRecoveryDeliveryMode } from "../workflow/auth-workflow.ctx";
 import type { AuthWorkflowOpts } from "../workflow/auth-workflow.opts";
 import {
+  CLICK,
   FlowWorkflow,
   prepareFlowApp,
   type PrepareFlowOpts,
@@ -123,7 +124,7 @@ const open = (app: PreparedFlowApp, token: string, headers?: Record<string, stri
 async function use(app: PreparedFlowApp, token: string, headers?: Record<string, string>) {
   const landing = await open(app, token, headers);
   expect(landing.body.inputRequired, JSON.stringify(landing.body)).toBeDefined();
-  return app.submit(landing.body.wfs, { formData: {} }, headers);
+  return app.submit(landing.body.wfs, CLICK, headers);
 }
 
 const keysOf = (store: unknown) => [...(store as { store: Map<string, unknown> }).store.keys()];
@@ -221,7 +222,7 @@ describe("recovery magic link", () => {
       // The confirm step names the (masked) account the link is for.
       expect(JSON.stringify(landing.body)).toContain('"account":"a***e@example.test"');
     }
-    const used = await app.submit(second.body.wfs, { formData: {} });
+    const used = await app.submit(second.body.wfs, CLICK);
     expect(JSON.stringify(used.body.inputRequired)).toContain("newPassword");
     const replay = await open(app, token);
     expect(replay.status).toBe(410);
@@ -573,7 +574,7 @@ describe("the Quick Start walkthroughs (docs/guide/quick-start.md)", () => {
     expect(s2.body).toEqual({ sent: true, outlet: "email" });
     const s3 = await app.post("/auth/trigger", { wfs: app.emails[0].token });
     expect(s3.body.inputRequired).toBeDefined();
-    const s4 = await app.post("/auth/trigger", { wfs: s3.body.wfs, input: { formData: {} } });
+    const s4 = await app.post("/auth/trigger", { wfs: s3.body.wfs, input: CLICK });
     expect(s4.body.inputRequired).toBeDefined();
     const s5 = await app.post("/auth/trigger", {
       wfs: s4.body.wfs,
@@ -605,7 +606,7 @@ describe("the Quick Start walkthroughs (docs/guide/quick-start.md)", () => {
     expect(s3.body).toEqual({ sent: true, outlet: "email" });
     const s4 = await app.post("/auth/trigger", { wfs: app.emails[0].token });
     expect(s4.body.inputRequired).toBeDefined();
-    const s5 = await app.post("/auth/trigger", { wfs: s4.body.wfs, input: { formData: {} } });
+    const s5 = await app.post("/auth/trigger", { wfs: s4.body.wfs, input: CLICK });
     expect(s5.body.finished).toBe(true);
   });
 });

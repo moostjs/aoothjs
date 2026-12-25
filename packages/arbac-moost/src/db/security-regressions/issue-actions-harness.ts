@@ -134,6 +134,13 @@ const ROLES: TArbacRole<object, ArbacDbScope>[] = [
     .id("lead-nojoin")
     .use(allowTableRead("issues", { scope: scope({ controls: { $with: false } }) }))
     .build(),
+  // Every issue; may reach its ticket, and with the second role the ticket's issues.
+  ...[["ticket"], ["ticket", "ticket.issues"]].map(($with) =>
+    defineRole<object, ArbacDbScope>()
+      .id(`lead-with-${$with.length}`)
+      .use(allowTableRead("issues", { scope: scope({ controls: { $with } }) }))
+      .build(),
+  ),
   // `close` on issues whose ticket is team a AND open — a relational grant.
   defineRole<object, ArbacDbScope>()
     .id("closer-open-a")

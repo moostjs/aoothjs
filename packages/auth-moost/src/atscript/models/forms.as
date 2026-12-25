@@ -757,7 +757,20 @@ export interface ManageMfaForm {
 }
 
 /**
- * Manage-MFA — confirm removing a factor. Fieldless apart from the explanatory
+ * Base of the forms that only ask to go on: a click on their submit button IS
+ * the answer. The form sends `confirmed` by itself, so the server can tell the
+ * click from a request that carries other data (a page that resumes a saved run
+ * sends its `input` as the answer to whatever form is open). A form of your own
+ * for such a step extends the bundled one, or has this field.
+ */
+export interface ConfirmForm {
+    @ui.form.fn.hidden '() => true'
+    @meta.default 'yes'
+    confirmed: 'yes'
+}
+
+/**
+ * Manage-MFA — confirm removing a factor. Shows only the explanatory
  * paragraph; the primary submit ('Remove') performs the removal, 'Cancel'
  * backs out. `manage-menu` has already bound the target transport on
  * `ctx.addMfa.target`; the description reads it back for the user.
@@ -765,7 +778,7 @@ export interface ManageMfaForm {
 @meta.label 'Remove this method?'
 @wf.context.pass 'public'
 @ui.form.submit.text 'Remove'
-export interface RemoveMfaConfirmForm {
+export interface RemoveMfaConfirmForm extends ConfirmForm {
     @ui.form.order 1
     @ui.form.fn.value '(_, _d, ctx, _e, t) => { const k = ctx.public?.mfaEnroll?.method; return k === "totp" ? t("Remove your authenticator app as a two-factor method? You can set it up again later.") : k === "sms" ? t("Remove SMS codes as a two-factor method? You can set it up again later.") : k === "email" ? t("Remove email codes as a two-factor method? You can set it up again later.") : t("Remove this method as a two-factor method? You can set it up again later."); }'
     notice: ui.paragraph
@@ -818,7 +831,7 @@ export interface PasswordReauthForm {
 @meta.label 'Verify your identity'
 @wf.context.pass 'public'
 @ui.form.submit.text 'Continue'
-export interface StepUpConfirmForm {
+export interface StepUpConfirmForm extends ConfirmForm {
     @ui.form.order 1
     @ui.form.fn.value '(_, _d, ctx, _e, t) => { const kind = ctx.public?.mfa?.method; const m = (ctx.public?.mfa?.enrolledMethods ?? []).find(e => e.kind === kind); return m && m.masked ? t("To continue, we will send a verification code to {recipient}.", { recipient: m.masked }) : kind === "sms" ? t("To continue, we will send a verification code to your phone.") : t("To continue, we will send a verification code to your email."); }'
     notice: ui.paragraph
@@ -850,7 +863,7 @@ export interface TermsBumpForm extends WithInlineConsentForm {
 }
 
 /**
- * Concurrency-limit kick prompt. Fieldless by design — just the explanatory
+ * Concurrency-limit kick prompt. No visible field by design — just the explanatory
  * paragraph plus the primary submit ('Login'): submitting logs out the user's
  * other sessions and continues the login. No alt-action and no in-form cancel;
  * the user backs out by navigating away (the wf state token expires per the
@@ -859,7 +872,7 @@ export interface TermsBumpForm extends WithInlineConsentForm {
 @meta.label 'Session limit reached'
 @meta.description 'You are already signed in elsewhere. Other sessions will be logged out if you proceed to log in.'
 @ui.form.submit.text 'Login'
-export interface ConcurrencyLimitForm {
+export interface ConcurrencyLimitForm extends ConfirmForm {
 }
 
 /**
@@ -888,7 +901,7 @@ export interface MagicLinkRequestForm {
 @meta.label 'Continue with your link'
 @wf.context.pass 'public'
 @ui.form.submit.text 'Continue'
-export interface MagicLinkConfirmForm {
+export interface MagicLinkConfirmForm extends ConfirmForm {
     @ui.form.order 1
     @ui.form.fn.value '(_, _d, ctx, _e, t) => ctx.public?.magicLink?.account ? t("Continue as {account}.", { account: ctx.public.magicLink.account }) : t("Continue with the link from your email.")'
     notice: ui.paragraph
@@ -1080,7 +1093,7 @@ export interface ProveControlOtpForm {
 @meta.label 'Authorize access'
 @wf.context.pass 'public'
 @ui.form.submit.text 'Authorize'
-export interface AuthorizeConsentForm {
+export interface AuthorizeConsentForm extends ConfirmForm {
     @ui.form.order 1
     @ui.form.fn.value '(_, _d, ctx, _e, t) => { const a = ctx.public?.authz; const who = a?.clientName && a?.redirectHost ? t("“{client}” ({host}) wants to sign in to your account.", { client: a.clientName, host: a.redirectHost }) : a?.clientName ? t("“{client}” wants to sign in to your account.", { client: a.clientName }) : t("A local application wants to sign in to your account."); const sc = a?.scope ? " " + t("It is requesting access to: {scope}.", { scope: a.scope }) : ""; return who + sc + " " + t("Authorize this only if you started it."); }'
     notice: ui.paragraph

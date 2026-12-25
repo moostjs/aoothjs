@@ -24,6 +24,11 @@ export interface FederatedLoginServiceDeps<T extends object = object> {
   policy?: FederatedPolicy;
 }
 
+export interface ResolveUserOptions<T extends object = object> {
+  /** Fields of the app for the account that is about to be created. */
+  prepare?: () => Partial<T> | undefined | Promise<Partial<T> | undefined>;
+}
+
 /**
  * The core federated-login logic (RFC §3.5): map a verified provider profile to
  * an aooth user id. Pure orchestration over `UserService` + `FederatedIdentityStore`
@@ -60,8 +65,15 @@ export class FederatedLoginService<T extends object = object> {
    *
    * Every resolved outcome (`linked`/`auto-linked`/`created`) stamps
    * `lastLoginAt` + refreshes the row's display snapshot via `touchLogin`.
+   *
+   * @param opts.prepare Fields of the app for a new account, e.g. its required
+   *   columns. Called for (3) only, before anything is written: when it throws,
+   *   there is no account.
    */
-  async resolveUser(profile: NormalizedProfile): Promise<ResolveOutcome> {
+  async resolveUser(
+    profile: NormalizedProfile,
+    opts: ResolveUserOptions<T> = {},
+  ): Promise<ResolveOutcome> {
     // 1. Known identity — the hot path.
     const known = await this.federated.find(profile.provider, profile.subject);
     if (known) {
@@ -89,7 +101,7 @@ export class FederatedLoginService<T extends object = object> {
 
     // 3. New account.
     if (!this.policy.allowSignup) return { kind: "denied", reason: "signup-disabled" };
-    const userId = await this.createFederatedUser(profile);
+    const userId = await this.createFederatedUser(profile, await opts.prepare?.());
     // A federated signup IS the activation — the IdP vouched for the identity,
     // so the phase-3 active/locked gate would otherwise reject the fresh
     // (inactive-by-default) account.
@@ -167,15 +179,18 @@ export class FederatedLoginService<T extends object = object> {
    * handle — promoting a provider email to the unique login handle is a gated
    * phase-3 concern; the verified email is kept on the federated row instead.
    */
-  private async createFederatedUser(profile: NormalizedProfile): Promise<string> {
+  private async createFederatedUser(
+    profile: NormalizedProfile,
+    extras: Partial<T> | undefined,
+  ): Promise<string> {
     const desired = this.policy.usernameStrategy(profile);
     const fallback = `${profile.provider}:${profile.subject}`;
     try {
-      const user = await this.users.createUser(desired);
+      const user = await this.users.createUser(desired, undefined, extras);
       return user.id;
     } catch (err) {
       if (err instanceof UserAuthError && err.type === "ALREADY_EXISTS" && desired !== fallback) {
-        const user = await this.users.createUser(fallback);
+        const user = await this.users.createUser(fallback, undefined, extras);
         return user.id;
       }
       throw err;
