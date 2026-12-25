@@ -58,6 +58,12 @@ export interface TokenPolicy {
    */
   client?: { name?: string; host: string };
   /**
+   * The issuer of this server, sent back to the client as `iss` (RFC 9207), so
+   * that it notices an answer from another server than it asked. Written at
+   * `/authorize`, a policy leaves it out.
+   */
+  issuer?: string;
+  /**
    * The session this grant becomes (`AuthCredential.reserveSession`). Written
    * when the code is minted, a policy leaves it out: ending all sign-ins of the
    * user voids the code through it. A store of codes must keep it.

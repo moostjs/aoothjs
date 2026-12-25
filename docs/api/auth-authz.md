@@ -135,6 +135,7 @@ interface TokenPolicy {
   payload?: Record<string, unknown>;
   refresh?: { ttl?: number; graceMs?: number };
   client?: { name?: string; host: string };
+  issuer?: string;
   reservation?: string;
 }
 ```
@@ -148,6 +149,7 @@ What the app gets. It is fixed when the user agrees.
 | `payload`     | none. [Fields of your own](/auth/credentials#keep-your-own-fields) in the token, for example to [take rights away](/arbac/attenuation). Must be JSON                                        |
 | `refresh`     | none: no refresh token. `{}` gives one for 30 days (`DEFAULT_AUTHZ_REFRESH_TTL_MS`). `graceMs` as in [`RefreshConfig`](./auth#refreshconfig). Ignored for an app without a `client_id`      |
 | `client`      | Leave it out: `/authorize` writes it, from the `clientName` and the `redirectUri` of the [policy](#clientredirectpolicy)                                                                    |
+| `issuer`      | Leave it out: `/authorize` writes it, for [`iss`](/moost/authz-discovery#iss) in the answer to the app                                                                                      |
 | `reservation` | Leave it out: written with the code, a handle of [`auth.reserveSession()`](./auth#authcredential-tpayload-extends-object-object). It makes the code void when the user signs out everywhere |
 
 ## Registration {#registration}
@@ -389,6 +391,8 @@ The documents that tell an app [where to sign in](/moost/authz-discovery), as ob
 | `buildAuthorizationServerMetadata`    | `issuer`                           | `authorizationEndpoint` (`{issuer}/authorize`), `tokenEndpoint` (`{issuer}/token`), `registrationEndpoint`, `jwksUri`, `scopesSupported`, `tokenEndpointAuthMethodsSupported` |
 | `buildProtectedResourceMetadata`      | `resource`, `authorizationServers` | `scopesSupported`, `bearerMethodsSupported` (`["header"]`), `resourceName`                                                                                                    |
 | `buildWwwAuthenticateBearerChallenge` | nothing                            | `resourceMetadataUrl`, `error`, `errorDescription`, `scope`, `realm`                                                                                                          |
+
+The document of `buildAuthorizationServerMetadata` promises `iss` in the answers of `/authorize`. `AuthorizeController` sends it. A `/authorize` of your own has to do the same, with the same `issuer`.
 
 Values in the header are cleaned: control characters are removed and quotes escaped.
 

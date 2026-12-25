@@ -96,6 +96,7 @@ interface OidcDiscoveryDocument {
   scopes_supported: string[];
   code_challenge_methods_supported: string[];
   token_endpoint_auth_methods_supported: string[];
+  authorization_response_iss_parameter_supported: boolean;
 }
 
 /** RFC 7591 §3.2.1 registration response. Secret fields present iff a secret was issued. */
@@ -199,8 +200,10 @@ export class AuthorizeController {
    * Tier-2 signer's issuer; a SIGNER-LESS deployment that serves MCP connector
    * clients must **override** this (return `{origin}/auth`-style, byte-exact —
    * never derived from the Host header, which would let a request inject its
-   * host into a cacheable discovery document). `undefined` ⇒ the
-   * `oauth-authorization-server` endpoint 404s.
+   * host into a cacheable discovery document). It is also the `iss` of every
+   * answer to a client (RFC 9207), so the documents that the app serves itself
+   * must name the same one. `undefined` ⇒ the `oauth-authorization-server`
+   * endpoint 404s, and answers have no `iss`.
    */
   protected getIssuer(): string | undefined {
     return this.getIdTokenSigner()?.issuer;
@@ -307,6 +310,8 @@ export class AuthorizeController {
     //    that initiated this request (the attacker's, in the takeover scenario).
     const binding = generateOpaqueToken();
 
+    const issuer = this.canonicalIssuer();
+
     // 4. Record the in-flight request; ALL authority (token policy, id_token
     //    intent, audience, granted scope) is fixed here, copied from the policy.
     const { handle, expiresAt } = await this.pending.create({
@@ -323,8 +328,9 @@ export class AuthorizeController {
       ...(resolved.audience !== undefined && { audience: resolved.audience }),
       tokenPolicy: {
         ...resolved.tokenPolicy,
-        // Shown in the list of sessions. It rides with the policy, which every
-        // store of grants and codes keeps whole.
+        // These two ride with the policy, which every store of grants and codes
+        // keeps whole. `client` is shown in the list of sessions.
+        ...(issuer !== undefined && { issuer }),
         ...(resolved.clientId !== undefined && {
           client: {
             ...(resolved.clientName !== undefined && { name: resolved.clientName }),
@@ -667,6 +673,7 @@ export class AuthorizeController {
       scopes_supported: ["openid", "email", "profile"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
+      authorization_response_iss_parameter_supported: true,
     };
   }
 
@@ -686,12 +693,11 @@ export class AuthorizeController {
   @Public()
   oauthServerMetadata(): AuthorizationServerMetadata | TokenError {
     const res = useResponse(current());
-    const rawIssuer = this.getIssuer();
-    if (!rawIssuer) {
+    const issuer = this.canonicalIssuer();
+    if (issuer === undefined) {
       res.status = 404;
       return { error: "not_found" };
     }
-    const issuer = canonicalizeIssuer(rawIssuer);
     return buildAuthorizationServerMetadata({
       issuer,
       ...(this.getDynamicClientRegistration() && {
@@ -780,11 +786,20 @@ export class AuthorizeController {
     return signer.jwks();
   }
 
-  /** Fail soft: 302 the validated client redirect with an `?error=` (+ echoed `state`). */
+  /** {@link getIssuer} as every document and answer spells it. */
+  private canonicalIssuer(): string | undefined {
+    const issuer = this.getIssuer();
+    return issuer ? canonicalizeIssuer(issuer) : undefined;
+  }
+
+  /** Fail soft: 302 the validated client redirect with an `?error=` (+ echoed `state`, `iss`). */
   protected redirectError(redirectUri: string, error: string, state: string | undefined): string {
     const res = useResponse(current());
     res.status = 302;
-    res.setHeader("Location", authzRedirectUrl(redirectUri, { error, state }));
+    res.setHeader(
+      "Location",
+      authzRedirectUrl(redirectUri, { error, state, iss: this.canonicalIssuer() }),
+    );
     return "";
   }
 }

@@ -25,6 +25,7 @@ export interface AuthorizationServerMetadata {
   code_challenge_methods_supported: string[];
   token_endpoint_auth_methods_supported: string[];
   scopes_supported?: string[];
+  authorization_response_iss_parameter_supported: boolean;
 }
 
 export interface BuildAuthorizationServerMetadataOptions {
@@ -32,7 +33,8 @@ export interface BuildAuthorizationServerMetadataOptions {
    * The server's issuer identifier. A trailing slash is stripped so the
    * document's `issuer` (and the endpoints derived from it) stay byte-identical
    * to the `iss` a client compares for EXACT string equality (RFC 8414) — same
-   * canonicalization rule as `IdTokenSigner`.
+   * canonicalization rule as `IdTokenSigner`. It must be the one that
+   * `/authorize` answers with as `iss`: clients refuse another one, or none.
    */
   issuer: string;
   /** Override the authorization endpoint. Default: `${issuer}/authorize`. */
@@ -65,7 +67,8 @@ export interface BuildAuthorizationServerMetadataOptions {
  * `["authorization_code", "refresh_token"]` (the grant is implemented server-
  * wide; whether a given client's grant mints a refresh token is per-policy —
  * `TokenPolicy.refresh`), `code_challenge_methods_supported` `["S256"]`
- * (PKCE is mandatory — it is the binding for public clients). Optional fields
+ * (PKCE is mandatory — it is the binding for public clients),
+ * `authorization_response_iss_parameter_supported` `true` (RFC 9207). Optional fields
  * are omitted entirely (no `undefined` keys) so the serialized JSON carries
  * only what was configured.
  */
@@ -92,5 +95,6 @@ export function buildAuthorizationServerMetadata(
       ? authMethods
       : ["none", ...authMethods],
     ...(opts.scopesSupported !== undefined && { scopes_supported: opts.scopesSupported }),
+    authorization_response_iss_parameter_supported: true,
   };
 }

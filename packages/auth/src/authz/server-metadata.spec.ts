@@ -12,6 +12,7 @@ describe("buildAuthorizationServerMetadata", () => {
     expect(doc.grant_types_supported).toEqual(["authorization_code", "refresh_token"]);
     expect(doc.code_challenge_methods_supported).toEqual(["S256"]);
     expect(doc.token_endpoint_auth_methods_supported).toEqual(["none", "client_secret_post"]);
+    expect(doc.authorization_response_iss_parameter_supported).toBe(true);
   });
 
   it("strips a trailing slash from the issuer (RFC 8414 byte-identical exactness)", () => {

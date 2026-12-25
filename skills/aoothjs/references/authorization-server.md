@@ -102,7 +102,7 @@ const registration = new DynamicClientRegistration({
 @Controller("auth")
 export class ShopAuthorizeController extends AuthorizeController {
   protected override getIssuer() {
-    return `${ORIGIN}/auth`; // the same text everywhere, no slash at the end
+    return `${ORIGIN}/auth`; // the same text in all documents: apps compare it with `iss` in the answer
   }
   protected override getDynamicClientRegistration() {
     return registration;

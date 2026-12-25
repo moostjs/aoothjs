@@ -129,7 +129,7 @@ With refresh tokens, keep the `ttl` of the access token short: it is the time th
 
 ## Errors {#errors}
 
-Until the policy has accepted the app and its address, `/auth/authorize` answers `400` with a short text, and does not say what was wrong. After that, errors go back to the app, in the address:
+Until the policy has accepted the app and its address, `/auth/authorize` answers `400` with a short text, and does not say what was wrong. After that, errors go back to the app, in the address, with `state` and [`iss`](./authz-discovery#iss):
 
 | `error`                     | When                                                |
 | --------------------------- | --------------------------------------------------- |
