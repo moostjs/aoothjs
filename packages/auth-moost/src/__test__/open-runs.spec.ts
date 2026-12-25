@@ -16,6 +16,7 @@ import {
   PASSKEYS,
   PasskeyWorkflow,
   PASSWORD,
+  publicOf,
   requestOf,
   resetPasskeyWorkflow,
 } from "./passkey-utils";
@@ -170,6 +171,107 @@ describe("a sign-in left open, and what it stood on is gone", () => {
     expect(res.status).toBe(410);
     expect(res.body.code).toBe("SIGN_IN_AGAIN");
     expect(await kit.sessions()).toBe(0);
+  });
+});
+
+describe("a second factor that the run has shown or set up, and is gone", () => {
+  type Way = (kit: Kit) => Promise<FlowResponse>;
+  const code = (secret: string) => ({ formData: { code: generateTotpCode(secret) } });
+  const ways: Record<string, Way> = {
+    "the app was shown": async ({ app, addTotp }) => {
+      await addTotp();
+      return app.submit((await app.login("ann", PASSWORD)).body.wfs, code(TOTP));
+    },
+    "a passkey was shown": async ({ app, id, device }) => {
+      await addPasskey(app, id, device);
+      const form = await app.login("ann", PASSWORD);
+      return app.submit(form.body.wfs, answer(device, form));
+    },
+    "a code by email was shown": async ({ app, id }) => {
+      knobs.policy = { mode: "required", availableTransports: ["email"] };
+      const email = { name: "email", value: "ann@x.example", confirmed: true };
+      await app.users.addMfaMethod(id, email);
+      const form = await app.login("ann", PASSWORD);
+      const sent = knobs.delivered.at(-1) as { code: string };
+      return app.submit(form.body.wfs, { formData: { code: sent.code } });
+    },
+    "the app was set up in the run": async ({ app }) => {
+      const qr = await app.login("ann", PASSWORD);
+      const pick = await app.submit(qr.body.wfs, { formData: { method: "totp" } });
+      const { secret } = publicOf(pick).mfaEnroll;
+      const confirm = await app.submit(pick.body.wfs, { formData: {} });
+      return app.submit(confirm.body.wfs, code(secret));
+    },
+    "a passkey was set up in the run": async ({ app, device }) => {
+      const pick = await app.login("ann", PASSWORD);
+      const form = await app.submit(pick.body.wfs, { formData: { method: "passkey" } });
+      return app.submit(form.body.wfs, answer(device, form));
+    },
+    "a trusted device took its place": async ({ app, addTotp }) => {
+      knobs.trust = { enabled: true, optIn: false };
+      await addTotp();
+      const first = await app.submit((await app.login("ann", PASSWORD)).body.wfs, code(TOTP));
+      const done = await app.submit(first.body.wfs, ACCEPT);
+      const cookie = done.setCookies.map((c) => c.split(";")[0]).join("; ");
+      await app.auth.revokeAllForUser(done.body.data.userId);
+      const form = await app.start("auth/login/flow", { cookie });
+      const password = { formData: { username: "ann", password: PASSWORD } };
+      return app.submit(form.body.wfs, password, { cookie });
+    },
+  };
+  /** What an administrator does for somebody who lost everything, and the owner after it. */
+  async function replaceFactors({ app, id }: Kit) {
+    await app.users.update(id, { trustedDevices: [] });
+    await app.users.addMfaMethod(id, { name: "sms", value: "+15550100", confirmed: true });
+    for (const name of ["totp", "email"]) await app.users.removeMfaMethod(id, name);
+    for (const p of await app.users.listPasskeys(id)) await app.users.removePasskey(id, p.id);
+    await app.users.addMfaMethod(id, {
+      name: "totp",
+      value: generateTotpSecret(),
+      confirmed: true,
+    });
+  }
+
+  it.each(Object.keys(ways))("%s: no session", async (way) => {
+    askForTerms();
+    const kit = await boot();
+    const terms = await ways[way](kit);
+    expect(formOf(terms), JSON.stringify(terms.body)).toBe("TermsBumpForm");
+    await replaceFactors(kit);
+    await expectNoSignIn(kit, await kit.app.submit(terms.body.wfs, ACCEPT));
+  });
+
+  it.each(Object.keys(ways))("%s: another factor added meanwhile does no harm", async (way) => {
+    askForTerms();
+    const kit = await boot();
+    const terms = await ways[way](kit);
+    await kit.app.users.addMfaMethod(kit.id, { name: "sms", value: "+15550100", confirmed: true });
+    expectSignedIn(await kit.app.submit(terms.body.wfs, ACCEPT), kit.id);
+  });
+
+  it("replaced while the session is made: it ends at once", async () => {
+    askForTerms();
+    const kit = await boot();
+    const terms = await ways["the app was set up in the run"](kit);
+    const issue = kit.app.auth.issue.bind(kit.app.auth);
+    vi.spyOn(kit.app.auth, "issue").mockImplementationOnce(async (...args) => {
+      await replaceFactors(kit);
+      return issue(...args);
+    });
+    const res = await kit.app.submit(terms.body.wfs, ACCEPT);
+    expect(res.status).toBe(410);
+    expect(await kit.sessions()).toBe(0);
+  });
+
+  it("the offer of a passkey adds none", async () => {
+    knobs.offer = true;
+    const kit = await boot();
+    const offer = await ways["the app was set up in the run"](kit);
+    expect(formOf(offer)).toBe("OfferPasskeyForm");
+    await replaceFactors(kit);
+    const res = await kit.app.submit(offer.body.wfs, answer(kit.device, offer));
+    expect(res.body.code).toBe("SIGN_IN_AGAIN");
+    expect(await kit.app.users.listPasskeys(kit.id)).toEqual([]);
   });
 });
 

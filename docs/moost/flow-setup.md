@@ -41,7 +41,7 @@ export default defineConfig({
 Then run `npx asc`, and add `WfState` to the list of `syncSchema()` in `src/db.ts`. Keep all models in that one list: a table that is missing there [is deleted](/guide/atscript-db).
 
 ::: danger Without a store a waiting sign-in can be used again
-By default the client keeps the state of its run, encrypted. Somebody who copies the token of a sign-in that waits after the password, at the terms for example, can finish it any number of times in the 24 hours after the password. Each time makes a new session, also after "sign out everywhere". Only a new password, a lock or a deactivated account stops it. A sign-in with a [passkey](./passkeys) or a [provider](./oauth-linking) also stops when that is removed from the account.
+By default the client keeps the state of its run, encrypted. Somebody who copies the token of a sign-in that waits after the password, at the terms for example, can finish it any number of times in the 24 hours after the password. Each time makes a new session, also after "sign out everywhere". Only a new password, a lock or a deactivated account stops it. A sign-in also stops when what it stands on is removed from the account: the [passkey](./passkeys), the [provider](./oauth-linking), the second factor that was shown or set up, or the trusted device.
 :::
 
 ## 2. The trigger: secret, store, links {#trigger}
