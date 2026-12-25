@@ -175,6 +175,26 @@ describe("AuthCredential", () => {
       ).rejects.toThrow(AuthError);
     });
 
+    // `Number(process.env.TTL)` of a variable that is not set.
+    it("rejects a NaN lifetime wherever one is given", async () => {
+      const store = new CredentialStoreMemory();
+      const refused = (message: string) => ({ type: "INVALID_CONFIG", message });
+      expect(() => new AuthCredential({ store, accessTtl: NaN })).toThrow(
+        expect.objectContaining(refused("accessTtl must be > 0 (got NaN)")),
+      );
+      expect(() => new AuthCredential({ store, refresh: { ttl: NaN } })).toThrow(
+        expect.objectContaining(refused("refresh.ttl must be > 0 (got NaN)")),
+      );
+      const auth = new AuthCredential({ store });
+      await expect(auth.issue("alice", { ttl: NaN })).rejects.toMatchObject(
+        refused("issue: ttl must be > 0 (got NaN)"),
+      );
+      await expect(auth.issue("alice", { refresh: { ttl: NaN } })).rejects.toMatchObject(
+        refused("issue: refresh.ttl must be > 0 (got NaN)"),
+      );
+      expect(await auth.listForUser("alice")).toEqual([]);
+    });
+
     it("rejects ttl <= 0 (INVALID_CONFIG)", async () => {
       const { auth } = makeAuth();
       await expect(auth.issue("alice", { ttl: 0 })).rejects.toThrow(AuthError);

@@ -476,11 +476,11 @@ export class AuthCredential<TPayload extends object = object> {
     }
 
     // Catch the misconfiguration at boot rather than producing tokens that
-    // fail validate() the moment they are issued.
-    if (this.accessTtl <= 0) {
+    // fail validate() the moment they are issued, or (`NaN`) that never expire.
+    if (!(this.accessTtl > 0)) {
       throw new AuthError("INVALID_CONFIG", `accessTtl must be > 0 (got ${this.accessTtl})`);
     }
-    if (this.refreshConfig && this.refreshConfig.ttl <= 0) {
+    if (this.refreshConfig && !(this.refreshConfig.ttl > 0)) {
       throw new AuthError(
         "INVALID_CONFIG",
         `refresh.ttl must be > 0 (got ${this.refreshConfig.ttl})`,
@@ -526,7 +526,7 @@ export class AuthCredential<TPayload extends object = object> {
           "issue: per-mint refresh needs a ttl when no instance refresh config exists",
         );
       }
-      if (refreshTtl <= 0) {
+      if (!(refreshTtl > 0)) {
         throw new AuthError("INVALID_CONFIG", `issue: refresh.ttl must be > 0 (got ${refreshTtl})`);
       }
       // 0 is meaningful (strict single-use); only a negative window is nonsense.
@@ -567,7 +567,7 @@ export class AuthCredential<TPayload extends object = object> {
     if (ttl !== undefined && expiresAt !== undefined) {
       throw new AuthError("INVALID_CONFIG", "issue: pass either `ttl` or `expiresAt`, not both");
     }
-    if (ttl !== undefined && ttl <= 0) {
+    if (ttl !== undefined && !(ttl > 0)) {
       throw new AuthError("INVALID_CONFIG", `issue: ttl must be > 0 (got ${ttl})`);
     }
     const accessExpiresAt = expiresAt ?? now + (ttl ?? this.accessTtl);
