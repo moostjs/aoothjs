@@ -14,6 +14,8 @@ const EMAIL = "alice@example.test";
 const delivered: Array<{ code?: string }> = [];
 let required = false;
 const logins: string[] = [];
+/** The hook in which an administrator deactivates the account, just before the session. */
+let cutOff: "afterSignup" | "afterLogin" | undefined;
 
 @Inherit()
 @Injectable()
@@ -29,8 +31,12 @@ class GateWorkflow extends FlowWorkflow {
     const policy = super.resolveMfaPolicy(ctx) as NonNullable<AuthWfCtx["mfaPolicy"]>;
     return required ? { ...policy, mode: "required" as const } : policy;
   }
-  protected override afterLogin(ctx: AuthWfCtx): void {
+  protected override async afterLogin(ctx: AuthWfCtx): Promise<void> {
     logins.push(ctx.subject!);
+    if (cutOff === "afterLogin") await this.users.deactivateAccount(ctx.subject!);
+  }
+  protected override async afterSignup(ctx: AuthWfCtx): Promise<void> {
+    if (cutOff === "afterSignup") await this.users.deactivateAccount(ctx.subject!);
   }
 }
 
@@ -39,6 +45,7 @@ beforeEach(() => {
   delivered.length = 0;
   logins.length = 0;
   required = false;
+  cutOff = undefined;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -162,5 +169,31 @@ describe("a required second factor and the sign-in at the end of a flow", () => 
     const done = await app.submit(atPassword.body.wfs, { formData: again });
     expect(done.body).toMatchObject(RESET_DONE);
     expect((await app.users.getUser(id)).account.lastLogin).toBe(before);
+  });
+});
+
+describe("an account deactivated right before its session: a coded 403", () => {
+  const inactive = {
+    status: 403,
+    body: { code: "AOOTH_ACCOUNT_NOT_ACTIVE", message: "Account is not active" },
+  };
+
+  it.each(["afterSignup", "afterLogin"] as const)("signup, in %s", async (hook) => {
+    cutOff = hook;
+    const app = await boot();
+    const res = await finish(app, "signup");
+    expect(res).toMatchObject(inactive);
+    expect(res.setCookies).toHaveLength(0);
+  });
+
+  it("sign-in", async () => {
+    cutOff = "afterLogin";
+    const app = await boot();
+    await app.seedUser(EMAIL, "Password123!");
+    const atPick = await app.login(EMAIL, "Password123!");
+    expect(await app.submit(atPick.body.wfs, { action: "skip" })).toMatchObject({
+      status: 403,
+      body: { code: "AOOTH_ACCOUNT_CANNOT_SIGN_IN", message: "Account cannot sign in" },
+    });
   });
 });

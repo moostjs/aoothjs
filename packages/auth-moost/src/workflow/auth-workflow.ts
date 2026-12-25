@@ -853,7 +853,7 @@ export class AuthWorkflow {
    * its (resolved) text, so an error-body translator can translate it by code.
    */
   protected httpError(
-    status: 400 | 409 | 410,
+    status: 400 | 403 | 409 | 410,
     code: AoothMessageCode,
     params?: AoothMessageParams,
   ): HttpError {
@@ -6923,7 +6923,7 @@ export class AuthWorkflow {
       return undefined;
     }
     if (!user && !ctx.postReset && !ctx.accept) {
-      throw new HttpError(403, "Account is not active");
+      throw this.httpError(403, "AOOTH_ACCOUNT_NOT_ACTIVE");
     }
     this.finalizeFreshLogin(ctx);
     // The run no longer logs in: `record-login` and `finalize-auto-login` skip.
@@ -6998,7 +6998,7 @@ export class AuthWorkflow {
     try {
       await this.users.assertCanSignIn(ctx.subject);
     } catch (err) {
-      if (err instanceof UserAuthError) throw new HttpError(403, "Account cannot sign in");
+      if (err instanceof UserAuthError) throw this.httpError(403, "AOOTH_ACCOUNT_CANNOT_SIGN_IN");
       throw err;
     }
     const issue = await this.issueForContext(ctx);
@@ -7371,7 +7371,7 @@ export class AuthWorkflow {
     this.requireSubject(ctx);
     // Defense in depth for custom schemas (`auto-login-check` runs first).
     if (!(await this.signInUser(ctx.subject))) {
-      throw new HttpError(403, "Account is not active");
+      throw this.httpError(403, "AOOTH_ACCOUNT_NOT_ACTIVE");
     }
     const issue = await this.issueForContext(ctx);
     const auth = useAuth();

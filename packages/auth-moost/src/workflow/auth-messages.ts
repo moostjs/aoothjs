@@ -22,6 +22,10 @@ export const AOOTH_MESSAGES = {
   PASSWORD_CHANGED_SIGN_IN_AGAIN: "Your password was changed. Please sign in again.",
   /** HTTP 410 — a paused sign-in that cannot go on from where it stopped. */
   SIGN_IN_AGAIN: "Please sign in again.",
+  /** HTTP 403 — a signup or auto-login whose account was deactivated or locked before its session. */
+  AOOTH_ACCOUNT_NOT_ACTIVE: "Account is not active",
+  /** HTTP 403 — a sign-in whose account was deactivated or locked before its session. */
+  AOOTH_ACCOUNT_CANNOT_SIGN_IN: "Account cannot sign in",
 
   // ── Codes (MFA / OTP) ──
   AOOTH_INVALID_CODE: "Invalid code",
