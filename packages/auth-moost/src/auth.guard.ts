@@ -6,6 +6,7 @@ import {
   Intercept,
   type TInterceptorDef,
   TInterceptorPriority,
+  type TMoostMetadata,
   useControllerContext,
 } from "moost";
 
@@ -14,6 +15,22 @@ import { authOptionsKey, setAuthContext, setAuthCredential, useAuth } from "./au
 import type { TAuthMeta } from "./auth.mate";
 import { RefreshCookiePathHolder } from "./auth.route";
 import { aoothHttpError } from "./http-messages";
+
+/** The guards that were given options: attached to a route, such a guard is the one that counts. */
+const configuredGuards = new WeakSet<object>();
+
+/**
+ * The guard with options attached to the route (`@AuthGuarded(opts)`), else to
+ * its controller. Read from the interceptors the route runs, so a guard found
+ * here does run.
+ */
+function guardOfRoute(cc: ControllerContext): TInterceptorDef | undefined {
+  const attached = (meta: TMoostMetadata | undefined) =>
+    meta?.interceptors?.findLast(({ handler }) => configuredGuards.has(handler))?.handler as
+      | TInterceptorDef
+      | undefined;
+  return attached(cc.getMethodMeta()) ?? attached(cc.getControllerMeta());
+}
 
 /**
  * `GUARD`-priority interceptor factory that authenticates incoming requests.
@@ -27,6 +44,9 @@ import { aoothHttpError } from "./http-messages";
  * when both transports are enabled. On `@Public()` routes a missing or
  * invalid token leaves AuthContext as `null` and the handler runs anyway;
  * on protected routes it throws `HttpError(401)`.
+ *
+ * Of several guards on one route the nearest one with options counts, alone:
+ * that of the method, of the controller, then the global one ({@link AuthGuarded}).
  *
  * Never auto-refreshes — refresh is a separate REST endpoint.
  *
@@ -56,20 +76,25 @@ export function authGuardInterceptor(opts?: AuthOptions): TInterceptorDef {
   // No Promise on a non-HTTP event or on a `@Public()` route without a token —
   // moost keeps a sync interceptor chain sync. Everything else (the first-
   // request merge, the credential validation, the 401s) stays async.
-  return defineBeforeInterceptor(() => {
+  const guard = defineBeforeInterceptor((reply) => {
     const ctx = current();
     if (ctx.get(eventTypeKey) !== "http") return undefined;
+    const cc = useControllerContext(ctx);
+    const nearest = guardOfRoute(cc);
+    // In its place, now: other global interceptors (ARBAC) need the user before
+    // the route's own ones run.
+    if (nearest !== undefined && nearest !== guard) return nearest.before?.(reply);
     // Stash resolved options into the event slot BEFORE doing anything that
     // might call `useAuth()` (including ours below). Child events started via
     // `start({ eventContext: current() })` inherit this slot through the
-    // parent-context chain.
-    ctx.set(authOptionsKey, resolved);
-
-    const cc = useControllerContext(ctx);
+    // parent-context chain. A guard without options keeps those of the guard before it.
+    if (opts !== undefined || !ctx.has(authOptionsKey)) ctx.set(authOptionsKey, resolved);
 
     if (!refreshPathMerged) return mergeRefreshPath(cc).then(() => authenticate(ctx, cc));
     return authenticate(ctx, cc);
   }, TInterceptorPriority.GUARD);
+  if (opts !== undefined) configuredGuards.add(guard);
+  return guard;
 }
 
 type ControllerContext = ReturnType<typeof useControllerContext>;
@@ -119,6 +144,12 @@ async function validateToken(
  * Decorator-factory sugar for attaching `authGuardInterceptor(opts)` to a
  * specific controller or method instead of globally. Equivalent to
  * `@Intercept(authGuardInterceptor(opts))`.
+ *
+ * Under a global guard the options here are used **in place of** the global
+ * ones (they are not merged; what is left out has its default), and only a token
+ * that this guard finds opens the route. Without options the global ones stay.
+ * A cookie name of its own is no permission: any valid token of the app is
+ * accepted in it, and the bundled sign-in does not set it.
  */
 export function AuthGuarded(opts?: AuthOptions): ClassDecorator & MethodDecorator {
   return Intercept(authGuardInterceptor(opts));
