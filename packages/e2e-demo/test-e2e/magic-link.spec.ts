@@ -78,7 +78,10 @@ async function useLink(request: APIRequestContext, token: string, v: string) {
   const landing = await trigger(request, { wfs: token }, variant(v));
   expect(landing.body.inputRequired, JSON.stringify(landing.body)).toBeDefined();
   expect(landing.body.wfs, "opening the link does not use it up").toBe(token);
-  return trigger(request, { wfs: landing.body.wfs, input: { formData: {} } }, variant(v));
+  const empty = await trigger(request, { wfs: token, input: { formData: {} } }, variant(v));
+  expect(empty.body.wfs, "data without the click does not use it up").toBe(token);
+  const click = { formData: { confirmed: "yes" } };
+  return trigger(request, { wfs: token, input: click }, variant(v));
 }
 
 test.describe("magic-link sign-in", () => {
