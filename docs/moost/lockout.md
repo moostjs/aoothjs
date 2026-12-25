@@ -83,7 +83,7 @@ export const users = new UserService(new UsersStoreAtscriptDb<User>({ table: db.
 super({ deviceRecognition: { passLockout: true } }, users, auth, consents);
 ```
 
-Without the secret, or without `duration` in `lockout`, the option does nothing. Several instances must [share the counters](./flow-setup#several-instances).
+Without the secret the option does nothing, and a warning at the start says so. It does nothing either without `duration` in `lockout`. Several instances must [share the counters](./flow-setup#several-instances).
 
 | Who                                                    | A wrong password or code of an app counts | While strangers keep the account locked                            |
 | ------------------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------ |
@@ -91,13 +91,15 @@ Without the secret, or without `duration` in `lockout`, the option does nothing.
 | a known device after `threshold` wrong tries           | for the account, like a stranger's        | refused, until `duration` after its first wrong try                |
 | everybody else, also the user in a browser that is new | for the account                           | refused                                                            |
 
+The same goes for a signed-in user who types the password again to [change it](./change-password) or to [manage the factors](./manage-mfa).
+
 A sign-in on a known device leaves the lock and the count of the account as they are, so strangers get no new tries from it. They read the same messages as without the option.
 
 What it does not do:
 
 - **It does not lift other locks.** One that you set with `lockAccount()` holds, and so does one of `"self-service"` or `"admin-only"`.
 - **A new browser waits.** Every browser is new after a password change or reset, until its next sign-in. After a reset, [lift the lock](#modes).
-- **It is only for the password in the sign-in form.** Sign-in links, providers and a [passkey](./passkeys) without a password are refused during a lock. So is a signed-in user who has to type the password again.
+- **It is only for the password.** Sign-in links, providers and a [passkey](./passkeys) without a password are refused during a lock. "Manage MFA" too, when it asks for a code of an app or a passkey instead of the password.
 - **It does not replace the second factor.** Somebody with a stolen cookie can try `threshold` passwords more per `duration`. Take the cookies of a user away with `users.revokeSeenDevices(id)`.
 
 ## What a stranger learns {#messages}

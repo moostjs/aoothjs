@@ -474,3 +474,128 @@ describe("the rest of a sign-in past the lock", { timeout: 30_000 }, () => {
     expectSignedIn(at, id);
   });
 });
+
+// A signed-in user enters the password again: the screens share the lock.
+describe("the password again, of a signed-in user", { timeout: 30_000 }, () => {
+  const NEXT = "Another123!";
+  const screens = {
+    "change password": {
+      path: "/auth/change-password",
+      wfid: "auth/change-password/flow",
+      form: "ChangePasswordForm",
+      wrong: INVALID,
+      input: (password: string) => ({
+        formData: { currentPassword: password, newPassword: NEXT, confirmPassword: NEXT },
+      }),
+    },
+    "manage MFA": {
+      path: "/auth/add-mfa",
+      wfid: "auth/add-mfa/flow",
+      form: "PasswordReauthForm",
+      wrong: "Incorrect password",
+      input: (password: string) => ({ formData: { password } }),
+    },
+  };
+
+  describe.each(Object.entries(screens))("%s", (name, screen) => {
+    /** `ann` is signed in; `enter` sends a password from the browser with `from`. */
+    async function signedIn() {
+      const all = await boot();
+      const { app, id } = all;
+      // An authenticator that is not offered: manage MFA asks for the password.
+      await app.users.addMfaMethod(id, { name: "totp", value: TOTP, confirmed: true });
+      knobs.policy = { mode: "optional", availableTransports: ["email"] };
+      const { accessToken } = await app.auth.issue(id, { ttl: 600_000 });
+      const enter = async (password: string, from?: string) => {
+        const headers = {
+          authorization: `Bearer ${accessToken}`,
+          ...(from !== undefined && { cookie: from }),
+        };
+        const at = await app.post(screen.path, { wfid: screen.wfid }, headers);
+        expect(formOf(at), JSON.stringify(at.body).slice(0, 300)).toBe(screen.form);
+        const body = { wfs: at.body.wfs, input: screen.input(password) };
+        return app.post(screen.path, body, headers);
+      };
+      return { ...all, enter };
+    }
+
+    it("goes on in a known browser while strangers hold the lock, which stays", async () => {
+      const { app, cookie, account, enter } = await signedIn();
+      await strangersLock(app);
+      const before = await account();
+      const res = await enter(PASSWORD, cookie);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBeLessThan(300);
+      expect(formOf(res)).not.toBe(screen.form);
+      expect(await account()).toEqual(before);
+    });
+
+    it("a stolen session in another browser meets the lock", async () => {
+      const { app, bobs, enter } = await signedIn();
+      await strangersLock(app);
+      expect(errorOf(await enter(PASSWORD))).toBe(LOCKED);
+      expect(errorOf(await enter(PASSWORD, bobs))).toBe(LOCKED);
+    });
+
+    it("wrong passwords count on the device, together with its sign-ins, up to the limit", async () => {
+      const { app, cookie, account, enter } = await signedIn();
+      await strangersLock(app);
+      const before = await account();
+      expect(errorOf(await signIn(app, "wrong-password", cookie))).toBe(INVALID);
+      expect(await repeat(THRESHOLD - 1, () => enter("wrong-password", cookie))).toEqual(
+        Array(THRESHOLD - 1).fill(screen.wrong),
+      );
+      expect(errorOf(await enter(PASSWORD, cookie))).toBe(LOCKED);
+      expect(errorOf(await signIn(app, PASSWORD, cookie))).toBe(LOCKED);
+      expect(await account()).toEqual(before);
+    });
+
+    // A changed password drops the device, so only the other screen can tell.
+    it.runIf(name === "manage MFA")("the right one does not start that count over", async () => {
+      const { cookie, account, enter } = await signedIn();
+      await repeat(THRESHOLD - 1, () => enter("wrong-password", cookie));
+      expect((await account()).failedLoginAttempts).toBe(0);
+      await enter(PASSWORD, cookie);
+      await enter("wrong-password", cookie);
+      expect((await account()).failedLoginAttempts).toBe(1);
+    });
+
+    it("a lock set by hand stays closed", async () => {
+      const { app, id, cookie, enter } = await signedIn();
+      await app.users.lockAccount(id, "Unusual payments", DURATION);
+      expect(errorOf(await enter(PASSWORD, cookie))).toBe(LOCKED);
+    });
+
+    it.each(["admin-only", "self-service"] as const)("so does one of %s", async (permanent) => {
+      const { app, cookie, enter } = await signedIn();
+      mode = permanent;
+      await strangersLock(app);
+      expect(errorOf(await enter(PASSWORD, cookie))).toBe(LOCKED);
+    });
+  });
+});
+
+// WHY: the option does nothing without a secret for the cookies, and nobody saw it.
+describe("passLockout without deviceTrust.secret", () => {
+  const start = async (passLockout: boolean, secret?: string) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const app = await prepareFlowApp({
+      userConfig: secret === undefined ? {} : { deviceTrust: { secret } },
+      workflowOpts: { deviceRecognition: { passLockout } },
+    });
+    return { app, warnings: () => warn.mock.calls.filter(([t]) => `${t}`.includes("passLockout")) };
+  };
+
+  it("is warned once, at the start", async () => {
+    const { app, warnings } = await start(true);
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0][0]).toMatch(/^\[aooth\] .*deviceTrust: \{ secret \}/);
+    await app.start("auth/login/flow");
+    await app.start("auth/login/flow");
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it("no warning with the secret, or without the option", async () => {
+    expect((await start(true, "test-device-trust-secret")).warnings()).toEqual([]);
+    expect((await start(false)).warnings()).toEqual([]);
+  });
+});

@@ -183,8 +183,10 @@ export interface AuthWorkflowOpts {
      * the account; past that limit the device is treated like any other. A
      * sign-in there leaves the account's lock and count as they are. Locks set
      * with `lockAccount()`, and locks without an end (the modes `admin-only` and
-     * `self-service`), hold as ever. Needs `deviceTrust.secret` of
-     * `UserService`. Default `false`.
+     * `self-service`), hold as ever. The same goes for a signed-in user who
+     * enters the password again (change password, manage MFA). Needs
+     * `deviceTrust.secret` of `UserService`, else a warning at the start says
+     * that it does nothing. Default `false`.
      */
     passLockout?: boolean;
   };

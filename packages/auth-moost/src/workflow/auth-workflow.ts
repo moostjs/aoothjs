@@ -469,6 +469,18 @@ function defaultShadowStore(): RateLimitStore {
   return (sharedShadowStore ??= createShadowStore());
 }
 
+/** An event-scoped `AuthWorkflow` is made for every request: one warning for each user service. */
+const checkedForDeviceSecret = new WeakSet<UserService>();
+function warnWithoutDeviceSecret(users: UserService): void {
+  if (checkedForDeviceSecret.has(users)) return;
+  checkedForDeviceSecret.add(users);
+  if (users.hasDeviceTrustSecret()) return;
+  console.warn(
+    "[aooth] `deviceRecognition.passLockout` does nothing: UserService has no secret to sign the " +
+      "device cookies with. Pass `deviceTrust: { secret }` in its config.",
+  );
+}
+
 function mergeAuthWorkflowOpts(opts: Partial<AuthWorkflowOpts>): ResolvedAuthWorkflowOpts {
   // Merge deviceTrust FIRST — the recognition cookie name is derived from the
   // MERGED trust cookie name (`<trustCookie>_seen`), so a consumer renaming
@@ -926,6 +938,7 @@ export class AuthWorkflow {
     this.users = users;
     this.auth = auth;
     this.consentStore = consentStore;
+    if (this.opts.deviceRecognition.passLockout) warnWithoutDeviceSecret(users);
   }
 
   // ── Protected extension surface ─────────────────────────────────────────
@@ -4123,10 +4136,18 @@ export class AuthWorkflow {
     return { ...this.users.getConfig().lockout, ...this.lockoutOverride(ctx) };
   }
 
-  /** {@link lockoutOverride} for a password entered again by a signed-in user (no `prepare-lockout` there). */
-  private async reentryLockout(ctx: AuthWfCtx): Promise<{ duration: number } | undefined> {
+  /**
+   * The lockout for a password entered again by a signed-in user (no
+   * `prepare-lockout` there), as at the sign-in: a known device has attempts of
+   * its own ({@link takeDeviceAttempt}). The right password does not start their
+   * count over: a second factor may still be due at a sign-in with that cookie.
+   */
+  private async reentryLockout(
+    ctx: AuthWfCtx & { subject: string },
+  ): Promise<LockoutOverride | undefined> {
     ctx.lockout ??= await this.resolveLockout(ctx);
-    return this.lockoutOverride(ctx);
+    const device = await this.takeDeviceAttempt(ctx, async () => ctx.subject);
+    return device ?? this.lockoutOverride(ctx);
   }
 
   @Step("prepare-session-policy")
