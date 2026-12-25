@@ -7,6 +7,7 @@ import type {
   CredentialSuccessorRef,
 } from "../credential/types";
 import type { CredentialStore } from "../stores/store";
+import { type Clock, defaultClock } from "../utils/clock";
 
 // Durable authorization-server stores (AUTH-SERVER.md §4.3) — same atscript-db
 // adapter pattern as `CredentialStoreAtscriptDb` below.
@@ -127,6 +128,8 @@ interface CredentialStoreAtscriptDbOptions<TPayload extends object> {
   metadataField?: string | false;
   /** Receives configuration warnings. Default: `console.warn`. */
   onWarning?: (message: string) => void;
+  /** Optional clock for testability; give it the one of `AuthCredential`. */
+  clock?: Clock;
 }
 
 /**
@@ -219,10 +222,12 @@ export class CredentialStoreAtscriptDb<
   private readonly metadataField: string | undefined;
   private readonly optedOut: boolean;
   private readonly warn: (message: string) => void;
+  private readonly clock: Clock;
   private warnedDroppedMetadata = false;
 
   constructor(opts: CredentialStoreAtscriptDbOptions<TPayload>) {
     this.table = opts.table;
+    this.clock = opts.clock ?? defaultClock;
     this.warn = opts.onWarning ?? ((message) => console.warn(`[aooth] ${message}`));
     this.optedOut = opts.metadataField === false;
     if (typeof opts.metadataField === "string") {
@@ -275,14 +280,14 @@ export class CredentialStoreAtscriptDb<
 
   async persistAs(id: string, state: CredentialState & TPayload, ttl?: number): Promise<void> {
     this.checkMetadata(state);
-    const expiresAt = typeof ttl === "number" ? Date.now() + ttl : state.expiresAt;
+    const expiresAt = typeof ttl === "number" ? this.clock.now() + ttl : state.expiresAt;
     await this.table.insertOne(stateToRow(state, id, expiresAt, this.metadataField));
   }
 
   async retrieve(token: string): Promise<(CredentialState & TPayload) | null> {
     const row = await this.table.findOne({ filter: { token } });
     if (!row) return null;
-    if (row.expiresAt <= Date.now()) {
+    if (row.expiresAt <= this.clock.now()) {
       // Lazy GC of an expired row — keeps the table tidy on read.
       await this.table.deleteOne(token).catch(() => {});
       return null;
@@ -300,7 +305,7 @@ export class CredentialStoreAtscriptDb<
 
   async update(token: string, state: CredentialState & TPayload): Promise<string> {
     this.checkMetadata(state);
-    if (state.expiresAt <= Date.now()) {
+    if (state.expiresAt <= this.clock.now()) {
       // Parity with the Redis adapter: an update that pushes the credential
       // past expiry is treated as a revoke, not a write of a dead row.
       await this.revoke(token);
@@ -336,13 +341,13 @@ export class CredentialStoreAtscriptDb<
     if (state && this.table.updateOne) {
       // The caller just read the row: patch the one column (a missing row
       // matches nothing — never resurrected).
-      if (state.expiresAt <= Date.now()) return;
+      if (state.expiresAt <= this.clock.now()) return;
       await this.table.updateOne({ token, lastSeenAt: at });
       return;
     }
     const row = await this.table.findOne({ filter: { token } });
     if (!row) return;
-    if (row.expiresAt <= Date.now()) return;
+    if (row.expiresAt <= this.clock.now()) return;
     // replaceOne keeps the adapter portable across engines without a patch op.
     await this.table.replaceOne({ ...row, lastSeenAt: at });
   }
@@ -355,7 +360,7 @@ export class CredentialStoreAtscriptDb<
   async listForUser(
     userId: string,
   ): Promise<Array<CredentialState & TPayload & { token: string }>> {
-    const now = Date.now();
+    const now = this.clock.now();
     const rows = await this.table.findMany({ filter: { userId } });
     const out: Array<CredentialState & TPayload & { token: string }> = [];
     const expired: string[] = [];

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CredentialState } from "../credential/types";
 import type { RateLimitStore } from "../rate-limit/store";
 import type { CredentialStore, DenylistStore } from "../stores/store";
+import { type Clock, defaultClock } from "../utils/clock";
 
 /**
  * Structural Redis client. Covers the exact set of commands used by
@@ -116,6 +117,11 @@ interface RedisCredentialStoreOptions {
    * (`<prefix>:u:<userId>`).
    */
   prefix?: string;
+  /**
+   * Optional clock for testability; give it the one of `AuthCredential`. Redis
+   * itself evicts the keys by its own time.
+   */
+  clock?: Clock;
 }
 
 /**
@@ -136,10 +142,12 @@ export class CredentialStoreRedis<
 > implements CredentialStore<TPayload> {
   private readonly redis: RedisLike;
   private readonly prefix: string;
+  private readonly clock: Clock;
 
   constructor(opts: RedisCredentialStoreOptions) {
     this.redis = opts.redis;
     this.prefix = opts.prefix ?? "aooth:cred";
+    this.clock = opts.clock ?? defaultClock;
   }
 
   private tokenKey(token: string): string {
@@ -161,9 +169,9 @@ export class CredentialStoreRedis<
     if (typeof ttl === "number") {
       // Mirror the memory store: caller-supplied ttl overrides the state's
       // expiresAt. Always compute absolute expiry from the moment of write.
-      stored.expiresAt = Date.now() + ttl;
+      stored.expiresAt = this.clock.now() + ttl;
     }
-    const ttlMs = Math.max(0, stored.expiresAt - Date.now());
+    const ttlMs = Math.max(0, stored.expiresAt - this.clock.now());
     if (ttlMs <= 0) {
       // Fail loud — caller asked us to persist an already-dead credential.
       // Returning a phantom token would silently corrupt downstream flows.
@@ -179,7 +187,7 @@ export class CredentialStoreRedis<
     const raw = await this.redis.get(this.tokenKey(token));
     if (raw === null) return null;
     const state = JSON.parse(raw) as CredentialState & TPayload;
-    if (state.expiresAt <= Date.now()) {
+    if (state.expiresAt <= this.clock.now()) {
       // Redis should have expired it, but guard against clock skew.
       await this.redis.del(this.tokenKey(token));
       await this.redis.srem(this.userKey(state.userId), token);
@@ -204,7 +212,7 @@ export class CredentialStoreRedis<
       return token;
     }
     const existing = JSON.parse(existingRaw) as CredentialState & TPayload;
-    const ttlMs = Math.max(0, state.expiresAt - Date.now());
+    const ttlMs = Math.max(0, state.expiresAt - this.clock.now());
     if (ttlMs <= 0) {
       await this.revoke(token);
       return token;
@@ -226,7 +234,7 @@ export class CredentialStoreRedis<
 
   async markRotated(token: string, state: CredentialState & TPayload): Promise<boolean> {
     const key = this.tokenKey(token);
-    const ttlMs = state.expiresAt - Date.now();
+    const ttlMs = state.expiresAt - this.clock.now();
     if (ttlMs <= 0) return false;
     const json = JSON.stringify(state);
     if (this.redis.eval) {
@@ -258,7 +266,7 @@ export class CredentialStoreRedis<
     state.lastSeenAt = at;
     // Preserve the remaining TTL — re-derive from the (unchanged) expiresAt so
     // touching never resurrects or extends a credential past its expiry.
-    const ttlMs = Math.max(0, state.expiresAt - Date.now());
+    const ttlMs = Math.max(0, state.expiresAt - this.clock.now());
     if (ttlMs <= 0) return;
     // `XX`: the state may have been read before a concurrent revoke — never
     // re-create a deleted credential.
@@ -284,7 +292,7 @@ export class CredentialStoreRedis<
     const setKey = this.userKey(userId);
     const tokens = await this.redis.smembers(setKey);
     if (tokens.length === 0) return [];
-    const now = Date.now();
+    const now = this.clock.now();
     const out: Array<CredentialState & TPayload & { token: string }> = [];
     const dead: string[] = [];
     for (const token of tokens) {
@@ -311,6 +319,8 @@ interface RedisDenylistStoreOptions {
   redis: RedisLike;
   /** Key prefix. Defaults to `aooth:dl`. Combined as `<prefix>:<jti>`. */
   prefix?: string;
+  /** Optional clock for testability (see `CredentialStoreRedis`). */
+  clock?: Clock;
 }
 
 /**
@@ -322,10 +332,12 @@ interface RedisDenylistStoreOptions {
 export class DenylistStoreRedis implements DenylistStore {
   private readonly redis: RedisLike;
   private readonly prefix: string;
+  private readonly clock: Clock;
 
   constructor(opts: RedisDenylistStoreOptions) {
     this.redis = opts.redis;
     this.prefix = opts.prefix ?? "aooth:dl";
+    this.clock = opts.clock ?? defaultClock;
   }
 
   private key(jti: string): string {
@@ -333,7 +345,7 @@ export class DenylistStoreRedis implements DenylistStore {
   }
 
   async add(jti: string, expiresAt: number): Promise<boolean> {
-    const ttlMs = expiresAt - Date.now();
+    const ttlMs = expiresAt - this.clock.now();
     if (ttlMs <= 0) return true;
     const added = (await this.redis.incr(this.key(jti))) === 1;
     await this.redis.pexpire(this.key(jti), ttlMs);
