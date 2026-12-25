@@ -29,6 +29,7 @@ import { oauthRefreshTokenSubject } from "../rate-limit/subjects";
 import { assertAccountActive } from "../account-guard";
 import { AUTHZ_BINDING_COOKIE, authzBindingCookieAttrs } from "./authz-binding";
 import { authzRedirectUrl } from "./authz-redirect";
+import { codeProof } from "./code-proof";
 import {
   AUTH_CODE_STORE_TOKEN,
   CLIENT_REDIRECT_POLICY_TOKEN,
@@ -244,7 +245,7 @@ export class AuthorizeController {
    */
   protected ownResources(): string[] {
     const issuer = this.getIssuer();
-    return issuer ? [new URL(issuer).origin] : [];
+    return issuer && URL.canParse(issuer) ? [new URL(issuer).origin] : [];
   }
 
   @Get("authorize")
@@ -397,12 +398,12 @@ export class AuthorizeController {
 
     // Single-use: consume atomically — a reuse / double-redeem misses here.
     const row = await this.codes.consume(code);
-    // What only a holder of both the code and its verifier can present.
-    const proof = pkceChallengeFor(`${code}.${codeVerifier}`);
     if (!row) {
       // Used twice, so somebody has copied both: what the first use got ends
       // (OAuth 2.1). Not for the code alone: a stranger may have seen that.
-      if (this.auth.canEnumerateSessions) await this.auth.revokeSessionOf(proof);
+      if (this.auth.canEnumerateSessions) {
+        await this.auth.revokeSessionOf(codeProof(code, pkceChallengeFor(codeVerifier)));
+      }
       res.status = 400;
       return { error: "invalid_grant" };
     }
@@ -485,8 +486,6 @@ export class AuthorizeController {
     }
     const sessionId = await this.auth.reservedSession(reservation);
     if (sessionId === undefined) return this.invalidGrant(new AuthError("INVALID_TOKEN"));
-
-    await this.auth.linkReservation(reservation, proof);
 
     let accessToken: string | undefined;
     let expiresIn: number | undefined;

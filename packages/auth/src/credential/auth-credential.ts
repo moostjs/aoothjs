@@ -693,7 +693,7 @@ export class AuthCredential<TPayload extends object = object> {
    * Let `secret` stand for a reserved session too, until the reservation
    * expires: {@link revokeSessionOf} with it then ends what the reservation
    * became. An OAuth code that is presented twice ends its tokens this way. Call
-   * it BEFORE `issue()`: a session ended in between takes its reservation along,
+   * it when the code is made, BEFORE `issue()`: a session ended in between takes its reservation along,
    * and {@link reservedSession} tells. Does nothing on a store that cannot list
    * sessions, where no session can be ended by itself.
    */
