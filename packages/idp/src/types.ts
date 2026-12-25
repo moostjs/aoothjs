@@ -19,6 +19,35 @@ export interface NormalizedProfile extends FederatedProfileSnapshot {
    * `unknown` so consumers narrow it explicitly.
    */
   raw: unknown;
+  /**
+   * The {@link ProviderAccountPolicy} of the provider, set by its `exchange()`
+   * for {@link FederatedLoginService}. Never persisted.
+   */
+  accountPolicy?: ProviderAccountPolicy;
+}
+
+/**
+ * Whose word a provider's is, and who gets in through it: part of the options
+ * of every built-in provider. `allowSignup` and `emailMatch` win over the
+ * common {@link FederatedPolicy}.
+ */
+export interface ProviderAccountPolicy {
+  /**
+   * The mail domains this provider may vouch for, e.g. `['acme.example']`:
+   * exact, no subdomains, no patterns; case and IDN/punycode do not matter.
+   * `emailVerified` is then `true` only for an address inside, and somebody
+   * unknown without such an address is refused. A provider that does not say
+   * whether the address is verified (Entra ID) is believed inside of them.
+   * Unset: every address of the provider counts as it says.
+   */
+  emailDomains?: string[];
+  /** Whether somebody unknown gets an account. */
+  allowSignup?: boolean;
+  /**
+   * What happens when a user has the address already. `auto-link-if-verified`
+   * here needs no entry in `trustEmailVerifiedFrom`.
+   */
+  emailMatch?: EmailMatchPolicy;
 }
 
 export interface AuthorizationUrlArgs {
@@ -179,5 +208,8 @@ export type ResolveOutcome =
   | { kind: "auto-linked"; userId: string; isNew: false }
   /** Email matched an existing account; interactive proof-of-control required to link. */
   | { kind: "needs-link"; candidateUserId: string }
-  /** Refused: signup disabled with no match, or policy needed an email the provider lacked. */
-  | { kind: "denied"; reason: "signup-disabled" | "email-unavailable" };
+  /**
+   * Refused: signup disabled with no match, or a provider with `emailDomains`
+   * named no address, or one it may not vouch for or calls unverified.
+   */
+  | { kind: "denied"; reason: "signup-disabled" | "email-unavailable" | "email-not-trusted" };

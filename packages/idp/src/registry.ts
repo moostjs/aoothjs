@@ -1,4 +1,5 @@
 import type { Clock } from "@aooth/auth";
+import { normalizeDomain } from "./account-policy";
 import { OAuthError } from "./errors";
 import { type SeededPkce, deriveSeededPkce } from "./pkce";
 import {
@@ -12,6 +13,7 @@ import {
   type FederatedPolicy,
   type FetchLike,
   type IdentityProvider,
+  type ProviderAccountPolicy,
   type ResolvedFederatedPolicy,
   type SharedProviderConfig,
   isConfigurableProvider,
@@ -54,6 +56,7 @@ export class OAuthProviderRegistry {
   readonly stateSecret: string;
   readonly policy: ResolvedFederatedPolicy;
   private readonly providers = new Map<string, IdentityProvider>();
+  private readonly byEmailDomain = new Map<string, IdentityProvider>();
   private readonly callbackPathTemplate: string;
 
   constructor(opts: OAuthProviderRegistryOptions) {
@@ -79,6 +82,17 @@ export class OAuthProviderRegistry {
       }
       if (isConfigurableProvider(p)) p.applyDefaults(shared);
       this.providers.set(p.id, p);
+      const { accountPolicy } = p as { accountPolicy?: ProviderAccountPolicy };
+      for (const domain of new Set(accountPolicy?.emailDomains)) {
+        const other = this.byEmailDomain.get(domain);
+        if (other) {
+          throw new OAuthError(
+            "INVALID_CONFIG",
+            `'${domain}' is in 'emailDomains' of '${other.id}' and of '${p.id}'`,
+          );
+        }
+        this.byEmailDomain.set(domain, p);
+      }
     }
   }
 
@@ -97,6 +111,16 @@ export class OAuthProviderRegistry {
     const p = this.providers.get(id);
     if (!p) throw new OAuthError("UNKNOWN_PROVIDER", undefined, { provider: id });
     return p;
+  }
+
+  /**
+   * The provider that has `domain` in its `emailDomains`, or `undefined`: for
+   * "type your address, get to the sign-in of your company". Takes the part
+   * after the `@`, not an address.
+   */
+  forEmailDomain(domain: string): IdentityProvider | undefined {
+    const normalized = normalizeDomain(domain);
+    return normalized === undefined ? undefined : this.byEmailDomain.get(normalized);
   }
 
   /** Registered provider ids, in insertion order. */

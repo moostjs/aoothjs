@@ -53,7 +53,10 @@ export class FederatedLoginService<T extends object = object> {
   /**
    * Resolve a verified {@link NormalizedProfile} to an outcome (decision #1):
    *
-   * 1. **Known** `(provider, subject)` → `linked`.
+   * 1. **Known** `(provider, subject)` → `linked`. From here on, `allowSignup`
+   *    and `emailMatch` of the provider win over the policy, and one with
+   *    `emailDomains` must vouch for the address: else `denied`, without a look
+   *    whether somebody has it.
    * 2. **Email match** (fresh verified email via `findByHandle`):
    *    - `auto-link-if-verified` + trusted + verified → link → `auto-linked`;
    *    - otherwise (incl. `require-interactive-link`, or auto-link conditions
@@ -81,14 +84,20 @@ export class FederatedLoginService<T extends object = object> {
       return { kind: "linked", userId: known.userId, isNew: false };
     }
 
+    const { accountPolicy } = profile;
+    if (accountPolicy?.emailDomains && profile.emailVerified !== true) {
+      return { kind: "denied", reason: profile.email ? "email-not-trusted" : "email-unavailable" };
+    }
+    const emailMatch = accountPolicy?.emailMatch ?? this.policy.emailMatch;
+
     // 2. Email match — only meaningful with a fresh email and not create-separate.
-    if (profile.email && this.policy.emailMatch !== "create-separate") {
+    if (profile.email && emailMatch !== "create-separate") {
       const candidate = await this.users.findByHandle(profile.email);
       // The lookup may match loosely (a database collation): only an account
       // whose stored handle IS this email is a match — a look-alike address,
       // verified or not, is someone else's.
       if (candidate && this.users.storedHandle(candidate, profile.email) !== undefined) {
-        if (this.policy.emailMatch === "auto-link-if-verified" && this.canAutoLink(profile)) {
+        if (emailMatch === "auto-link-if-verified" && this.canAutoLink(profile)) {
           await this.federated.link(this.newIdentity(profile, candidate.id));
           await this.touch(profile);
           return { kind: "auto-linked", userId: candidate.id, isNew: false };
@@ -100,7 +109,8 @@ export class FederatedLoginService<T extends object = object> {
     }
 
     // 3. New account.
-    if (!this.policy.allowSignup) return { kind: "denied", reason: "signup-disabled" };
+    if (!(accountPolicy?.allowSignup ?? this.policy.allowSignup))
+      return { kind: "denied", reason: "signup-disabled" };
     const userId = await this.createFederatedUser(profile, await opts.prepare?.());
     // A federated signup IS the activation — the IdP vouched for the identity,
     // so the phase-3 active/locked gate would otherwise reject the fresh
@@ -164,11 +174,12 @@ export class FederatedLoginService<T extends object = object> {
 
   // --- internals -------------------------------------------------------
 
-  /** Email-verified AND the provider is explicitly trusted (RFC §4). */
+  /** Email-verified AND the provider is explicitly trusted (RFC §4), here or in its own options. */
   private canAutoLink(profile: NormalizedProfile): boolean {
     return (
       profile.emailVerified === true &&
-      this.policy.trustEmailVerifiedFrom.includes(profile.provider)
+      (profile.accountPolicy?.emailMatch === "auto-link-if-verified" ||
+        this.policy.trustEmailVerifiedFrom.includes(profile.provider))
     );
   }
 

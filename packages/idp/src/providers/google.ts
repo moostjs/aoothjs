@@ -1,7 +1,4 @@
-import { OidcProvider, type OidcProviderOptions } from "./oidc";
-
-/** Google's stable OIDC issuer — endpoints + JWKS are discovered from it. */
-const GOOGLE_ISSUER = "https://accounts.google.com";
+import { GOOGLE_ISSUER, OidcProvider, type OidcProviderOptions } from "./oidc";
 
 /** Google options = OIDC options minus the pinned `id`/`issuer`. */
 export type GoogleProviderOptions = Omit<OidcProviderOptions, "id" | "issuer">;
