@@ -293,7 +293,8 @@ type AuthDeliveryPayloadOf =
    * if known, its `email`), `"passkey-added"` (`context`: its `name`, free text
    * of whoever added it: show it in quotes, as a name),
    * `"recovery-code-used"` (`context`: how many are `left`), and
-   * `"recovery-codes-made"`, for a new list made in "Manage MFA".
+   * `"recovery-codes-made"`, for a new list, unless it came with the first
+   * factor of the account.
    */
   | {
       kind: "security-alert";
@@ -1020,8 +1021,8 @@ export class AuthWorkflow {
    * SILENT no-op (a user with no provable inbox simply can't be alerted —
    * mirrors `notifyNewDevice`'s posture). The base class calls it after an
    * account link (`"account-linked"`), for a new passkey (`"passkey-added"`), for
-   * a used recovery code (`"recovery-code-used"`) and for a new list of them made
-   * in "Manage MFA" (`"recovery-codes-made"`).
+   * a used recovery code (`"recovery-code-used"`) and for a new list of them
+   * (`"recovery-codes-made"`), unless it came with the first factor.
    */
   protected async sendSecurityAlert(
     ctx: AuthWfCtx,
@@ -6703,8 +6704,10 @@ export class AuthWorkflow {
         );
       }
       state.told = true; // of new ones: few are not left any more
-      if (renew) {
-        ctx.addMfa!.recoveryCodesMade = true;
+      if (renew) ctx.addMfa!.recoveryCodesMade = true;
+      // Codes that came with the only factor go with it. Next to another one they
+      // stay when the owner takes the new factor away again.
+      if (renew || accountFactors(user).length > 1) {
         await this.alertOwner(ctx, "recovery-codes-made");
       }
     } else if (renew) ctx.aborted = true;

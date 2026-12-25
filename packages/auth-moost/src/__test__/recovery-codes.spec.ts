@@ -561,3 +561,152 @@ describe('"Manage MFA"', () => {
     expect(await count()).toBe(0);
   });
 });
+
+// Passkeys and recovery codes were built apart. What each of them promises must
+// hold when an account has both.
+describe("next to passkeys", () => {
+  const EMAIL = "ann@x.example";
+  async function bootPasskey(opts?: PrepareFlowOpts) {
+    const kit = await boot(opts);
+    const device = new Authenticator();
+    await addPasskey(kit.app, kit.id, device);
+    const headers = await kit.session();
+    const step = (body: object) => kit.app.post("/auth/add-mfa", body, headers);
+    const send = (at: FlowResponse, input: object) => step({ wfs: at.body.wfs, input });
+    /** Past the proof with a recovery code, on the menu of "Manage MFA". */
+    const menu = async (code: string) => {
+      const form = await send(await step({ wfid: "auth/add-mfa/flow" }), USE);
+      return send(form, typed(code));
+    };
+    const remove = async (code: string) => {
+      const operation = `remove:passkey:${device.id}`;
+      return send(await send(await menu(code), { formData: { operation } }), CLICK);
+    };
+    const signInByPasskey = async () => {
+      const form = await kit.app.start("auth/login/flow");
+      return kit.app.submit(form.body.wfs, answer(device, form));
+    };
+    return { ...kit, device, send, menu, remove, signInByPasskey };
+  }
+
+  it("where only a passkey is allowed and required, a code opens the sign-in", async () => {
+    knobs.policy = { mode: "required", availableTransports: ["passkey"] };
+    const { app, id, login, toCodeForm } = await bootPasskey();
+    const [code] = await app.users.createRecoveryCodes(id);
+    const check = await login();
+    expect(formOf(check)).toBe("PasskeyCheckForm");
+    expect(publicOf(check).recoveryCodes).toEqual({ available: true });
+    expectSignedIn(await app.submit((await toCodeForm(check)).body.wfs, typed(code)), id);
+  });
+
+  it("back from the code, the passkey is asked for with a request of its own", async () => {
+    const { app, id, device, login, toCodeForm } = await bootPasskey();
+    await app.users.createRecoveryCodes(id);
+    const form = await toCodeForm(await login());
+    const back = await app.submit(form.body.wfs, { action: "useDifferentMethod" });
+    expect(formOf(back), bodyOf(back)).toBe("PasskeyCheckForm");
+    expectSignedIn(await app.submit(back.body.wfs, answer(device, back)), id);
+  });
+
+  it("a sign-in with a passkey needs no code; the risk step-up takes one", async () => {
+    const { app, id, signInByPasskey, toCodeForm, count } = await bootPasskey();
+    const [code] = await app.users.createRecoveryCodes(id);
+    expectSignedIn(await signInByPasskey(), id);
+    knobs.risk = true;
+    const check = await signInByPasskey();
+    expect(formOf(check), bodyOf(check)).toBe("PasskeyCheckForm");
+    expectSignedIn(await app.submit((await toCodeForm(check)).body.wfs, typed(code)), id);
+    expect(await count()).toBe(9);
+  });
+
+  it("the lost passkey is removed with a code: other sessions and the codes end", async () => {
+    const { app, id, remove, count, login } = await bootPasskey();
+    const [one, two] = await app.users.createRecoveryCodes(id);
+    await app.auth.issue(id);
+    const before = (await app.auth.listSessions(id)).length;
+    const done = await remove(one);
+    expect(done.body.data, bodyOf(done)).toEqual({ removed: true, method: "passkey" });
+    expect((await app.auth.listSessions(id)).length).toBeLessThan(before);
+    expect(await count()).toBe(0);
+    await expect(app.users.verifyRecoveryCode(id, two)).rejects.toMatchObject({
+      type: "MFA_NOT_CONFIGURED",
+    });
+    // Nothing is left to prove: the setup is offered.
+    expect(formOf(await login())).toBe("EnrollPickMethodForm");
+  });
+
+  it("the last passkey of an account without a password stays, whatever codes there are", async () => {
+    const { app, id, menu, send, device, count } = await bootPasskey();
+    await app.users.update(id, { password: { isInitial: true } } as never);
+    const [code] = await app.users.createRecoveryCodes(id);
+    const operation = `remove:passkey:${device.id}`;
+    const res = await send(await send(await menu(code), { formData: { operation } }), CLICK);
+    expect(formOf(res), bodyOf(res)).toBe("RemoveMfaConfirmForm");
+    expect(await app.users.listPasskeys(id)).toHaveLength(1);
+    expect(await count()).toBe(9);
+  });
+
+  it("after a password reset the codes still open the sign-in of a user who lost the passkey", async () => {
+    const { app, id, count } = await bootPasskey();
+    const [code] = await app.users.createRecoveryCodes(id);
+    await app.users.setPassword(id, INVITEE_PASSWORD);
+    expect(await count()).toBe(10);
+    const check = await app.login("ann", INVITEE_PASSWORD);
+    const form = await app.submit(check.body.wfs, USE);
+    expectSignedIn(await app.submit(form.body.wfs, typed(code)), id);
+  });
+
+  it("a sign-in with a passkey, left open and the passkey removed: no session by a code either", async () => {
+    knobs.risk = true;
+    const { app, id, device, signInByPasskey, toCodeForm } = await bootPasskey();
+    await app.users.addMfaMethod(id, { name: "email", value: EMAIL, confirmed: true });
+    const [code] = await app.users.createRecoveryCodes(id);
+    const form = await toCodeForm(await signInByPasskey());
+    await app.users.removePasskey(id, device.id, { hasOtherSignIn: true });
+    const res = await app.submit(form.body.wfs, typed(code));
+    expect(res.body.data?.accessToken, bodyOf(res)).toBeUndefined();
+  });
+
+  it("the sign-in that a code has proven ends after a day, with the list still open", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { app, id, toCodeForm, login, count } = await bootPasskey();
+    const codes = await app.users.createRecoveryCodes(id);
+    for (const code of codes.slice(1, 8)) await app.users.verifyRecoveryCode(id, code);
+    const told = await app.submit((await toCodeForm(await login())).body.wfs, typed(codes[0]));
+    expect(formOf(told), bodyOf(told)).toBe("RecoveryCodesLeftForm");
+    vi.setSystemTime(Date.now() + 24 * 3_600_000 + 1000);
+    const late = await app.submit(told.body.wfs, CLICK);
+    expect(late.status, bodyOf(late)).toBe(410);
+    expect(await count()).toBe(2);
+  });
+
+  describe("the offer after a sign-in with a code", () => {
+    beforeEach(() => {
+      knobs.offer = true;
+    });
+
+    it("with the last code: the new passkey brings a new list", async () => {
+      const { app, id, withCodes, toCodeForm, count } = await boot();
+      const codes = await withCodes();
+      for (const code of codes.slice(1)) await app.users.verifyRecoveryCode(id, code);
+      const offer = await app.submit((await toCodeForm()).body.wfs, typed(codes[0]));
+      expect(formOf(offer), bodyOf(offer)).toBe("OfferPasskeyForm");
+      const shown = await app.submit(offer.body.wfs, answer(new Authenticator(), offer));
+      expect(formOf(shown), bodyOf(shown)).toBe("SaveRecoveryCodesForm");
+      // Not "That was your last recovery code": the user has ten.
+      expectSignedIn(await app.submit(shown.body.wfs, CLICK), id);
+      expect(await count()).toBe(10);
+    });
+
+    it("the owner hears of a list that comes with one more factor, not with the first", async () => {
+      const { app, addTotp, secret, login, id } = await boot();
+      await addTotp();
+      const offer = await app.submit((await login()).body.wfs, typed(generateTotpCode(secret)));
+      const shown = await app.submit(offer.body.wfs, answer(new Authenticator(), offer));
+      expectSignedIn(await app.submit(shown.body.wfs, CLICK), id);
+      // WHY: whoever reads of the passkey and removes it still has the codes of a
+      // stranger on the account.
+      expect(alerts().map((a) => a.reason)).toEqual(["passkey-added", "recovery-codes-made"]);
+    });
+  });
+});
