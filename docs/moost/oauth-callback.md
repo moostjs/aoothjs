@@ -18,6 +18,7 @@ The page hands `code` and `state`, and the `provider` from its own address, to t
 <script setup lang="ts">
 import {
   AsConsentArray,
+  AsCopy,
   AsPasskey,
   AsPasswordRules,
   AsQrCode,
@@ -30,7 +31,14 @@ import { api } from "./api";
 const { code, state, error } = Object.fromEntries(new URLSearchParams(location.search));
 const provider = decodeURIComponent(location.pathname.split("/").at(-2) ?? ""); // …/google/callback
 const types = createDefaultTypes();
-const components = { AsConsentArray, AsPasskey, AsPasswordRules, AsQrCode, AsSsoProviders };
+const components = {
+  AsConsentArray,
+  AsCopy,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+};
 </script>
 
 <template>
@@ -49,6 +57,7 @@ const components = { AsConsentArray, AsPasskey, AsPasswordRules, AsQrCode, AsSso
 ```tsx [React]
 import {
   AsConsentArray,
+  AsCopy,
   AsPasskey,
   AsPasswordRules,
   AsQrCode,
@@ -60,7 +69,14 @@ import { useState } from "react";
 import { api } from "./api";
 
 const types = createDefaultTypes();
-const components = { AsConsentArray, AsPasskey, AsPasswordRules, AsQrCode, AsSsoProviders };
+const components = {
+  AsConsentArray,
+  AsCopy,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+};
 
 export function OAuthCallback() {
   const [input] = useState(() => {

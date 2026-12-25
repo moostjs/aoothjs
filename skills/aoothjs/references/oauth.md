@@ -81,6 +81,7 @@ A missing id, secret or `stateSecret` stops the server at the start. `icon` is a
 <script setup lang="ts">
 import {
   AsConsentArray,
+  AsCopy,
   AsPasskey,
   AsPasswordRules,
   AsQrCode,
@@ -93,7 +94,14 @@ import { api } from "./api"; // createAuthedFetch()
 const { code, state, error } = Object.fromEntries(new URLSearchParams(location.search));
 const provider = decodeURIComponent(location.pathname.split("/").at(-2) ?? ""); // …/google/callback
 const types = createDefaultTypes();
-const components = { AsConsentArray, AsPasskey, AsPasswordRules, AsQrCode, AsSsoProviders };
+const components = {
+  AsConsentArray,
+  AsCopy,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+};
 </script>
 
 <template>

@@ -38,7 +38,7 @@ export const users = new UserService(store, {
 - **One answer for every refusal of a sign-in.** `login()` throws `NOT_FOUND`, `INACTIVE`, `LOCKED` or `INVALID_CREDENTIALS`; a stranger may not see which one.
 - **`UserService` knows nothing about sessions.** After `setPassword`, `changePassword`, `deactivateAccount`, `deleteUser` or `lockAccount` call `auth.revokeAllForUser(id)` ([auth.md](auth.md)). The bundled flows do it.
 - `verifyPassword()` counts nothing and ignores locks: never behind a route. Use `reauthenticate()`.
-- The record has the password hash, the TOTP secret and device tokens: never send `user`, `user.mfa` or `user.passkeys` to a browser.
+- The record has the password hash, the TOTP secret and device tokens: never send `user`, `user.mfa`, `user.passkeys` or `user.recoveryCodes` to a browser.
 - Delete connected provider accounts yourself: `federatedStore.deleteAllForUser(id)`.
 
 ## Methods
