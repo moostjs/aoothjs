@@ -98,7 +98,7 @@ The last factor can be changed but not removed when the mode is `"required"`. Re
 
 ## Tell the user about a change {#notice}
 
-Only [a new passkey](./passkeys#manage) and a used [recovery code](./recovery-codes#sign-in) send a message on their own. For the other changes send one in `afterMfaChanged()`, to the address in your table. The confirmed address may be the new one, that is the one of a thief:
+Only [a new passkey](./passkeys#manage), a used [recovery code](./recovery-codes#sign-in) and a new list of them send a message on their own. For the other changes send one in `afterMfaChanged()`, to the address in your table. The confirmed address may be the new one, that is the one of a thief:
 
 ```ts
 protected override async afterMfaChanged(ctx: AuthWfCtx) {

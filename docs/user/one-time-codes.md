@@ -82,7 +82,7 @@ export async function enterRecoveryCode(id: string, code: string) {
 - **Take the `id` from your server**, as for [the code of an app](./mfa#sign-in): from the ticket of the password, or from the session.
 - **Ask for a proof before you make a new list**: the [password](./change-password#confirm) and the second factor, or another recovery code.
 - Each code works once, also when two requests come at the same moment. Wrong ones count [for the lock](./lockout#what-counts).
-- Both methods throw `MFA_NOT_CONFIGURED` for an account without a second factor. The codes are removed with the last one.
+- Both methods throw `MFA_NOT_CONFIGURED` for an account without a second factor. The codes are removed with the last one. If your [own store](./store-custom) does not save the column, `createRecoveryCodes()` throws an `Error`.
 - They have 80 random bits, so nobody can guess them, and a plain hash in the column `recoveryCodes` is enough.
 - Tell the user by mail when a code was used, and how many are left. `(await users.getUser(id)).recoveryCodes?.length` is the number.
 - After a sign-in with a code, let the user replace the lost factor.

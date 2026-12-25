@@ -72,9 +72,9 @@ export async function enterRecoveryCode(id: string, code: string) {
 - **With the flows** the option is all, and `AsCopy` in `components` of the page ([forms.md](forms.md#the-page)). The list comes after a factor was set up, if the account has no codes, and in "Manage MFA" (`{ recoveryCodes: true }` in `data`). It counts from the click on "I have saved them". Each form of the second factor gets the button "Use a recovery code".
 - A code is good as second factor and as proof in "Manage MFA", so the user can replace the lost factor. It makes no trusted device, and is no way around the password. A demanded risk step-up takes another code.
 - **Codes are no factor:** `mfaRequired` does not count them, an account without a factor cannot have or use any, and the last factor that is removed takes them along. A new password leaves them.
-- Wrong ones count for the lock. The owner gets a `security-alert` with `reason: "recovery-code-used"` and `context.left`; the flows also tell the user when 3 or fewer are left.
+- Wrong ones count for the lock. The owner gets a `security-alert` with `reason: "recovery-code-used"` and `context.left`, and `"recovery-codes-made"` for a new list from "Manage MFA"; the flows also tell the user when 3 or fewer are left.
 - **The last code opens the sign-in, but not "Manage MFA"**, which asks for another one. Tell users to replace the lost factor at once.
-- The column `recoveryCodes` holds hashes; only `UserService` writes it.
+- The column `recoveryCodes` holds hashes; only `UserService` writes it. A store of your own has to save it.
 - In your own code ask for the password and a factor before you make a new list.
 
 ## Trusted devices

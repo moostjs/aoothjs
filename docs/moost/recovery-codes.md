@@ -20,16 +20,16 @@ export const users = new UserService(new UsersStoreAtscriptDb<User>({ table: db.
 });
 ```
 
-The column `recoveryCodes` comes with the model of Aooth. It holds hashes, so nobody can read a code from [your user table](/guide/atscript-db). In the browser, add the component `AsCopy` to `components` in [your page](./spa-components#page), next to `AsQrCode`.
+The column `recoveryCodes` comes with the model of Aooth. It holds hashes, so nobody can read a code from [your user table](/guide/atscript-db). A [store of your own](/user/store-custom) has to save it, too, else the user gets an error in place of codes. In the browser, add the component `AsCopy` to `components` in [your page](./spa-components#page), next to `AsQrCode`.
 
 If you take the option out again, codes that exist are not accepted. Nobody is locked out by that: everybody who has codes has a second factor, too.
 
 ## When the user gets them {#list}
 
 - **After a second factor was set up**, of any kind, if the account has no codes. That happens at the sign-in, in an [invite](./invites), or under [Manage MFA](./manage-mfa).
-- **On demand** under Manage MFA: "Make new recovery codes". The new list replaces the old one.
+- **On demand** under Manage MFA: "Make new recovery codes". The new list replaces the old one, and `deliver()` gets a `security-alert` with the `reason` `recovery-codes-made`.
 
-The form shows the list, and has one button: "I have saved them". **The codes work from this click on.** Before it, nothing is stored. If the user closes the page, the account has no codes, or keeps the old ones. The list is not shown a second time.
+The form shows the list, and has one button: "I have saved them". **The codes work from this click on.** Before it, nothing is stored. If the user closes the page, the account has no codes, or keeps the old ones. The same is true when the codes or the factors change in another window meanwhile: the answer is a `410`. The list is not shown a second time.
 
 Users who set up their factor before you switched the codes on get no list by themselves. They make one under Manage MFA, or get it with their next factor.
 

@@ -76,7 +76,8 @@ Extend `UserStore<T>`: `exists`, `findById`, `findByHandle`, `findByIdentifier`,
 4. Compare names exactly (binary collation). `findByHandle()` looks at `username` first, then at the others in a fixed order, not with one `OR`.
 5. `set` merges objects and replaces lists, `null` removes the field, and an unset field reads back as missing, not as `null`. Skip the key `__proto__`. `inc` adds numbers by path in the same step.
 6. A value that is no string finds nothing: in a query builder `{ "$ne": "" }` from a JSON body is a condition.
-7. `update()` and `delete()` return `false` when no row matched; `delete()` honours `expectedVersion`. Throw when the database is down.
+7. Save the optional columns too (`passkeys`, `recoveryCodes`, `trustedDevices`, `seenDevices`).
+8. `update()` and `delete()` return `false` when no row matched; `delete()` honours `expectedVersion`. Throw when the database is down.
 
 ## Connected provider accounts
 

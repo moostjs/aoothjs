@@ -150,7 +150,7 @@ Sends a code or a notice. **By default it does nothing.** Guide: [Set Up the Flo
 | `"new-device-notice"` | `"email"`          | `loginAt`, `deviceLabel?` such as `Chrome on macOS`. The client can fake it |
 | `"security-alert"`    | `"email"`          | `loginAt`, `reason`, `context?`                                             |
 
-All have `recipient`, and `locale?` with the language of the request. The library sends three alerts itself: `reason: "account-linked"`, with `provider` and `email?` in `context`, when a [provider account](/moost/oauth-linking#notice) was connected, `"passkey-added"`, with `name`, for a [new passkey](/moost/passkeys#manage), and `"recovery-code-used"`, with `left`, for a used [recovery code](/moost/recovery-codes#sign-in).
+All have `recipient`, and `locale?` with the language of the request. The library sends four alerts itself: `reason: "account-linked"`, with `provider` and `email?` in `context`, when a [provider account](/moost/oauth-linking#notice) was connected, `"passkey-added"`, with `name`, for a [new passkey](/moost/passkeys#manage), `"recovery-code-used"`, with `left`, for a used [recovery code](/moost/recovery-codes#sign-in), and `"recovery-codes-made"` for a [new list](/moost/recovery-codes#list) made in Manage MFA.
 
 ### `deliverSkipped(skip)` {#authdeliveryskip}
 
