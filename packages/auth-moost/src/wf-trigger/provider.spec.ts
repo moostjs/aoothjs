@@ -134,6 +134,18 @@ describe("deriveWfStateSecret", () => {
     expect(deriveWfStateSecret("s3cr3t").equals(deriveWfStateSecret("s3cr3t"))).toBe(true);
     expect(deriveWfStateSecret("s3cr3t").equals(deriveWfStateSecret("other"))).toBe(false);
   });
+
+  // WHY: the key of an empty text is known to everybody, so anyone could make
+  // the token of a paused sign-in. An unset variable must not go unnoticed.
+  it.each(["", undefined])("refuses an empty secret (%o)", (secret) => {
+    expect(() => deriveWfStateSecret(secret as string)).toThrow(
+      expect.objectContaining({
+        name: "AuthError",
+        type: "INVALID_CONFIG",
+        message: "deriveWfStateSecret requires a non-empty 'secret'",
+      }),
+    );
+  });
 });
 
 describe("WfTriggerProvider.peek", () => {
