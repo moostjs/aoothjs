@@ -25,6 +25,7 @@ import {
   type AuthCodeStore,
   type ClientRedirectPolicy,
   CompositeClientPolicy,
+  DocumentClientPolicy,
   DynamicClientPolicy,
   DynamicClientRegistration,
   IdTokenSigner,
@@ -138,6 +139,7 @@ import {
 } from "./variants";
 import { readVariantHeader } from "./variants-server";
 import { createFakeIdpController } from "./oauth-fake-idp";
+import { serveTestClientDocument, TEST_CLIENT_HOST } from "./test-client-document";
 import { createWfStore, createWfStoreClock } from "./wf-store";
 import { makeHandoverWorkflow } from "./workflows/handover.workflow";
 
@@ -1107,6 +1109,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<AppHandle> {
     unusedClientTtlMs: 60 * 60_000, // 1 h — never-used spam registrations get GC'd
   });
   const MCP_SCOPES = ["read", "write"];
+  const mcpTokenPolicy = {
+    kind: "mcp-session",
+    ttl: 30 * 24 * 60 * 60_000,
+    refresh: { ttl: 60 * 24 * 60 * 60_000 },
+  };
+  if (isTestMode) serveTestClientDocument(port);
   const clientRedirectPolicy = new CompositeClientPolicy({
     loopback: new LoopbackClientPolicy(),
     registered: new RegisteredClientPolicy({
@@ -1118,13 +1126,15 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<AppHandle> {
         },
       ],
     }),
+    // Connectors that do not register: a document about them is their client_id.
+    document: new DocumentClientPolicy({
+      hosts: isTestMode ? [TEST_CLIENT_HOST] : [],
+      tokenPolicy: mcpTokenPolicy,
+      allowedScopes: MCP_SCOPES,
+    }),
     dynamic: new DynamicClientPolicy({
       store: dynamicClientStore,
-      tokenPolicy: {
-        kind: "mcp-session",
-        ttl: 30 * 24 * 60 * 60_000,
-        refresh: { ttl: 60 * 24 * 60 * 60_000 },
-      },
+      tokenPolicy: mcpTokenPolicy,
       allowedScopes: MCP_SCOPES,
     }),
   });
@@ -1325,6 +1335,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<AppHandle> {
       issuer: oidcIssuer,
       resource: `http://localhost:${port}/mcp`,
       scopes: MCP_SCOPES,
+      clientIdMetadataDocuments: clientRedirectPolicy.clientIdMetadataDocuments,
       auth: aooth.authCredential,
     }),
   );

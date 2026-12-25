@@ -6,6 +6,7 @@ import { Controller, Param } from "moost";
 
 import type { AppDb } from "./db";
 import type { WfStoreClock } from "./wf-store";
+import { TEST_CLIENT_ID } from "./test-client-document";
 
 /**
  * Shape captured by `DemoConsentStore.recordOtpChannelConsent` (a sibling
@@ -169,6 +170,18 @@ export function createTestMailboxController(
     @Get("oidc-callback")
     oidcCallback(): string {
       return "<!doctype html><title>oidc-callback</title>ok";
+    }
+
+    /** The document of a client that is known by its address, see `serveTestClientDocument`. */
+    @Get("client-document")
+    clientDocument(): object {
+      return {
+        client_id: TEST_CLIENT_ID,
+        client_name: "Order helper",
+        redirect_uris: ["http://localhost/__test/oidc-callback"],
+        grant_types: ["authorization_code", "refresh_token"],
+        token_endpoint_auth_method: "none",
+      };
     }
 
     /**

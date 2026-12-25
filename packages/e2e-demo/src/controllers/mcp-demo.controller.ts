@@ -19,6 +19,8 @@ export interface McpDemoControllerOptions {
   resource: string;
   /** Scopes the resource understands (advertised in both documents). */
   scopes: string[];
+  /** Whether the policy takes the address of a document as `client_id`. */
+  clientIdMetadataDocuments: boolean;
   /** Validates the presented bearer token. */
   auth: AuthCredential;
 }
@@ -52,6 +54,7 @@ export function makeMcpDemoController(
         issuer: opts.issuer,
         registrationEndpoint: `${opts.issuer}/register`,
         jwksUri: `${opts.issuer}/jwks`,
+        clientIdMetadataDocuments: opts.clientIdMetadataDocuments,
         scopesSupported: opts.scopes,
       });
     }
@@ -105,5 +108,5 @@ export function makeMcpDemoController(
     }
   }
 
-  return McpDemoController as new (...args: never[]) => unknown;
+  return McpDemoController;
 }
