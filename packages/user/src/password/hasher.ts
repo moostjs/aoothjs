@@ -104,12 +104,8 @@ export class PasswordHasher {
   async verify(password: string, encoded: string): Promise<boolean> {
     const parsed = parseHash(encoded);
     if (!parsed) return false;
-    const derived = await scryptAsync(this.pepper + password, parsed.salt, parsed.keyLength, {
-      N: parsed.N,
-      r: parsed.r,
-      p: parsed.p,
-    });
-    if (derived.length !== parsed.hash.length) return false;
+    const derived = await this.derive(password, parsed);
+    if (derived?.length !== parsed.hash.length) return false;
     return timingSafeEqual(derived, parsed.hash);
   }
 
@@ -137,10 +133,19 @@ export class PasswordHasher {
     }
     if (!this.isWeaker(encoded)) return;
     // Work is linear in p, so the rest is more lanes of the stored N and r.
-    const { N, r } = parsed;
-    const p = Math.round((this.N * this.r * this.p) / (N * r)) - parsed.p;
-    if (p > 0)
-      await scryptAsync(this.pepper + password, parsed.salt, parsed.keyLength, { N, r, p });
+    const p = Math.round((this.N * this.r * this.p) / (parsed.N * parsed.r)) - parsed.p;
+    if (p > 0 && !(await this.derive(password, { ...parsed, p }))) await this.hash(password);
+  }
+
+  /** The key of `password` with the numbers of a stored hash; `null` when scrypt refuses them. */
+  private async derive(password: string, stored: ParsedHash): Promise<Buffer | null> {
+    const { N, r, p, salt, keyLength } = stored;
+    try {
+      return await scryptAsync(this.pepper + password, salt, keyLength, { N, r, p });
+    } catch (error) {
+      if (error instanceof RangeError) return null;
+      throw error;
+    }
   }
 
   generatePassword(length = 16): string {

@@ -33,6 +33,23 @@ describe("PasswordHasher", () => {
     expect(await hasher.verify("password", "$scrypt$bad")).toBe(false);
   });
 
+  // WHY: one damaged row must read as a wrong password, not end the sign-in of
+  // that user (and the check of a password history) with a server error.
+  it.each([
+    "N=3,r=1,p=1,l=32",
+    "N=-1024,r=1,p=1,l=32",
+    "N=1024.5,r=1,p=1,l=32",
+    "N=1099511627776,r=8,p=1,l=32",
+    "N=1024,r=1,p=1e12,l=32",
+    "N=1024,r=1,p=1,l=-1",
+    "N=1024,r=1,p=1,l=1e12",
+    "N=Infinity,r=1,p=1,l=32",
+  ])("should return false for impossible numbers (%s)", async (params) => {
+    const encoded = `$scrypt$${params}$c2FsdA$aGFzaA`;
+    expect(await hasher.verify("password", encoded)).toBe(false);
+    await hasher.spendDifference("password", encoded);
+  });
+
   it("should include pepper in hashing", async () => {
     const peppered = new PasswordHasher({
       pepper: "secret-pepper",
