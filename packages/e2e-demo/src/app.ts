@@ -637,7 +637,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<AppHandle> {
         if (v.opts) merged = mergeWfOpts(merged, v.opts);
         if (v.authOpts) merged = mergeWfOpts(merged, v.authOpts);
       }
-      super(merged, users, authCred, demoConsentStore);
+      const service = loginV?.recoveryCodes ? aooth.userServiceWithCodes : users;
+      super(merged, service, authCred, demoConsentStore);
     }
 
     protected override deliver(payload: AuthDeliveryPayload): Promise<void> {

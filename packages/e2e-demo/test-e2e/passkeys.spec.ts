@@ -3,7 +3,7 @@
  * uses the keys, the bundled forms and `AsPasskey` ask for them, and the demo
  * server checks the answers.
  */
-import type { APIRequestContext, CDPSession, Page, Request } from "@playwright/test";
+import type { APIRequestContext, Page, Request } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 
 import {
@@ -18,6 +18,7 @@ import {
   waitForFormInput,
   wfUrl,
 } from "./harness";
+import { plugIn, withoutAutofill } from "./virtual-device";
 
 const LOGIN_WF = "auth/login/flow";
 const MANAGE_WF = "auth/add-mfa/flow";
@@ -25,62 +26,6 @@ const REFUSED = "This passkey was not accepted. Please try again.";
 const SIGN_IN = "Sign in with a passkey";
 const CREATE = "Create a passkey";
 const alice = USERS.alice;
-
-/** A device of the user, as far as the browser can tell. */
-interface Device {
-  /** Take the device away, with its passkeys. */
-  remove(): Promise<void>;
-  /** Whether the user can prove who they are (fingerprint, face, PIN). */
-  setUserVerified(ok: boolean): Promise<void>;
-  passkeys(): Promise<{ credentialId: string }[]>;
-}
-
-const sessions = new WeakMap<Page, Promise<CDPSession>>();
-function devtools(page: Page): Promise<CDPSession> {
-  let session = sessions.get(page);
-  if (!session) {
-    session = page
-      .context()
-      .newCDPSession(page)
-      .then(async (cdp) => {
-        await cdp.send("WebAuthn.enable");
-        return cdp;
-      });
-    sessions.set(page, session);
-  }
-  return session;
-}
-
-async function plugIn(page: Page): Promise<Device> {
-  const cdp = await devtools(page);
-  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  });
-  return {
-    remove: () => cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId }) as never,
-    setUserVerified: (isUserVerified) =>
-      cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified }) as never,
-    passkeys: async () =>
-      (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials,
-  };
-}
-
-/**
- * The virtual device answers a waiting autofill by itself, at once. A test that
- * presses the button says that this browser has no autofill for passkeys.
- */
-async function withoutAutofill(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    PublicKeyCredential.isConditionalMediationAvailable = () => Promise.resolve(false);
-  });
-}
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 

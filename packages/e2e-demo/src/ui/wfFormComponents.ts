@@ -1,5 +1,6 @@
 import {
   AsConsentArray,
+  AsCopy,
   AsPasskey,
   AsPasswordRules,
   AsQrCode,
@@ -14,12 +15,14 @@ import {
 // the OAuth-callback bridge must register the identical set — hence one source.
 //
 // - AsConsentArray   → WithInlineConsentForm.consents   (self-hides when none pending)
+// - AsCopy           → SaveRecoveryCodesForm.codes     (the new recovery codes, line by line)
 // - AsPasskey        → LoginCredentialsForm, PasskeyCheckForm, EnrollPasskeyForm, OfferPasskeyForm
 // - AsPasswordRules  → SetPasswordForm.passwordRules    (live policy fulfillment)
 // - AsQrCode         → EnrollConfirmForm.qrCode          (TOTP otpauth:// QR)
 // - AsSsoProviders   → LoginCredentialsForm.ssoProvider  (one-click SSO picker)
 export const wfFormComponents = {
   AsConsentArray,
+  AsCopy,
   AsPasskey,
   AsPasswordRules,
   AsQrCode,

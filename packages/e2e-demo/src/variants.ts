@@ -126,6 +126,8 @@ export interface LoginVariant {
   authOpts?: AuthOptsVariantOverrides;
   policy?: LoginPolicyOverrides;
   mfaCtx?: LoginMfaCtxOverrides;
+  /** Recovery codes on (`UserServiceConfig.recoveryCodes`), also in Manage MFA. */
+  recoveryCodes?: boolean;
 }
 
 /**
@@ -386,6 +388,12 @@ export const LOGIN_VARIANTS: Record<string, LoginVariant> = {
   // Here: a passkey as the second factor after the password.
   "passkey-mfa": {
     mfaCtx: { mfaMode: "optional", availableMfaTransports: ["passkey", "totp"] },
+  },
+  // Recovery codes: the list after a factor was set up, a code in place of the
+  // factor, and new codes in Manage MFA.
+  "recovery-codes": {
+    recoveryCodes: true,
+    mfaCtx: { mfaMode: "optional", availableMfaTransports: ["totp", "passkey"] },
   },
   // The offer to add one at the end of a password sign-in.
   "passkey-offer": {
