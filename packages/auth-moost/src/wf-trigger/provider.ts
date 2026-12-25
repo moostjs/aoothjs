@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { AuthCredential } from "@aooth/auth";
+import { AuthCredential, AuthError } from "@aooth/auth";
 import { createAsHttpOutlet, handleAsOutletRequest } from "@atscript/moost-wf";
 import {
   EncapsulatedStateStrategy,
@@ -337,9 +337,13 @@ type StateRegistry = { strategies: Record<string, WfStateStrategy>; default: str
  * ```
  *
  * Deterministic — the same input always yields the same key, so it is stable
- * across restarts (matching what `deriveStateKey` provided).
+ * across restarts (matching what `deriveStateKey` provided). An empty secret
+ * throws `AuthError('INVALID_CONFIG')`: everybody knows its key.
  */
 export function deriveWfStateSecret(secret: string): Buffer {
+  if (!secret) {
+    throw new AuthError("INVALID_CONFIG", "deriveWfStateSecret requires a non-empty 'secret'");
+  }
   return createHash("sha256").update(secret).digest();
 }
 

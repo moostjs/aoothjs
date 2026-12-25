@@ -164,20 +164,37 @@ describe("DynamicClientPolicy", () => {
     expect(r2.tokenPolicy.payload!.a).toBe(1);
   });
 
-  it("resolveClient stamps lastUsedAt (the registration is now exempt from never-used GC)", async () => {
+  it("grants a refresh token only to a client registered for it", async () => {
+    // WHY: RFC 7591 — the registered grant types are what the client may use.
+    const tokenPolicy = { ttl: 1_000, refresh: { ttl: 9_000 } };
+    for (const [grantTypes, refresh] of [
+      [["authorization_code"], undefined],
+      [["authorization_code", "refresh_token"], { ttl: 9_000 }],
+    ] as const) {
+      const { client, policy } = await setup({ grantTypes: [...grantTypes] }, { tokenPolicy });
+      const r = await policy.resolveClient({
+        clientId: client.clientId,
+        redirectUri: BASE.redirectUris[0],
+      });
+      expect(r.tokenPolicy).toEqual({ ttl: 1_000, ...(refresh && { refresh }) });
+    }
+  });
+
+  it("a redeemed code stamps lastUsedAt; opening /auth/authorize does not", async () => {
+    // WHY: anybody may open the page. Counted as a use, a script kept its
+    // registrations for ever and filled the cap.
     const { store, client, policy } = await setup();
     await policy.resolveClient({ clientId: client.clientId, redirectUri: BASE.redirectUris[0] });
+    await policy.authenticateClient({ clientId: client.clientId });
+    expect((await store.get(client.clientId))!.lastUsedAt).toBeUndefined();
+    await policy.onCodeRedeemed(client.clientId);
     expect((await store.get(client.clientId))!.lastUsedAt).toBeDefined();
   });
 
-  it("a touch failure never fails the authorize request", async () => {
+  it("a failing stamp never fails the token request", async () => {
     const { store, client, policy } = await setup();
     store.touch = () => Promise.reject(new Error("db down"));
-    const r = await policy.resolveClient({
-      clientId: client.clientId,
-      redirectUri: BASE.redirectUris[0],
-    });
-    expect(r.clientId).toBe(client.clientId);
+    await expect(policy.onCodeRedeemed(client.clientId)).resolves.toBeUndefined();
   });
 
   it("authenticateClient: existence is the check (fail closed when GC'd); a spurious secret is ignored", async () => {

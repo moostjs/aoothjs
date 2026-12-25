@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { generateRandomState, type OAuthProviderRegistry } from "@aooth/idp";
 
 /** Signed-state + CSRF-cookie + authorize-request TTL (seconds). Matches `signState`'s default. */
@@ -12,6 +14,8 @@ export interface OAuthAuthorizeInput {
    * `sso-callback` links the verified identity to THIS user. Absent for login.
    */
   userId?: string;
+  /** {@link linkSessionMark} of the session that starts an account-LINK. Set with `userId`. */
+  session?: string;
   /**
    * Opaque pending-authorization handle (AUTH-SERVER.md §4.6). Set ONLY when an
    * authorization-server login takes a "Continue with <provider>" detour — it is
@@ -20,6 +24,14 @@ export interface OAuthAuthorizeInput {
    * pending-authorization store). Absent for an ordinary federated login/link.
    */
   handle?: string;
+}
+
+/**
+ * What the signed `state` of an account-LINK says of the session that started
+ * it: a hash, because the state goes to the provider and into access logs.
+ */
+export function linkSessionMark(sessionId: string): string {
+  return createHash("sha256").update(sessionId).digest("base64url");
 }
 
 /**
@@ -52,6 +64,7 @@ export async function buildOAuthAuthorizeRequest(
       provider: provider.id,
       redirect: input.redirect,
       ...(input.userId !== undefined && { userId: input.userId }),
+      ...(input.session !== undefined && { session: input.session }),
       ...(input.handle !== undefined && { handle: input.handle }),
     },
     { ttlSec: OAUTH_TTL_SEC },

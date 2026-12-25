@@ -40,10 +40,10 @@ export interface DynamicClient {
   scope?: string;
   createdAt: number;
   /**
-   * Last time the client started an authorize request. Unset ⇒ the
+   * Last time the client redeemed a code. Unset ⇒ the
    * registration was never used — the garbage-collection target of
    * {@link DynamicClientStore.deleteUnusedBefore} (anonymous `/register` spam
-   * registers but never authorizes).
+   * registers, but no user ever signs in through it).
    */
   lastUsedAt?: number;
 }
@@ -77,7 +77,7 @@ export abstract class DynamicClientStore {
   abstract delete(clientId: string): Promise<boolean>;
   /** Number of stored registrations — the `maxClients` hard-cap check. */
   abstract count(): Promise<number>;
-  /** Stamp `lastUsedAt` — marks the registration as used (exempt from never-used GC). */
+  /** Stamp `lastUsedAt` (a code was redeemed) — the registration is exempt from never-used GC. */
   abstract touch(clientId: string, at: number): Promise<void>;
   /**
    * Garbage-collect never-used registrations: delete rows with

@@ -160,6 +160,11 @@ describe("OidcProvider.exchange — §7 ID-token validation", () => {
     });
   });
 
+  it("rejects a token without exp, which would never expire", async () => {
+    const idToken = await signIdToken(signer, { iss: ISS, aud: CLIENT, sub: "u", exp: null });
+    await expect(exchange(idToken)).rejects.toMatchObject({ type: "ID_TOKEN_INVALID" });
+  });
+
   it("rejects alg confusion (HS256 instead of the pinned asymmetric set)", async () => {
     const idToken = await signIdToken(
       signer,
@@ -220,6 +225,45 @@ describe("OidcProvider.exchange — §7 ID-token validation", () => {
     ).rejects.toMatchObject({
       type: "JWKS_FAILED",
     });
+  });
+});
+
+describe("OidcProvider.exchange — the provider's key set", () => {
+  /** An exchange whose key set comes from the network: `jwks` answers its URL. */
+  async function exchangeWith(jwks: FetchLike) {
+    const idToken = await signIdToken(signer, { iss: ISS, aud: CLIENT, sub: "u" });
+    const requests: string[] = [];
+    const fetch: FetchLike = (url, init) => {
+      requests.push(`${init?.method ?? "GET"} ${url} ${init?.headers?.accept ?? ""}`);
+      return url === `${ISS}/jwks` ? jwks(url, init) : jsonRes({ id_token: idToken });
+    };
+    const provider = makeProvider({ jwks: undefined, fetch });
+    const profile = provider.exchange({
+      code: "c",
+      redirectUri: `${ISS}/cb`,
+      codeVerifier: "v",
+    });
+    return { profile, requests };
+  }
+
+  it("is requested with the injected fetch", async () => {
+    const { profile, requests } = await exchangeWith(() => jsonRes({ keys: [signer.jwk] }));
+    await expect(profile).resolves.toMatchObject({ subject: "u" });
+    expect(requests).toEqual([
+      `POST ${ISS}/token application/json`,
+      expect.stringMatching(/^GET https:\/\/issuer\.test\/jwks .*json/),
+    ]);
+  });
+
+  // WHY: monitoring by type must see an outage, not an attack.
+  it.each<[string, FetchLike]>([
+    ["host down", () => Promise.reject(new TypeError("fetch failed"))],
+    ["404", () => tokenFetch({}, 404)()],
+    ["500", () => tokenFetch({}, 500)()],
+    ["no key set", () => jsonRes({ hello: 1 })],
+  ])("is JWKS_FAILED when it cannot be had: %s", async (_name, jwks) => {
+    const { profile } = await exchangeWith(jwks);
+    await expect(profile).rejects.toMatchObject({ type: "JWKS_FAILED" });
   });
 });
 

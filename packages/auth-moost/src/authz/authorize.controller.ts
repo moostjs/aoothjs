@@ -47,6 +47,11 @@ interface TokenSuccess {
   expires_in?: number;
   /** Rotating refresh token — minted iff the grant's `TokenPolicy.refresh` opted in. */
   refresh_token?: string;
+  /**
+   * What was granted (it may be less than the client asked for), `""` for nothing.
+   * Absent only on the refresh of a grant that did not record it.
+   */
+  scope?: string;
   /** The authenticated user id (`sub`) — convenience for a CLI; not part of the OIDC token response. */
   userId: string;
 }
@@ -138,6 +143,10 @@ const NOOP_OIDC_CLAIMS_RESOLVER = new NoopOidcClaimsResolver();
  * All routes are `@Public()`. The grant's authority (token policy, `id_token`
  * intent, audience, scope) is fixed at `/authorize` time and recorded on the
  * pending authorization + the issued code — never inferred at `/token`.
+ *
+ * The granted scope is in every `/auth/token` answer and on the access token
+ * (`useAuth().getAuthContext()?.scope`). It is **not enforced**: an access token
+ * has the full authority of its user until the app checks the scope.
  */
 @Controller("auth")
 export class AuthorizeController {
@@ -437,7 +446,7 @@ export class AuthorizeController {
     if (wantAccessToken) {
       const issued = await this.auth.issue(
         row.userId,
-        tokenPolicyToIssueOptions(row.tokenPolicy, row.clientId),
+        tokenPolicyToIssueOptions(row.tokenPolicy, row.clientId, row.scope),
       );
       accessToken = issued.accessToken;
       expiresIn = expiresInSeconds(issued.accessExpiresAt);
@@ -454,6 +463,7 @@ export class AuthorizeController {
         extra,
       });
     }
+    if (row.clientId !== undefined) await this.policy.onCodeRedeemed?.(row.clientId);
 
     res.status = 200; // a body-returning POST otherwise defaults to 201
     return {
@@ -461,6 +471,7 @@ export class AuthorizeController {
       ...(accessToken !== undefined && { access_token: accessToken, expires_in: expiresIn }),
       ...(refreshToken !== undefined && { refresh_token: refreshToken }),
       ...(idToken !== undefined && { id_token: idToken }),
+      scope: row.scope ?? "",
       userId: row.userId,
     };
   }
@@ -500,6 +511,7 @@ export class AuthorizeController {
     }
 
     let issued: RefreshResult;
+    let scope: string | undefined;
     try {
       issued = await this.auth.refresh(body.refresh_token, {
         guard: async (state) => {
@@ -507,6 +519,7 @@ export class AuthorizeController {
           // by this endpoint at all (no stamp) — is an invalid grant.
           if (state.metadata?.authzClientId !== clientId) throw new AuthError("INVALID_TOKEN");
           await assertAccountActive(this.users, state.userId);
+          scope = state.metadata.scope;
         },
       });
     } catch (err) {
@@ -519,6 +532,7 @@ export class AuthorizeController {
       access_token: issued.accessToken,
       expires_in: expiresInSeconds(issued.accessExpiresAt),
       ...(issued.refreshToken !== undefined && { refresh_token: issued.refreshToken }),
+      ...(scope !== undefined && { scope }),
       userId: issued.userId,
     };
   }

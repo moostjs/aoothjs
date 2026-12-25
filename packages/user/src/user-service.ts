@@ -133,7 +133,7 @@ export class UserService<T extends object = object> {
     protected readonly store: UserStore<T>,
     config?: UserServiceConfig,
   ) {
-    this.config = resolveConfig(config);
+    this.config = resolveConfig({ ...config, emailField: config?.emailField ?? store.emailField });
     this.hasher = new PasswordHasher(this.config.password);
     this.store = observeWrites(store, {
       start: () => {
@@ -156,7 +156,7 @@ export class UserService<T extends object = object> {
     });
   }
 
-  /** The email handle column of the users table (`config.emailField`), when configured. */
+  /** The email handle column of the users table (`config.emailField`, else the store's). */
   get emailField(): string | undefined {
     return this.config.emailField;
   }
@@ -913,7 +913,7 @@ export class UserService<T extends object = object> {
     const totp = attempt.user.mfa.methods.find((m) => m.name === "totp" && m.confirmed);
     if (!totp) return this.failAttempt(id, attempt, "MFA_INVALID");
 
-    const matchedCounter = verifyTotpCode(totp.value, code, config);
+    const matchedCounter = this.matchTotp(totp.value, code, config);
     // Replay guard: a code whose HOTP counter is `<= lastUsedWindow` was already
     // consumed in this or an earlier window. Fall through to the same wrong-code
     // path so we don't leak "replay" vs "wrong" to an attacker.
@@ -960,17 +960,23 @@ export class UserService<T extends object = object> {
    *   - Looks up unconfirmed (not confirmed) — confirmed totp uses verifyMfa.
    *   - Throws MFA_INVALID on bad code; no failed-login counter bump (this is
    *     pre-activation; lockout doesn't apply).
-   *   - No replay/lastUsedWindow tracking — confirmMfaMethod gates further use.
+   *   - No replay/lastUsedWindow tracking: the same code still signs in.
+   *
+   * A right code confirms the method in the same write, with everything
+   * {@link confirmMfaMethod} does (no need to call that one too).
    *
    * Throws: NOT_FOUND if user missing; MFA_NOT_CONFIGURED if no unconfirmed
    * totp method; MFA_INVALID on wrong code.
    */
   async verifyTotpSetupCode(id: string, code: string, config?: TotpConfig): Promise<void> {
-    const user = await this.getUser(id);
-    const totp = user.mfa.methods.find((m) => m.name === "totp" && !m.confirmed);
-    if (!totp) throw new UserAuthError("MFA_NOT_CONFIGURED");
-    const matched = verifyTotpCode(totp.value, code, config);
-    if (matched === null) throw new UserAuthError("MFA_INVALID");
+    // Checked on the row the write is based on: a secret set meanwhile was not verified.
+    await this.store.withCas(id, (user) => {
+      const totp = user.mfa.methods.find((m) => m.name === "totp" && !m.confirmed);
+      if (!totp) throw new UserAuthError("MFA_NOT_CONFIGURED");
+      if (this.matchTotp(totp.value, code, config) === null) throw new UserAuthError("MFA_INVALID");
+      const methods = user.mfa.methods.map((m) => (m === totp ? { ...m, confirmed: true } : m));
+      return { set: { mfa: { methods }, ...droppedByFirstFactor(user, methods) } };
+    });
   }
 
   getPasswordHasher(): PasswordHasher {
@@ -1255,6 +1261,11 @@ export class UserService<T extends object = object> {
   }
 
   // ---- private helpers ----
+
+  /** `verifyTotpCode` at the time of the service's clock, unless `config` brings its own. */
+  private matchTotp(secret: string, code: string, config?: TotpConfig): number | null {
+    return verifyTotpCode(secret, code, { ...config, clock: config?.clock ?? this.config.clock });
+  }
 
   /**
    * Whether `password` is the one of `user`. An empty one never is, also when

@@ -70,7 +70,7 @@ async function setupWithDynamic() {
 
 describe("CompositeClientPolicy — dynamic slot (3-way dispatch by client_id ownership)", () => {
   it("a dynamic client_id routes to the dynamic policy — resolve AND authenticate alike", async () => {
-    const { dynClient, three } = await setupWithDynamic();
+    const { store, dynClient, three } = await setupWithDynamic();
     const r = await three.resolveClient({
       clientId: dynClient.clientId,
       redirectUri: "https://connector.example/cb",
@@ -83,6 +83,9 @@ describe("CompositeClientPolicy — dynamic slot (3-way dispatch by client_id ow
     await expect(
       Promise.resolve(three.authenticateClient({ clientId: dynClient.clientId })),
     ).resolves.toBeUndefined();
+    await three.onCodeRedeemed(dynClient.clientId);
+    expect((await store.get(dynClient.clientId))?.lastUsedAt).toBeDefined();
+    await three.onCodeRedeemed("svc"); // the static registry keeps no use
   });
 
   it("a static client_id routes to the registered policy even when the dynamic store has the same id (static-first, no shadowing)", async () => {
@@ -93,7 +96,7 @@ describe("CompositeClientPolicy — dynamic slot (3-way dispatch by client_id ow
     const internal = (store as unknown as { store: Map<string, { clientId: string }> }).store;
     const planted = structuredClone([...internal.values()][0]);
     planted.clientId = "svc";
-    internal.set("svc", planted as never);
+    internal.set("svc", planted);
     const r = await three.resolveClient({
       clientId: "svc",
       redirectUri: "https://svc.example/cb",

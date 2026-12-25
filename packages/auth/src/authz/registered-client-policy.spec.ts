@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { AuthorizeError } from "./authz-errors";
-import { RegisteredClientPolicy } from "./registered-client-policy";
+import { type RegisteredClient, RegisteredClientPolicy } from "./registered-client-policy";
 
 const policy = new RegisteredClientPolicy({
   clients: [
@@ -162,5 +162,30 @@ describe("RegisteredClientPolicy.authenticateClient", () => {
     expect(() => policy.authenticateClient({ clientId: "nope", clientSecret: "x" })).toThrow(
       AuthorizeError,
     );
+  });
+});
+
+describe("RegisteredClientPolicy constructor", () => {
+  const make = (client: Pick<RegisteredClient, "type" | "clientSecret">) => () =>
+    new RegisteredClientPolicy({ clients: [{ clientId: "svc", ...client }] });
+
+  it("refuses a secret that nobody would ask for", () => {
+    for (const type of [undefined, "public"] as const) {
+      expect(make({ type, clientSecret: "s3cret" })).toThrow(
+        'client "svc" has a `clientSecret`, but its type is not "confidential"',
+      );
+    }
+  });
+
+  it("refuses a confidential client without a secret, which could never sign in", () => {
+    for (const clientSecret of [undefined, ""]) {
+      expect(make({ type: "confidential", clientSecret })).toThrow(
+        'client "svc" is "confidential" and needs a non-empty `clientSecret`',
+      );
+    }
+  });
+
+  it("takes a public client whose secret is undefined", () => {
+    expect(make({ clientSecret: undefined })).not.toThrow();
   });
 });

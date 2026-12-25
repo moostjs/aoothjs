@@ -1646,6 +1646,78 @@ describe("UserService", () => {
     });
   });
 
+  // WHY: the docs promise one call. An app that trusted them left the method
+  // unconfirmed, and a sign-in never asked for the second factor.
+  describe("verifyTotpSetupCode", () => {
+    const secret = generateTotpSecret();
+    const code = () => generateTotpCode(secret, { clock: () => now });
+    const config = { clock: () => now };
+    let id: string;
+
+    beforeEach(async () => {
+      id = (await createActiveUser(svc, "alice", "Password1")).id;
+      await svc.addMfaMethod(id, { name: "totp", confirmed: false, value: secret });
+    });
+
+    it("confirms the method: the next sign-in asks for it", async () => {
+      await svc.verifyTotpSetupCode(id, code(), config);
+      expect((await svc.getUser(id)).mfa.methods).toEqual([
+        { name: "totp", confirmed: true, value: secret },
+      ]);
+      expect((await svc.login("alice", "Password1")).mfaRequired).toBe(true);
+      await svc.verifyMfa(id, code(), config);
+    });
+
+    it("drops the trusted devices with the first factor, as confirmMfaMethod does", async () => {
+      await svc.addTrustedDevice(id, { token: "t", issuedAt: now, expiresAt: now + 1000 });
+      await svc.verifyTotpSetupCode(id, code(), config);
+      expect((await svc.getUser(id)).trustedDevices).toEqual([]);
+    });
+
+    it("confirms nothing on a wrong code", async () => {
+      const wrong = code() === "000000" ? "000001" : "000000";
+      await expect(svc.verifyTotpSetupCode(id, wrong, config)).rejects.toMatchObject({
+        type: "MFA_INVALID",
+      });
+      expect((await svc.getUser(id)).mfa.methods[0].confirmed).toBe(false);
+    });
+
+    it("does not confirm a secret that replaced the verified one meanwhile", async () => {
+      const other = { name: "totp", confirmed: false, value: generateTotpSecret() };
+      const withCas = store.withCas.bind(store);
+      store.withCas = async (...args) => {
+        await store.update(id, { set: { mfa: { methods: [other] } } });
+        return withCas(...args);
+      };
+      await expect(svc.verifyTotpSetupCode(id, code(), config)).rejects.toMatchObject({
+        type: "MFA_INVALID",
+      });
+      expect((await svc.getUser(id)).mfa.methods).toEqual([other]);
+    });
+
+    it("throws MFA_NOT_CONFIGURED once the method is confirmed", async () => {
+      await svc.verifyTotpSetupCode(id, code(), config);
+      await expect(svc.verifyTotpSetupCode(id, code(), config)).rejects.toMatchObject({
+        type: "MFA_NOT_CONFIGURED",
+      });
+    });
+  });
+
+  // WHY: the clock of the service (1970 here) is every "now" it reads; a test
+  // of an app moves that one, and the codes of its users have to follow.
+  it("checks TOTP codes at the time of its clock; one given per call wins", async () => {
+    const secret = generateTotpSecret();
+    const { id } = await createActiveUser(svc, "alice", "Password1");
+    await svc.addMfaMethod(id, { name: "totp", confirmed: false, value: secret });
+    const at = (time: number) => generateTotpCode(secret, { clock: () => time });
+    await svc.verifyTotpSetupCode(id, at(now));
+    await svc.verifyMfa(id, at(now));
+    now += 60_000;
+    await svc.verifyMfa(id, at(now), { window: 0 });
+    const later = now + 600_000;
+    await svc.verifyMfa(id, at(later), { clock: () => later });
+  });
+
   describe("getPasswordHasher", () => {
     it("should return the hasher instance", () => {
       expect(svc.getPasswordHasher()).toBeDefined();

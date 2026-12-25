@@ -1,3 +1,4 @@
+import { generateTotpCode } from "@aooth/user";
 import { Controller, Inherit, Injectable } from "moost";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -83,10 +84,12 @@ const code = () => ({
 const address = (value: string) => ({ formData: { address: value } });
 const email = (value: string) => ({ formData: { email: value, consents: [] } });
 
-async function start(): Promise<{ app: PreparedFlowApp; id: string; res: FlowResponse }> {
+async function start(
+  clock?: () => number,
+): Promise<{ app: PreparedFlowApp; id: string; res: FlowResponse }> {
   const app = await prepareFlowApp({
     workflowClass: EnrolWorkflow,
-    userConfig: { deviceTrust: { secret: "test-device-trust-secret" } },
+    userConfig: { deviceTrust: { secret: "test-device-trust-secret" }, clock },
   });
   const id = await app.seedUser(HANDLE, PASSWORD);
   return { app, id, res: await app.login(HANDLE, PASSWORD) };
@@ -315,4 +318,22 @@ describe("what a confirmed address is recorded as", () => {
     expect(record.mock.calls.map((call) => call[1])).toEqual(["email"]);
     record.mockRestore();
   });
+});
+
+// WHY: a code is checked at the time of the service's clock at the sign-in; the
+// enrolment took the time of the machine and refused the same code.
+it("an authenticator app is enrolled and used at the time of the service's clock", async () => {
+  transports = ["totp"];
+  const clock = () => Date.now() - 86_400_000;
+  const { app, res } = await start(clock);
+  const secret = JSON.stringify(app.savedStates.at(-1)).match(/"secret":"([A-Z2-7]+)"/)![1];
+  const totp = (rest = {}) => ({
+    formData: { code: generateTotpCode(secret, { clock }), ...rest },
+  });
+  const atCode = await app.submit(res.body.wfs, { formData: {} });
+  const enrolled = await app.submit(atCode.body.wfs, totp());
+  expect(enrolled.body.finished, JSON.stringify(enrolled.body)).toBe(true);
+  const again = await app.login(HANDLE, PASSWORD);
+  const signedIn = await app.submit(again.body.wfs, totp({ rememberDevice: false }));
+  expect(signedIn.body.finished, JSON.stringify(signedIn.body)).toBe(true);
 });

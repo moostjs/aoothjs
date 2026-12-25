@@ -153,7 +153,23 @@ export interface AoothCredentialMetadataSpec {
 }
 
 interface StructuralAnnotatedType {
-  type?: { kind?: string; props?: Map<string, { metadata?: { get(key: string): unknown } }> };
+  type?: {
+    kind?: string;
+    props?: Map<string, StructuralAnnotatedType & { metadata?: { get(key: string): unknown } }>;
+    propsPatterns?: unknown[];
+    /** Members of an intersection or a union. */
+    items?: StructuralAnnotatedType[];
+  };
+}
+
+/** Whether a JSON column of this type may hold `key`; `true` when that cannot be told. */
+function mayHoldKey(annotated: StructuralAnnotatedType | undefined, key: string): boolean {
+  const def = annotated?.type;
+  if (def?.kind === "intersection" || def?.kind === "union") {
+    return !def.items || def.items.some((item) => mayHoldKey(item, key));
+  }
+  if (def?.kind !== "object" || !def.props) return true;
+  return def.props.has(key) || (def.propsPatterns?.length ?? 0) > 0;
 }
 
 const specCache = new WeakMap<object, AoothCredentialMetadataSpec>();
@@ -224,6 +240,9 @@ export class CredentialStoreAtscriptDb<
   private readonly warn: (message: string) => void;
   private readonly clock: Clock;
   private warnedDroppedMetadata = false;
+  /** `false`: the metadata column is typed without `scope`, and would refuse it. */
+  private readonly keepsScope: boolean;
+  private warnedDroppedScope = false;
 
   constructor(opts: CredentialStoreAtscriptDbOptions<TPayload>) {
     this.table = opts.table;
@@ -246,14 +265,26 @@ export class CredentialStoreAtscriptDb<
         ).join(", ")}), so the metadata would overwrite it. Give the metadata a column of its own.`,
       );
     }
+    const props = (opts.table.type as StructuralAnnotatedType | undefined)?.type?.props;
+    this.keepsScope =
+      this.metadataField === undefined || mayHoldKey(props?.get(this.metadataField), "scope");
   }
 
   /**
    * No metadata column: refuse a state whose metadata carries per-token
-   * authority (fail closed); drop the rest with a one-time warning.
+   * authority (fail closed); drop the rest with a one-time warning. A column
+   * typed without `scope` keeps the rest: that one is dropped, with a warning.
    */
   private checkMetadata(state: CredentialState): void {
-    if (this.metadataField !== undefined || state.metadata === undefined) return;
+    if (state.metadata === undefined) return;
+    if (this.metadataField !== undefined) {
+      if (this.keepsScope || state.metadata.scope === undefined || this.warnedDroppedScope) return;
+      this.warnedDroppedScope = true;
+      this.warn(
+        `The metadata column "${this.metadataField}" of the credential model has no field "scope", so the scope of an OAuth grant is not kept: useAuth().getAuthContext()?.scope is undefined for such a token. Build the column's type on AoothCredentialMetadataBase, or add \`scope?: string\` to it.`,
+      );
+      return;
+    }
     const meta = state.metadata as Record<string, unknown>;
     const lost = AUTHORITY_METADATA_KEYS.filter((k) => meta[k] !== undefined);
     if (lost.length > 0) {
@@ -281,7 +312,9 @@ export class CredentialStoreAtscriptDb<
   async persistAs(id: string, state: CredentialState & TPayload, ttl?: number): Promise<void> {
     this.checkMetadata(state);
     const expiresAt = typeof ttl === "number" ? this.clock.now() + ttl : state.expiresAt;
-    await this.table.insertOne(stateToRow(state, id, expiresAt, this.metadataField));
+    await this.table.insertOne(
+      stateToRow(state, id, expiresAt, this.metadataField, this.keepsScope),
+    );
   }
 
   async retrieve(token: string): Promise<(CredentialState & TPayload) | null> {
@@ -314,7 +347,9 @@ export class CredentialStoreAtscriptDb<
     // `replaceOne` updates the row keyed by `token` and never inserts, so an
     // unknown (or concurrently revoked) token stays absent — the memory/Redis
     // stores' no-op, without reading the row first.
-    await this.table.replaceOne(stateToRow(state, token, state.expiresAt, this.metadataField));
+    await this.table.replaceOne(
+      stateToRow(state, token, state.expiresAt, this.metadataField, this.keepsScope),
+    );
     return token;
   }
 
@@ -393,6 +428,7 @@ function stateToRow<TPayload extends object>(
   token: string,
   expiresAt: number,
   metadataField: string | undefined,
+  keepsScope: boolean,
 ): AuthCredentialRow<TPayload> {
   const row = {
     ...credentialPayloadOf<TPayload>(state),
@@ -408,7 +444,9 @@ function stateToRow<TPayload extends object>(
     lastSeenAt: state.lastSeenAt,
   } as AuthCredentialRow<TPayload>;
   if (metadataField !== undefined && state.metadata !== undefined) {
-    (row as Record<string, unknown>)[metadataField] = state.metadata;
+    const { scope, ...rest } = state.metadata;
+    (row as Record<string, unknown>)[metadataField] =
+      keepsScope || scope === undefined ? state.metadata : rest;
   }
   return row;
 }

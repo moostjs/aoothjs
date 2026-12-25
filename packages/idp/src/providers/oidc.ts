@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 import { type Clock, defaultClock } from "@aooth/auth";
-import { type JWTPayload, type JWTVerifyGetKey, createRemoteJWKSet, jwtVerify } from "jose";
+import {
+  customFetch,
+  type FetchImplementation,
+  type JWTPayload,
+  type JWTVerifyGetKey,
+  createRemoteJWKSet,
+  jwtVerify,
+} from "jose";
 import { OAuthError } from "../errors";
 import type {
   AuthorizationUrlArgs,
@@ -72,6 +79,7 @@ export interface OidcProviderOptions {
   /** Remote-JWKS cache lifetime, ms. Default `3_600_000` (1h). */
   jwksCacheTtlMs?: number;
   clock?: Clock;
+  /** Used for every request to the provider: discovery, token endpoint, key set. */
   fetch?: FetchLike;
 }
 
@@ -241,7 +249,17 @@ export class OidcProvider implements ConfigurableProvider {
     jwksUri: string,
     expectedNonce: string | undefined,
   ): Promise<NormalizedProfile> {
-    const keyResolver = await this.getJwks(jwksUri);
+    const getKey = this.getJwks(jwksUri);
+    // What failed: getting the provider's key, or the token.
+    let keyFailed = false;
+    const keyResolver: JWTVerifyGetKey = async (header, token) => {
+      try {
+        return await getKey(header, token);
+      } catch (err) {
+        keyFailed = true;
+        throw err;
+      }
+    };
 
     let payload: JWTPayload;
     let alg: string;
@@ -250,6 +268,8 @@ export class OidcProvider implements ConfigurableProvider {
         issuer: this.issuer,
         audience: this.clientId,
         algorithms: this.signingAlgs,
+        // Checked only when present, unless required: without it a token never expires.
+        requiredClaims: ["exp"],
         clockTolerance: this.clockToleranceSec ?? DEFAULT_CLOCK_TOLERANCE_SEC,
         currentDate: new Date(this.clock.now()),
       });
@@ -257,9 +277,10 @@ export class OidcProvider implements ConfigurableProvider {
       alg = result.protectedHeader.alg;
     } catch (err) {
       const code = (err as { code?: string })?.code ?? "";
-      // JWKS fetch/lookup failures fail CLOSED as a distinct, retryable class;
-      // everything else is a token-validation failure.
-      if (code.startsWith("ERR_JWKS")) {
+      // JWKS fetch/lookup failures (host down, no 200, no matching key) fail
+      // CLOSED as a distinct, retryable class; everything else is a
+      // token-validation failure.
+      if (keyFailed) {
         throw new OAuthError("JWKS_FAILED", "Could not resolve the provider's signing key", {
           code,
         });
@@ -339,11 +360,17 @@ export class OidcProvider implements ConfigurableProvider {
     return doc;
   }
 
-  private async getJwks(jwksUri: string): Promise<JWTVerifyGetKey> {
+  private getJwks(jwksUri: string): JWTVerifyGetKey {
     if (this.injectedJwks) return this.injectedJwks;
     if (this.jwksCache?.uri === jwksUri) return this.jwksCache.resolver;
     const resolver = createRemoteJWKSet(new URL(jwksUri), {
       cacheMaxAge: this.jwksCacheTtlMs ?? DEFAULT_JWKS_CACHE_MS,
+      // `init` also has the timeout signal: handed on, like the global fetch gets it.
+      [customFetch]: ((url, init) =>
+        this.fetchFn(url, {
+          ...init,
+          headers: Object.fromEntries(init.headers),
+        })) as FetchImplementation,
     });
     this.jwksCache = { uri: jwksUri, resolver };
     return resolver;

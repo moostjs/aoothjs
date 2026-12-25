@@ -1060,6 +1060,32 @@ describe("AuthorizeController — MCP connectors (RFC 8414 + RFC 7591 + dynamic 
     expect(sessions[0]?.kind).toBe("mcp-session");
   });
 
+  it("a registration counts as used once a code is redeemed, not before", async () => {
+    const client = await registerClient();
+    const lastUsedAt = async () => (await h.clients.get(client.clientId))?.lastUsedAt;
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: client.clientId,
+      redirect_uri: DYN_REDIRECT,
+      code_challenge: "chal",
+      code_challenge_method: "S256",
+    });
+    expect((await h.request(`/auth/authorize?${query.toString()}`)).status).toBe(302);
+    const redeem = (grant: Record<string, string>) =>
+      h.request("/auth/token", form({ client_id: client.clientId, ...grant }));
+    // Nor by a request anybody can make with the public client_id.
+    await redeem({ grant_type: "refresh_token", refresh_token: "junk" });
+    await redeem({ grant_type: "authorization_code", code: "junk", code_verifier: "v" });
+    const wrongVerifier = await mintDynamicCode(client, "right");
+    await redeem({ grant_type: "authorization_code", code: wrongVerifier, code_verifier: "v" });
+    expect(await lastUsedAt()).toBeUndefined();
+
+    const code = await mintDynamicCode(client, "v");
+    const res = await redeem({ grant_type: "authorization_code", code, code_verifier: "v" });
+    expect(res.status).toBe(200);
+    expect(await lastUsedAt()).toBeDefined();
+  });
+
   it("SYMMETRY: a dynamic code without client_id, or with another client's id, is 401 invalid_client", async () => {
     const client = await registerClient();
 
@@ -1173,6 +1199,43 @@ describe("AuthorizeController — refresh_token grant", () => {
     // Policy-off: no refresh_token even though the client registered the grant.
     const without = await redeemCode(client, "v-r2", await mintCode(client, "v-r2", null));
     expect(without.refresh_token).toBeUndefined();
+  });
+
+  it("names the granted scope in every answer, and keeps it on the token over a refresh", async () => {
+    // WHY: RFC 6749 5.1 — a client must learn that it got less than it asked for;
+    // and the app can only limit a token whose grant it can read.
+    const client = await registerClient();
+    const scopeOf = async (body: { access_token: string }) =>
+      (await h.auth.validate(body.access_token))?.scope;
+    for (const [scope, granted] of [
+      ["read", "read"],
+      [undefined, ""],
+    ]) {
+      const { code } = await h.codes.mint({
+        userId: "u-1",
+        codeChallenge: pkce("v-scope"),
+        redirectUri: DYN_REDIRECT,
+        clientId: client.clientId,
+        ...(scope && { scope }),
+        tokenPolicy: { ttl: 60_000, refresh: { ttl: 100_000 } },
+      });
+      const first = await redeemCode(client, "v-scope", code);
+      expect(first).toMatchObject({ scope: granted });
+      expect(await scopeOf(first)).toBe(granted);
+      const next = await h.request(
+        "/auth/token",
+        form({
+          grant_type: "refresh_token",
+          refresh_token: first.refresh_token!,
+          client_id: client.clientId,
+        }),
+      );
+      expect(next.body).toMatchObject({ scope: granted });
+      expect(await scopeOf(next.body as { access_token: string })).toBe(granted);
+    }
+    expect(
+      await scopeOf({ access_token: (await h.auth.issue("u-1")).accessToken }),
+    ).toBeUndefined();
   });
 
   it("a clientless (loopback) grant IGNORES policy.refresh — nothing to bind the family to", async () => {

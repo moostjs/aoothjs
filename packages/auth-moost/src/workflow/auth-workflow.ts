@@ -67,24 +67,28 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 
 import { current, key, tryGetCurrent } from "@wooksjs/event-core";
 import { useCookies, useHeaders, useResponse, useUrlParams } from "@wooksjs/event-http";
-import { ArbacAction, ArbacResource, ArbacUserProvider, useArbac } from "@aooth/arbac-moost";
+import { ArbacAction, ArbacResource } from "@aooth/arbac-moost";
 import {
   Controller,
   defineErrorInterceptor,
   Inherit,
-  Injectable,
   Intercept,
-  Optional,
   Param,
+  Resolve,
   useControllerContext,
   useLogger,
 } from "moost";
 
+import { appArbac } from "../app-arbac";
 import { requireSessionUserId, useAuth } from "../auth.composables";
 import { aoothHttpError, codedHttpError } from "../http-messages";
 import { ConsentStore } from "../consent.store";
 import { Public } from "../auth.decorator";
-import { buildOAuthAuthorizeRequest, OAUTH_TTL_SEC } from "../oauth/oauth-authorize";
+import {
+  buildOAuthAuthorizeRequest,
+  linkSessionMark,
+  OAUTH_TTL_SEC,
+} from "../oauth/oauth-authorize";
 import { AUTHZ_BINDING_COOKIE, authzBindingCookieAttrs } from "../authz/authz-binding";
 import { authzRedirectUrl } from "../authz/authz-redirect";
 import { OAUTH_CSRF_COOKIE, oauthCsrfCookieAttrs, safeEqual } from "../oauth/oauth-csrf";
@@ -125,7 +129,7 @@ import {
 import { INVITE_OUTLET, setPendingInviteLink } from "./invite-outlet";
 import { MAGIC_LINK_OUTLET, MAGIC_LINK_STRATEGY } from "./magic-link-outlet";
 import { defaultPincodeKey, pincodeKeySlot } from "./pincode-key";
-import { enforceRateLimit, requestClientIp } from "../rate-limit/interceptor";
+import { enforceRateLimit, requestClientIp, requestClientNetwork } from "../rate-limit/interceptor";
 import { SEND_RATE_LIMIT, SEND_USER_RATE_LIMIT } from "../rate-limit/registry";
 import {
   AskEmailForm,
@@ -268,8 +272,9 @@ type AuthDeliveryPayloadOf =
    * `resolveRiskStepUp` override) — routed through the same `deliver()` as
    * every other notice. `reason` is the machine-readable trigger
    * (e.g. `"impossible-travel"`); `context` is free-form template data
-   * (distances, cities). NEVER auto-sent by the base class — only a consumer
-   * call to `sendSecurityAlert` emits it.
+   * (distances, cities). The base class sends one itself: `"account-linked"`,
+   * when a signed-in user linked a provider account (`context`: `provider` and,
+   * if known, its `email`).
    */
   | {
       kind: "security-alert";
@@ -772,12 +777,6 @@ function pickDefined<T extends object, K extends keyof T>(
  */
 class RecoveryMethodUnavailableError extends Error {}
 
-/** The app's ARBAC user provider, when it registered one (an `@Injectable()` class). */
-@Injectable("FOR_EVENT")
-class RegisteredArbacUser {
-  constructor(@Optional() readonly provider?: ArbacUserProvider) {}
-}
-
 /**
  * A step that fails because the run's account was deleted meanwhile answers
  * 410 `SIGN_IN_AGAIN`. A `NOT_FOUND` about anything else stays the error it is.
@@ -829,7 +828,9 @@ export class AuthWorkflow {
   }
 
   constructor(
-    opts: Partial<AuthWorkflowOpts>,
+    // The container has no options to give: a directly registered `AuthWorkflow`
+    // runs on the defaults, a subclass passes its own.
+    @Resolve(() => ({}), "opts") opts: Partial<AuthWorkflowOpts>,
     users: UserService,
     auth: AuthCredential,
     consentStore: ConsentStore,
@@ -918,7 +919,8 @@ export class AuthWorkflow {
    * the proven-first correspondence chain seeded by `credentials` /
    * `seedChannelState` and refreshed by `verify/email`. No recipient →
    * SILENT no-op (a user with no provable inbox simply can't be alerted —
-   * mirrors `notifyNewDevice`'s posture). Never called by the base class.
+   * mirrors `notifyNewDevice`'s posture). The base class calls it after an
+   * account link (`"account-linked"`).
    */
   protected async sendSecurityAlert(
     ctx: AuthWfCtx,
@@ -1042,31 +1044,12 @@ export class AuthWorkflow {
    * loaded …) throws: it is no grant.
    */
   protected async filterInvitableRolesByArbac(universe: string[]): Promise<string[]> {
-    const arbac = await this.appArbac();
+    const arbac = await appArbac();
     if (!arbac) return [...universe];
     const verdicts = await Promise.all(
       universe.map((role) => arbac.evaluate({ resource: "auth.invite", action: `assign:${role}` })),
     );
     return universe.filter((_, i) => verdicts[i].allowed);
-  }
-
-  /**
-   * `useArbac()`, or `undefined` in an app without ARBAC (no event context, or no
-   * `ArbacUserProvider` registered). A registered provider that cannot be created throws:
-   * the app has ARBAC, so nothing may be answered without it.
-   */
-  private async appArbac(): Promise<ReturnType<typeof useArbac> | undefined> {
-    let arbac: ReturnType<typeof useArbac>;
-    let controller: ReturnType<typeof useControllerContext>;
-    try {
-      arbac = useArbac();
-      controller = useControllerContext();
-    } catch {
-      return undefined;
-    }
-    const { provider } = await controller.instantiate(RegisteredArbacUser);
-    // Not registered: DI yields nothing, or the bare abstract class.
-    return typeof provider?.getUserId === "function" ? arbac : undefined;
   }
 
   /**
@@ -1085,7 +1068,7 @@ export class AuthWorkflow {
    * An anonymous caller is refused before this is asked (401).
    */
   protected async resolveInvitePermission(_ctx: AuthWfCtx): Promise<boolean> {
-    const arbac = await this.appArbac();
+    const arbac = await appArbac();
     return arbac !== undefined && (await arbac.evaluate()).allowed;
   }
 
@@ -1281,13 +1264,17 @@ export class AuthWorkflow {
   /**
    * Resolves the post-login redirect URL. Default reads `finalize.redirect`:
    * `false` / `null` → no redirect; `'home'` → `/`; `'referer'` → request
-   * `Referer` header (undefined when absent).
+   * `Referer` header (undefined when absent). A sign-in with a provider goes
+   * to the `redirect` it was started with; in an app without cookies
+   * (`enableCookie: false`) it ends as a password sign-in does, with the tokens
+   * in the body.
    */
   protected resolveRedirect(ctx: AuthWfCtx): string | undefined {
     // OAuth flow: honor the validated app redirect carried across the bounce
     // (already screened by `resolveOAuthRedirect` in `sso-callback`), ahead of
-    // the generic `finalize.redirect` policy.
-    if (ctx.oauth?.redirect) return ctx.oauth.redirect;
+    // the generic `finalize.redirect` policy. Not without cookies: the redirect
+    // replaces the response body, the only place the tokens are in.
+    if (ctx.oauth?.redirect && useAuth().options.enableCookie) return ctx.oauth.redirect;
     const r = ctx.finalize?.redirect;
     if (!r) return undefined;
     if (r === "home") return "/";
@@ -2478,7 +2465,7 @@ export class AuthWorkflow {
    */
   private counterKeys(prefix: string, target: string): { client: string; global: string } {
     return {
-      client: `${prefix}${target}:${sha256url(requestClientIp())}`,
+      client: `${prefix}${target}:${sha256url(requestClientNetwork())}`,
       global: `${prefix}${target}`,
     };
   }
@@ -6306,7 +6293,8 @@ export class AuthWorkflow {
     if (m.method === "totp") {
       // Verify against the wf-state secret (write-on-confirm — no user-record row
       // exists yet). verifyTotpCode returns the matched counter, or null.
-      if (verifyTotpCode(m.secret as string, input.code) === null) {
+      const { clock } = this.users.getConfig();
+      if (verifyTotpCode(m.secret as string, input.code, { clock }) === null) {
         throw this.throwPublic(ctx, wf, { errors: { code: this.msg("AOOTH_INVALID_CODE") } });
       }
     } else {
@@ -8018,6 +8006,9 @@ export class AuthWorkflow {
     const cookieSeed = useCookies(current()).getCookie(OAUTH_CSRF_COOKIE) ?? undefined;
     if (!safeEqual(cookieSeed, payload.random)) return this.finishOAuth(ctx, "csrf");
 
+    // Before the exchange: after a silent refresh the client may send the callback again.
+    if (payload.userId) this.requireLinkSession(payload.userId, payload.session);
+
     // Re-derive the PKCE verifier + OIDC nonce from the signed-state seed — the
     // SAME pair `beginSso` built the authorize request from (no flow store). The
     // provider is bound by the signed `state`, so it needs no separate re-check.
@@ -8065,6 +8056,7 @@ export class AuthWorkflow {
         }
         throw err;
       }
+      await this.alertAccountLinked(ctx, payload.userId, profile);
       finishWf({
         message: { level: "success", text: this.msg("AOOTH_ACCOUNT_LINKED") },
         next: {
@@ -8140,6 +8132,32 @@ export class AuthWorkflow {
     // Real subject resolved → durable store for any MFA / consent pause to come.
     swapStrategy("store");
     return undefined;
+  }
+
+  /**
+   * A link is finished only in the live interactive session that started it, else
+   * refused as `GET /auth/oauth/:provider/link` is: 401 without a session, 403 in another.
+   */
+  private requireLinkSession(userId: string, session: string | undefined): void {
+    const current = requireSessionUserId();
+    const sessionId = useAuth().getSessionId();
+    if (current !== userId || !sessionId || !safeEqual(linkSessionMark(sessionId), session)) {
+      throw aoothHttpError(403, "AOOTH_SESSION_REQUIRED");
+    }
+  }
+
+  /** Tell the owner of a new way to sign in. The link stands: a failed send is logged. */
+  private async alertAccountLinked(
+    ctx: AuthWfCtx,
+    userId: string,
+    { provider, email }: NormalizedProfile,
+  ): Promise<void> {
+    try {
+      await this.seedCorrespondenceEmail(ctx, await this.users.getUser(userId));
+      await this.sendSecurityAlert(ctx, "account-linked", { provider, ...(email && { email }) });
+    } catch (err) {
+      useLogger("aooth:auth", current()).error("security-alert (account-linked) failed", err);
+    }
   }
 
   /**

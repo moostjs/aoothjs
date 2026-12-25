@@ -121,6 +121,31 @@ describe("authz durable stores — integration against real SQLite", () => {
     });
   }
 
+  it("both short-lived stores delete the rows nobody comes back for, a bounded number at a time", async () => {
+    // WHY: anybody can open `/auth/authorize`, and every request writes a row.
+    const clock = fakeClock();
+    const pending = pendingStore(clock);
+    const codes = codeStore(clock);
+    for (const [table, write] of [
+      [pendingTable, () => pending.create(newPending())],
+      [codeTable, () => codes.mint(newCode())],
+    ] as const) {
+      for (let i = 0; i < 700; i++) await write();
+      clock.advance(86_400_000);
+      for (let i = 0; i < 100; i++) await write();
+      expect(await table.count({})).toBe(300); // one delete of 500
+      for (let i = 0; i < 100; i++) await write();
+      expect(await table.count({})).toBe(200); // the live ones
+    }
+  });
+
+  it("a failing cleanup does not fail the write", async () => {
+    const store = pendingStore();
+    pendingTable.findMany = () => Promise.reject(new Error("db down"));
+    const { handle } = await store.create(newPending());
+    expect(await store.get(handle)).not.toBeNull();
+  });
+
   describe("PendingAuthorizationStoreAtscriptDb", () => {
     it("create + get round-trips every field incl. the OPEN tokenPolicy payload", async () => {
       const store = pendingStore();

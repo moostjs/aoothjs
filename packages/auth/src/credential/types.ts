@@ -25,6 +25,14 @@ export interface AuthContextBase {
    * `revokeOtherSessions`.
    */
   sessionId?: string;
+  /**
+   * What the authorization server granted the client this token was minted for:
+   * space-joined scopes as in OAuth, `""` when it granted none. Absent on every
+   * other credential, an ordinary session for one. **The library enforces no
+   * scope**: the token carries the full authority of its user on every route,
+   * unless the app checks this (or attenuates the token).
+   */
+  scope?: string;
   expiresAt: number;
 }
 
@@ -70,6 +78,11 @@ export interface CredentialMetadata {
    */
   authzClientId?: string;
   /**
+   * The scope the authorization server granted ({@link AuthContextBase.scope}).
+   * Written by its token endpoint, carried across rotation like all metadata.
+   */
+  scope?: string;
+  /**
    * Per-family access-token lifetime in ms — stamped by `issue()` when a
    * refresh token is minted with a per-mint `ttl` override, and consulted on
    * every refresh so rotated access tokens keep the authority fixed at mint
@@ -104,8 +117,7 @@ export interface CredentialMetadata {
  * {@link CredentialState.successor}) so a within-grace re-presentation of the
  * consumed token re-delivers the SAME tokens the original rotation produced.
  * Raw token material in a store column matches the store contract's existing
- * posture: stateful stores already key rows on the raw token, and
- * {@link CredentialState.parentCredentialId} already carries one.
+ * posture: stateful stores already key rows on the raw token.
  */
 export interface CredentialSuccessorRef {
   accessToken: string;
@@ -134,7 +146,7 @@ export interface CredentialState {
    * takes such a token for a session.
    */
   kind?: "access" | "refresh" | (string & {});
-  /** For rotated refresh tokens — id of the parent credential this one replaced */
+  /** For rotated refresh tokens — SHA-256 fingerprint of the token this one replaced */
   parentCredentialId?: string;
   /** Timestamp of rotation; used by the sliding/always rotation grace window */
   rotatedAt?: number;

@@ -627,6 +627,25 @@ describe("the failure budget is per client IP, with a global cap per destination
     });
   }
 
+  it("the addresses of one IPv6 /64 are one client, for the code budget and for aooth.send", async () => {
+    const setup = behindProxy({ pincodeMaxFailures: 3 });
+    const app = await boot("durable", "typed", {
+      ...setup,
+      rateLimit: { policies: { "aooth.send": "2/15m" } },
+    });
+    await app.seedUser("alice@example.test", PASSWORD);
+    const run = await recoverFrom(app, "alice@example.test", "2001:db8:1:2::1");
+    const wrong = [];
+    for (let i = 2; i < 6; i++) {
+      const headers = { "x-forwarded-for": `2001:db8:1:2::${i}` };
+      wrong.push(await app.submit(run.body.wfs as string, codeInput("000000"), headers));
+    }
+    expect(limitOf(wrong[3])).toEqual(LIMIT_REACHED);
+    expect((await recoverFrom(app, "bob@example.test", "2001:db8:1:2::7")).status).toBe(201);
+    expect((await recoverFrom(app, "bob@example.test", "2001:db8:1:2::8")).status).toBe(429);
+    expect((await recoverFrom(app, "bob@example.test", "2001:db8:1:3::1")).status).toBe(201);
+  });
+
   it("the global cap stops guessing spread over many IPs", async () => {
     const app = await boot(
       "durable",

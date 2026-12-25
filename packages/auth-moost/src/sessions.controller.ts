@@ -3,6 +3,7 @@ import { AuthCredential, type EnrichedSession, type SessionInfo } from "@aooth/a
 import { Delete, Get, Query } from "@moostjs/event-http";
 import { Controller, Injectable, Param } from "moost";
 
+import { appArbac } from "./app-arbac";
 import { useAuth } from "./auth.composables";
 import { aoothHttpError } from "./http-messages";
 
@@ -68,6 +69,8 @@ function parseKindFilter(kind: string | undefined): string[] | undefined {
  * every kind.
  * NOT `@Public()` — the auth guard rejects unauthenticated callers with 401 and
  * ARBAC gates each action; a customer enables it with `allow("auth.sessions", "*")`.
+ * In an app without ARBAC everybody reads and revokes their own sessions, and
+ * nobody reads another user's ({@link SessionsController.resolveReadAnyPermission}).
  */
 @Controller("auth")
 @ArbacResource("auth.sessions")
@@ -94,9 +97,27 @@ export class SessionsController {
   }
 
   /**
+   * Whether the signed-in caller may read the sessions of `userId`. Default: the
+   * ARBAC grant of the route (`auth.sessions`, action `readAny`); an app without
+   * ARBAC lets nobody, until it overrides this with a rule of its own:
+   *
+   * ```ts
+   * protected override resolveReadAnyPermission() {
+   *   return isAdmin(useAuth().getUserId());
+   * }
+   * ```
+   */
+  protected resolveReadAnyPermission(_userId: string): boolean | Promise<boolean> {
+    return appArbac().then(
+      async (arbac) => arbac !== undefined && (await arbac.evaluate()).allowed,
+    );
+  }
+
+  /**
    * Admin read of another user's sessions. Gated by the separate `readAny`
    * action so a customer can grant ordinary users `read` (own sessions) without
-   * granting cross-user visibility.
+   * granting cross-user visibility. 403 `AOOTH_SESSIONS_NOT_ALLOWED` for a
+   * caller {@link resolveReadAnyPermission} refuses.
    */
   @Get("sessions/of/:userId")
   @ArbacAction("readAny")
@@ -104,6 +125,9 @@ export class SessionsController {
     @Param("userId") userId: string,
     @Query("kind") kind?: string,
   ): Promise<EnrichedSession[]> {
+    if (!(await this.resolveReadAnyPermission(userId))) {
+      throw aoothHttpError(403, "AOOTH_SESSIONS_NOT_ALLOWED");
+    }
     const kinds = parseKindFilter(kind);
     const sessions = await this.auth.listSessions(userId, {
       enrich: (s) => this.enricher.enrich(s),

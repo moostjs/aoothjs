@@ -2,6 +2,9 @@ import { UserAuthError } from "../errors";
 import { UserStore, type WithCasOptions } from "../store/user-store";
 import type { UserCredentials, UserStoreUpdate } from "../types";
 import { dropNullFields, setAtPath } from "../utils";
+import { getAoothUserHandleSpec } from "./handle-spec";
+
+export { type AoothUserHandleSpec, getAoothUserHandleSpec } from "./handle-spec";
 
 /**
  * Persisted row shape — `UserCredentials` plus the consumer's custom user
@@ -29,6 +32,11 @@ export interface AuthUserTable<TUserCustom extends object = object> {
     patch: Record<string, unknown>,
   ): Promise<{ matchedCount: number; modifiedCount: number }>;
   deleteMany(filter: Record<string, unknown>): Promise<{ deletedCount: number }>;
+  /**
+   * The table's annotated model (atscript-db's `table.type`). Read once to
+   * find the `@aooth.user.*` fields when `handleFields` is not given.
+   */
+  readonly type?: unknown;
 }
 
 /**
@@ -73,13 +81,13 @@ function fromRow<R extends UserCredentials>(row: R): R {
 interface UsersStoreAtscriptDbOptions<TUserCustom extends object> {
   table: AuthUserTable<TUserCustom>;
   /**
-   * Ordered login-handle field names (e.g. email then phone), resolved from the
-   * model's `@aooth.user.*` annotations by the wiring layer (`handleFields` of
-   * `getAoothUserHandleSpec`). `findByHandle` falls back to a `{ [field]: handle }`
-   * lookup for each, in order, after `username`. Omit/empty to disable handle
-   * resolution (login by anything but `username` unavailable). The base credential
-   * model no longer hardcodes `email` — the field names are whatever the
-   * consumer's `.as` model annotates.
+   * Ordered login-handle field names (e.g. email then phone): `findByHandle`
+   * falls back to a `{ [field]: handle }` lookup for each, in order, after
+   * `username`. Default: the `@aooth.user.email` / `@aooth.user.phone` fields of
+   * `table.type` that have a unique index (see {@link getAoothUserHandleSpec});
+   * one without is not used, with a warning. An empty list turns handles other
+   * than `username` off. Given here, the store names no `emailField` either: set
+   * it in the `UserService` config.
    */
   handleFields?: string[];
 }
@@ -88,8 +96,8 @@ interface UsersStoreAtscriptDbOptions<TUserCustom extends object> {
  * `@atscript/db`-backed `UserStore`. Pass the resolved table for the
  * `AoothUserCredentials` (or a `.as` interface extending it) shipped at the
  * `@aooth/user/atscript-db/model.as` subpath. Identity reads use the
- * `@meta.id` PK (`id`) and the unique `username` index, plus any
- * annotation-resolved `handleFields`; writes key on `id`.
+ * `@meta.id` PK (`id`) and the unique `username` index, plus the
+ * `handleFields`; writes key on `id`.
  */
 export class UsersStoreAtscriptDb<
   TUserCustom extends object = object,
@@ -101,7 +109,14 @@ export class UsersStoreAtscriptDb<
   constructor(opts: UsersStoreAtscriptDbOptions<TUserCustom>) {
     super();
     this.table = opts.table;
-    this.handleFields = opts.handleFields ?? [];
+    if (opts.handleFields) {
+      this.handleFields = opts.handleFields;
+    } else {
+      const spec = getAoothUserHandleSpec(opts.table.type);
+      for (const warning of spec.warnings) console.warn(`[aooth] ${warning}`);
+      this.handleFields = spec.handleFields;
+      this.emailField = spec.emailField;
+    }
   }
 
   async exists(handle: string): Promise<boolean> {

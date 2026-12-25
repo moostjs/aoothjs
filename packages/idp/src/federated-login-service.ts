@@ -55,7 +55,8 @@ export class FederatedLoginService<T extends object = object> {
    *      unmet) → `needs-link` (caller completes via {@link linkIdentity}).
    *    - `create-separate` ignores the match and falls to (3).
    * 3. **New** → `denied` if `allowSignup === false`; else create + activate +
-   *    link → `created`.
+   *    link → `created`. Of two first sign-ins at once one is `created`; the
+   *    other removes the account it made and is `linked` to that one.
    *
    * Every resolved outcome (`linked`/`auto-linked`/`created`) stamps
    * `lastLoginAt` + refreshes the row's display snapshot via `touchLogin`.
@@ -93,7 +94,18 @@ export class FederatedLoginService<T extends object = object> {
     // so the phase-3 active/locked gate would otherwise reject the fresh
     // (inactive-by-default) account.
     await this.users.activateAccount(userId);
-    await this.federated.link(this.newIdentity(profile, userId));
+    try {
+      await this.federated.link(this.newIdentity(profile, userId));
+    } catch (err) {
+      if (!(err instanceof UserAuthError) || err.type !== "ALREADY_EXISTS") throw err;
+      // Another first sign-in of this person was faster: go on in its account,
+      // without the one made here.
+      const winner = await this.federated.find(profile.provider, profile.subject);
+      if (!winner) throw err;
+      await this.users.deleteUser(userId);
+      await this.touch(profile);
+      return { kind: "linked", userId: winner.userId, isNew: false };
+    }
     await this.touch(profile);
     return { kind: "created", userId, isNew: true };
   }

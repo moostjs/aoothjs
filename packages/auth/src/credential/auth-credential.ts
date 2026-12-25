@@ -674,6 +674,9 @@ export class AuthCredential<TPayload extends object = object> {
       sessionId: state.sessionId ?? this.fingerprintOfKey(key),
       expiresAt: state.expiresAt,
     } as AuthContext<TPayload>;
+    const scope = state.metadata?.scope;
+    // A payload field of that name wins (a column left unset reads as `null`).
+    if (scope !== undefined) ctx.scope ??= scope;
     // A hashed row key IS the fingerprint; otherwise compute it on first read.
     if (key !== accessToken) ctx.credentialId = key;
     else lazyCredentialId(ctx, accessToken);
@@ -1345,8 +1348,9 @@ export class AuthCredential<TPayload extends object = object> {
         expiresAt: refreshExpiresAt,
         kind: "refresh",
         metadata: oldRefreshState.metadata ?? undefined,
-        // Never the raw token at rest under `hashAtRest`.
-        parentCredentialId: this.hashAtRest ? fingerprint(oldRefreshToken) : oldRefreshToken,
+        // Never the token itself: a stateless token holds this state, so it
+        // would hold every token before it and grow with each refresh.
+        parentCredentialId: fingerprint(oldRefreshToken),
         sessionId: oldRefreshState.sessionId ?? undefined,
         ...(this.trackLastSeen === "refresh" && { lastSeenAt: now }),
       },

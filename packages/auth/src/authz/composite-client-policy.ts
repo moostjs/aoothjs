@@ -72,6 +72,11 @@ export class CompositeClientPolicy implements ClientRedirectPolicy {
       : picked.authenticateClient?.(args);
   }
 
+  /** Tells the policy that owns the client. */
+  async onCodeRedeemed(clientId: string): Promise<void> {
+    await (await this.pickForClientId(clientId)).onCodeRedeemed?.(clientId);
+  }
+
   /**
    * Ownership dispatch for a presented `client_id` — static registry first
    * (when it knows the id), dynamic otherwise. Sync when the probe is sync

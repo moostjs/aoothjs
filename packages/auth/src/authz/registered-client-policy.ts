@@ -1,3 +1,4 @@
+import { AuthError } from "../errors";
 import { timingSafeEqualStr } from "../utils/timing-safe";
 import { AuthorizeError } from "./authz-errors";
 import type { ClientRedirectPolicy, ResolvedClient } from "./client-policy";
@@ -24,16 +25,37 @@ export interface RegisteredClient {
   redirectPrefixes?: string[];
   /** `"public"` (PKCE only) or `"confidential"` (PKCE + `client_secret`). Default `"public"`. */
   type?: "public" | "confidential";
-  /** Shared secret for a confidential client (compared in constant time at `/token`). */
+  /**
+   * Shared secret for a confidential client (compared in constant time at
+   * `/token`). Required with `type: "confidential"`, refused without it.
+   */
   clientSecret?: string;
   /** Mint an `id_token` (requires the granted scope to include `openid`). Default `true`. */
   idToken?: boolean;
   /** Also mint an access token for the main API. Default `false` — a pure sign-in client gets identity only. */
   accessToken?: boolean;
-  /** Allowed scopes; the granted scope is `requested ∩ allowed`. Omit to allow any requested scope. */
+  /**
+   * Allowed scopes; the granted scope is `requested ∩ allowed`. Omit to allow any
+   * requested scope. Not enforced by the library: an access token has the full
+   * authority of the user until the app checks `useAuth().getAuthContext()?.scope`.
+   */
   scopes?: string[];
   /** Token policy for the access token, when `accessToken` is set. */
   tokenPolicy?: TokenPolicy;
+}
+
+/** A secret and `type: "confidential"` go together: one without the other is a mistake. */
+function assertSecretMatchesType({ clientId, clientSecret, type }: RegisteredClient): void {
+  const refuse = (what: string) => {
+    throw new AuthError("INVALID_CONFIG", `RegisteredClientPolicy: client "${clientId}" ${what}`);
+  };
+  if (type === "confidential") {
+    if (!clientSecret) refuse('is "confidential" and needs a non-empty `clientSecret`');
+  } else if (clientSecret !== undefined) {
+    refuse(
+      'has a `clientSecret`, but its type is not "confidential": it would never be asked for. Set `type: "confidential"`, or remove the secret.',
+    );
+  }
 }
 
 export interface RegisteredClientPolicyOptions {
@@ -52,7 +74,10 @@ export class RegisteredClientPolicy implements ClientRedirectPolicy {
   private readonly clients = new Map<string, RegisteredClient>();
 
   constructor(opts: RegisteredClientPolicyOptions) {
-    for (const c of opts.clients) this.clients.set(c.clientId, c);
+    for (const c of opts.clients) {
+      assertSecretMatchesType(c);
+      this.clients.set(c.clientId, c);
+    }
   }
 
   resolveClient(args: { clientId?: string; redirectUri: string; scope?: string }): ResolvedClient {

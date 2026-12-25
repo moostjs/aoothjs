@@ -34,6 +34,8 @@ export type AoothCredentialMetadataBase = {
      * refresh_token grant's client binding (written by @aooth/auth-moost).
      */
     authzClientId?: string
+    /** The scope an OAuth grant got, space-joined (written by @aooth/auth-moost). */
+    scope?: string
     /**
      * Per-family access-token ttl (ms) — stamped when a refresh token is
      * minted with a per-mint ttl, so refreshes keep the mint-time authority.

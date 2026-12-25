@@ -32,7 +32,11 @@ export interface ResolvedClient {
   accessToken?: boolean;
   /** The `id_token` `aud` (the registered `client_id`). */
   audience?: string;
-  /** Granted scope (space-joined) — `requested ∩ allowed`; drives the `id_token` profile claims. */
+  /**
+   * Granted scope (space-joined) — `requested ∩ allowed`; drives the `id_token`
+   * profile claims, and is readable as `AuthContext.scope` of the access token.
+   * The library does not enforce it on the app's routes.
+   */
   scope?: string;
 }
 
@@ -63,6 +67,12 @@ export interface ClientRedirectPolicy {
    * a public-only policy (loopback) omits it.
    */
   authenticateClient?(args: { clientId?: string; clientSecret?: string }): void | Promise<void>;
+  /**
+   * Called by the token endpoint when a code of `clientId` was redeemed: the
+   * grant is complete, a user signed in and agreed. Unlike a request to
+   * `/auth/authorize`, nobody can cause it alone.
+   */
+  onCodeRedeemed?(clientId: string): void | Promise<void>;
   /**
    * Known-ness probe: does this policy recognize `clientId`? Optional in
    * general, but REQUIRED on the `registered` slot when a

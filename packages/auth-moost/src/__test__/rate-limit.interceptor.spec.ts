@@ -537,6 +537,24 @@ describe("rateLimitInterceptors", () => {
     expect(second.headers["ratelimit-policy"]).toBe("2;w=60, 1;w=60");
   });
 
+  it("'ip' counts the /64 of an IPv6 address, and an IPv4-mapped one as IPv4", async () => {
+    const app = await prepareTestApp([RlController]);
+    const pair = rateLimitInterceptors({
+      limiter: new RateLimiter({ clock: fakeClock() }),
+      rules: ["1/1m"],
+    });
+    const hit = async (ip: string) => {
+      const opts = { headers: { "x-forwarded-for": ip }, app: behindOneProxy };
+      return (await runChain(app, pair, "RlController", "plain", opts)).thrown?.body.statusCode;
+    };
+    expect(await hit("2001:db8:1:2::1")).toBeUndefined();
+    expect(await hit("2001:db8:1:2:aaaa::9")).toBe(429);
+    expect(await hit("2001:db8:1:3::1")).toBeUndefined();
+    expect(await hit("203.0.113.9")).toBeUndefined();
+    expect(await hit("::ffff:203.0.113.9")).toBe(429);
+    expect(await hit("203.0.113.10")).toBeUndefined();
+  });
+
   it("A4: a key function returning null skips the policy (nothing is counted)", async () => {
     const app = await prepareTestApp([StackedController]);
     const pair = rateLimitInterceptors({ limiter: new RateLimiter({ clock: fakeClock() }) });
