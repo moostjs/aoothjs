@@ -192,6 +192,17 @@ describe("AuthCredential", () => {
       await expect(auth.issue("alice", { refresh: { ttl: NaN } })).rejects.toMatchObject(
         refused("issue: refresh.ttl must be > 0 (got NaN)"),
       );
+      await expect(auth.issue("alice", { expiresAt: NaN })).rejects.toMatchObject(
+        refused("issue: expiresAt must be a time in ms (got NaN)"),
+      );
+      // A grace window of NaN never ended: an old refresh token got the pair for ever.
+      const refresh = { ttl: 1000, rotationGraceMs: NaN };
+      expect(() => new AuthCredential({ store, refresh })).toThrow(
+        expect.objectContaining(refused("refresh.rotationGraceMs must be >= 0 (got NaN)")),
+      );
+      await expect(
+        auth.issue("alice", { refresh: { ttl: 1000, graceMs: NaN } }),
+      ).rejects.toMatchObject(refused("issue: refresh.graceMs must be >= 0 (got NaN)"));
       expect(await auth.listForUser("alice")).toEqual([]);
     });
 

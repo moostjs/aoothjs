@@ -486,9 +486,9 @@ export class AuthCredential<TPayload extends object = object> {
         `refresh.ttl must be > 0 (got ${this.refreshConfig.ttl})`,
       );
     }
-    // 0 is meaningful (strict single-use); only a negative window is nonsense.
+    // 0 is meaningful (strict single-use); only a negative window or `NaN` (endless) is nonsense.
     const graceMs = this.refreshConfig?.rotationGraceMs;
-    if (graceMs !== undefined && graceMs < 0) {
+    if (graceMs !== undefined && !(graceMs >= 0)) {
       throw new AuthError(
         "INVALID_CONFIG",
         `refresh.rotationGraceMs must be >= 0 (got ${graceMs})`,
@@ -529,8 +529,8 @@ export class AuthCredential<TPayload extends object = object> {
       if (!(refreshTtl > 0)) {
         throw new AuthError("INVALID_CONFIG", `issue: refresh.ttl must be > 0 (got ${refreshTtl})`);
       }
-      // 0 is meaningful (strict single-use); only a negative window is nonsense.
-      if (refresh.graceMs !== undefined && refresh.graceMs < 0) {
+      // 0 is meaningful (strict single-use); only a negative window or `NaN` (endless) is nonsense.
+      if (refresh.graceMs !== undefined && !(refresh.graceMs >= 0)) {
         throw new AuthError(
           "INVALID_CONFIG",
           `issue: refresh.graceMs must be >= 0 (got ${refresh.graceMs})`,
@@ -569,6 +569,9 @@ export class AuthCredential<TPayload extends object = object> {
     }
     if (ttl !== undefined && !(ttl > 0)) {
       throw new AuthError("INVALID_CONFIG", `issue: ttl must be > 0 (got ${ttl})`);
+    }
+    if (Number.isNaN(expiresAt)) {
+      throw new AuthError("INVALID_CONFIG", "issue: expiresAt must be a time in ms (got NaN)");
     }
     const accessExpiresAt = expiresAt ?? now + (ttl ?? this.accessTtl);
     // Persist with the remaining lifetime (`expiry - now`); the stores derive the
