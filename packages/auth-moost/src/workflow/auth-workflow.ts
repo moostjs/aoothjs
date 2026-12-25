@@ -1471,7 +1471,9 @@ export class AuthWorkflow {
    *
    * Keep the equality check — the proof transfers ONLY to the address the
    * magic link was delivered to; vouching for a different address the user
-   * typed would confirm an unproven inbox. Never asked for TOTP.
+   * typed would confirm an unproven inbox. Never asked for TOTP, nor for an
+   * invite with `inviteDelivery: 'return-link'`: that link went to the issuer,
+   * so opening it proves nothing about the inbox.
    */
   protected resolveEnrollPreConfirmed(
     _ctx: AuthWfCtx,
@@ -6184,8 +6186,10 @@ export class AuthWorkflow {
     const m = (ctx.mfaEnroll ??= {});
     const method = m.method as MfaTransport;
     const address = m.address as string;
-    // (a vouch is no proof when the code has to stand in for the old factor)
-    if (!ctx.mfa?.pinnedProof && (await this.resolveEnrollPreConfirmed(ctx, method, address))) {
+    // (a vouch is no proof when the code has to stand in for the old factor, nor
+    // for an invite whose link went back to the issuer — see `activate-user`)
+    const mayVouch = !ctx.mfa?.pinnedProof && ctx.admin?.inviteDelivery !== "return-link";
+    if (mayVouch && (await this.resolveEnrollPreConfirmed(ctx, method, address))) {
       m.preConfirmed = true;
       return undefined;
     }

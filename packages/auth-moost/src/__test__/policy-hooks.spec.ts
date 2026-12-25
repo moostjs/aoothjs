@@ -2,8 +2,14 @@ import { Controller, Inherit, Injectable } from "moost";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import type { AuthDeliveryPayload } from "../workflow/auth-workflow";
-import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
-import { type FlowResponse, FlowWorkflow, prepareFlowApp, setPasswordInput } from "./flow-utils";
+import type { AuthWfCtx, MfaTransport } from "../workflow/auth-workflow.ctx";
+import {
+  type FlowResponse,
+  FlowWorkflow,
+  issueInvite,
+  prepareFlowApp,
+  setPasswordInput,
+} from "./flow-utils";
 
 // WHY: what an app's policy hook leaves out, or answers without knowing the
 // whole situation, must not open anything the default keeps shut.
@@ -12,6 +18,7 @@ const EMAIL = "user@example.test";
 const PASSWORD = "Password123!";
 
 let postReset: NonNullable<AuthWfCtx["postReset"]>;
+let vouchedFor: string[];
 const delivered: AuthDeliveryPayload[] = [];
 
 @Inherit()
@@ -27,10 +34,19 @@ class PolicyWorkflow extends FlowWorkflow {
   protected override resolveMfaPolicy() {
     return { mode: "required" as const, availableTransports: ["email" as const], issuer: "Test" };
   }
+  protected override async resolveEnrollAddress(ctx: AuthWfCtx) {
+    return ctx.email ?? "collect";
+  }
+  // The recipe of the docs.
+  protected override resolveEnrollPreConfirmed(ctx: AuthWfCtx, method: MfaTransport, to: string) {
+    vouchedFor.push(to);
+    return !!ctx.accept && method === "email" && to === ctx.email;
+  }
 }
 
 beforeEach(() => {
   postReset = {};
+  vouchedFor = [];
   delivered.length = 0;
 });
 
@@ -61,5 +77,33 @@ describe("resolvePostReset() and the user's sessions", () => {
   it("only an explicit `false` keeps them", async () => {
     postReset = { loginUrl: "/sign-in", revokeAllSessions: false };
     expect(await reset()).toBe(1);
+  });
+});
+
+describe("resolveEnrollPreConfirmed() and how the invite travelled", () => {
+  const inviteLinkUrl = (token: string) => `https://app.test/invite?wfs=${token}`;
+
+  async function accept(inviteDelivery: "deliver" | "return-link"): Promise<FlowResponse> {
+    const app = await prepareFlowApp({
+      workflowClass: PolicyWorkflow,
+      workflowOpts: { inviteDelivery, inviteLinkUrl },
+    });
+    const issued = await issueInvite(app, EMAIL);
+    const url = issued.body.data?.inviteLink ?? (delivered.at(-1) as { url?: string }).url;
+    const opened = await app.submit(new URL(url).searchParams.get("wfs")!);
+    return app.submit(opened.body.wfs, setPasswordInput);
+  }
+
+  it("a link sent to the inbox proves it: the hook is asked and no code goes out", async () => {
+    const res = await accept("deliver");
+    expect(formOf(res)).toBeUndefined();
+    expect(vouchedFor).toEqual([EMAIL]);
+  });
+
+  it("a link handed to the issuer proves nothing: the hook is not asked, a code goes out", async () => {
+    const res = await accept("return-link");
+    expect(formOf(res)).toBe("EnrollConfirmForm");
+    expect(vouchedFor).toEqual([]);
+    expect(delivered.at(-1)).toMatchObject({ kind: "enroll-pincode", recipient: EMAIL });
   });
 });
