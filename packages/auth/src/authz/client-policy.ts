@@ -68,6 +68,12 @@ export interface ClientRedirectPolicy {
    */
   authenticateClient?(args: { clientId?: string; clientSecret?: string }): void | Promise<void>;
   /**
+   * Called by the token endpoint when a code of `clientId` was redeemed: the
+   * grant is complete, a user signed in and agreed. Unlike a request to
+   * `/auth/authorize`, nobody can cause it alone.
+   */
+  onCodeRedeemed?(clientId: string): void | Promise<void>;
+  /**
    * Known-ness probe: does this policy recognize `clientId`? Optional in
    * general, but REQUIRED on the `registered` slot when a
    * `CompositeClientPolicy` composes it WITH a `dynamic` slot — the composite

@@ -463,6 +463,7 @@ export class AuthorizeController {
         extra,
       });
     }
+    if (row.clientId !== undefined) await this.policy.onCodeRedeemed?.(row.clientId);
 
     res.status = 200; // a body-returning POST otherwise defaults to 201
     return {

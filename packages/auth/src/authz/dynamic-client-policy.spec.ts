@@ -164,20 +164,21 @@ describe("DynamicClientPolicy", () => {
     expect(r2.tokenPolicy.payload!.a).toBe(1);
   });
 
-  it("resolveClient stamps lastUsedAt (the registration is now exempt from never-used GC)", async () => {
+  it("a redeemed code stamps lastUsedAt; opening /auth/authorize does not", async () => {
+    // WHY: anybody may open the page. Counted as a use, a script kept its
+    // registrations for ever and filled the cap.
     const { store, client, policy } = await setup();
     await policy.resolveClient({ clientId: client.clientId, redirectUri: BASE.redirectUris[0] });
+    await policy.authenticateClient({ clientId: client.clientId });
+    expect((await store.get(client.clientId))!.lastUsedAt).toBeUndefined();
+    await policy.onCodeRedeemed(client.clientId);
     expect((await store.get(client.clientId))!.lastUsedAt).toBeDefined();
   });
 
-  it("a touch failure never fails the authorize request", async () => {
+  it("a failing stamp never fails the token request", async () => {
     const { store, client, policy } = await setup();
     store.touch = () => Promise.reject(new Error("db down"));
-    const r = await policy.resolveClient({
-      clientId: client.clientId,
-      redirectUri: BASE.redirectUris[0],
-    });
-    expect(r.clientId).toBe(client.clientId);
+    await expect(policy.onCodeRedeemed(client.clientId)).resolves.toBeUndefined();
   });
 
   it("authenticateClient: existence is the check (fail closed when GC'd); a spurious secret is ignored", async () => {

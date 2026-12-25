@@ -79,13 +79,6 @@ export class DynamicClientPolicy implements ClientRedirectPolicy {
       );
     }
     const scope = this.grantScope(client, args.scope);
-    // Best-effort usage stamp — marks the registration as used (exempt from
-    // never-used GC). A write hiccup must never fail an authorize request.
-    try {
-      await this.store.touch(client.clientId, this.clock.now());
-    } catch {
-      /* best-effort */
-    }
     return {
       clientId: client.clientId,
       redirectUri: args.redirectUri,
@@ -113,6 +106,19 @@ export class DynamicClientPolicy implements ClientRedirectPolicy {
       !verifyClientSecret(args.clientSecret, client.clientSecretHash)
     ) {
       throw new AuthorizeError("invalid_client", "client authentication failed");
+    }
+  }
+
+  /**
+   * Marks the registration as used (exempt from never-used GC). Not before a
+   * code is redeemed: anybody can open `/auth/authorize`. Best effort: a failed
+   * write must not fail the token request.
+   */
+  async onCodeRedeemed(clientId: string): Promise<void> {
+    try {
+      await this.store.touch(clientId, this.clock.now());
+    } catch {
+      /* best-effort */
     }
   }
 

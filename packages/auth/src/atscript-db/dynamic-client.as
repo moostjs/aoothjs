@@ -46,9 +46,9 @@ export interface AoothDynamicClient {
 
     createdAt: number.timestamp
     /**
-     * Last authorize-request use. Unset ⇒ never used — the GC target of
-     * `deleteUnusedBefore` (anonymous /register spam registers but never
-     * authorizes). Used rows are never evicted.
+     * Last redeemed code. Unset ⇒ never used — the GC target of
+     * `deleteUnusedBefore` (anonymous /register spam registers, but no user
+     * ever signs in through it). Used rows are never evicted.
      */
     lastUsedAt?: number.timestamp
 }

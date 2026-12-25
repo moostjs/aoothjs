@@ -267,7 +267,8 @@ export interface DynamicClientRegistrationOptions {
    */
   maxClients?: number;
   /**
-   * Age after which a NEVER-USED registration (no `lastUsedAt`) is
+   * Age after which a NEVER-USED registration (no `lastUsedAt`: no code of it
+   * was ever redeemed) is
    * garbage-collected — lazily, on the next `register()` call, before the cap
    * check. Omit to disable GC.
    */
