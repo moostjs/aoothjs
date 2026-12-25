@@ -960,17 +960,23 @@ export class UserService<T extends object = object> {
    *   - Looks up unconfirmed (not confirmed) — confirmed totp uses verifyMfa.
    *   - Throws MFA_INVALID on bad code; no failed-login counter bump (this is
    *     pre-activation; lockout doesn't apply).
-   *   - No replay/lastUsedWindow tracking — confirmMfaMethod gates further use.
+   *   - No replay/lastUsedWindow tracking: the same code still signs in.
+   *
+   * A right code confirms the method in the same write, with everything
+   * {@link confirmMfaMethod} does (no need to call that one too).
    *
    * Throws: NOT_FOUND if user missing; MFA_NOT_CONFIGURED if no unconfirmed
    * totp method; MFA_INVALID on wrong code.
    */
   async verifyTotpSetupCode(id: string, code: string, config?: TotpConfig): Promise<void> {
-    const user = await this.getUser(id);
-    const totp = user.mfa.methods.find((m) => m.name === "totp" && !m.confirmed);
-    if (!totp) throw new UserAuthError("MFA_NOT_CONFIGURED");
-    const matched = verifyTotpCode(totp.value, code, config);
-    if (matched === null) throw new UserAuthError("MFA_INVALID");
+    // Checked on the row the write is based on: a secret set meanwhile was not verified.
+    await this.store.withCas(id, (user) => {
+      const totp = user.mfa.methods.find((m) => m.name === "totp" && !m.confirmed);
+      if (!totp) throw new UserAuthError("MFA_NOT_CONFIGURED");
+      if (verifyTotpCode(totp.value, code, config) === null) throw new UserAuthError("MFA_INVALID");
+      const methods = user.mfa.methods.map((m) => (m === totp ? { ...m, confirmed: true } : m));
+      return { set: { mfa: { methods }, ...droppedByFirstFactor(user, methods) } };
+    });
   }
 
   getPasswordHasher(): PasswordHasher {
