@@ -296,7 +296,10 @@ export interface RefreshConfig {
    * the user-wide revocation epoch regardless.
    */
   reuseResponse?: "session" | "user";
-  /** Theft detection hook — invoked when a previously-rotated refresh is reused. */
+  /**
+   * Theft detection hook — invoked when a previously-rotated refresh is reused.
+   * A notification: an error in it is logged, and the tokens are revoked anyway.
+   */
   onRotationReuse?: (state: CredentialState) => void;
   /**
    * Audit hook for within-grace re-presentations — invoked with the OLD
@@ -305,7 +308,8 @@ export interface RefreshConfig {
    * grace hits correlated with deploys is expected (a rotation response died
    * with a drained task and the client retried); a spike is someone replaying
    * tokens. Wire it to the same sink as `onRotationReuse` (e.g. a
-   * `refresh-grace-hit` audit event) to tell the two apart.
+   * `refresh-grace-hit` audit event) to tell the two apart. An error in it is
+   * logged, and the refresh goes on.
    */
   onRotationGraceHit?: (state: CredentialState) => void;
 }

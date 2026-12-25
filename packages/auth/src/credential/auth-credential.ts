@@ -905,8 +905,21 @@ export class AuthCredential<TPayload extends object = object> {
     });
   }
 
+  /**
+   * Call a notification hook. One that fails (it may be async) is logged: it
+   * must stop neither a revocation nor a refresh.
+   */
+  private notify(hook: "onRotationReuse" | "onRotationGraceHit", state: CredentialState): void {
+    const failed = (error: unknown) => console.error(`[aooth] refresh.${hook} failed:`, error);
+    try {
+      Promise.resolve(this.refreshConfig?.[hook]?.(state)).catch(failed);
+    } catch (error) {
+      failed(error);
+    }
+  }
+
   private reportGraceHit(state: CredentialState, rotatedAt: number): void {
-    this.refreshConfig?.onRotationGraceHit?.({
+    this.notify("onRotationGraceHit", {
       userId: state.userId,
       issuedAt: state.issuedAt,
       expiresAt: state.expiresAt,
@@ -1487,7 +1500,7 @@ export class AuthCredential<TPayload extends object = object> {
     expiresAt: number;
     rotatedAt?: number;
   }): Promise<never> {
-    this.refreshConfig?.onRotationReuse?.({
+    this.notify("onRotationReuse", {
       userId: reuse.userId,
       issuedAt: reuse.issuedAt,
       expiresAt: reuse.expiresAt,
