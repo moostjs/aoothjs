@@ -96,6 +96,11 @@ describe("allowTableAction — multiple names (array)", () => {
     }
   });
 
+  it("must take a readonly list, like allowTableOps", () => {
+    const names = ["markDone", "archive"] as const;
+    expect(allowTableAction("tasks", names)().map((r) => r.action)).toStrictEqual([...names]);
+  });
+
   it("must produce zero rules for an empty action list", () => {
     const rules = allowTableAction("tasks", [])();
     expect(rules).toStrictEqual([]);

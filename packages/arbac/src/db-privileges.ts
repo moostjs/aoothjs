@@ -116,7 +116,7 @@ export function allowTableAction<
   TScope extends object = object,
 >(
   resource: string,
-  name: string | string[],
+  name: string | readonly string[],
   opts?: ScopeOpts<TUserAttrs, TScope>,
 ): TPrivilegeFunction<TUserAttrs, TScope> {
   const actions = typeof name === "string" ? [name] : name;
