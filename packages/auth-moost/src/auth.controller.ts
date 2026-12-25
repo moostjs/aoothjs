@@ -7,7 +7,9 @@ import { Body, Get, HttpError, Post, Query } from "@moostjs/event-http";
 import {
   Controller,
   HandlerPaths,
+  InjectMoost,
   InjectMoostLogger,
+  Moost,
   MoostInit,
   Optional,
   type TConsoleBase,
@@ -28,9 +30,11 @@ import type {
 import { WfTrigger } from "./wf-trigger/decorator";
 import type { AoothMessages } from "./workflow/auth-messages";
 import {
+  AuthWorkflow,
   buildInviteAlreadyAcceptedEnvelope,
   buildInviteLinkUsedEnvelope,
 } from "./workflow/auth-workflow";
+import type { ResolvedAuthWorkflowOpts } from "./workflow/auth-workflow.opts";
 import { aoothHttpError } from "./http-messages";
 
 /** Workflows allowed by the bundled `/auth/trigger` endpoint. Subclasses override `triggerWf()` to extend. */
@@ -59,6 +63,10 @@ export const CHANGE_PASSWORD_WORKFLOW = "auth/change-password/flow";
  * `/auth/trigger`.
  */
 export const ADD_MFA_WORKFLOW = "auth/add-mfa/flow";
+
+function isAuthWorkflowClass(type: unknown): boolean {
+  return type === AuthWorkflow || (type as typeof AuthWorkflow).prototype instanceof AuthWorkflow;
+}
 
 /** The post-redemption route's single "not found" answer. */
 function inviteNotFound(): HttpError {
@@ -146,6 +154,21 @@ export class AuthController {
           `refreshCookie.path explicitly on authGuardInterceptor(opts) to disambiguate.`,
       );
     }
+  }
+
+  /** The app's registered `AuthWorkflow` (sub)class. */
+  private workflowClass?: typeof AuthWorkflow;
+
+  /** Its options, read right before {@link resolveInvitePostRedemption} is asked. */
+  private workflowOpts?: ResolvedAuthWorkflowOpts;
+
+  /** Finds the workflow whose options `resolveInvitePostRedemption` answers with. */
+  @MoostInit()
+  initWorkflowClass(@InjectMoost() moost: Moost): void {
+    this.workflowClass = moost
+      .getControllersOverview()
+      .map((c) => c.type as unknown)
+      .find((c): c is typeof AuthWorkflow => isAuthWorkflowClass(c));
   }
 
   // `@Public()` bypasses ARBAC — logout is a self-scoped primitive ("kill
@@ -356,9 +379,8 @@ export class AuthController {
    * (`30/5m` per IP, enforced when `rateLimitInterceptors` are installed); an
    * unknown id and a still-pending, unused invite get the same 404.
    *
-   * Defaults for `loginUrl` / `alreadyAcceptedRedirectUrl` mirror the unified
-   * `AuthWorkflow` defaults (`/login` / `/login`). Subclasses override
-   * `resolveInvitePostRedemption()` to read live workflow opts.
+   * `loginUrl` and `messages` are those of the registered `AuthWorkflow`'s
+   * options; `resolveInvitePostRedemption()` overrides them.
    */
   @Get("invite/post-redemption")
   @Public()
@@ -377,6 +399,14 @@ export class AuthController {
     } catch (err) {
       if (err instanceof UserAuthError && err.type === "NOT_FOUND") throw inviteNotFound();
       throw err;
+    }
+    if (this.workflowClass) {
+      // A workflow registered as an instance may not be constructible by DI: the defaults then.
+      const wf = await useControllerContext(current())
+        .instantiate(this.workflowClass)
+        .catch(() => undefined);
+      // (`opts` is protected; set and read without an await between: the workflow may be event-scoped)
+      this.workflowOpts = (wf as { opts?: ResolvedAuthWorkflowOpts } | undefined)?.opts;
     }
     // Wire shape parity with the workflow path: the SPA's `<AsWfFinish>`
     // expects a `WfFinished` (with `finished: true`); the workflow gets that
@@ -408,16 +438,17 @@ export class AuthController {
   }
 
   /**
-   * URLs used by `invitePostRedemption`. Defaults mirror the unified
-   * `AuthWorkflow` resolved opts so subclasses that customize either of
-   * those options can override here to keep the side route in sync.
+   * What `invitePostRedemption` answers with. Default: `loginUrl` (for both
+   * URLs) and `messages` of the registered `AuthWorkflow`'s options. Override
+   * it when `AuthWorkflow.resolveAccept()` names other pages.
    */
   protected resolveInvitePostRedemption(): {
     loginUrl: string;
     alreadyAcceptedRedirectUrl: string;
-    /** Text overrides — pass the same value as `AuthWorkflowOpts.messages`. */
+    /** Text overrides, as `AuthWorkflowOpts.messages`. */
     messages?: AoothMessages;
   } {
-    return { loginUrl: "/login", alreadyAcceptedRedirectUrl: "/login" };
+    const { loginUrl = "/login", messages } = this.workflowOpts ?? {};
+    return { loginUrl, alreadyAcceptedRedirectUrl: loginUrl, ...(messages && { messages }) };
   }
 }

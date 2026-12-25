@@ -1,13 +1,18 @@
+import { AuthCredential, CredentialStoreMemory } from "@aooth/auth";
+import { UserService, UserStoreMemory } from "@aooth/user";
 import { Controller, Inherit, Injectable } from "moost";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { AuthDeliveryPayload } from "../workflow/auth-workflow";
+import { AuthController } from "../auth.controller";
+import { ConsentStore } from "../consent.store";
+import { type AuthDeliveryPayload, AuthWorkflow } from "../workflow/auth-workflow";
 import type { AuthWfCtx, MfaTransport } from "../workflow/auth-workflow.ctx";
 import {
   type FlowResponse,
   FlowWorkflow,
   issueInvite,
   prepareFlowApp,
+  type PrepareFlowOpts,
   setPasswordInput,
 } from "./flow-utils";
 
@@ -172,5 +177,62 @@ describe("afterLogin() that throws", () => {
     expect((await app.users.getUser(id)).account.lastLogin).toBeGreaterThan(0);
     await app.login(EMAIL, PASSWORD);
     expect(first).toEqual([true, true, false]);
+  });
+});
+
+describe("GET /auth/invite/post-redemption and the workflow's options", () => {
+  const workflowOpts = {
+    loginUrl: "/sign-in",
+    messages: { INVITE_ALREADY_ACCEPTED: "Welcome back" },
+  };
+
+  async function reclick(opts: PrepareFlowOpts) {
+    const app = await prepareFlowApp({ workflowClass: PolicyWorkflow, workflowOpts, ...opts });
+    const id = await app.seedUser(EMAIL, PASSWORD);
+    const { status, body } = await app.get(`/auth/invite/post-redemption?uid=${id}`);
+    expect(status).toBe(200);
+    return { text: body.message.text, target: body.next.primary.action.target };
+  }
+
+  it("sends people to its `loginUrl`, in its `messages`", async () => {
+    expect(await reclick({})).toEqual({ text: "Welcome back", target: "/sign-in" });
+  });
+
+  it("the same with an event-scoped workflow", async () => {
+    @Inherit()
+    @Injectable("FOR_EVENT")
+    @Controller()
+    class PerEvent extends PolicyWorkflow {}
+    expect(await reclick({ workflowClass: PerEvent })).toMatchObject({ target: "/sign-in" });
+  });
+
+  it("a workflow registered as an instance DI cannot make: the default page, as before", async () => {
+    @Inherit()
+    @Controller()
+    class ByHand extends AuthWorkflow {
+      constructor(_required: string, ...args: ConstructorParameters<typeof AuthWorkflow>) {
+        super(...args);
+      }
+    }
+    const users = new UserService(new UserStoreMemory());
+    const auth = new AuthCredential({
+      store: new CredentialStoreMemory(),
+      method: "token",
+      accessTtl: 60_000,
+    });
+    const byHand = new ByHand("x", workflowOpts, users, auth, new ConsentStore());
+    expect(await reclick({ workflowClass: byHand as never })).toMatchObject({ target: "/login" });
+  });
+
+  it("an override of `resolveInvitePostRedemption()` still decides", async () => {
+    @Inherit()
+    @Controller("auth")
+    class OwnPage extends AuthController {
+      protected override resolveInvitePostRedemption() {
+        return { ...super.resolveInvitePostRedemption(), loginUrl: "/own" };
+      }
+    }
+    const own = await reclick({ controllerClass: OwnPage });
+    expect(own).toEqual({ text: "Welcome back", target: "/own" });
   });
 });
