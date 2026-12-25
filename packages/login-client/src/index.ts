@@ -132,7 +132,8 @@ function openInBrowser(url: string): void {
       platform === "darwin"
         ? (["open", [url]] as const)
         : platform === "win32"
-          ? (["cmd", ["/c", "start", "", url]] as const)
+          ? // Not `cmd /c start`: it ends the address at the first `&`.
+            (["rundll32", ["url.dll,FileProtocolHandler", url]] as const)
           : (["xdg-open", [url]] as const);
     const child = spawn(cmd, [...args], { stdio: "ignore", detached: true });
     child.on("error", () => {

@@ -8,6 +8,7 @@ import type {
 } from "../credential/types";
 import type { CredentialStore } from "../stores/store";
 import { type Clock, defaultClock } from "../utils/clock";
+import { isText } from "./is-text";
 
 // Durable authorization-server stores (AUTH-SERVER.md §4.3) — same atscript-db
 // adapter pattern as `CredentialStoreAtscriptDb` below.
@@ -318,6 +319,7 @@ export class CredentialStoreAtscriptDb<
   }
 
   async retrieve(token: string): Promise<(CredentialState & TPayload) | null> {
+    if (!isText(token)) return null;
     const row = await this.table.findOne({ filter: { token } });
     if (!row) return null;
     if (row.expiresAt <= this.clock.now()) {
@@ -337,6 +339,7 @@ export class CredentialStoreAtscriptDb<
   }
 
   async update(token: string, state: CredentialState & TPayload): Promise<string> {
+    if (!isText(token)) return token;
     this.checkMetadata(state);
     if (state.expiresAt <= this.clock.now()) {
       // Parity with the Redis adapter: an update that pushes the credential
@@ -354,6 +357,7 @@ export class CredentialStoreAtscriptDb<
   }
 
   async markRotated(token: string, state: CredentialState & TPayload): Promise<boolean> {
+    if (!isText(token)) return false;
     const { rotatedAt, successor } = state;
     if (this.table.updateMany) {
       const { matchedCount } = await this.table.updateMany(
@@ -369,10 +373,11 @@ export class CredentialStoreAtscriptDb<
   }
 
   async revoke(token: string): Promise<void> {
-    await this.table.deleteOne(token);
+    if (isText(token)) await this.table.deleteOne(token);
   }
 
   async touch(token: string, at: number, state?: CredentialState & TPayload): Promise<void> {
+    if (!isText(token)) return;
     if (state && this.table.updateOne) {
       // The caller just read the row: patch the one column (a missing row
       // matches nothing — never resurrected).
@@ -388,6 +393,7 @@ export class CredentialStoreAtscriptDb<
   }
 
   async revokeAllForUser(userId: string): Promise<number> {
+    if (!isText(userId)) return 0;
     const result = await this.table.deleteMany({ userId });
     return result.deletedCount;
   }
@@ -395,6 +401,7 @@ export class CredentialStoreAtscriptDb<
   async listForUser(
     userId: string,
   ): Promise<Array<CredentialState & TPayload & { token: string }>> {
+    if (!isText(userId)) return [];
     const now = this.clock.now();
     const rows = await this.table.findMany({ filter: { userId } });
     const out: Array<CredentialState & TPayload & { token: string }> = [];

@@ -77,6 +77,28 @@ describe("CredentialStoreAtscriptDb — integration against real SQLite", () => 
     driver.close();
   });
 
+  // WHY: a JSON body can hold `{ "$ne": "" }` where a token is expected. In a filter it is a
+  // condition: `validate()` answered with the session of somebody else.
+  it.each([{ $ne: "zz" }, { $regex: "." }, ["alice"], undefined] as unknown as string[])(
+    "a key that is no text finds no credential: %j",
+    async (key) => {
+      const state = makeState("alice");
+      const token = await store.persist(state);
+      expect(await store.retrieve(key)).toBeNull();
+      expect(await store.consume(key)).toBeNull();
+      expect(await store.listForUser(key)).toEqual([]);
+      expect(await store.revokeAllForUser(key)).toBe(0);
+      expect(await store.markRotated(key, { ...state, rotatedAt: 1 })).toBe(false);
+      await store.update(key, { ...state, userId: "eve" });
+      await store.touch(key, 5, state);
+      await store.revoke(key);
+      const kept = await store.retrieve(token);
+      expect(kept).toMatchObject({ userId: "alice", kind: "refresh" });
+      expect(kept?.rotatedAt ?? kept?.lastSeenAt).toBeUndefined();
+      await expect(new AuthCredential({ store }).validate(key)).resolves.toBeNull();
+    },
+  );
+
   it("persist + retrieve round-trips userId/kind/expiresAt through SQLite", async () => {
     const token = await store.persist(makeState("alice"));
     expect(token).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);

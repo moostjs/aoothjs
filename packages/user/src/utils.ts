@@ -50,6 +50,7 @@ export function generateSecureRandom(length: number, charset = DEFAULT_CHARSET):
 export function deepMerge(target: object, source: Record<string, unknown>): void {
   const t = target as Record<string, unknown>;
   for (const key of Object.keys(source)) {
+    if (key === "__proto__") continue; // from a JSON body: it is `Object.prototype`
     const sv = source[key];
     const tv = t[key];
     if (sv === null) {
@@ -66,6 +67,15 @@ export function deepMerge(target: object, source: Record<string, unknown>): void
       t[key] = sv;
     }
   }
+}
+
+/**
+ * Whether all `keys` may go into a filter that must match by equality. An
+ * object from a JSON body, such as `{ "$ne": "" }`, is a condition there and
+ * matches other rows; such a key finds nothing.
+ */
+export function areTexts(...keys: unknown[]): boolean {
+  return keys.every((key) => typeof key === "string");
 }
 
 /** Delete each of `fields` whose value on `obj` is `null` (in place). */

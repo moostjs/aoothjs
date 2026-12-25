@@ -139,6 +139,29 @@ describe("authz durable stores — integration against real SQLite", () => {
     }
   });
 
+  // WHY: in a filter an object from a JSON body is a condition, and matches foreign rows.
+  it("a key that is no text finds nothing", async () => {
+    const { handle } = await pendingStore().create(newPending());
+    const { code } = await codeStore().mint(newCode());
+    const { clientId } = await clientStore().create({
+      redirectUris: ["https://a.test/cb"],
+      tokenEndpointAuthMethod: "none",
+      grantTypes: ["authorization_code"],
+      responseTypes: ["code"],
+    });
+    for (const key of [{ $ne: "zz" }, undefined] as unknown as string[]) {
+      expect(await pendingStore().get(key)).toBeNull();
+      expect(await pendingStore().delete(key)).toBe(false);
+      expect(await codeStore().consume(key)).toBeNull();
+      expect(await clientStore().get(key)).toBeNull();
+      await clientStore().touch(key, 5);
+      expect(await clientStore().delete(key)).toBe(false);
+    }
+    expect(await pendingStore().get(handle)).not.toBeNull();
+    expect(await codeStore().consume(code)).not.toBeNull();
+    expect((await clientStore().get(clientId))?.lastUsedAt).toBeUndefined();
+  });
+
   it("a failing cleanup does not fail the write", async () => {
     const store = pendingStore();
     pendingTable.findMany = () => Promise.reject(new Error("db down"));

@@ -19,6 +19,7 @@ import {
 } from "../authz/dynamic-client-store";
 import type { TokenPolicy } from "../authz/token-policy";
 import { type Clock, defaultClock } from "../utils/clock";
+import { isText } from "./is-text";
 
 /**
  * atscript-db-backed durable implementations of the two short-lived
@@ -169,6 +170,7 @@ export class PendingAuthorizationStoreAtscriptDb extends PendingAuthorizationSto
   }
 
   async get(handle: string): Promise<PendingAuthorization | null> {
+    if (!isText(handle)) return null;
     const row = await this.table.findOne({ filter: { handle } });
     if (!row) return null;
     if (row.expiresAt <= this.clock.now()) {
@@ -180,6 +182,7 @@ export class PendingAuthorizationStoreAtscriptDb extends PendingAuthorizationSto
   }
 
   async delete(handle: string): Promise<boolean> {
+    if (!isText(handle)) return false;
     const { deletedCount } = await this.table.deleteOne(handle);
     return deletedCount > 0;
   }
@@ -297,6 +300,7 @@ export class AuthCodeStoreAtscriptDb extends AuthCodeStore {
   }
 
   async consume(code: string): Promise<AuthCode | null> {
+    if (!isText(code)) return null;
     const row = await this.table.findOne({ filter: { code } });
     if (!row) return null;
     // Atomic single-use claim — only one concurrent consume gets deletedCount 1.
@@ -401,11 +405,13 @@ export class DynamicClientStoreAtscriptDb extends DynamicClientStore {
   }
 
   async get(clientId: string): Promise<DynamicClient | null> {
+    if (!isText(clientId)) return null;
     const row = await this.table.findOne({ filter: { clientId } });
     return row ? rowToDynamicClient(row) : null;
   }
 
   async delete(clientId: string): Promise<boolean> {
+    if (!isText(clientId)) return false;
     const { deletedCount } = await this.table.deleteOne(clientId);
     return deletedCount > 0;
   }
@@ -415,6 +421,7 @@ export class DynamicClientStoreAtscriptDb extends DynamicClientStore {
   }
 
   async touch(clientId: string, at: number): Promise<void> {
+    if (!isText(clientId)) return;
     const row = await this.table.findOne({ filter: { clientId } });
     if (!row) return;
     // replaceOne keeps the adapter portable across engines without a patch op.

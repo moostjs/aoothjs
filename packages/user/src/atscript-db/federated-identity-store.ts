@@ -8,7 +8,7 @@ import {
   type FederatedProfileSnapshot,
   type NewFederatedIdentity,
 } from "../store/federated-identity-store";
-import { dropNullFields } from "../utils";
+import { areTexts, dropNullFields } from "../utils";
 
 /**
  * Structural surface of `AtscriptDbTable` covering exactly the methods this
@@ -77,11 +77,13 @@ export class FederatedIdentityStoreAtscriptDb extends FederatedIdentityStore {
   }
 
   async find(provider: string, subject: string): Promise<FederatedIdentity | null> {
+    if (!areTexts(provider, subject)) return null;
     const row = await this.table.findOne({ filter: { provider, subject } });
     return row && fromRow(row);
   }
 
   async listForUser(userId: string): Promise<FederatedIdentity[]> {
+    if (!areTexts(userId)) return [];
     const rows = await this.table.findMany({ filter: { userId } });
     return rows.map(fromRow).toSorted((a, b) => a.linkedAt - b.linkedAt);
   }
@@ -112,6 +114,7 @@ export class FederatedIdentityStoreAtscriptDb extends FederatedIdentityStore {
   }
 
   async unlink(provider: string, subject: string): Promise<boolean> {
+    if (!areTexts(provider, subject)) return false;
     const result = await this.table.deleteMany({ provider, subject });
     return result.deletedCount > 0;
   }
@@ -121,6 +124,7 @@ export class FederatedIdentityStoreAtscriptDb extends FederatedIdentityStore {
     subject: string,
     profile?: FederatedProfileSnapshot,
   ): Promise<void> {
+    if (!areTexts(provider, subject)) return;
     const row = await this.table.findOne({ filter: { provider, subject } });
     if (!row) return;
     // replaceOne keeps the adapter portable across engines without a patch op
@@ -131,6 +135,7 @@ export class FederatedIdentityStoreAtscriptDb extends FederatedIdentityStore {
   }
 
   async deleteAllForUser(userId: string): Promise<number> {
+    if (!areTexts(userId)) return 0;
     const result = await this.table.deleteMany({ userId });
     return result.deletedCount;
   }
