@@ -188,19 +188,26 @@ describe("CredentialStoreAtscriptDb — integration against real SQLite", () => 
   const connectorToken = {
     kind: "mcp-session",
     refresh: { ttl: 600_000 },
-    metadata: { authzClientId: "c1", scope: "read" },
+    metadata: {
+      authzClientId: "c1",
+      authzClientName: "Test Connector",
+      authzClientHost: "connector.example",
+      scope: "read",
+    },
   };
 
-  it("keeps the scope of an OAuth grant, over a refresh too", async () => {
+  it("keeps the scope and the client of an OAuth grant, over a refresh too", async () => {
     // The fixture's own `scope` column is unset (`null`): it must not hide the grant's.
     const auth = new AuthCredential<DemoClaims>({ store, accessTtl: 60_000 });
     const issued = await auth.issue("alice", connectorToken);
     expect((await auth.validate(issued.accessToken))?.scope).toBe("read");
     const next = await auth.refresh(issued.refreshToken!);
     expect((await auth.validate(next.accessToken))?.scope).toBe("read");
+    const [session] = await auth.listSessions("alice", { kind: "*" });
+    expect(session.metadata).toMatchObject(connectorToken.metadata);
   });
 
-  it("goes on without the scope when the metadata column has no such field, and warns once", async () => {
+  it("goes on without what the metadata column has no field for, and warns once", async () => {
     const { OwnMetadataCredential } = await import("./fixtures/own-metadata-credential.as");
     const own = new AtscriptDbTable(OwnMetadataCredential as never, adapter);
     await own.ensureTable();
@@ -218,7 +225,12 @@ describe("CredentialStoreAtscriptDb — integration against real SQLite", () => 
     const context = await auth.validate(next.accessToken);
     expect(context).toMatchObject({ userId: "alice", kind: "mcp-session" });
     expect(context).not.toHaveProperty("scope");
-    expect(warnings).toEqual([expect.stringContaining('has no field "scope"')]);
+    const [session] = await auth.listSessions("alice", { kind: "*" });
+    expect(session.metadata).toMatchObject({ authzClientId: "c1" });
+    expect(session.metadata).not.toHaveProperty("authzClientName");
+    expect(warnings).toEqual([
+      expect.stringContaining('has no field "scope", "authzClientName", "authzClientHost"'),
+    ]);
   });
 
   it("listForUser returns the persisted rows with tokens attached", async () => {

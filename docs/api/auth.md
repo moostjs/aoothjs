@@ -55,6 +55,7 @@ class AuthCredential<TPayload extends object = object> {
 | `onLimit`              | `"reject" \| "evict-oldest"`                   | `"reject"`                                                                                                                            |
 | `trackLastSeen`        | `"refresh" \| "validate" \| false`             | `false`. Note the [last activity](/auth/sessions#activity-tracking-lastseenat)                                                        |
 | `validateCache`        | `{ ttlMs: number; max?: number }`              | off. Keeps checked tokens for `ttlMs`, `max` is 10,000. A sign-out on another instance is seen after that time                        |
+| `onSessionsEnded`      | `(ended: SessionsEnded) => void`               | none. Called after sessions ended by an action, [to close live pages](/auth/sessions#sessions-ended)                                  |
 | `method`               | `"session" \| "token"`                         | `"token"`. A label in the context, it changes nothing                                                                                 |
 | `denylist`             | [`DenylistStore`](#denyliststore)              | none. A list of whole tokens that `validate()` refuses. You fill it yourself. To end JWT sessions, give the denylist to the **store** |
 | `clock`                | [`Clock`](#clock)                              | the time of the computer                                                                                                              |
@@ -153,6 +154,18 @@ type SessionEnricher = (s: SessionInfo) => EnrichedSession | Promise<EnrichedSes
 
 Your function for `listSessions({ enrich })`, which [adds names](/auth/sessions) for devices and places.
 
+### `SessionsEnded` {#sessionsended}
+
+```ts
+interface SessionsEnded {
+  userId: string;
+  sessionId?: string; // this one
+  keptSessionId?: string; // all but this one
+}
+```
+
+What `onSessionsEnded` [is told](/auth/sessions#sessions-ended). With neither of the two, everything of the user ended.
+
 ### `CredentialMetadata` {#credentialmetadata}
 
 ```ts
@@ -164,6 +177,8 @@ interface CredentialMetadata {
   // written by Aooth
   credentialKind?: string;
   authzClientId?: string;
+  authzClientName?: string; // the app chose it: show it as text, with the host
+  authzClientHost?: string;
   scope?: string;
   accessTtl?: number;
   refreshRotation?: "none" | "always" | "sliding";
@@ -171,7 +186,7 @@ interface CredentialMetadata {
 }
 ```
 
-[Add your own keys](/auth/credentials#keep-where-the-sign-in-came-from) with `declare module`. Never set the last six yourself.
+[Add your own keys](/auth/credentials#keep-where-the-sign-in-came-from) with `declare module`. Never set the last eight yourself. The name and host of a [connected app](/moost/sessions#kinds) are only there for an app with a `client_id`.
 
 ## Stores
 

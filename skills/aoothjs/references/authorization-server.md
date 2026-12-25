@@ -186,7 +186,7 @@ export class McpController {
 
 ## Limit the tokens
 
-`useAuth().getAuthContext()` has `kind`, `scope` (text, spaces between) and `metadata.authzClientId`. **Decide by `kind`; never read a missing scope as "all allowed".** `""` means nothing was granted.
+`useAuth().getAuthContext()` has `kind` and `scope` (text, spaces between). **Decide by `kind`; never read a missing scope as "all allowed".** `""` means nothing was granted.
 
 ```ts
 import { useAuth } from "@aooth/auth-moost";
@@ -214,7 +214,7 @@ export function requireScope(scope: string) {
 
 With permissions: one role for each scope, and `getAttenuation()` in the user provider returns `{ roles: scopes, allowUnheldRoles: true }` for this `kind` ([scopes.md](scopes.md#tokens-with-fewer-rights)).
 
-**Show and end connections:** `useAuth().listSessions({ kind: "mcp-session" })`, `revokeSession(sessionId)`, only for `kind === "session"`; names and hosts from `clients.get(metadata.authzClientId)`. There is no revocation route for apps. `clients.delete(id)` stops the refresh tokens; access tokens go on until they expire. A deactivated user gets no new tokens: call `auth.revokeAllForUser(id)` too. Complete code: https://aooth.moost.org/moost/authz-connector-access#list-and-end
+**Show and end connections:** `useAuth().listSessions({ kind: "mcp-session" })`, `revokeSession(sessionId)`, only for `kind === "session"`; `metadata.authzClientName` (text that the app chose, may be missing) and `metadata.authzClientHost` (where the code was sent: show it next to the name). There is no revocation route for apps. `clients.delete(id)` stops the refresh tokens; access tokens go on until they expire. A deactivated user gets no new tokens: call `auth.revokeAllForUser(id)` too. Complete code: https://aooth.moost.org/moost/authz-connector-access#list-and-end
 
 ## Your other services
 

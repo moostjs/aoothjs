@@ -50,6 +50,13 @@ export interface TokenPolicy {
    * (or its 30 s default).
    */
   refresh?: { ttl?: number; graceMs?: number };
+  /**
+   * Who the token is for, kept in the metadata of its session
+   * (`authzClientName`, `authzClientHost`). Written at `/authorize` for a client
+   * with a `client_id`, from what the {@link
+   * import("./client-policy").ClientRedirectPolicy} resolved: a policy leaves it out.
+   */
+  client?: { name?: string; host: string };
 }
 
 /**
@@ -82,6 +89,7 @@ export function tokenPolicyToIssueOptions(
   scope = "",
 ): IssueOptions {
   const withRefresh = policy.refresh !== undefined && clientId !== undefined;
+  const { client } = policy;
   return {
     ...policy.payload,
     kind: policy.kind ?? "oauth-client",
@@ -92,6 +100,11 @@ export function tokenPolicyToIssueOptions(
           ...(policy.refresh?.graceMs !== undefined && { graceMs: policy.refresh.graceMs }),
         }
       : false,
-    metadata: { ...(clientId !== undefined && { authzClientId: clientId }), scope },
+    metadata: {
+      ...(clientId !== undefined && { authzClientId: clientId }),
+      ...(client?.name !== undefined && { authzClientName: client.name }),
+      ...(client !== undefined && { authzClientHost: client.host }),
+      scope,
+    },
   };
 }

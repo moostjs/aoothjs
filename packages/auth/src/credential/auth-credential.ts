@@ -21,6 +21,7 @@ import type {
   RefreshResult,
   SessionEnricher,
   SessionInfo,
+  SessionsEnded,
 } from "./types";
 
 // Re-exported so existing import sites continue to compile.
@@ -320,6 +321,18 @@ export interface AuthCredentialOptions<TPayload extends object = object> {
      */
     isLegacyToken?: (token: string) => boolean;
   };
+  /**
+   * Called when a call ended sessions, after their tokens are gone: to close
+   * what still runs for them, such as an event stream or a WebSocket. It
+   * follows `revokeSession`, `revokeSessionOf`, `revokeOtherSessions`,
+   * `revokeAllForUser`, the eviction of `maxConcurrent`, and the answer to a
+   * reused refresh token. Not when a session expires, for `revoke()` of a single
+   * token, or when there was nothing to end. It speaks for this instance only: a
+   * revocation made by another process is not seen.
+   *
+   * A notification: a promise is not awaited, and an error in it is logged.
+   */
+  onSessionsEnded?: (ended: SessionsEnded) => void;
   /** Optional clock for testability. */
   clock?: Clock;
 }
@@ -426,6 +439,7 @@ export class AuthCredential<TPayload extends object = object> {
   private readonly maxConcurrent?: number;
   private readonly onLimit: "reject" | "evict-oldest";
   private readonly trackLastSeen: "refresh" | "validate" | false;
+  private readonly onSessionsEnded?: AuthCredentialOptions["onSessionsEnded"];
   private readonly clock: Clock;
   /**
    * Refresh tokens this process consumed on a store that cannot mark a token
@@ -452,6 +466,7 @@ export class AuthCredential<TPayload extends object = object> {
     this.maxConcurrent = opts.maxConcurrent;
     this.onLimit = opts.onLimit ?? "reject";
     this.trackLastSeen = opts.trackLastSeen ?? false;
+    this.onSessionsEnded = opts.onSessionsEnded;
     this.clock = opts.clock ?? defaultClock;
     this.hashAtRest = opts.tokens?.hashAtRest ?? false;
     this.generateToken = opts.tokens?.generate;
@@ -920,24 +935,31 @@ export class AuthCredential<TPayload extends object = object> {
    * Call a notification hook. One that fails (it may be async) is logged: it
    * must stop neither a revocation nor a refresh.
    */
-  private notify(hook: "onRotationReuse" | "onRotationGraceHit", state: CredentialState): void {
-    const failed = (error: unknown) => console.error(`[aooth] refresh.${hook} failed:`, error);
+  private notify(name: string, call: () => unknown): void {
+    const failed = (error: unknown) => console.error(`[aooth] ${name} failed:`, error);
     try {
-      Promise.resolve(this.refreshConfig?.[hook]?.(state)).catch(failed);
+      Promise.resolve(call()).catch(failed);
     } catch (error) {
       failed(error);
     }
   }
 
+  private reportEnded(ended: SessionsEnded): void {
+    this.notify("onSessionsEnded", () => this.onSessionsEnded?.(ended));
+  }
+
   private reportGraceHit(state: CredentialState, rotatedAt: number): void {
-    this.notify("onRotationGraceHit", {
+    const envelope: CredentialState = {
       userId: state.userId,
       issuedAt: state.issuedAt,
       expiresAt: state.expiresAt,
       kind: "refresh",
       rotatedAt,
       ...(state.sessionId != null && { sessionId: state.sessionId }),
-    });
+    };
+    this.notify("refresh.onRotationGraceHit", () =>
+      this.refreshConfig?.onRotationGraceHit?.(envelope),
+    );
   }
 
   /**
@@ -1055,9 +1077,10 @@ export class AuthCredential<TPayload extends object = object> {
 
   async revokeAllForUser(userId: string): Promise<number> {
     this.validated?.deleteUser(userId);
+    let revoked = 0;
     try {
       const listForUser = this.store.listForUser?.bind(this.store);
-      let revoked = await this.store.revokeAllForUser(userId);
+      revoked = await this.store.revokeAllForUser(userId);
       // Stateless stores bump an epoch instead — repeating would only move it.
       // Stateful: repeat until a listing finds nothing, see {@link sweepUntilEmpty}.
       if (!listForUser) return revoked;
@@ -1068,6 +1091,7 @@ export class AuthCredential<TPayload extends object = object> {
       return revoked;
     } finally {
       this.validated?.deleteUser(userId);
+      if (revoked > 0) this.reportEnded({ userId });
     }
   }
 
@@ -1207,11 +1231,12 @@ export class AuthCredential<TPayload extends object = object> {
    */
   async revokeSessionOf(token: string): Promise<void> {
     const found = await this.find(token);
-    if (found) {
-      const { key, state } = found;
-      await this.revokeSession(state.userId, this.sessionKeyOf({ ...state, token: key }));
-    }
+    if (!found) return await this.revoke(token);
+    const { userId } = found.state;
+    const sessionId = this.sessionKeyOf({ ...found.state, token: found.key });
+    await this.revokeSession(userId, sessionId);
     await this.revoke(token);
+    if (!this.canEnumerateSessions) this.reportEnded({ userId, sessionId });
   }
 
   /**
@@ -1220,7 +1245,9 @@ export class AuthCredential<TPayload extends object = object> {
    * (returns 0) for stores that can't enumerate.
    */
   async revokeOtherSessions(userId: string, keepSessionId: string): Promise<number> {
-    return (await this.sweepUntilEmpty(userId, (key) => key !== keepSessionId)).size;
+    const matches = (key: string) => key !== keepSessionId;
+    return (await this.sweepUntilEmpty(userId, matches, { userId, keptSessionId: keepSessionId }))
+      .size;
   }
 
   /**
@@ -1238,26 +1265,35 @@ export class AuthCredential<TPayload extends object = object> {
    * listing: a contradiction.
    * Typically two passes (the second finds nothing); capped, failing loudly
    * rather than spinning against a refresh loop.
+   *
+   * What was ended is reported as `ended`, or without it session by session —
+   * also when a later pass fails: a logout does not repeat the call.
    */
   private async sweepUntilEmpty(
     userId: string,
     matches: (sessionKey: string) => boolean,
+    ended?: SessionsEnded,
   ): Promise<Set<string>> {
     const revoked = new Set<string>();
     const listForUser = this.store.listForUser?.bind(this.store);
     if (!listForUser) return revoked;
-    for (let pass = 0; ; pass++) {
-      const revokes: Array<Promise<void>> = [];
-      for (const entry of await listForUser(userId)) {
-        // Computed once per entry: it hashes the token for legacy rows.
-        const key = this.sessionKeyOf(entry);
-        if (!matches(key)) continue;
-        revoked.add(key);
-        revokes.push(this.revokeKey(entry.token));
+    try {
+      for (let pass = 0; ; pass++) {
+        const revokes: Array<Promise<void>> = [];
+        for (const entry of await listForUser(userId)) {
+          // Computed once per entry: it hashes the token for legacy rows.
+          const key = this.sessionKeyOf(entry);
+          if (!matches(key)) continue;
+          revoked.add(key);
+          revokes.push(this.revokeKey(entry.token));
+        }
+        if (revokes.length === 0) return revoked;
+        await Promise.all(revokes);
+        if (pass >= MAX_REVOKE_PASSES) throw revocationDidNotConverge();
       }
-      if (revokes.length === 0) return revoked;
-      await Promise.all(revokes);
-      if (pass >= MAX_REVOKE_PASSES) throw revocationDidNotConverge();
+    } finally {
+      if (ended && revoked.size > 0) this.reportEnded(ended);
+      if (!ended) for (const sessionId of revoked) this.reportEnded({ userId, sessionId });
     }
   }
 
@@ -1527,14 +1563,15 @@ export class AuthCredential<TPayload extends object = object> {
     expiresAt: number;
     rotatedAt?: number;
   }): Promise<never> {
-    this.notify("onRotationReuse", {
+    const envelope: CredentialState = {
       userId: reuse.userId,
       issuedAt: reuse.issuedAt,
       expiresAt: reuse.expiresAt,
       kind: "refresh",
       ...(reuse.sessionId != null && { sessionId: reuse.sessionId }),
       ...(reuse.rotatedAt != null && { rotatedAt: reuse.rotatedAt }),
-    });
+    };
+    this.notify("refresh.onRotationReuse", () => this.refreshConfig?.onRotationReuse?.(envelope));
 
     const scope = this.refreshConfig?.reuseResponse ?? "session";
     // `revokeSession` needs an enumerable store and a concrete sessionId;

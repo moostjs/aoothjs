@@ -306,7 +306,17 @@ export class AuthorizeController {
       ...(resolved.idToken !== undefined && { idToken: resolved.idToken }),
       ...(resolved.accessToken !== undefined && { accessToken: resolved.accessToken }),
       ...(resolved.audience !== undefined && { audience: resolved.audience }),
-      tokenPolicy: resolved.tokenPolicy,
+      tokenPolicy: {
+        ...resolved.tokenPolicy,
+        // Shown in the list of sessions. It rides with the policy, which every
+        // store of grants and codes keeps whole.
+        ...(resolved.clientId !== undefined && {
+          client: {
+            ...(resolved.clientName !== undefined && { name: resolved.clientName }),
+            host: new URL(resolved.redirectUri).host,
+          },
+        }),
+      },
       binding,
     });
 

@@ -218,7 +218,7 @@ export class AuthController {
     const accessToken = auth.extractToken();
     if (accessToken) {
       try {
-        await this.auth.revoke(accessToken);
+        await this.auth.revokeSessionOf(accessToken);
       } catch {
         /* swallow — see comment */
       }
