@@ -419,16 +419,17 @@ class AuthorizeError extends Error {
 }
 ```
 
-| `AuthorizeErrorCode`  | When                                                                              |
-| --------------------- | --------------------------------------------------------------------------------- |
-| `invalid_request`     | a parameter is missing or wrong                                                   |
-| `invalid_redirect`    | the address to go back to is not allowed                                          |
-| `invalid_client`      | the client is unknown, or its secret is wrong                                     |
-| `unauthorized_client` | the client may not do this                                                        |
-| `invalid_grant`       | the code or refresh token is unknown, used, expired, or belongs to another client |
-| `invalid_target`      | `resource` is not yours, differs from the first request, or came twice            |
-| `access_denied`       | the user has refused                                                              |
-| `server_error`        | something else failed                                                             |
+| `AuthorizeErrorCode`        | When                                                                              |
+| --------------------------- | --------------------------------------------------------------------------------- |
+| `invalid_request`           | a parameter is missing or wrong                                                   |
+| `unsupported_response_type` | `response_type` is not `code`                                                     |
+| `invalid_redirect`          | the address to go back to is not allowed                                          |
+| `invalid_client`            | the client is unknown, or its secret is wrong                                     |
+| `unauthorized_client`       | the client may not do this                                                        |
+| `invalid_grant`             | the code or refresh token is unknown, used, expired, or belongs to another client |
+| `invalid_target`            | `resource` is not yours, differs from the first request, or came twice            |
+| `access_denied`             | the user has refused                                                              |
+| `server_error`              | something else failed                                                             |
 
 [`@aooth/login-client`](./login-client#authorizeerror) has another class of the same name.
 

@@ -198,15 +198,19 @@ describe("AuthorizeController GET /auth/authorize", () => {
     expect(res.status).toBe(400);
   });
 
-  it("fails soft to the client redirect (?error=invalid_request) on a bad response_type", async () => {
+  it.each([
+    ["response_type=token", "unsupported_response_type"],
+    ["response_type=code+id_token", "unsupported_response_type"],
+    ["", "invalid_request"],
+  ])("fails soft to the client redirect on a bad response_type: %j", async (param, error) => {
     const res = await h.request(
-      `/auth/authorize?response_type=token&redirect_uri=${encodeURIComponent(LOOPBACK)}` +
+      `/auth/authorize?${param}&redirect_uri=${encodeURIComponent(LOOPBACK)}` +
         `&state=cs&code_challenge=x&code_challenge_method=S256`,
     );
     expect(res.status).toBe(302);
     const loc = new URL(res.location!);
     expect(loc.origin).toBe("http://127.0.0.1:5000");
-    expect(loc.searchParams.get("error")).toBe("invalid_request");
+    expect(loc.searchParams.get("error")).toBe(error);
     expect(loc.searchParams.get("state")).toBe("cs");
   });
 
@@ -393,6 +397,22 @@ describe("AuthorizeController POST /auth/token", () => {
     );
     expect(res.status).toBe(400);
     expect((res.body as { error: string }).error).toBe("invalid_grant");
+  });
+
+  it("a redirect_uri must be the one of /authorize, when it is sent", async () => {
+    const redeem = async (redirect_uri: string) => {
+      const code = await mintCode("v");
+      const fields = { grant_type: "authorization_code", code, code_verifier: "v", redirect_uri };
+      return h.request("/auth/token", form(fields));
+    };
+    for (const other of ["http://127.0.0.1:5001/callback", `${LOOPBACK}/`, "nonsense"]) {
+      expect(await redeem(other), other).toMatchObject({
+        status: 400,
+        body: { error: "invalid_grant" },
+      });
+    }
+    expect((await redeem(LOOPBACK)).status).toBe(200);
+    expect((await redeem("")).status).toBe(200);
   });
 
   it("rejects an unknown code with invalid_grant", async () => {

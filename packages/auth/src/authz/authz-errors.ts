@@ -8,9 +8,11 @@
 export type AuthorizeErrorCode =
   /** Missing or malformed parameter at `/authorize` or `/token`. */
   | "invalid_request"
+  /** `response_type` is not `code` (`/authorize`). */
+  | "unsupported_response_type"
   /** `redirect_uri` is not an allowed (loopback / registered) target. */
   | "invalid_redirect"
-  /** Code unknown / expired / already-redeemed, or PKCE verifier mismatch (`/token`). */
+  /** Code unknown / expired / already-redeemed, or another PKCE verifier or `redirect_uri` (`/token`). */
   | "invalid_grant"
   /** Unknown or unauthenticated client (Tier 2). */
   | "invalid_client"

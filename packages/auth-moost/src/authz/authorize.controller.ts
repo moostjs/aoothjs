@@ -65,6 +65,7 @@ interface TokenRequestBody {
   client_id?: string;
   client_secret?: string;
   refresh_token?: string;
+  redirect_uri?: string;
   resource?: string | string[];
 }
 
@@ -283,7 +284,10 @@ export class AuthorizeController {
 
     // 2. Param checks — now we CAN fail soft to the validated client redirect so
     //    the client fails fast instead of waiting out its timeout.
-    if (responseType !== "code" || !codeChallenge || codeChallengeMethod !== "S256") {
+    if (responseType && responseType !== "code") {
+      return this.redirectError(resolved.redirectUri, "unsupported_response_type", state);
+    }
+    if (!responseType || !codeChallenge || codeChallengeMethod !== "S256") {
       return this.redirectError(resolved.redirectUri, "invalid_request", state);
     }
     // RFC 8707: one `resource`, and one of ours. `@Query` gives the FIRST of
@@ -392,7 +396,11 @@ export class AuthorizeController {
       return { error: "invalid_grant" };
     }
     // PKCE: the verifier must hash to the challenge bound at authorize time.
-    if (pkceChallengeFor(codeVerifier) !== row.codeChallenge) {
+    // OAuth 2.1: a `redirect_uri` is optional here, and never another one.
+    if (
+      pkceChallengeFor(codeVerifier) !== row.codeChallenge ||
+      (body.redirect_uri && body.redirect_uri !== row.redirectUri)
+    ) {
       res.status = 400;
       return { error: "invalid_grant" };
     }
