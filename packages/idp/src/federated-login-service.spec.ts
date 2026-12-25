@@ -43,7 +43,7 @@ describe("resolveUser — new account (branch 3)", () => {
     expect(row?.lastLoginAt).toBe(1000);
   });
 
-  it("two first sign-ins at once end in one account, the later one as `linked`", async () => {
+  it("two first sign-ins at once end in one account, one of them as `linked`", async () => {
     const created: string[] = [];
     const createUser = users.createUser.bind(users);
     users.createUser = async (...args) => {
@@ -55,7 +55,8 @@ describe("resolveUser — new account (branch 3)", () => {
     const outcomes = await Promise.all([svc().resolveUser(p), svc().resolveUser(p)]);
 
     const owner = (await fed.find("google", "sub-1"))!.userId;
-    expect(outcomes).toEqual([
+    // Either may win.
+    expect(outcomes.toSorted((a, b) => a.kind.localeCompare(b.kind))).toEqual([
       { kind: "created", userId: owner, isNew: true },
       { kind: "linked", userId: owner, isNew: false },
     ]);
