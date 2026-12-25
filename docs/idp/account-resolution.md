@@ -38,12 +38,12 @@ If your user table has columns that every row needs, `roles` for example, pass t
 
 ## The policy {#policy}
 
-| Field                    | Default                                              | Meaning                                                                          |
-| ------------------------ | ---------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `allowSignup`            | `true`                                               | who is unknown gets an account                                                   |
-| `emailMatch`             | `"require-interactive-link"`                         | what happens when a user has the address already                                 |
-| `trustEmailVerifiedFrom` | `[]`                                                 | ids of the providers for `auto-link-if-verified`. It has no other effect         |
-| `usernameStrategy`       | the address if it is verified, else `google:110169…` | the user name of a new account. If it is taken, the account gets the second form |
+| Field                    | Default                                              | Meaning                                                                                                                  |
+| ------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `allowSignup`            | `true`                                               | who is unknown gets an account                                                                                           |
+| `emailMatch`             | `"require-interactive-link"`                         | what happens when a user has the address already                                                                         |
+| `trustEmailVerifiedFrom` | `[]`                                                 | ids of the providers for `auto-link-if-verified`. It has no other effect                                                 |
+| `usernameStrategy`       | the address if it is verified, else `google:110169…` | the user name of a new account. If somebody has it already, as user name or as address, the account gets the second form |
 
 ::: danger `allowSignup` is on by default
 Everybody with a Google account can then create an account in your app. The switch for [sign-up with a password](/moost/signup) does not change that. Set `false` if people come by invitation, or [check the organization](/moost/oauth#one-company).

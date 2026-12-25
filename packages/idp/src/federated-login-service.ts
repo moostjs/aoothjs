@@ -173,9 +173,11 @@ export class FederatedLoginService<T extends object = object> {
   }
 
   /**
-   * Create a fresh user for an unmatched identity. Tries the policy username;
-   * on an `ALREADY_EXISTS` conflict falls back to the federated-unique
-   * `${provider}:${subject}`. Deliberately does NOT set the account `email`
+   * Create a fresh user for an unmatched identity, under the policy username or,
+   * when somebody can be found by that name already, under the federated-unique
+   * `${provider}:${subject}`. A name wins over the email column in
+   * `findByHandle`: one that is another user's address would take over their
+   * sign-in and recovery. Deliberately does NOT set the account `email`
    * handle — promoting a provider email to the unique login handle is a gated
    * phase-3 concern; the verified email is kept on the federated row instead.
    */
@@ -185,13 +187,13 @@ export class FederatedLoginService<T extends object = object> {
   ): Promise<string> {
     const desired = this.policy.usernameStrategy(profile);
     const fallback = `${profile.provider}:${profile.subject}`;
+    const username = (await this.users.findByHandle(desired)) ? fallback : desired;
     try {
-      const user = await this.users.createUser(desired, undefined, extras);
-      return user.id;
+      return (await this.users.createUser(username, undefined, extras)).id;
     } catch (err) {
-      if (err instanceof UserAuthError && err.type === "ALREADY_EXISTS" && desired !== fallback) {
-        const user = await this.users.createUser(fallback, undefined, extras);
-        return user.id;
+      // Another one took the name in the meantime.
+      if (err instanceof UserAuthError && err.type === "ALREADY_EXISTS" && username !== fallback) {
+        return (await this.users.createUser(fallback, undefined, extras)).id;
       }
       throw err;
     }
