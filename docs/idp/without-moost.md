@@ -86,7 +86,8 @@ export async function fromGoogle(req: IncomingMessage, res: ServerResponse) {
     const result = await logins.resolveUser(profile);
     if (!("userId" in result)) throw new Error(`No sign-in: ${result.kind}`);
     const user = await users.assertCanSignIn(result.userId); // not locked, not deactivated
-    if (user.mfa.methods.some((m) => m.confirmed)) throw new Error("Second factor needed");
+    const hasFactor = user.passkeys?.length || user.mfa.methods.some((m) => m.confirmed);
+    if (hasFactor) throw new Error("Second factor needed");
 
     setTokens(res, await auth.issue(user.id));
     await users.recordLogin(user.id);
@@ -118,14 +119,14 @@ The button is a link to `/auth/google`.
 
 ## Do not leave out a check {#checks}
 
-| Line                | Without it                                                                                                                                   |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `verifyState()`     | anybody can make up a callback                                                                                                               |
-| the cookie `oauth`  | an attacker sends Ana a link with **their** code. She is then signed in to their account, and enters her data there                          |
-| `provider !== …`    | a provider under the control of somebody else gets the code of another one. Each callback address accepts the state of its own provider only |
-| `expectedNonce`     | a stolen ID token from another sign-in is accepted                                                                                           |
-| `assertCanSignIn()` | locked and deactivated users get in with Google                                                                                              |
-| `user.mfa.methods`  | Google is a way around the second factor. Ask for it here, with [`users.verifyMfa()`](/user/mfa), before `auth.issue()`                      |
+| Line                | Without it                                                                                                                                                           |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verifyState()`     | anybody can make up a callback                                                                                                                                       |
+| the cookie `oauth`  | an attacker sends Ana a link with **their** code. She is then signed in to their account, and enters her data there                                                  |
+| `provider !== …`    | a provider under the control of somebody else gets the code of another one. Each callback address accepts the state of its own provider only                         |
+| `expectedNonce`     | a stolen ID token from another sign-in is accepted                                                                                                                   |
+| `assertCanSignIn()` | locked and deactivated users get in with Google                                                                                                                      |
+| `hasFactor`         | Google is a way around the second factor. Ask for it here, with [`users.verifyMfa()`](/user/mfa) or a [passkey](/user/passkeys#second-factor), before `auth.issue()` |
 
 The user sees one text for all errors. The reason is in your log.
 

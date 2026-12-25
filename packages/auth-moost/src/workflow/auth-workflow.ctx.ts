@@ -6,15 +6,22 @@
  *
  * Replaces the prior `LoginWfCtx` / `InviteWfCtx` / `RecoveryWfCtx` trio.
  */
-import type { FederatedProfileSnapshot, TransferablePolicy } from "@aooth/user";
+import type {
+  FederatedProfileSnapshot,
+  PasskeyAddOptions,
+  PasskeyChallenge,
+  PasskeyLoginOptions,
+  TransferablePolicy,
+} from "@aooth/user";
 
 import type { AoothMessageCode } from "./auth-messages";
 
-export type MfaTransport = "sms" | "email" | "totp";
+/** `"passkey"` stands for all passkeys of an account (`user.passkeys`); the others are MFA methods. */
+export type MfaTransport = "sms" | "email" | "totp" | "passkey";
 
 /** Per-user MFA method summary surfaced to forms via `@wf.context.pass 'mfa'`. */
 export interface MfaSummary {
-  kind: "sms" | "email" | "totp";
+  kind: MfaTransport;
   methodName: string;
   masked: string;
   isDefault: boolean;
@@ -204,9 +211,14 @@ export interface AuthWfMfaState {
    * factors (`AuthWfMfaPolicy.droppedFactorProof`).
    */
   pinnedProof?: boolean;
+  /**
+   * The factors this run has shown or set up, hashed (name and value).
+   * One of them must still be on the account when the run goes on.
+   */
+  shown?: string[];
   enrolledMethods?: MfaSummary[];
   current?: MfaTransport;
-  method?: "sms" | "email" | "totp";
+  method?: MfaTransport;
   saveAsDefault?: boolean;
   ignoreDefault?: boolean;
   runsRemaining?: number;
@@ -317,9 +329,35 @@ export interface AuthWfAltCredsPolicy {
    * another device is legitimate.
    */
   magicLinkSameBrowser?: boolean;
+  /**
+   * Sign-in with a passkey on the login form. Default: on once
+   * `UserServiceConfig.passkeys` is set; without that it stays off.
+   */
+  passkey?: boolean;
   ssoProviders: SsoProvider[];
   recoveryUrl: string;
   signupUrl: string;
+}
+
+/** One request to the browser for a passkey, open until it is answered. */
+export interface AuthWfPasskeyRequest {
+  /** The server's half: checks the answer, good for one. */
+  challenge: PasskeyChallenge;
+  options: PasskeyAddOptions | PasskeyLoginOptions;
+}
+
+/** Passkey state. */
+export interface AuthWfPasskeyState {
+  /** The open request; its options are on the form as `ctx.public.passkey`. */
+  request?: AuthWfPasskeyRequest;
+  /**
+   * The passkey this login came in with. It counts as both factors, so no
+   * second one is asked for (`resolveRiskStepUp` still can). Read it in
+   * `afterLogin`.
+   */
+  signIn?: { id: string; name: string };
+  /** What came of the offer to add one after the sign-in. */
+  offered?: "added" | "declined";
 }
 
 /** Device-trust policy (login). */
@@ -492,6 +530,8 @@ export interface AuthWfOtpState {
   deliveredTo?: string;
   /** Wire channel of that delivery — only `email` constitutes an inbox proof. */
   deliveredChannel?: "email" | "sms";
+  /** The second factor that code was sent to, hashed: shown with the right code (`ctx.mfa.shown`). */
+  factor?: string;
 }
 
 /** Invite admin-side (Phase A) state. */
@@ -574,6 +614,8 @@ export interface AuthWfDefaults {
 export interface AuthWfOAuthState {
   /** The provider id (`google`, `oidc:<issuer>`, …) the subject authenticated with. */
   provider: string;
+  /** The user's id at the provider: the run ends when this link is gone. */
+  subject?: string;
   /**
    * The `FederatedLoginService.resolveUser` outcome that set `ctx.subject`.
    * `interactively-linked` is the `prove-control` completion of a `needs-link`
@@ -717,6 +759,13 @@ export interface AuthWfAddMfaState {
   /** Set by `confirm-remove-mfa` so `finish-add-mfa` can report which factor was removed. */
   removed?: MfaTransport;
   /**
+   * The account's passkeys, for the menu: one Remove each. `manage-menu` reads
+   * them anew each time.
+   */
+  passkeys?: { id: string; name: string }[];
+  /** The id of the passkey to remove, with `target: "passkey"`. */
+  passkeyId?: string;
+  /**
    * Removing a factor is currently impossible: the user has exactly one
    * confirmed (policy-allowed) factor and `mfaPolicy.mode === 'required'`.
    * Computed by `manage-menu` before its pause and mirrored to
@@ -830,7 +879,23 @@ export interface AuthWfPublicState {
    * factor under a `required` policy. The enrolled method list the menu
    * cross-references is `public.mfa.enrolledMethods`.
    */
-  manage?: { candidates?: MfaTransport[]; locked?: MfaTransport[]; removeBlocked?: boolean };
+  manage?: {
+    candidates?: MfaTransport[];
+    locked?: MfaTransport[];
+    removeBlocked?: boolean;
+    /** The account's passkeys: each has its own Remove option. */
+    passkeys?: { id: string; name: string }[];
+    /** The name of the passkey that `RemoveMfaConfirmForm` asks about. */
+    removingPasskey?: string;
+  };
+  /**
+   * The open passkey request, for the `AsPasskey` component: `add` →
+   * `navigator.credentials.create()`, `login` → `navigator.credentials.get()`,
+   * with `options` in the JSON form of WebAuthn.
+   */
+  passkey?:
+    | { kind: "add"; options: PasskeyAddOptions }
+    | { kind: "login"; options: PasskeyLoginOptions };
   /** Mirrors `ctx.defaults` — prefill source for the recovery email field. */
   defaults?: { email?: string };
   /**
@@ -940,7 +1005,8 @@ export interface AuthWfCtx {
    * The latest moment (ms since epoch) any paused state of this run may live:
    * a pause whose expiry would be later — or that would never expire — is
    * persisted with this one. Set by an invite accept once the password is set
-   * (the link's own expiry). Server-only; read by `WfTriggerProvider`.
+   * (the link's own expiry), else 24 hours after the first proof (a password, a
+   * code, a passkey, a provider). Server-only; read by `WfTriggerProvider`.
    */
   expiresBy?: number;
   // Mirrors `AuthWorkflowOpts.autoLoginOn{Invite|Recover}` onto ctx so the
@@ -976,6 +1042,7 @@ export interface AuthWfCtx {
   signup?: AuthWfSignupState; // [signup] — also the flow discriminator
   addMfa?: AuthWfAddMfaState; // [add-mfa] — also the flow discriminator
   oauth?: AuthWfOAuthState; // [oauth] — also the flow discriminator
+  passkey?: AuthWfPasskeyState; // [login + add-mfa + invite]
   pendingLink?: AuthWfPendingLinkState; // [login — federated needs-link, gates the prove-control step]
   mfaPolicy?: AuthWfMfaPolicy; // [login + invite]
   adminForm?: AuthWfAdminFormPolicy; // [invite admin]

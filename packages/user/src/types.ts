@@ -1,3 +1,5 @@
+import type { PasskeyConfig, PasskeyRecord } from "./passkey/types";
+
 export interface UserCredentials {
   id: string;
   username: string;
@@ -29,6 +31,12 @@ export interface UserCredentials {
    * `revokeSeenDevices`.
    */
   seenDevices?: TrustedDeviceRecord[];
+  /**
+   * The user's passkeys. Managed by `UserService.{add,list,rename,remove}Passkey`
+   * and `loginWithPasskey`. Absent when the user never added one. Kept by a
+   * password change or reset, like connected provider accounts.
+   */
+  passkeys?: PasskeyRecord[];
 }
 
 export interface TrustedDeviceRecord {
@@ -160,6 +168,12 @@ export interface UserServiceConfig {
    * neither an `account.verifiedEmail` nor a confirmed email MFA method.
    */
   emailField?: string;
+  /**
+   * Who this site is, for passkeys. Checked when the service is made; required
+   * by the methods that make or check a passkey request, which throw clearly
+   * without it.
+   */
+  passkeys?: PasskeyConfig;
 }
 
 export interface PasswordConfig {
@@ -292,6 +306,12 @@ export type UserAuthErrorType =
   | "MFA_REQUIRED"
   | "MFA_INVALID"
   | "MFA_NOT_CONFIGURED"
+  | "PASSKEY_INVALID"
+  | "PASSKEY_EXPIRED"
+  | "PASSKEY_ALREADY_ADDED"
+  | "PASSKEY_LIMIT_REACHED"
+  | "PASSKEY_NOT_FOUND"
+  | "LAST_SIGN_IN_METHOD"
   | "CAS_EXHAUSTED";
 
 // ---- Service results ----

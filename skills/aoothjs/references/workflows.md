@@ -79,7 +79,7 @@ export class Trigger extends WfTriggerProvider {
     return new HandleStateStrategy({
       store: waiting,
       hashHandles: true, // a copy of the table continues no run
-      defaultTtl: 60 * 60_000, // without it unfinished runs wait for ever
+      defaultTtl: 60 * 60_000, // without it unfinished runs wait for up to a day, or for ever before the first proof
     });
   }
 
@@ -89,11 +89,11 @@ export class Trigger extends WfTriggerProvider {
 }
 ```
 
-- **No `storeStrategy()` is a security hole:** the client then keeps the state, encrypted and without an expiry. A copied token of a sign-in that waits after the password makes new sessions any number of times, also after "sign out everywhere".
+- **No `storeStrategy()` is a security hole:** the client then keeps the state, encrypted. A copied token of a sign-in that waits after the password makes new sessions for 24 hours, any number of times, also after "sign out everywhere".
 - `wfStateSecret()`: needed with sessions in memory, Redis or a database, and with JWT signed by a key pair. Without it each start of a flow is a `500`. The same on all instances. It also keys the one-time codes (`pincodeSecret()` for another key).
 - `magicLinkStore()` is in memory by default: one process, 10,000 links.
 - `wfStateEncapsulatedTtlMs()`: a lifetime for the forms that the client holds (the login form, the open form of an invite). Default: none.
-- Several instances: also `lockoutShadowStore: new RateLimitStoreRedis({ redis })` in the options below, or an attacker gets each limit once per instance.
+- Several instances: also `lockoutShadowStore: new RateLimitStoreRedis({ redis })` in the options below, or an attacker gets each limit once per instance, and a recorded answer of a passkey works once more on each other one.
 
 ## Options and `deliver()`
 
@@ -123,15 +123,15 @@ export class SignIn extends AuthWorkflow {
 - **`deliver()` does nothing by default, without a warning.** The user reads "Code sent" and waits.
 - Queue the messages: an error in `deliver()` is a `500`, and the time that a provider takes tells a stranger who has an account. `deliverSkipped(skip)` is called when an anonymous request sends nothing: add an empty job there.
 
-| `message.kind`      | Sent when                                                                       | Fields besides `recipient`, `channel`, `locale?` |
-| ------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `mfa-pincode`       | second factor at the sign-in, proof in "Manage MFA"                             | `code`, `expiresInMs`                            |
-| `enroll-pincode`    | email or SMS is set up as a factor                                              | `code`, `expiresInMs`                            |
-| `recovery-pincode`  | forgotten password                                                              | `code`, `expiresInMs`                            |
-| `signup-pincode`    | sign-up (`email` only)                                                          | `code`, `expiresInMs`                            |
-| `invite-link`       | only with `inviteDelivery: "deliver"`                                           | `url`, `expiresInMs`                             |
-| `new-device-notice` | `notifyNewDevice: true`                                                         | `loginAt`, `deviceLabel?`                        |
-| `security-alert`    | a provider account was connected (`reason: "account-linked"`), or your own code | `reason`, `loginAt`, `context?`                  |
+| `message.kind`      | Sent when                                                                                                                | Fields besides `recipient`, `channel`, `locale?` |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| `mfa-pincode`       | second factor at the sign-in, proof in "Manage MFA"                                                                      | `code`, `expiresInMs`                            |
+| `enroll-pincode`    | email or SMS is set up as a factor                                                                                       | `code`, `expiresInMs`                            |
+| `recovery-pincode`  | forgotten password                                                                                                       | `code`, `expiresInMs`                            |
+| `signup-pincode`    | sign-up (`email` only)                                                                                                   | `code`, `expiresInMs`                            |
+| `invite-link`       | only with `inviteDelivery: "deliver"`                                                                                    | `url`, `expiresInMs`                             |
+| `new-device-notice` | `notifyNewDevice: true`                                                                                                  | `loginAt`, `deviceLabel?`                        |
+| `security-alert`    | a provider account was connected (`reason: "account-linked"`), a passkey was added (`"passkey-added"`), or your own code | `reason`, `loginAt`, `context?`                  |
 
 Links (`login.magicLink`, `recovery.magicLink`, `invite.magicLink`) go through the `EmailSender` of the outlet, not through `deliver()`.
 
@@ -170,13 +170,14 @@ POST /auth/trigger   { "wfs": "…", "input": { "formData": { "username": "ana",
 - `context.public.pincode.notSent` in place of `sentTo`: no code went out. Show it.
 - Forms with only a button (`authzConsent`, `concurrencyLimit`, `magicLinkConfirm`, `removeMfaConfirm`, `stepUpConfirm`): send `{ "formData": { "confirmed": "yes" } }`. With `{}` the same form comes again, without an error text. `<AsWfForm>` does it for you.
 
-| The run waits at                                | It ends after                                        |
-| ----------------------------------------------- | ---------------------------------------------------- |
-| the first form (state in the token)             | never, or `wfStateEncapsulatedTtlMs()`               |
-| a form of the recovery after the address        | `recoveryStateTtlMs`; a wrong code does not renew it |
-| a sign-in or recovery link                      | `magicLinkTtlMs`                                     |
-| an invite link and its forms up to the password | 7 days after it was sent                             |
-| everything else in the table                    | `defaultTtl`                                         |
+| The run waits at                                                         | It ends after                                        |
+| ------------------------------------------------------------------------ | ---------------------------------------------------- |
+| the first form (state in the token)                                      | never, or `wfStateEncapsulatedTtlMs()`               |
+| a form of the recovery after the address                                 | `recoveryStateTtlMs`; a wrong code does not renew it |
+| a sign-in or recovery link                                               | `magicLinkTtlMs`                                     |
+| an invite link and its forms up to the password                          | 7 days after it was sent                             |
+| everything else in the table                                             | `defaultTtl`                                         |
+| any form after the first proof (password, link, code, passkey, provider) | 24 h after that proof at the latest; no option       |
 
 Expired rows stay in the table: delete them with a job.
 
@@ -189,26 +190,27 @@ Each `resolve…()` answers one question. Rules for all:
 - **Never decide by a header, a field or a query of the request**: everybody can send it. Use the account, or the host name.
 - One rule per flow: `normalizeWfId(useWfState().schemaId)`, both from `@moostjs/event-wf`.
 
-| Method                        | Default                                                                                                                      |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `resolveAlternateCredentials` | `{ forgotPassword: true, recoveryUrl: "/recover", signup: false, signupUrl: "/signup", magicLink: false, ssoProviders: [] }` |
-| `resolveMfaPolicy`            | `{ mode: "optional", availableTransports: ["sms", "email", "totp"], issuer }`                                                |
-| `resolveGuards`               | `{ passwordInitial: true, passwordExpiry: true }`: ask for a new password                                                    |
-| `resolveEnrollment`           | `{ ensureEmail: false, ensurePhone: false }`: require a confirmed address                                                    |
-| `resolveSessionPolicy`        | `{}`. `{ concurrencyLimit: { max: 3, onLimit: "kickPrompt" } }` asks and ends the others, `"reject"` refuses the new one     |
-| `resolveFinalize`             | `{ notifyNewDevice: false, redirect: false }`, or `"home"`, `"referer"`                                                      |
-| `resolveRedirect`             | made from `finalize.redirect`                                                                                                |
-| `resolveLockout`              | `{ mode: "temporary" }`                                                                                                      |
-| `resolveDeviceTrust`          | `{ enabled: false, optIn: true, skipsMfa: true }`                                                                            |
-| `resolveRiskStepUp`           | `{ require: false }`                                                                                                         |
-| `resolvePostReset`            | `{ revokeAllSessions: true, loginUrl }`                                                                                      |
-| `resolveChangePasswordPolicy` | `{ revokeOtherSessions: true }`, `rateLimit?: { minIntervalMs }`                                                             |
+| Method                        | Default                                                                                                                                                                                                 |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resolveAlternateCredentials` | `{ forgotPassword: true, recoveryUrl: "/recover", signup: false, signupUrl: "/signup", magicLink: false, ssoProviders: [], passkey }`; `passkey` is `true` once [passkeys](passkeys.md) are switched on |
+| `resolveMfaPolicy`            | `{ mode: "optional", availableTransports: ["sms", "email", "totp"], issuer }`, and `"passkey"` in the list once they are switched on                                                                    |
+| `resolveGuards`               | `{ passwordInitial: true, passwordExpiry: true }`: ask for a new password                                                                                                                               |
+| `resolveEnrollment`           | `{ ensureEmail: false, ensurePhone: false }`: require a confirmed address                                                                                                                               |
+| `resolveSessionPolicy`        | `{}`. `{ concurrencyLimit: { max: 3, onLimit: "kickPrompt" } }` asks and ends the others, `"reject"` refuses the new one                                                                                |
+| `resolveFinalize`             | `{ notifyNewDevice: false, redirect: false }`, or `"home"`, `"referer"`                                                                                                                                 |
+| `resolveRedirect`             | made from `finalize.redirect`                                                                                                                                                                           |
+| `resolveLockout`              | `{ mode: "temporary" }`                                                                                                                                                                                 |
+| `resolveDeviceTrust`          | `{ enabled: false, optIn: true, skipsMfa: true }`                                                                                                                                                       |
+| `resolvePasskeyOffer`         | `false`. `true` [offers a passkey](passkeys.md#with-the-flows) after a sign-in                                                                                                                          |
+| `resolveRiskStepUp`           | `{ require: false }`                                                                                                                                                                                    |
+| `resolvePostReset`            | `{ revokeAllSessions: true, loginUrl }`                                                                                                                                                                 |
+| `resolveChangePasswordPolicy` | `{ revokeOtherSessions: true }`, `rateLimit?: { minIntervalMs }`                                                                                                                                        |
 
 The full list: https://aooth.moost.org/api/auth-workflow
 
 ## Sign-in
 
-Order of the forms: password (or link, or provider) → second factor → new password (expired, or `password.isInitial`; not after a provider) → confirmed address → set up a factor → terms → session limit → consent for another app.
+Order of the forms: password (or [passkey](passkeys.md), link, provider) → second factor (not after a passkey) → new password (expired, or `password.isInitial`; not after a provider or a passkey) → confirmed address → set up a factor → terms → offer of a passkey → session limit → consent for another app.
 
 - `ensureEmail` with a second factor in use costs two codes. If the factor is what you want, use `mode: "required"`.
 - The session limit needs a store that can list sessions ([auth-stores.md](auth-stores.md)). Use this one or the limit of `AuthCredential`, not both.
@@ -245,7 +247,7 @@ export class SignIn extends AuthWorkflow {
 
 **With the last two a stranger can lock any known account for good.** Only for few accounts with names that are not public.
 
-`lockoutDisclosure`: `"uniform"` shows "Account locked" for unknown names too, after the same number of tries; `"generic"` always "Invalid credentials"; `"reveal"` tells a stranger which accounts exist. The message counts per typed name, so it does not prove that the account is locked.
+`lockoutDisclosure`: `"uniform"` shows "Account locked" for unknown names too, after the same number of tries; `"generic"` always "Invalid credentials"; `"reveal"` tells a stranger which accounts exist. The message counts per typed name, so it does not prove that the account is locked. A lock set with `lockAccount()` is told to the right password only.
 
 ## One-time codes
 
@@ -272,7 +274,7 @@ A code works once, for one purpose, account and address. Above the limit of wron
 | `"required"` | must use it        | must set one up before the session                  |
 
 - An empty `availableTransports` is no way to switch off: with `"required"` it is a `500`. Use `"disabled"`.
-- **The first factor needs only the password.** Who has the password of an account without a factor sets up their own, and the owner is locked out. Let people set it up in the invite (`"required"`), or tie it to an address that you know. Tie or leave out every method: an app or a typed phone number goes around it.
+- **The first factor needs only the password.** Who has the password of an account without a factor sets up their own, and the owner is locked out. Let people set it up in the invite (`"required"`), or tie it to an address that you know. Tie or leave out every method: an app, a passkey or a typed phone number goes around it.
 
 ```ts
 import { type AuthWfCtx, AuthWorkflow, type MfaTransport } from "@aooth/auth-moost";
@@ -306,8 +308,8 @@ Then users must not be able to write that column through your API.
 - Typed addresses: `validateMfaAddress(ctx, method, value)` returns an error text or `super.validateMfaAddress(…)`.
 - No second code after an invite: `resolveEnrollPreConfirmed(ctx, method, address)` returns `!!ctx.accept && method === "email" && address === ctx.email`. Keep all three conditions.
 - The authenticator app shows `issuer` and the address or user name. Another name: `resolveTotpAccountLabel(ctx)`. It stays in the app until the user sets it up again.
-- Offer the set-up only in the profile: return `"optional"` for users with a confirmed method, else `"disabled"`.
-- Lost phone: an administrator calls `users.removeMfaMethod(id, "totp")`. A password reset does not remove a factor.
+- Offer the set-up only in the profile: return `"optional"` for users with a confirmed method or a passkey, else `"disabled"`.
+- Lost phone: an administrator calls `users.removeMfaMethod(id, "totp")`. A password reset does not remove a factor. Lost passkey: [passkeys.md](passkeys.md#a-device-is-lost).
 - You stop accepting a method: go on sending its codes. Users whose only factor it is prove it once, then set up another one. With `droppedFactorProof: "pinned-address"` a code to the known address is the proof instead: only with `"required"`, and when each offered method is email or SMS tied by `resolveEnrollAddress()`.
 
 **Manage MFA** asks for the factor (or the password, or a code to the confirmed address) before it changes anything. Cancel with `{ "wfs": "…", "input": { "action": "cancel" } }`. `data` at the end: `{ added | changed | removed: true, method }`, or `{ added: false, reason }` with `cancelled`, `no-methods-available`, `last-required-factor`, `method-locked`, `sign-in-again`. `resolveLockedMfaTransports(ctx)` returns methods that must stay, for example an address that is also the login name.

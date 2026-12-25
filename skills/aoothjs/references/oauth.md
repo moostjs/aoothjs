@@ -79,7 +79,13 @@ A missing id, secret or `stateSecret` stops the server at the start. `icon` is a
 
 ```vue
 <script setup lang="ts">
-import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atscript/vue-aooth";
+import {
+  AsConsentArray,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+} from "@atscript/vue-aooth";
 import { createDefaultTypes } from "@atscript/vue-form";
 import { AsWfForm } from "@atscript/vue-wf";
 import { api } from "./api"; // createAuthedFetch()
@@ -87,7 +93,7 @@ import { api } from "./api"; // createAuthedFetch()
 const { code, state, error } = Object.fromEntries(new URLSearchParams(location.search));
 const provider = decodeURIComponent(location.pathname.split("/").at(-2) ?? ""); // …/google/callback
 const types = createDefaultTypes();
-const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
+const components = { AsConsentArray, AsPasskey, AsPasswordRules, AsQrCode, AsSsoProviders };
 </script>
 
 <template>
@@ -113,10 +119,10 @@ const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders }
 ## Connected accounts
 
 - The address belongs to a user already: the user proves it with the password, or with a code to the confirmed email or phone factor; with neither the sign-in fails. No code to write; forms `proveControl`, `proveControlOtp`. Other rules: `emailMatch` in [idp.md](idp.md#policy).
-- Settings page: a **navigation** (no `fetch`) to `GET /auth/oauth/google/link?redirect=/settings`. `GET /auth/oauth/identities` lists, `DELETE /auth/oauth/:provider/:subject` disconnects and **ends all sessions**. `409 LAST_SIGN_IN_METHOD` when there is no password.
+- Settings page: a **navigation** (no `fetch`) to `GET /auth/oauth/google/link?redirect=/settings`. `GET /auth/oauth/identities` lists, `DELETE /auth/oauth/:provider/:subject` disconnects and **ends all sessions**. `409 LAST_SIGN_IN_METHOD` when there is no password and no passkey.
 - **The link route asks for no password:** one minute at an unlocked laptop connects a stranger's account for good. Override `link()` in a subclass of `OAuthController`, and ask for a fresh sign-in: https://aooth.moost.org/moost/oauth-linking#connect
 - It works only in the live session that started it: `401` or `403 AOOTH_SESSION_REQUIRED` otherwise. The owner gets a `security-alert` with `reason: "account-linked"`, through `deliver()`.
-- **A new password disconnects nothing.** After a theft, and when you delete a user: `accounts.deleteAllForUser(userId)`.
+- **A new password disconnects nothing.** But a sign-in that still waits at a form ends when its provider account was disconnected. After a theft, and when you delete a user: `accounts.deleteAllForUser(userId)`.
 
 ## Company SSO and SAML
 

@@ -44,7 +44,8 @@ describe("default form .as models", () => {
     expect(password.metadata.get("meta.required")).toBeTruthy();
     expect(password.metadata.get("ui.form.type")).toBe("password");
     expect(password.metadata.get("meta.sensitive")).toBe(true);
-    expect(username.metadata.get("ui.form.autocomplete")).toBe("username");
+    // `webauthn`: the browser lists passkeys in the autofill of this field.
+    expect(username.metadata.get("ui.form.autocomplete")).toBe("username webauthn");
     expect(password.metadata.get("ui.form.autocomplete")).toBe("current-password");
   });
 

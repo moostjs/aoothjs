@@ -115,6 +115,7 @@ class Capturing extends FlowWorkflow {
             ? { kind: "linked", userId: seams.federatedCandidate }
             : { kind: "needs-link", candidateUserId: seams.federatedCandidate },
         linkIdentity: async () => undefined,
+        isLinked: async () => true,
         touchLogin: async () => undefined,
       },
     } as unknown as OAuthRuntime);

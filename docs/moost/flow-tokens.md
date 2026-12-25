@@ -17,12 +17,12 @@ After a link was opened, the token from the address is only the first one. Remov
 
 ## Where the state is {#where}
 
-|                                                                                                                                     | The state is                                                                            | The token                                           |
-| ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| until the first form was answered well: the password, the address of a recovery or sign-up, the proof in [Manage MFA](./manage-mfa) | encrypted in the token. So nothing is stored for people who only look at the login page | works more than once, and never expires             |
-| from then on                                                                                                                        | in [your table](./flow-setup#state)                                                     | works for one answer. A wrong answer keeps it alive |
+|                                                                                                                                     | The state is                                                                            | The token                                                        |
+| ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| until the first form was answered well: the password, the address of a recovery or sign-up, the proof in [Manage MFA](./manage-mfa) | encrypted in the token. So nothing is stored for people who only look at the login page | works more than once, and does not expire before the first proof |
+| from then on                                                                                                                        | in [your table](./flow-setup#state)                                                     | works for one answer. A wrong answer keeps it alive              |
 
-This is so **with** `storeStrategy()` in your `Trigger`. Without it the first row is true until the end, and that is [not safe](./flow-setup#state). A [flow of your own](./trigger#own-flow) stays in the first row until a step calls `swapStrategy("store")`.
+This is so **with** `storeStrategy()` in your `Trigger`. Without it the state stays with the client until the end, and that is [not safe](./flow-setup#state). A [flow of your own](./trigger#own-flow) stays in the first row until a step calls `swapStrategy("store")`.
 
 You see it in the token: `encapsulated.…` is held by the client, `store.…` by your table. Do not build on more than that.
 
@@ -47,10 +47,11 @@ In a step of your own that checks a secret, call [`renewStateToken()`](./custom-
 | each form of a [recovery](./recovery), after the address was sent                           | after an hour, `recoveryStateTtlMs`. A wrong code does not start it again, a reload does                            |
 | a [sign-in or recovery link](./magic-link-flow), and its form "Continue as …"               | after 15 minutes, `magicLinkTtlMs`                                                                                  |
 | everything else in your table: second factor, terms, sign-up, profile pages, your own flows | after the [`defaultTtl`](https://moost.org/wf/state#how-long-a-run-can-wait) that you give to `HandleStateStrategy` |
-| a form whose state the client holds                                                         | never                                                                                                               |
+| any form after the first proof: a password, a link, a code, a passkey, a provider           | 24 hours after that proof at the latest. The next form does not start it again                                      |
+| a form whose state the client holds, before that                                            | never                                                                                                               |
 
 ::: warning Give `defaultTtl`
-Without it, sign-ins that nobody finished wait for ever. An hour is a good value. Expired rows are not deleted by themselves: see [the list for production](./setup#production).
+Without it, sign-ins that nobody finished wait up to 24 hours, and forms before the first proof for ever. An hour is a good value. Expired rows are not deleted by themselves: see [the list for production](./setup#production).
 :::
 
 A [code](./codes) has a shorter life of its own. For a step that you add, `@StepTTL(ms)` from `@moostjs/event-wf` sets the time. It does not change the times of invites and recoveries in this table.

@@ -41,7 +41,7 @@ export default defineConfig({
 Then run `npx asc`, and add `WfState` to the list of `syncSchema()` in `src/db.ts`. Keep all models in that one list: a table that is missing there [is deleted](/guide/atscript-db).
 
 ::: danger Without a store a waiting sign-in can be used again
-By default the client keeps the state of its run, encrypted, and it has no expiry. Somebody who copies the token of a sign-in that waits after the password, at the terms for example, can finish it any number of times. Each time makes a new session, also after "sign out everywhere". Only a new password, a lock or a deactivated account stops it.
+By default the client keeps the state of its run, encrypted. Somebody who copies the token of a sign-in that waits after the password, at the terms for example, can finish it any number of times in the 24 hours after the password. Each time makes a new session, also after "sign out everywhere". Only a new password, a lock or a deactivated account stops it. A sign-in also stops when what it stands on is removed from the account: the [passkey](./passkeys), the [provider](./oauth-linking), the second factor that was shown or set up, or the trusted device.
 :::
 
 ## 2. The trigger: secret, store, links {#trigger}
@@ -203,7 +203,7 @@ super({ lockoutShadowStore: counters }, users, auth, consents);
 By default the counters are in memory, 50,000 of them. `createShadowStore(200_000)` makes a bigger one for a single process. A store of your own needs `get`, `expire` and `reset`.
 
 ::: warning Do not build this store with your own `evictLast`
-The store holds the counters for wrong codes, sent codes and links next to the locks. If a flood of made-up names can push these out, an attacker guesses codes without a limit. `createShadowStore()` and Redis keep them.
+The store holds the counters for wrong codes, sent codes and links, and the used [passkey](./passkeys) answers, next to the locks. If a flood of made-up names can push these out, an attacker guesses codes without a limit. `createShadowStore()` and Redis keep them.
 :::
 
 ## Next steps

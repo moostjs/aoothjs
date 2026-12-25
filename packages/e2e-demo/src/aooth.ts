@@ -69,6 +69,7 @@ export function createAooth({ tables, env }: AppAuthOptions): AppAuth {
     handleFields: handles.handleFields,
   });
 
+  const publicUrl = new URL(env.PUBLIC_URL);
   const userService = new UserService<DemoUser>(userStore, {
     // The `@aooth.user.email` column the store uses for handle lookups: signup
     // and invites write the email there, and `getCorrespondenceEmail` falls
@@ -116,6 +117,13 @@ export function createAooth({ tables, env }: AppAuthOptions): AppAuth {
     // The `device-trust` login variant relies on this; without a secret the
     // workflow throws on `issueTrustedDevice` and the MFA step never finishes.
     deviceTrust: { secret: env.JWT_SECRET },
+    // From the address in the browser (`localhost` by default), so a run behind
+    // an https tunnel (`PUBLIC_URL`) has passkeys too.
+    passkeys: {
+      rpId: publicUrl.hostname,
+      rpName: "Aooth demo",
+      origins: [publicUrl.origin],
+    },
   });
 
   // Stateful, enumerable credential store backed by the app's SQLite DB. A

@@ -4,7 +4,7 @@ description: Decide who needs a second factor and which kinds you accept, know w
 
 # Two-Factor Sign-In
 
-A second factor is a code from an authenticator app, or one sent by email or SMS. You decide who needs one with one method:
+A second factor is a code from an authenticator app, one sent by email or SMS, or a [passkey](./passkeys). You decide who needs one with one method:
 
 ```ts
 // src/sign-in.ts
@@ -30,7 +30,7 @@ export class SignIn extends AuthWorkflow {
 | `"optional"` (default) | must use it          | sees "Set up two-factor authentication" at every sign-in, and may skip it |
 | `"required"`           | must use it          | must set one up before the session starts                                 |
 
-- `availableTransports` lists what you accept: `"totp"` (authenticator app), `"email"`, `"sms"`. The default is all three.
+- `availableTransports` lists what you accept: `"totp"` (authenticator app), `"email"`, `"sms"`, `"passkey"`. The default is the first three, and passkeys once they are [switched on](./passkeys#set-up).
 - `"email"` and `"sms"` send nothing until you write [`deliver()`](./flow-setup#deliver). The limits of these codes are on [One-Time Codes](./codes).
 - To turn it off, use `"disabled"`. With `"required"` and an empty list nobody without a factor can sign in: the answer is a `500`.
 - A user with several factors is asked for the default one, and can switch to another.
@@ -76,7 +76,7 @@ export class SignIn extends AuthWorkflow {
 
 A password alone is now worth nothing without the mailbox. If you close the mailbox of somebody who leaves, they cannot sign in any more. [End their open sessions](/auth/sessions#revoking-sessions) too. For this to be true:
 
-- **Tie every method that you offer.** An app, or a phone number that the user types, goes around it. Offer the app only on the profile page, where the user shows a factor first: [one rule per flow](./flow-policies#which-flow).
+- **Tie every method that you offer.** An app, a passkey, or a phone number that the user types, goes around it. Offer these only on the profile page, where the user shows a factor first: [one rule per flow](./flow-policies#which-flow).
 - **Only you may change the address.** Do not let users write the `email` column [through your API](/guide/atscript-db#http).
 - **The mailbox becomes the key.** Password resets usually go there as well, so whoever reads it can set the password and get the code.
 - If you return `"collect"` or an empty text, the user types an address. For that reason the example throws.
@@ -103,7 +103,7 @@ If you do not want the question at every sign-in, turn it off for users without 
 protected override async resolveMfaPolicy(ctx: AuthWfCtx) {
   const policy = await super.resolveMfaPolicy(ctx);
   const user = ctx.subject ? await this.users.getUser(ctx.subject) : undefined;
-  const hasFactor = user?.mfa.methods.some((method) => method.confirmed);
+  const hasFactor = user?.passkeys?.length || user?.mfa.methods.some((method) => method.confirmed);
   return { ...policy, mode: hasFactor ? ("optional" as const) : ("disabled" as const) };
 }
 ```
@@ -136,7 +136,7 @@ A password reset does not take away the second factor. An administrator removes 
 await users.removeMfaMethod(userId, "totp"); // or "email", "sms"
 ```
 
-At the next sign-in the user sets up a new one, and the [warning above](#first-factor) applies again.
+For a lost passkey see [A device is lost](./passkeys#lost-device). At the next sign-in the user sets up a new one, and the [warning above](#first-factor) applies again.
 
 ## Next steps
 

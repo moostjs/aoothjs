@@ -1,8 +1,28 @@
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { UserAuthError } from "./errors";
 import { verifyTotpCode } from "./mfa/totp";
 import { PasswordHasher, scryptCost } from "./password/hasher";
+import { checkPasskeyConfig } from "./passkey/config";
+import { passkeyInvalid } from "./passkey/refusal";
+import type {
+  PasskeyAddOptions,
+  PasskeyAnswer,
+  PasskeyChallenge,
+  PasskeyConfig,
+  PasskeyDescriptor,
+  PasskeyInfo,
+  PasskeyLoginOptions,
+  PasskeyLoginResult,
+  PasskeyRecord,
+  PasskeyRequest,
+} from "./passkey/types";
+import {
+  checkPasskeySignature,
+  PASSKEY_ALGORITHMS,
+  readPasskeyAssertion,
+  verifyPasskeyRegistration,
+} from "./passkey/verify";
 import { normalizePolicies, PasswordPolicy } from "./password/policy";
 import type {
   DeepPartial,
@@ -32,6 +52,7 @@ interface ResolvedConfig {
   clock: () => number;
   deviceTrust?: { secret: string };
   emailField?: string;
+  passkeys?: PasskeyConfig;
 }
 
 /** The lockout when `UserServiceConfig.lockout` is omitted: 10 failures lock for 15 minutes. */
@@ -58,6 +79,7 @@ function resolveConfig(config?: UserServiceConfig): ResolvedConfig {
     clock: config?.clock ?? Date.now,
     ...(config?.deviceTrust && { deviceTrust: config.deviceTrust }),
     ...(config?.emailField && { emailField: config.emailField }),
+    ...(config?.passkeys && { passkeys: checkPasskeyConfig(config.passkeys) }),
   };
 }
 
@@ -71,6 +93,21 @@ const DEVICE_TRUST_SEPARATOR = ".";
 // (smallest `expiresAt`) are evicted on `addSeenDevice`. Exported so callers
 // that pass an explicit cap (e.g. the auth-moost opts merge) share one default.
 export const SEEN_DEVICES_DEFAULT_CAP = 5;
+
+// ---- passkey limits ----
+/** `mfa.defaultMethod` of an account that wants to be asked for a passkey first. */
+const PASSKEY_FACTOR = "passkey";
+/** The most passkeys an account can have. */
+export const MAX_PASSKEYS = 20;
+const MAX_PASSKEY_NAME = 100;
+/** How long a sign-in form may wait with its challenge: the browser's autofill starts with the form. */
+const PASSKEY_FORM_TTL_MS = 60 * 60_000;
+/** The same for a user who is in the middle of a step: adding, second factor, proof. */
+const PASSKEY_STEP_TTL_MS = 10 * 60_000;
+/** How long a used challenge is remembered after its end (clocks of several instances). */
+const PASSKEY_USED_GRACE_MS = 60_000;
+/** Compare-and-set rounds: an answer is good once, so a lost round must not cost it. */
+const PASSKEY_CAS = { maxAttempts: 10 };
 
 function signDeviceTrust(secret: string, payload: string): string {
   return createHmac("sha256", secret).update(payload).digest("hex");
@@ -318,6 +355,11 @@ export class UserService<T extends object = object> {
    * it is right, so of any number of parallel guesses at most
    * `lockout.threshold` are ever checked — the rest get `LOCKED`.
    *
+   * A lock set with {@link lockAccount} is told to the right password only: a
+   * wrong one throws `INVALID_CREDENTIALS`, and so does every password once
+   * `lockout.threshold` wrong ones were checked during the lock. Wrong
+   * passwords never change such a lock.
+   *
    * A right password whose stored hash cost less than the configured scrypt
    * parameters is hashed again with those (the password stays the same:
    * `lastChanged`, history, sessions and trusted devices are not touched).
@@ -327,6 +369,10 @@ export class UserService<T extends object = object> {
    * a caller that completes the sign-in later (MFA, a forced password change …)
    * and calls `recordLogin(id)` only then, so an abandoned attempt records
    * no login. `firstLogin` is reported either way.
+   *
+   * `mfaRequired`: the account has a confirmed MFA method or a passkey, so the
+   * password alone is not enough ({@link verifyMfa}, or
+   * {@link passkeyLoginOptions} with the user's id).
    */
   async login(
     handle: string,
@@ -341,7 +387,7 @@ export class UserService<T extends object = object> {
     // read.
     let attempt: Attempt<T>;
     try {
-      attempt = await this.takeAttempt(found?.id ?? NO_ACCOUNT_ID, lockoutOverride);
+      attempt = await this.takeAttempt(found?.id ?? NO_ACCOUNT_ID, lockoutOverride, PASSWORD);
     } catch (err) {
       await this.burnPasswordHash(password);
       throw err;
@@ -350,8 +396,9 @@ export class UserService<T extends object = object> {
 
     if (await this.isPasswordOf(user, password)) {
       await this.releaseAttempt(user.id, attempt);
+      if (attempt.lockedByHand) throw lockedError(user.account);
       await this.upgradeHash(user, password);
-      const mfaRequired = this.hasConfirmedMfaMethods(user.mfa);
+      const mfaRequired = this.hasConfirmedMfaMethods(user.mfa) || !!user.passkeys?.length;
       // Read before the stamp below overwrites it.
       const firstLogin = !user.account.lastLogin;
       if (opts?.recordLogin === false) return { user, mfaRequired, firstLogin };
@@ -432,19 +479,21 @@ export class UserService<T extends object = object> {
    * count and the lockout with {@link login}: a wrong password throws
    * `INVALID_CREDENTIALS` and counts (with `details.lockEnds` when it locked
    * the account), a locked or inactive account throws `LOCKED` / `INACTIVE`
-   * without checking it. A right one counts nothing and records no login.
-   * Returns the account row.
+   * without checking it. A lock set with {@link lockAccount} is told to the
+   * right password only, as in {@link login}. A right one counts nothing and
+   * records no login. Returns the account row.
    */
   async reauthenticate(
     id: string,
     password: string,
     lockoutOverride?: Partial<LockoutConfig>,
   ): Promise<UserCredentials & T> {
-    const attempt = await this.takeAttempt(id, lockoutOverride);
+    const attempt = await this.takeAttempt(id, lockoutOverride, PASSWORD);
     if (!(await this.isPasswordOf(attempt.user, password))) {
       return this.failAttempt(id, attempt, "INVALID_CREDENTIALS");
     }
     await this.releaseAttempt(id, attempt);
+    if (attempt.lockedByHand) throw lockedError(attempt.user.account);
     return attempt.user;
   }
 
@@ -620,7 +669,8 @@ export class UserService<T extends object = object> {
    * Refresh a pending invitation — a re-invite or a resend — in ONE
    * compare-and-set write: applies `patch` (the new link marker
    * `account.inviteNonce` and, for a re-invite, its roles, extras, issuer and
-   * app context) only while the row is still pending. A row whose invite link
+   * app context) only while the row is still pending. Passkeys that a holder of
+   * an earlier link added are dropped. A row whose invite link
    * was already used to set a password starts the acceptance over in the same
    * write: a fresh random initial password, no MFA methods, no trusted devices
    * and no `account.verifiedEmail` (an earlier link holder may have proven an
@@ -642,7 +692,11 @@ export class UserService<T extends object = object> {
     await this.store.withCas(id, (user) => {
       refreshed = user.account.pendingInvitation === true;
       if (!refreshed) return null;
-      if (user.password.isInitial) return { set: patch };
+      // Of an earlier link holder: each one is a full sign-in.
+      const passkeys: Pick<UserCredentials, "passkeys"> | undefined = user.passkeys?.length
+        ? { passkeys: [] }
+        : undefined;
+      if (user.password.isInitial) return { set: { ...patch, ...passkeys } };
       return {
         set: {
           ...patch,
@@ -651,6 +705,7 @@ export class UserService<T extends object = object> {
           // `null` in a patch unsets the field (store contract).
           account: { ...account, verifiedEmail: null as unknown as string },
           ...(user.trustedDevices?.length ? { trustedDevices: [] } : {}),
+          ...passkeys,
         },
       };
     });
@@ -730,11 +785,16 @@ export class UserService<T extends object = object> {
     if (!found) throw new UserAuthError("NOT_FOUND");
   }
 
+  /**
+   * Lock the account for `duration` ms, or until {@link unlockAccount}. The
+   * failed-attempt count starts over: it bounds how many passwords are checked
+   * during the lock ({@link login}).
+   */
   async lockAccount(id: string, reason: string, duration?: number): Promise<void> {
     const lockEnds = duration ? this.config.clock() + duration : 0;
     const found = await this.store.update(id, {
       set: {
-        account: { locked: true, lockReason: reason, lockEnds },
+        account: { locked: true, lockReason: reason, lockEnds, failedLoginAttempts: 0 },
       },
     });
     if (!found) throw new UserAuthError("NOT_FOUND");
@@ -865,9 +925,17 @@ export class UserService<T extends object = object> {
     );
   }
 
+  /**
+   * The factor to ask for first: the name of an MFA method, or `"passkey"` for
+   * the account's passkeys. `""` clears it.
+   */
   async setDefaultMfaMethod(id: string, name: string): Promise<void> {
     await this.store.withCas(id, (user) => {
-      if (name && !user.mfa.methods.some((m) => m.name === name)) {
+      const has =
+        name === PASSKEY_FACTOR
+          ? !!user.passkeys?.length
+          : user.mfa.methods.some((m) => m.name === name);
+      if (name && !has) {
         throw new UserAuthError("MFA_NOT_CONFIGURED");
       }
       return { set: { mfa: { defaultMethod: name, autoSend: false } } };
@@ -1207,6 +1275,342 @@ export class UserService<T extends object = object> {
     return !!this.config.deviceTrust?.secret;
   }
 
+  // ---- passkeys ----
+
+  /**
+   * Start adding a passkey to an account. Send `options` to the browser, for
+   * `navigator.credentials.create()`; keep `challenge` on the server and give it
+   * to {@link addPasskey} with the answer. It is good for 10 minutes.
+   *
+   * Only do this for a user who has just proven who they are: a passkey stays
+   * after a new password. The browser stores the user `id` with the passkey, so
+   * the ids must not be personal data (such as an email address).
+   *
+   * For an invited account, whoever holds the link proves that much: check that
+   * the link is current, and that `challenge.inviteNonce` is the link's.
+   *
+   * Throws `PASSKEY_LIMIT_REACHED` when the account has 20 already.
+   */
+  async passkeyAddOptions(id: string): Promise<PasskeyRequest<PasskeyAddOptions>> {
+    const { rpId, rpName } = this.requirePasskeyConfig();
+    const user = await this.getUser(id);
+    if ((user.passkeys?.length ?? 0) >= MAX_PASSKEYS) {
+      throw new UserAuthError("PASSKEY_LIMIT_REACHED");
+    }
+    const handle = Buffer.from(user.id);
+    if (handle.length > 64) {
+      throw new Error("UserService: passkeys need user ids of at most 64 bytes");
+    }
+    const inviteNonce = openInvite(user);
+    const challenge: PasskeyChallenge = {
+      ...this.newPasskeyChallenge("add", id),
+      ...(inviteNonce !== undefined && { inviteNonce }),
+    };
+    return {
+      challenge,
+      options: {
+        rp: { id: rpId, name: rpName },
+        user: {
+          id: handle.toString("base64url"),
+          name: user.username,
+          displayName: user.username,
+        },
+        challenge: challenge.value,
+        pubKeyCredParams: PASSKEY_ALGORITHMS.map((alg) => ({ type: "public-key", alg })),
+        timeout: PASSKEY_STEP_TTL_MS,
+        excludeCredentials: passkeyDescriptors(user),
+        authenticatorSelection: {
+          residentKey: "required",
+          requireResidentKey: true,
+          userVerification: "required",
+        },
+        attestation: "none",
+      },
+    };
+  }
+
+  /**
+   * Check the browser's answer to {@link passkeyAddOptions} and add the passkey
+   * to the account. `name` is what the user calls it (cut at 100 characters,
+   * `"Passkey"` when empty). The first factor of an account (no passkey and no
+   * confirmed MFA method before) empties its trusted devices, as the first MFA
+   * method does. Like the MFA methods, it does not ask whether the account may
+   * sign in, so an invited user can add one.
+   *
+   * Throws `PASSKEY_INVALID` for an answer that is not right,
+   * `PASSKEY_EXPIRED` for a late or used challenge (start again),
+   * `PASSKEY_ALREADY_ADDED`, and `PASSKEY_LIMIT_REACHED`. Adds that run at once
+   * are all kept; one that lost to ten other writes of the account in a row
+   * answers `CAS_EXHAUSTED`.
+   *
+   * For an invited account the options hold as long as its invite: once it was
+   * sent again, claimed by another run or accepted in between, the answer is
+   * refused (`PASSKEY_INVALID`), so that nobody with an old link keeps a way in.
+   */
+  async addPasskey(id: string, answer: PasskeyAnswer & { name: string }): Promise<PasskeyInfo> {
+    const config = this.requirePasskeyConfig();
+    const challenge = this.openPasskeyChallenge(answer.challenge, "add");
+    if (challenge.userId !== id) throw passkeyInvalid("challenge");
+    const added = verifyPasskeyRegistration(answer.response, challenge.value, config);
+    await this.usePasskeyChallenge(challenge, answer);
+
+    const passkey: PasskeyRecord = {
+      ...added,
+      name: passkeyName(answer.name),
+      createdAt: this.config.clock(),
+    };
+    await this.store.withCas(
+      id,
+      (user) => {
+        if (challenge.inviteNonce !== openInvite(user)) throw passkeyInvalid("challenge");
+        const passkeys = user.passkeys ?? [];
+        if (passkeys.some((p) => p.id === passkey.id)) {
+          throw new UserAuthError("PASSKEY_ALREADY_ADDED");
+        }
+        if (passkeys.length >= MAX_PASSKEYS) throw new UserAuthError("PASSKEY_LIMIT_REACHED");
+        const first = passkeys.length === 0 && !this.hasConfirmedMfaMethods(user.mfa);
+        return {
+          set: {
+            passkeys: [...passkeys, passkey],
+            ...(first && user.trustedDevices?.length ? { trustedDevices: [] } : {}),
+          },
+        };
+      },
+      PASSKEY_CAS,
+    );
+    return passkeyInfo(passkey);
+  }
+
+  /**
+   * Start a sign-in with a passkey. Send `options` to the browser, for
+   * `navigator.credentials.get()`; keep `challenge` on the server and give it to
+   * {@link loginWithPasskey} with the answer.
+   *
+   * - Without `id`: the browser offers the passkeys it has for this site, and
+   *   its answer names the user. For a sign-in form; good for one hour, because
+   *   the form may wait.
+   * - With `id`: only a passkey of this user is accepted. For a second factor,
+   *   or a proof before a change; good for 10 minutes. Throws
+   *   `PASSKEY_NOT_FOUND` when the user has none. The options list the user's
+   *   passkeys, so ask for them only once the user has proven something:
+   *   for a name that anybody can type they would tell whether it has an account.
+   *   An `undefined` id is the first case, not an error: make sure that you have
+   *   one, or any account's passkey passes as this user's second factor.
+   */
+  async passkeyLoginOptions(id?: string): Promise<PasskeyRequest<PasskeyLoginOptions>> {
+    const { rpId } = this.requirePasskeyConfig();
+    const allowCredentials = id === undefined ? [] : passkeyDescriptors(await this.getUser(id));
+    // To the browser an empty list means "any passkey".
+    if (id !== undefined && allowCredentials.length === 0) {
+      throw new UserAuthError("PASSKEY_NOT_FOUND");
+    }
+    const challenge = this.newPasskeyChallenge("login", id);
+    return {
+      challenge,
+      options: {
+        challenge: challenge.value,
+        timeout: challenge.expiresAt - this.config.clock(),
+        rpId,
+        allowCredentials,
+        userVerification: "required",
+      },
+    };
+  }
+
+  /**
+   * Sign in with a passkey: checks the browser's answer to
+   * {@link passkeyLoginOptions}, then the account as {@link login} does
+   * (`INACTIVE`, also for a pending invitation, or `LOCKED`; a lapsed timed lock
+   * is lifted), and stamps the sign-in ({@link recordLogin}) with the use of the
+   * passkey in one write.
+   *
+   * The device has asked for a fingerprint, a face or a PIN, always. So a
+   * passkey is two factors, and `mfaRequired` is `false` whatever other factors
+   * the account has.
+   *
+   * Throws `PASSKEY_EXPIRED` for a late or used challenge, and `PASSKEY_INVALID`
+   * for everything else that is wrong with the answer, an unknown account
+   * included: show one text, log `details.reason`. The state of the account is
+   * told only to somebody whose passkey was right. A refused passkey does NOT
+   * count towards the lock, unlike a wrong password or code: nobody can guess
+   * one, and counting would let strangers lock an account.
+   *
+   * For a second factor, or a proof before a change, compare `user.id` of the
+   * result with the user you are asking.
+   *
+   * `opts.recordLogin: false` checks without stamping the sign-in, as in
+   * {@link login}: for a second factor or a proof, or a sign-in that is
+   * completed later with `recordLogin(id)`.
+   */
+  async loginWithPasskey(
+    answer: PasskeyAnswer,
+    opts?: { recordLogin?: boolean },
+  ): Promise<PasskeyLoginResult<T>> {
+    const config = this.requirePasskeyConfig();
+    const challenge = this.openPasskeyChallenge(answer.challenge, "login");
+    const assertion = readPasskeyAssertion(answer.response, challenge.value, config);
+    const id = assertion.userHandle ?? challenge.userId;
+    if (id === undefined) throw passkeyInvalid("unknown");
+    if (challenge.userId !== undefined && challenge.userId !== id) {
+      throw passkeyInvalid("challenge");
+    }
+    const found = await this.store.findById(id);
+    // The id again: a database may compare text loosely.
+    const passkey =
+      found?.id === id ? found.passkeys?.find((p) => p.id === assertion.id) : undefined;
+    if (!passkey) throw passkeyInvalid("unknown");
+    checkPasskeySignature(passkey, assertion);
+    await this.usePasskeyChallenge(challenge, answer);
+
+    // Everything else is decided on the row the write is based on.
+    let result!: PasskeyLoginResult<T>;
+    await this.store.withCas(
+      id,
+      (user) => {
+        const lapsed = this.requireUsable(user.account).expired;
+        const current = user.passkeys?.find((p) => p.id === passkey.id);
+        if (current?.publicKey !== passkey.publicKey) throw passkeyInvalid("unknown");
+        const now = this.config.clock();
+        const used: PasskeyRecord = {
+          ...current,
+          signCount: assertion.signCount,
+          backedUp: assertion.backedUp,
+          lastUsedAt: now,
+        };
+        const passkeys = user.passkeys!.map((p) => (p === current ? used : p));
+        const account = {
+          ...(lapsed && LIFTED_LOCK),
+          ...(opts?.recordLogin !== false && { lastLogin: now, failedLoginAttempts: 0 }),
+        };
+        result = {
+          user: { ...user, passkeys, account: { ...user.account, ...account } },
+          mfaRequired: false,
+          firstLogin: !user.account.lastLogin,
+          passkey: passkeyInfo(used),
+          signCountWentBack:
+            (assertion.signCount > 0 || current.signCount > 0) &&
+            assertion.signCount <= current.signCount,
+        };
+        return { set: { passkeys, ...(Object.keys(account).length > 0 && { account }) } };
+      },
+      PASSKEY_CAS,
+    );
+    if (result.signCountWentBack) {
+      console.warn(
+        `[aooth] The signature counter of a passkey of user ${id} did not go up: it may have been copied.`,
+      );
+    }
+    return result;
+  }
+
+  /** The passkeys of an account, oldest first, without their keys. */
+  async listPasskeys(id: string): Promise<PasskeyInfo[]> {
+    return ((await this.getUser(id)).passkeys ?? []).map(passkeyInfo);
+  }
+
+  /** Rename a passkey (as in {@link addPasskey}). Throws `PASSKEY_NOT_FOUND` for one the account does not have. */
+  async renamePasskey(id: string, passkeyId: string, name: string): Promise<void> {
+    await this.store.withCas(
+      id,
+      ({ passkeys }) => {
+        if (!passkeys?.some((p) => p.id === passkeyId)) {
+          throw new UserAuthError("PASSKEY_NOT_FOUND");
+        }
+        const renamed = passkeyName(name);
+        return {
+          set: {
+            passkeys: passkeys.map((p) => (p.id === passkeyId ? { ...p, name: renamed } : p)),
+          },
+        };
+      },
+      PASSKEY_CAS,
+    );
+  }
+
+  /**
+   * Remove a passkey. Returns `false` when the account does not have it.
+   *
+   * The last passkey of an account that has no password of its own (made by an
+   * invite or a provider sign-in, `password.isInitial`) stays, with
+   * `LAST_SIGN_IN_METHOD`: nobody could sign in any more. The service cannot see
+   * other ways in, such as a linked provider account: say
+   * `hasOtherSignIn: true` when there is one. The rule holds for removals that
+   * run at once.
+   *
+   * With `unless`, nothing is removed (`false`) when it answers `true` for the
+   * record the write is based on, as in {@link removeMfaMethod}.
+   *
+   * It does not end sessions: call `AuthCredential.revokeAllForUser(id)` (or
+   * end the other ones) for a passkey that was lost.
+   */
+  async removePasskey(
+    id: string,
+    passkeyId: string,
+    opts?: { hasOtherSignIn?: boolean; unless?: (user: UserCredentials) => boolean },
+  ): Promise<boolean> {
+    let removed = false;
+    await this.store.withCas(
+      id,
+      (user) => {
+        const passkeys = user.passkeys ?? [];
+        const rest = passkeys.filter((p) => p.id !== passkeyId);
+        removed = rest.length < passkeys.length && !opts?.unless?.(user);
+        if (!removed) return null;
+        if (rest.length === 0 && user.password.isInitial && !opts?.hasOtherSignIn) {
+          throw new UserAuthError("LAST_SIGN_IN_METHOD");
+        }
+        const mfa: Pick<DeepPartial<UserCredentials>, "mfa"> | undefined =
+          rest.length === 0 && user.mfa.defaultMethod === PASSKEY_FACTOR
+            ? { mfa: { defaultMethod: "" } }
+            : undefined;
+        return { set: { passkeys: rest, ...mfa } };
+      },
+      PASSKEY_CAS,
+    );
+    return removed;
+  }
+
+  private requirePasskeyConfig(): PasskeyConfig {
+    const config = this.config.passkeys;
+    if (!config) throw new Error("UserService: config.passkeys is required to use passkeys");
+    return config;
+  }
+
+  private newPasskeyChallenge(
+    purpose: PasskeyChallenge["purpose"],
+    userId: string | undefined,
+  ): PasskeyChallenge {
+    const ttl = userId === undefined ? PASSKEY_FORM_TTL_MS : PASSKEY_STEP_TTL_MS;
+    return {
+      value: randomBytes(32).toString("base64url"),
+      purpose,
+      ...(userId !== undefined && { userId }),
+      expiresAt: this.config.clock() + ttl,
+    };
+  }
+
+  /** `challenge`, when it is still good and was made for `purpose`. */
+  private openPasskeyChallenge(
+    challenge: PasskeyChallenge | undefined,
+    purpose: PasskeyChallenge["purpose"],
+  ): PasskeyChallenge {
+    if (!challenge?.value || !(this.config.clock() < challenge.expiresAt)) {
+      throw new UserAuthError("PASSKEY_EXPIRED");
+    }
+    if (challenge.purpose !== purpose) throw passkeyInvalid("challenge");
+    return challenge;
+  }
+
+  /** Use `challenge` up, after a right answer: of any number of requests with it, one passes. */
+  private async usePasskeyChallenge(
+    challenge: PasskeyChallenge,
+    { uses }: PasskeyAnswer,
+  ): Promise<void> {
+    const key = createHash("sha256").update(challenge.value).digest("base64url");
+    const ttl = challenge.expiresAt - this.config.clock() + PASSKEY_USED_GRACE_MS;
+    if ((await uses.hit(`passkey:${key}`, ttl)) !== 1) throw new UserAuthError("PASSKEY_EXPIRED");
+  }
+
   // ---- correspondence email ----
 
   /**
@@ -1391,6 +1795,20 @@ export class UserService<T extends object = object> {
     });
   }
 
+  /** Whether a lock set with {@link lockAccount} holds. */
+  private isLockedByHand(account: UserCredentials["account"]): boolean {
+    const { locked, expired, byAttempts } = this.getLockStatus(account);
+    return locked && !expired && !byAttempts;
+  }
+
+  /** Throw `INACTIVE` / `LOCKED` for an account that may not sign in, else its lock status (none, or lapsed). */
+  private requireUsable(account: UserCredentials["account"]): LockStatus {
+    if (!account.active) throw new UserAuthError("INACTIVE");
+    const status = this.getLockStatus(account);
+    if (status.locked && !status.expired) throw lockedError(account);
+    return status;
+  }
+
   /**
    * Count one sign-in attempt BEFORE the credential is checked, in ONE
    * compare-and-set write: throws `INACTIVE` / `LOCKED` for an account that may
@@ -1407,10 +1825,17 @@ export class UserService<T extends object = object> {
    * lock permanent (admin-/recovery-lift only) instead of timed. Unset fields
    * fall back to `this.config.lockout`. With lockout off (`threshold: 0`)
    * nothing bounds the guesses, so nothing is counted ahead: only a failure is.
+   *
+   * With `proof` {@link PASSWORD}, a lock set by hand is not thrown here: the
+   * caller checks the password and tells the lock to the right one only
+   * (`lockedByHand`). These attempts leave the lock alone, and once `threshold`
+   * are counted each further one throws `INVALID_CREDENTIALS` unchecked — else
+   * the two answers would let a stranger search for the password.
    */
   private async takeAttempt(
     id: string,
     lockoutOverride?: Partial<LockoutConfig>,
+    proof?: typeof PASSWORD,
   ): Promise<Attempt<T>> {
     const { threshold, duration } = { ...this.config.lockout, ...lockoutOverride };
     // Each lost round is another request's write, and at most `threshold`
@@ -1421,9 +1846,16 @@ export class UserService<T extends object = object> {
       id,
       (user) => {
         const { account } = user;
-        if (!account.active) throw new UserAuthError("INACTIVE");
-        const status = this.getLockStatus(account);
-        if (status.locked && !status.expired) throw lockedError(account);
+        if (proof === PASSWORD && account.active && this.isLockedByHand(account)) {
+          const counted = threshold > 0;
+          if (counted && account.failedLoginAttempts >= threshold) {
+            throw new UserAuthError("INVALID_CREDENTIALS");
+          }
+          attempt = { user, counted, threshold, casAttempts, lockedByHand: true };
+          const failedLoginAttempts = account.failedLoginAttempts + 1;
+          return counted ? { set: { account: { failedLoginAttempts } } } : null;
+        }
+        const status = this.requireUsable(account);
         if (status.expired) Object.assign(account, LIFTED_LOCK);
         attempt = { user, counted: threshold > 0, threshold, casAttempts };
         const lifted = status.expired && { ...LIFTED_LOCK };
@@ -1508,18 +1940,57 @@ function passwordPatch(
   return { password, ...(user.trustedDevices?.length ? { trustedDevices: [] } : {}) };
 }
 
+/** What a list shows of a passkey: everything but the key. */
+function passkeyInfo(passkey: PasskeyRecord): PasskeyInfo {
+  return {
+    id: passkey.id,
+    name: passkey.name,
+    createdAt: passkey.createdAt,
+    ...(passkey.lastUsedAt != null && { lastUsedAt: passkey.lastUsedAt }),
+    synced: passkey.backedUp,
+  };
+}
+
+/** The passkeys of `user`, named for the browser. */
+function passkeyDescriptors(user: UserCredentials): PasskeyDescriptor[] {
+  return (user.passkeys ?? []).map(({ id, transports }) => ({
+    type: "public-key",
+    id,
+    ...(transports && { transports }),
+  }));
+}
+
+/** A name as typed by the user: trimmed, cut, and never empty. */
+function passkeyName(name: unknown): string {
+  const text = typeof name === "string" ? name.trim() : "";
+  return (
+    // By code points: a cut in the middle of a character would leave half of it.
+    Array.from(text.slice(0, 2 * MAX_PASSKEY_NAME))
+      .slice(0, MAX_PASSKEY_NAME)
+      .join("")
+      // Control characters, and halves of characters.
+      .replace(/[\p{Cc}\p{Cs}]/gu, "")
+      .trim() || "Passkey"
+  );
+}
+
 /** One sign-in attempt taken with `UserService.takeAttempt`. */
 interface Attempt<T extends object> {
   /** The row as read when the attempt was taken — its account without the attempt. */
   user: UserCredentials & T;
   /** Whether the attempt was added to the failed count (`false` with lockout off). */
   counted: boolean;
+  /** The account is locked by hand: a right password throws `LOCKED`. */
+  lockedByHand?: boolean;
   threshold: number;
   /** End of the lock this attempt tripped (`0` = permanent). */
   lockEnds?: number;
   /** Compare-and-set rounds the attempt's later writes may take. */
   casAttempts: number;
 }
+
+/** `takeAttempt` for a password, the first proof: whoever sends it may know nothing of the account. */
+const PASSWORD = "password";
 
 /** An id no account has (`randomUUID` never mints it). */
 const NO_ACCOUNT_ID = "00000000-0000-4000-8000-000000000000";
@@ -1559,6 +2030,11 @@ function isCurrentInvite(user: UserCredentials, nonce: string | undefined): bool
     account.pendingInvitation === true &&
     (account.inviteNonce == null || account.inviteNonce === nonce)
   );
+}
+
+/** The marker of the link that a pending invitation can be accepted with; `""` for an old one without. */
+function openInvite({ account }: UserCredentials): string | undefined {
+  return account.pendingInvitation ? (account.inviteNonce ?? "") : undefined;
 }
 
 /** {@link isCurrentInvite}, and no link of the invite has set a password yet. */

@@ -25,6 +25,21 @@ export type {
   TrustedDeviceRecord,
 } from "./types";
 
+export type {
+  PasskeyAddOptions,
+  PasskeyAnswer,
+  PasskeyChallenge,
+  PasskeyConfig,
+  PasskeyDescriptor,
+  PasskeyInfo,
+  PasskeyInvalidReason,
+  PasskeyLoginOptions,
+  PasskeyLoginResult,
+  PasskeyRecord,
+  PasskeyRequest,
+  PasskeyUseCounter,
+} from "./passkey/types";
+
 // Error
 export {
   USER_AUTH_ERROR_CODES,
@@ -34,7 +49,7 @@ export {
 } from "./errors";
 
 // Service
-export { UserService, SEEN_DEVICES_DEFAULT_CAP } from "./user-service";
+export { MAX_PASSKEYS, UserService, SEEN_DEVICES_DEFAULT_CAP } from "./user-service";
 
 // Store
 export { UserStore } from "./store/user-store";

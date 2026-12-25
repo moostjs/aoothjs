@@ -4,8 +4,9 @@ import type { UserAuthErrorType } from "./types";
  * The message code of each `UserAuthError` type — the id its text is
  * registered and translated by, and the `code` of the HTTP error made from it.
  * Message codes share one process-wide id space with every other library, so
- * types with a generic name get an `AOOTH_USER_` code; `NOT_FOUND` and
- * `INVALID_CREDENTIALS` are shared on purpose and keep neutral texts.
+ * types with a generic name get an `AOOTH_USER_` code; `NOT_FOUND`,
+ * `INVALID_CREDENTIALS` and `LAST_SIGN_IN_METHOD` are shared on purpose and
+ * keep neutral texts.
  */
 export const USER_AUTH_ERROR_CODES = Object.freeze({
   NOT_FOUND: "NOT_FOUND",
@@ -19,6 +20,12 @@ export const USER_AUTH_ERROR_CODES = Object.freeze({
   MFA_REQUIRED: "MFA_REQUIRED",
   MFA_INVALID: "MFA_INVALID",
   MFA_NOT_CONFIGURED: "MFA_NOT_CONFIGURED",
+  PASSKEY_INVALID: "PASSKEY_INVALID",
+  PASSKEY_EXPIRED: "PASSKEY_EXPIRED",
+  PASSKEY_ALREADY_ADDED: "PASSKEY_ALREADY_ADDED",
+  PASSKEY_LIMIT_REACHED: "PASSKEY_LIMIT_REACHED",
+  PASSKEY_NOT_FOUND: "PASSKEY_NOT_FOUND",
+  LAST_SIGN_IN_METHOD: "LAST_SIGN_IN_METHOD",
   CAS_EXHAUSTED: "AOOTH_USER_CAS_EXHAUSTED",
 } as const satisfies Record<UserAuthErrorType, string>);
 
@@ -47,6 +54,15 @@ export const USER_AUTH_ERROR_MESSAGES: Readonly<Record<UserAuthErrorCode, string
   MFA_REQUIRED: "Multi-factor authentication is required",
   MFA_INVALID: "Invalid MFA code",
   MFA_NOT_CONFIGURED: "MFA method is not configured",
+  /** One text for every refused passkey; the reason is in the error's `details` only. */
+  PASSKEY_INVALID: "This passkey was not accepted. Please try again.",
+  PASSKEY_EXPIRED: "This took too long. Please try again.",
+  PASSKEY_ALREADY_ADDED: "This passkey is already added",
+  PASSKEY_LIMIT_REACHED: "Too many passkeys. Remove one first.",
+  PASSKEY_NOT_FOUND: "Passkey not found",
+  /** Shared on purpose — the same text as when a linked provider account is removed. */
+  LAST_SIGN_IN_METHOD:
+    "Cannot remove your only sign-in method. Set a password first, or link another provider.",
   AOOTH_USER_CAS_EXHAUSTED: "Update conflict — please retry",
 });
 

@@ -2,6 +2,8 @@ import { AtscriptDbTable } from "@atscript/db";
 import { BetterSqlite3Driver, SqliteAdapter } from "@atscript/db-sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { Authenticator, ORIGIN, RP_ID } from "../../passkey/__test__/authenticator";
+import type { PasskeyUseCounter } from "../../passkey/types";
 import { UserService } from "../../user-service";
 import { UsersStoreAtscriptDb } from "../index";
 // The SHIPPED model (not a fixture copy): its optional `account.*` leaves are
@@ -70,6 +72,7 @@ describe("UsersStoreAtscriptDb — integration against real SQLite", () => {
       }
       expect(user).not.toHaveProperty("trustedDevices");
       expect(user).not.toHaveProperty("seenDevices");
+      expect(user).not.toHaveProperty("passkeys");
     }
   });
 
@@ -109,6 +112,70 @@ describe("UsersStoreAtscriptDb — integration against real SQLite", () => {
     expect(await users.acceptInvitation(id, undefined)).toBe(false);
     expect(await users.acceptInvitation(id, "older")).toBe(false);
     expect(await users.acceptInvitation(id, "newer")).toBe(true);
+  });
+
+  // WHY: the passkeys are a JSON column with optional members, written under
+  // compare-and-set: what was added must come back as it was, also from adds at once.
+  it("round-trips passkeys: add at once, sign in, rename, remove", async () => {
+    let now = 1_700_000_000_000;
+    users = new UserService(store, {
+      clock: () => now,
+      passkeys: { rpId: RP_ID, rpName: "Shop", origins: [ORIGIN] },
+    });
+    const { id } = await users.createUser("ana", "Password1");
+    await users.activateAccount(id);
+    const used = new Map<string, number>();
+    const uses: PasskeyUseCounter = {
+      hit: async (key) => {
+        used.set(key, (used.get(key) ?? 0) + 1);
+        return used.get(key)!;
+      },
+    };
+    const devices = [new Authenticator(-7), new Authenticator(-8), new Authenticator(-257)];
+    await Promise.all(
+      devices.map(async (device, i) => {
+        const { options, challenge } = await users.passkeyAddOptions(id);
+        const response = device.create(options);
+        if (i === 0) delete response.response.transports;
+        await users.addPasskey(id, { response, challenge, uses, name: `Key ${i}` });
+      }),
+    );
+    const added = (await store.findById(id))!.passkeys!;
+    expect(added.map((p) => p.id).toSorted()).toEqual(devices.map((d) => d.id).toSorted());
+    const plain = added.find((p) => p.id === devices[0].id)!;
+    expect(plain).toEqual({
+      id: devices[0].id,
+      publicKey: devices[0].publicKey.export({ type: "spki", format: "der" }).toString("base64url"),
+      alg: -7,
+      signCount: 0,
+      backedUp: true,
+      name: "Key 0",
+      createdAt: now,
+    });
+
+    now += 1000;
+    for (const device of devices) {
+      const { options, challenge } = await users.passkeyLoginOptions();
+      device.signCount = 4_294_967_295;
+      const result = await users.loginWithPasskey({
+        response: device.get(options),
+        challenge,
+        uses,
+      });
+      expect(result.user.id).toBe(id);
+    }
+    const after = (await store.findById(id))!;
+    expect(after.account.lastLogin).toBe(now);
+    expect(after.passkeys!.find((p) => p.id === plain.id)).toEqual({
+      ...plain,
+      signCount: 4_294_967_295,
+      lastUsedAt: now,
+    });
+
+    await users.renamePasskey(id, devices[1].id, "Laptop");
+    expect(await users.removePasskey(id, devices[0].id)).toBe(true);
+    const names = (await users.listPasskeys(id)).map((p) => p.name);
+    expect(names.toSorted()).toEqual(["Key 2", "Laptop"]);
   });
 });
 

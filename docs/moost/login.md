@@ -26,16 +26,17 @@ export class SignIn extends AuthWorkflow {
 
 ## The order of the forms {#order}
 
-|     | Form                                                                        | Shown when                                                                |
-| --- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| 1   | name and password, or a [link](./magic-link-flow), or a [provider](./oauth) | always                                                                    |
-| 2   | the second factor                                                           | the account has one, and this is no [trusted device](./devices)           |
-| 3   | a new password                                                              | the password [has expired or was never chosen](#new-password)             |
-| 4   | email address or phone number, and a code                                   | you [require a confirmed one](#confirmed-address)                         |
-| 5   | set up a second factor                                                      | the account has none, and [your rule](./mfa-policy) offers or requires it |
-| 6   | terms                                                                       | [some are open](./consents)                                               |
-| 7   | "Session limit reached"                                                     | there are [too many sessions](#session-limit)                             |
-| 8   | "Authorize access"                                                          | the sign-in was started by [another app](./authorization-server)          |
+|     | Form                                                                                                 | Shown when                                                                                    |
+| --- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| 1   | name and password, or a [passkey](./passkeys), a [link](./magic-link-flow), or a [provider](./oauth) | always                                                                                        |
+| 2   | the second factor                                                                                    | the account has one, and this is no [trusted device](./devices) and no sign-in with a passkey |
+| 3   | a new password                                                                                       | the password [has expired or was never chosen](#new-password)                                 |
+| 4   | email address or phone number, and a code                                                            | you [require a confirmed one](#confirmed-address)                                             |
+| 5   | set up a second factor                                                                               | the account has none, and [your rule](./mfa-policy) offers or requires it                     |
+| 6   | terms                                                                                                | [some are open](./consents)                                                                   |
+| 7   | "Sign in faster next time", with a passkey                                                           | [you offer it](./passkeys#offer)                                                              |
+| 8   | "Session limit reached"                                                                              | there are [too many sessions](#session-limit)                                                 |
+| 9   | "Authorize access"                                                                                   | the sign-in was started by [another app](./authorization-server)                              |
 
 Whoever has a second factor shows it before anything of the account changes. For that reason a trusted device does not skip it when step 3 or 4 follows.
 
@@ -45,21 +46,22 @@ With the defaults, step 5 appears at every sign-in of a user without a factor. T
 
 `resolveAlternateCredentials()` says what else the login form offers:
 
-| Field            | Default      |                                                                                 |
-| ---------------- | ------------ | ------------------------------------------------------------------------------- |
-| `forgotPassword` | `true`       | ends the run and sends the browser to `recoveryUrl`, with the typed name        |
-| `recoveryUrl`    | `"/recover"` | your page for the [recovery](./recovery)                                        |
-| `signup`         | `false`      | sends the browser to `signupUrl`. Sign-up itself has [its own switch](./signup) |
-| `signupUrl`      | `"/signup"`  |                                                                                 |
-| `magicLink`      | `false`      | [a link by mail](./magic-link-flow) instead of the password                     |
-| `ssoProviders`   | `[]`         | [Google, GitHub or Apple](./oauth)                                              |
+| Field            | Default         |                                                                                                        |
+| ---------------- | --------------- | ------------------------------------------------------------------------------------------------------ |
+| `forgotPassword` | `true`          | ends the run and sends the browser to `recoveryUrl`, with the typed name                               |
+| `recoveryUrl`    | `"/recover"`    | your page for the [recovery](./recovery)                                                               |
+| `signup`         | `false`         | sends the browser to `signupUrl`. Sign-up itself has [its own switch](./signup)                        |
+| `signupUrl`      | `"/signup"`     |                                                                                                        |
+| `magicLink`      | `false`         | [a link by mail](./magic-link-flow) instead of the password                                            |
+| `passkey`        | with the option | [a passkey](./passkeys#button) instead of name and password. It is there once passkeys are switched on |
+| `ssoProviders`   | `[]`            | [Google, GitHub or Apple](./oauth)                                                                     |
 
 ## Ask for a new password {#new-password}
 
 The form appears in two cases. After it, all other sessions of the user are ended.
 
 - **The password is too old.** That is off until you set a limit: `new UserService(store, { password: { maxAgeMs: 90 * 24 * 60 * 60_000 } })`.
-- **The user never chose one.** The account was made without a password, and the user came in by a link. (Somebody who signs in with a provider is not asked: they need no password.) You can also ask for it after you gave somebody a first password:
+- **The user never chose one.** The account was made without a password, and the user came in by a link. (Somebody who signs in with a provider or a passkey is not asked: they need no password.) You can also ask for it after you gave somebody a first password:
 
 ```ts
 const user = await users.createUser("ben", "first password", { region: "North", roles: [] });

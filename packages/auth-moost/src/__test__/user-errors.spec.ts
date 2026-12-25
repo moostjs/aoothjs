@@ -31,6 +31,12 @@ describe("userAuthErrorToHttp", () => {
     ["MFA_INVALID", 400, undefined],
     ["MFA_NOT_CONFIGURED", 400, undefined],
     ["MFA_REQUIRED", 403, undefined],
+    ["PASSKEY_INVALID", 400, undefined],
+    ["PASSKEY_EXPIRED", 400, undefined],
+    ["PASSKEY_NOT_FOUND", 404, undefined],
+    ["PASSKEY_ALREADY_ADDED", 409, undefined],
+    ["PASSKEY_LIMIT_REACHED", 409, undefined],
+    ["LAST_SIGN_IN_METHOD", 409, undefined],
     ["INACTIVE", 403, undefined],
     ["LOCKED", 403, undefined],
   ])("%s → %i (field %s)", (type, status, field) => {
@@ -40,6 +46,14 @@ describe("userAuthErrorToHttp", () => {
     expect(err.body.code).toBe(USER_AUTH_ERROR_CODES[type]);
     expect(err.body.message).toBe(new UserAuthError(type).message);
     expect(err.body.field).toBe(field);
+  });
+
+  // WHY: the reason tells whether an account has a passkey; it is for the log only.
+  it("PASSKEY_INVALID keeps its reason private", () => {
+    const err = userAuthErrorToHttp(
+      new UserAuthError("PASSKEY_INVALID", undefined, { reason: "unknown" }),
+    );
+    expect(JSON.stringify(err.body)).not.toContain("unknown");
   });
 
   it("POLICY_VIOLATION carries the per-policy results as params; other details stay private", () => {

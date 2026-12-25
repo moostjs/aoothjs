@@ -21,7 +21,11 @@ const isScriptRun = process.env.SKIP_MOOST_VITE === "1";
 const skipMoostVite = isVitest || isPlaywright || isScriptRun;
 
 export default defineConfig({
-  server: { port: 3001 },
+  server: {
+    port: 3001,
+    // Behind a tunnel the browser asks for the host of `PUBLIC_URL`.
+    allowedHosts: process.env.PUBLIC_URL ? [new URL(process.env.PUBLIC_URL).hostname] : [],
+  },
   // Vitest picks up any *.spec.ts under the package by default. Playwright
   // specs live in `test-e2e/` and use `@playwright/test`'s incompatible
   // `test()` runner — exclude them from `vp test` (vitest) so they only run

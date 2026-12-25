@@ -156,6 +156,7 @@ export type {
   AuthWfMagicLinkState,
   AuthWfMfaEnrollState,
   AuthWfOAuthState,
+  AuthWfPasskeyState,
   AuthWfPasswordUiState,
   AuthWfPincodeUiState,
   AuthWfRecoveryDeliveryMode,

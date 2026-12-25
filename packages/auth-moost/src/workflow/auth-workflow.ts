@@ -36,7 +36,12 @@ import {
   generateTotpUri,
   maskEmail,
   maskPhone,
+  MAX_PASSKEYS,
   type MfaMethod,
+  type PasskeyAnswer,
+  type PasskeyChallenge,
+  type PasskeyInfo,
+  type PasskeyLoginResult,
   PASSWORD_POLICY_MESSAGES,
   pickDefinedProfile,
   SEEN_DEVICES_DEFAULT_CAP,
@@ -105,6 +110,7 @@ import type {
   AuthWfChannelState,
   AuthWfCtx,
   AuthWfAltCredsPolicy,
+  AuthWfPasskeyRequest,
   AuthWfPasswordUiState,
   AuthWfPublicState,
   AuthWfRecoveryDeliveryMode,
@@ -140,6 +146,7 @@ import {
   EmailIdentifierForm,
   EnrollAddressForm,
   EnrollConfirmForm,
+  EnrollPasskeyForm,
   EnrollPickMethodForm,
   EnrollTotpQrForm,
   InviteChooseUsernameForm,
@@ -148,6 +155,8 @@ import {
   MagicLinkConfirmForm,
   MagicLinkRequestForm,
   ManageMfaForm,
+  OfferPasskeyForm,
+  PasskeyCheckForm,
   MfaCodeForm,
   PasswordReauthForm,
   PincodeForm,
@@ -163,6 +172,7 @@ import {
   TermsBumpForm,
 } from "../atscript/models/forms.as";
 import {
+  consentsAndOfferSchema,
   consentsPersistTailSchema,
   enrollTrioSteps,
   invitePromoteToHandle,
@@ -273,9 +283,10 @@ type AuthDeliveryPayloadOf =
    * `resolveRiskStepUp` override) — routed through the same `deliver()` as
    * every other notice. `reason` is the machine-readable trigger
    * (e.g. `"impossible-travel"`); `context` is free-form template data
-   * (distances, cities). The base class sends one itself: `"account-linked"`,
+   * (distances, cities). The base class sends two itself: `"account-linked"`,
    * when a signed-in user linked a provider account (`context`: `provider` and,
-   * if known, its `email`).
+   * if known, its `email`), and `"passkey-added"` (`context`: its `name`,
+   * free text of whoever added it: show it in quotes, as a name).
    */
   | {
       kind: "security-alert";
@@ -305,6 +316,8 @@ const DEFAULT_FORMS: ResolvedAuthWorkflowOpts["forms"] = {
   enrollAddress: EnrollAddressForm,
   enrollTotpQr: EnrollTotpQrForm,
   enrollConfirm: EnrollConfirmForm,
+  enrollPasskey: EnrollPasskeyForm,
+  offerPasskey: OfferPasskeyForm,
   manageMfa: ManageMfaForm,
   removeMfaConfirm: RemoveMfaConfirmForm,
   passwordReauth: PasswordReauthForm,
@@ -312,6 +325,7 @@ const DEFAULT_FORMS: ResolvedAuthWorkflowOpts["forms"] = {
   select2fa: Select2faForm,
   mfaCode: MfaCodeForm,
   pincode: PincodeForm,
+  passkeyCheck: PasskeyCheckForm,
   setPassword: SetPasswordForm,
   changePassword: ChangePasswordForm,
   inviteChooseUsername: InviteChooseUsernameForm,
@@ -400,11 +414,22 @@ const SHADOW_LOCK_PREFIX = "shadow-lock:";
 /** Cap of the default (process-wide, in-memory) shadow-lockout store. */
 const SHADOW_STORE_MAX_ENTRIES = 50_000;
 
+/** How long a run may be left open after the first proof (a password, a code, a passkey …). */
+const PROVEN_RUN_MS = 24 * 60 * 60_000;
+
+/** Key prefix under which `UserService` counts the uses of a passkey challenge. */
+const PASSKEY_USED_PREFIX = "passkey:";
+
+/** "Not now" on the offer to add a passkey: this browser is not asked again for a while. */
+const PASSKEY_OFFER_COOKIE = "aooth_passkey_offer";
+const PASSKEY_OFFER_PAUSE_MS = 30 * 24 * 60 * 60_000;
+
 /**
  * Keys a flood of fresh failure counters must not push out of the default
  * store: ACTIVE shadow locks (evicting one would unmask exactly the handles an
- * attacker is probing), and the code and magic-link counters (evicting one
- * would restore a code's attempt budget, or lift a resend wait).
+ * attacker is probing), the code and magic-link counters (evicting one
+ * would restore a code's attempt budget, or lift a resend wait), and the marks
+ * of used passkey challenges (evicting one would let an answer be sent again).
  */
 const EVICT_LAST_PREFIXES = [
   SHADOW_LOCK_PREFIX,
@@ -413,6 +438,7 @@ const EVICT_LAST_PREFIXES = [
   CODE_SEND_PREFIX,
   CODE_FAIL_PREFIX,
   MAGIC_LINK_SEND_PREFIX,
+  PASSKEY_USED_PREFIX,
 ];
 
 /**
@@ -498,6 +524,7 @@ export const RESERVED_USER_KEYS: ReadonlySet<string> = new Set<string>([
   "mfa",
   "trustedDevices",
   "seenDevices",
+  "passkeys",
   "pendingInvitation",
 ]);
 
@@ -729,6 +756,8 @@ function normalizeUsername(raw: unknown): string {
 /** Loose email shape — `account.verifiedEmail` is only recorded for a value that looks like one. */
 const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
+type AuthWfForm = ReturnType<typeof useAtscriptWf>;
+
 /** A workflow pause (`StepRetriableError`), duck-typed like moost's `@StepTTL` does. */
 function isPause(err: unknown): err is { inputRequired: unknown; expires?: number } {
   return !!err && typeof err === "object" && "inputRequired" in err;
@@ -764,11 +793,30 @@ function readUsernameQueryParam(): string | undefined {
   }
 }
 
+/** The token of the trusted device that stands in for the second factor of this run. */
+function rememberedDevice(ctx: AuthWfCtx): string | undefined {
+  return ctx.trust?.newDevice ? undefined : ctx.trust?.deviceTrustToken;
+}
+
+/** One factor of an account as a text that changes with it; hashed, as the value can be a secret. */
+function factorId(name: string, value: string): string {
+  return createHash("sha256").update(`${name}\n${value}`).digest("base64url");
+}
+
+/** The {@link factorId} of every confirmed factor of `user`. */
+function accountFactors(user: UserCredentials): string[] {
+  return [
+    ...user.mfa.methods.filter((m) => m.confirmed).map((m) => factorId(m.name, m.value ?? "")),
+    ...(user.passkeys ?? []).map((p) => factorId("passkey", p.id)),
+  ];
+}
+
 /** The message code of each MFA method's label. */
 const MFA_METHOD_LABEL_CODES = {
   totp: "MFA_METHOD_TOTP",
   email: "MFA_METHOD_EMAIL",
   sms: "MFA_METHOD_SMS",
+  passkey: "MFA_METHOD_PASSKEY",
 } as const satisfies Record<MfaTransport, AoothMessageCode>;
 
 /**
@@ -949,7 +997,7 @@ export class AuthWorkflow {
    * `seedChannelState` and refreshed by `verify/email`. No recipient →
    * SILENT no-op (a user with no provable inbox simply can't be alerted —
    * mirrors `notifyNewDevice`'s posture). The base class calls it after an
-   * account link (`"account-linked"`).
+   * account link (`"account-linked"`) and for a new passkey (`"passkey-added"`).
    */
   protected async sendSecurityAlert(
     ctx: AuthWfCtx,
@@ -1421,7 +1469,10 @@ export class AuthWorkflow {
 
   /**
    * Resolve the alternate-credentials policy (forgot-password / signup /
-   * magic-link / SSO providers). Reached from login.flow.
+   * magic-link / passkey / SSO providers). Reached from login.flow. The passkey
+   * button is on once `UserServiceConfig.passkeys` is set. An app that turns it
+   * off keeps passkeys as a second factor only, while `DELETE /auth/oauth/…`
+   * and the removal of a passkey still count them as a way to sign in.
    */
   protected resolveAlternateCredentials(
     _ctx: AuthWfCtx,
@@ -1432,6 +1483,7 @@ export class AuthWorkflow {
       forgotPassword: true,
       signup: false,
       magicLink: false,
+      passkey: !!this.users.getConfig().passkeys,
       ssoProviders: [],
       recoveryUrl: "/recover",
       signupUrl: "/signup",
@@ -1652,14 +1704,21 @@ export class AuthWorkflow {
    * Resolve the unified MFA policy. Replaces login's hardcoded defaults +
    * invite's `{ issuer }` resolver. Issuer is sourced from
    * `this.opts.totpIssuer` so per-app TOTP labels remain a single knob.
-   * Reached from login.flow + invite.start.
+   * Reached from login.flow + invite.start. The default offers passkeys once
+   * `UserServiceConfig.passkeys` is set; a list of your own names `"passkey"`.
+   * Keep that option while accounts have passkeys: they are asked for one.
    */
   protected resolveMfaPolicy(
     _ctx: AuthWfCtx,
   ): NonNullable<AuthWfCtx["mfaPolicy"]> | Promise<NonNullable<AuthWfCtx["mfaPolicy"]>> {
     return {
       mode: "optional",
-      availableTransports: ["sms", "email", "totp"],
+      availableTransports: [
+        "sms",
+        "email",
+        "totp",
+        ...(this.users.getConfig().passkeys ? (["passkey"] as const) : []),
+      ],
       issuer: this.opts.totpIssuer,
     };
   }
@@ -1752,6 +1811,18 @@ export class AuthWorkflow {
     _ctx: AuthWfCtx,
   ): Promise<{ require: boolean; reason?: string }> {
     return { require: false };
+  }
+
+  /**
+   * Whether to offer a passkey at the end of a sign-in with a password (or a
+   * sign-in link). Default `false`. Asked only when nothing speaks against the
+   * offer itself: `UserServiceConfig.passkeys` is set, the user has no passkey
+   * yet, did not say "Not now" in this browser during the last 30 days, and has
+   * shown a second factor in this sign-in or has none. Then the user can add one,
+   * or go on without.
+   */
+  protected resolvePasskeyOffer(_ctx: AuthWfCtx): boolean | Promise<boolean> {
+    return false;
   }
 
   /**
@@ -1892,7 +1963,7 @@ export class AuthWorkflow {
   ):
     | { address: string; channel: "sms" | "email" }
     | Promise<{ address: string; channel: "sms" | "email" }> {
-    if (ctx.mfa?.method && ctx.mfa.method !== "totp") {
+    if (ctx.mfa?.method === "sms" || ctx.mfa?.method === "email") {
       const channel = ctx.mfa.method;
       const summary = ctx.mfa.enrolledMethods?.find((mm) => mm.kind === channel);
       if (!ctx.subject) throw new HttpError(500, "Workflow state corrupted: missing subject");
@@ -2200,8 +2271,16 @@ export class AuthWorkflow {
       // (omit from Change/Remove), `removeBlocked` (omit Remove for the last
       // factor under a required policy). Internal manage fields (`action`,
       // `target`, `stepUp*`, `blocked`) stay server-only.
-      const sub = pickDefined(ctx.addMfa, ["candidates", "locked", "removeBlocked"] as const);
+      const { passkeyId, passkeys } = ctx.addMfa;
+      const sub = pickDefined(
+        { ...ctx.addMfa, removingPasskey: passkeys?.find((p) => p.id === passkeyId)?.name },
+        ["candidates", "locked", "removeBlocked", "passkeys", "removingPasskey"] as const,
+      );
       if (sub) pub.manage = sub;
+    }
+    if (ctx.passkey?.request) {
+      const { challenge, options } = ctx.passkey.request;
+      pub.passkey = { kind: challenge.purpose, options } as AuthWfPublicState["passkey"];
     }
     if (ctx.defaults) {
       const sub = pickDefined(ctx.defaults, ["email"] as const);
@@ -2668,8 +2747,7 @@ export class AuthWorkflow {
 
   /** Narrow `MfaMethod.name` to the canonical MfaTransport union. */
   protected mfaKindOf(methodName: string): MfaTransport | null {
-    if (methodName === "sms" || methodName === "email" || methodName === "totp") return methodName;
-    return null;
+    return Object.hasOwn(MFA_METHOD_LABEL_CODES, methodName) ? (methodName as MfaTransport) : null;
   }
 
   /**
@@ -2780,6 +2858,7 @@ export class AuthWorkflow {
       // address as confirmed without any pincode round-trip.
       delete m.preConfirmed;
     }
+    delete ctx.passkey?.request;
     this.clearPin(ctx);
     if (ctx.pincode) {
       delete ctx.pincode.sentTo;
@@ -3051,6 +3130,7 @@ export class AuthWorkflow {
     }
     if (await this.isAccountBlocked(user)) return false;
     ctx.subject = session.userId;
+    this.limitProvenRun(ctx);
     const authz = ctx.authz!;
     authz.silent = true;
     authz.signedInAs = user.username;
@@ -3205,10 +3285,15 @@ export class AuthWorkflow {
     return user.account.verifiedEmail ? "email" : undefined;
   }
 
-  /** The transports of `all` the user has no confirmed factor of: the "Add" options of the manage menu. */
+  /**
+   * The transports of `all` the user has no confirmed factor of: the "Add"
+   * options of the manage menu. Passkeys can be several.
+   */
   private unenrolledTransports(all: MfaTransport[], user: UserCredentials): MfaTransport[] {
     const enrolled = new Set(this.confirmedFactors(user).map((m) => m.kind));
-    return all.filter((t) => !enrolled.has(t));
+    return all.filter((t) =>
+      t === "passkey" ? (user.passkeys?.length ?? 0) < MAX_PASSKEYS : !enrolled.has(t),
+    );
   }
 
   /**
@@ -3247,6 +3332,8 @@ export class AuthWorkflow {
     altActions.signup = alt.signup;
     altActions.magicLink = alt.magicLink;
     if (alt.ssoProviders.length > 0) altActions.ssoProviders = alt.ssoProviders;
+    const passkeys = alt.passkey === true && !!this.users.getConfig().passkeys;
+    const asked = passkeys ? await this.askForPasskey(ctx, "login") : undefined;
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.loginCredentials);
 
     // Alt-action routing — handled BEFORE the form-input pause so the user
@@ -3256,7 +3343,12 @@ export class AuthWorkflow {
     const action = wf.resolveAction();
     if (action === "magicLink" && alt.magicLink) {
       // Hand over to the magic-link steps (identifier form → link → MFA).
+      delete ctx.passkey;
       ctx.magicLink = { purpose: "login" };
+      return undefined;
+    }
+    if (action === "passkey" && passkeys) {
+      await this.signInWithPasskey(ctx, wf, asked);
       return undefined;
     }
     if (action) {
@@ -3288,8 +3380,9 @@ export class AuthWorkflow {
       // pauses survive restarts. Pre-validation stays encapsulated (no server row),
       // so an idle login form can't 410-GONE. Sticky for the rest of the run.
       swapStrategy("store");
-      this.acceptProof(); // a run may have started in that store (`stateRegistry()`)
+      this.acceptProof(ctx); // a run may have started in that store (`stateRegistry()`)
       await this.clearShadowLockout(input.username);
+      delete ctx.passkey;
       await this.bindSignedInUser(ctx, result.user);
       // `prepare-semantic-flags` keeps this decision.
       ctx.isFirstLogin = result.firstLogin;
@@ -3303,6 +3396,172 @@ export class AuthWorkflow {
       throw err;
     }
     return undefined;
+  }
+
+  /**
+   * The `passkey` action of the sign-in form. It stands for both factors:
+   * `load-enrolled-mfa-methods` asks for no other, `risk-step-up` still may.
+   * Bound like a sign-in with a provider: the state of the password (initial,
+   * expired, changed meanwhile) plays no part. Whatever is wrong — no such
+   * passkey, a locked account — answers one text; the log has the reason.
+   */
+  private async signInWithPasskey(
+    ctx: AuthWfCtx,
+    wf: AuthWfForm,
+    asked: AuthWfPasskeyRequest | undefined,
+  ): Promise<void> {
+    let result: PasskeyLoginResult;
+    try {
+      result = await this.withStoreErrorTranslation(() =>
+        this.users.loginWithPasskey(this.passkeyAnswer(getInputField("passkey"), asked), {
+          recordLogin: false,
+        }),
+      );
+    } catch (err) {
+      throw await this.passkeyRefused(ctx, wf, err, { purpose: "login" });
+    }
+    swapStrategy("store");
+    this.acceptProof(ctx);
+    const { user, passkey, firstLogin } = result;
+    await this.seedChannelState(ctx, user);
+    ctx.subject = user.id;
+    ctx.isFirstLogin = firstLogin;
+    ctx.passkey = { signIn: { id: passkey.id, name: passkey.name } };
+  }
+
+  /**
+   * Put a passkey request on the form that is shown next (`ctx.public.passkey`):
+   * the one still open in this run, or a new one. Returns the open one, which is
+   * the one an answer in this request belongs to.
+   *
+   * `userId`: whose passkey. Every step but the sign-in form must have it — a
+   * `"login"` request without one takes any account's.
+   */
+  private async askForPasskey(
+    ctx: AuthWfCtx,
+    purpose: PasskeyChallenge["purpose"],
+    userId?: string,
+  ): Promise<AuthWfPasskeyRequest | undefined> {
+    const request = ctx.passkey?.request;
+    if (
+      request?.challenge.purpose === purpose &&
+      request.challenge.userId === userId &&
+      this.users.getConfig().clock() < request.challenge.expiresAt
+    ) {
+      return request;
+    }
+    await this.newPasskeyRequest(ctx, purpose, userId);
+    return undefined;
+  }
+
+  private async newPasskeyRequest(
+    ctx: AuthWfCtx,
+    purpose: PasskeyChallenge["purpose"],
+    userId: string | undefined,
+  ): Promise<void> {
+    const state = (ctx.passkey ??= {});
+    if (purpose === "login") {
+      try {
+        state.request = await this.users.passkeyLoginOptions(userId);
+      } catch (err) {
+        // The user removed the last one elsewhere.
+        if (err instanceof UserAuthError && err.type === "PASSKEY_NOT_FOUND") {
+          throw this.httpError(410, "SIGN_IN_AGAIN");
+        }
+        throw err;
+      }
+      return;
+    }
+    if (ctx.accept) await this.assertInviteStillOpen(ctx);
+    let request: AuthWfPasskeyRequest;
+    try {
+      request = await this.users.passkeyAddOptions(userId!);
+    } catch (err) {
+      // Others, a deleted account say, are answered as in every step.
+      const full = err instanceof UserAuthError && err.type === "PASSKEY_LIMIT_REACHED";
+      throw full ? userAuthErrorToHttp(err) : err;
+    }
+    // The request holds for the invite link that is current when it is made, and
+    // the invite may have been sent again since the check above.
+    const link = request.challenge.inviteNonce;
+    if (ctx.accept && link && link !== ctx.admin?.inviteNonce) {
+      throw this.httpError(410, "INVITE_REPLACED");
+    }
+    state.request = request;
+  }
+
+  private passkeyAnswer(
+    response: string | undefined,
+    asked: AuthWfPasskeyRequest | undefined,
+  ): PasskeyAnswer {
+    return { response, challenge: asked?.challenge, uses: this.opts.lockoutShadowStore };
+  }
+
+  /**
+   * After a refused passkey: the same form again with a new request. Errors other
+   * than `UserAuthError` are passed on. Usage: `throw await this.passkeyRefused(…)`.
+   */
+  private async passkeyRefused(
+    ctx: AuthWfCtx,
+    wf: AuthWfForm,
+    err: unknown,
+    next: { purpose: PasskeyChallenge["purpose"]; userId?: string },
+    text = this.msg("PASSKEY_INVALID"),
+  ): Promise<unknown> {
+    if (!(err instanceof UserAuthError)) return err;
+    const { reason } = err.details ?? {};
+    useLogger("aooth:auth", current()).warn(
+      `passkey refused: ${err.type}${typeof reason === "string" ? ` (${reason})` : ""}`,
+    );
+    await this.newPasskeyRequest(ctx, next.purpose, next.userId);
+    return this.throwPublic(ctx, wf, { formMessage: text });
+  }
+
+  /**
+   * Store the passkey the browser made for the open request, end the request,
+   * and tell the owner of the account.
+   */
+  private async addAnsweredPasskey(
+    ctx: AuthWfCtx & { subject: string },
+    wf: AuthWfForm,
+    asked: AuthWfPasskeyRequest | undefined,
+  ): Promise<void> {
+    const input = wf.resolveInput() as { passkey?: string; name?: string };
+    const name = input.name?.trim() || humanizeUserAgent(this.resolveUserAgent()) || "";
+    let added: PasskeyInfo;
+    try {
+      added = await this.withStoreErrorTranslation(() =>
+        this.users.addPasskey(ctx.subject, { ...this.passkeyAnswer(input.passkey, asked), name }),
+      );
+    } catch (err) {
+      const next = { purpose: "add", userId: ctx.subject } as const;
+      // The texts say what is wrong; an answer that does not fit has only one.
+      const own = err instanceof UserAuthError && err.type !== "PASSKEY_INVALID";
+      throw await this.passkeyRefused(ctx, wf, err, next, own ? userAuthErrorText(err) : undefined);
+    }
+    this.acceptProof(ctx);
+    this.factorShown(ctx, factorId("passkey", added.id));
+    delete ctx.passkey?.request;
+    await this.alertPasskeyAdded(ctx, added.name);
+  }
+
+  /**
+   * Tell the owner of a new way to sign in: at the proven address, else at the
+   * one every security alert goes to (`UserService.getCorrespondenceEmail`). The
+   * passkey stays: a failed send is logged.
+   */
+  private async alertPasskeyAdded(
+    ctx: AuthWfCtx & { subject: string },
+    name: string,
+  ): Promise<void> {
+    try {
+      if (!ctx.notice?.email) {
+        await this.seedCorrespondenceEmail(ctx, await this.users.getUser(ctx.subject));
+      }
+      await this.sendSecurityAlert(ctx, "passkey-added", { name });
+    } catch (err) {
+      useLogger("aooth:auth", current()).error("security-alert (passkey-added) failed", err);
+    }
   }
 
   /**
@@ -3866,7 +4125,7 @@ export class AuthWorkflow {
           if (
             def &&
             transports.includes(def) &&
-            user.mfa.methods.some((m) => m.confirmed && m.name === def)
+            this.factorsOf(user).some((m) => m.confirmed && m.name === def)
           ) {
             (ctx.mfa ??= {}).current = def;
           }
@@ -4486,7 +4745,7 @@ export class AuthWorkflow {
     (ctx.admin ??= {}).inviteNonce = next;
     const linkEnds = ctx.admin.linkExpiresAt;
     if (linkEnds !== undefined) ctx.expiresBy = linkEnds;
-    this.acceptProof();
+    this.acceptProof(ctx);
   }
 
   /**
@@ -4498,8 +4757,14 @@ export class AuthWorkflow {
    * (encapsulated) state has no token to end: the old one still holds the state
    * from before the secret, which is counted or used up on the server.
    */
-  private acceptProof(): void {
+  private acceptProof(ctx: AuthWfCtx): void {
     renewStateToken();
+    this.limitProvenRun(ctx);
+  }
+
+  /** A run that somebody has proven something in ends: its pauses expire a day after the first proof. */
+  private limitProvenRun(ctx: AuthWfCtx): void {
+    ctx.expiresBy ??= Date.now() + PROVEN_RUN_MS;
   }
 
   /**
@@ -4677,7 +4942,7 @@ export class AuthWorkflow {
         }
         throw err;
       }
-      this.acceptProof();
+      this.acceptProof(ctx);
     }
     ctx.isPasswordInitial = false;
     ctx.isPasswordExpired = false;
@@ -5128,7 +5393,7 @@ export class AuthWorkflow {
       if (err.type !== "LOCKED") throw userAuthErrorToHttp(err);
       throw this.throwPublic(ctx, wf, { formMessage: this.msg("AOOTH_ACCOUNT_LOCKED") });
     }
-    this.acceptProof();
+    this.acceptProof(ctx);
     (ctx.otp ??= {}).verified = true;
     return undefined;
   }
@@ -5144,12 +5409,25 @@ export class AuthWorkflow {
    * place, not in copies that can drift.
    */
   private isLastRequiredFactor(ctx: AuthWfCtx, user: UserCredentials): boolean {
-    return ctx.mfaPolicy?.mode === "required" && this.policyFactors(ctx, user).length <= 1;
+    if (ctx.mfaPolicy?.mode !== "required") return false;
+    // Each passkey counts: the others stay when one is removed.
+    const count = this.policyFactors(ctx, user).reduce(
+      (sum, m) => sum + (m.kind === "passkey" ? user.passkeys!.length : 1),
+      0,
+    );
+    return count <= 1;
   }
 
-  /** The user's confirmed MFA methods, as the forms list them. */
+  /** The account's MFA methods, and one confirmed `"passkey"` for all its passkeys. */
+  private factorsOf(user: UserCredentials): UserCredentials["mfa"]["methods"] {
+    if (!user.passkeys?.length) return user.mfa.methods;
+    return [...user.mfa.methods, { name: "passkey", value: "", confirmed: true }];
+  }
+
+  /** The user's confirmed factors, as the forms list them. */
   private confirmedFactors(user: UserCredentials): MfaSummary[] {
-    return this.users.getAvailableMfaMethods(user.mfa).flatMap((m) => {
+    const mfa = { ...user.mfa, methods: this.factorsOf(user) };
+    return this.users.getAvailableMfaMethods(mfa).flatMap((m) => {
       const kind = this.mfaKindOf(m.name);
       return kind ? [{ kind, methodName: m.name, masked: m.masked, isDefault: m.isDefault }] : [];
     });
@@ -5184,6 +5462,7 @@ export class AuthWorkflow {
     const locked = new Set(addMfa.locked ?? []);
     const candidates = this.unenrolledTransports(ctx.mfaPolicy?.availableTransports ?? [], user);
     addMfa.candidates = candidates;
+    addMfa.passkeys = (user.passkeys ?? []).map(({ id, name }) => ({ id, name }));
     const changeable = enrolled.filter((e) => !locked.has(e.kind));
     // Nothing to add and nothing changeable → benign finish (avoids a radio
     // form with zero options that could never be submitted).
@@ -5208,7 +5487,9 @@ export class AuthWorkflow {
     const input = wf.resolveInput() as { operation: string };
     const sep = input.operation.indexOf(":");
     const action = (sep >= 0 ? input.operation.slice(0, sep) : "") as "add" | "replace" | "remove";
-    const target = (sep >= 0 ? input.operation.slice(sep + 1) : "") as MfaTransport;
+    // `remove:passkey:<id>`: an account can have several.
+    const [kind, passkeyId] = input.operation.slice(sep + 1).split(":");
+    const target = (sep >= 0 ? kind : "") as MfaTransport;
     if (action === "add") {
       if (!candidates.includes(target)) {
         throw this.throwPublic(ctx, wf, {
@@ -5219,7 +5500,11 @@ export class AuthWorkflow {
       if (locked.has(target)) {
         throw this.throwPublic(ctx, wf, { formMessage: this.msg("AOOTH_METHOD_NOT_CHANGEABLE") });
       }
-      if (!enrolled.some((e) => e.kind === target)) {
+      const known =
+        target === "passkey"
+          ? action === "remove" && addMfa.passkeys.some((p) => p.id === passkeyId)
+          : enrolled.some((e) => e.kind === target);
+      if (!known) {
         throw this.throwPublic(ctx, wf, {
           errors: { operation: this.msg("AOOTH_UNKNOWN_METHOD") },
         });
@@ -5238,6 +5523,7 @@ export class AuthWorkflow {
     }
     addMfa.action = action;
     addMfa.target = target;
+    if (target === "passkey" && action === "remove") addMfa.passkeyId = passkeyId;
     const m = (ctx.mfaEnroll ??= {});
     if (action === "add" || action === "replace") {
       // Pre-seed the chosen transport + reset any prior enrol scratch. add vs
@@ -5297,14 +5583,19 @@ export class AuthWorkflow {
     }
     // Pauses on first arrival; the 'Remove' submit resumes here.
     this.requireClick(ctx, wf);
-    const methodName =
-      this.policyFactors(ctx, user).find((e) => e.kind === target)?.methodName ?? target;
-    await this.withStoreErrorTranslation(() =>
-      this.users.removeMfaMethod(username, methodName, (now) => {
-        last = this.isLastRequiredFactor(ctx, now);
-        return last;
-      }),
-    );
+    const unless = (now: UserCredentials) => {
+      last = this.isLastRequiredFactor(ctx, now);
+      return last;
+    };
+    if (target === "passkey") {
+      await this.removePasskeyOf(ctx, wf, user, unless);
+    } else {
+      const methodName =
+        this.policyFactors(ctx, user).find((e) => e.kind === target)?.methodName ?? target;
+      await this.withStoreErrorTranslation(() =>
+        this.users.removeMfaMethod(username, methodName, unless),
+      );
+    }
     if (last) {
       addMfa.blocked = "last-required-factor";
       ctx.aborted = true;
@@ -5312,6 +5603,45 @@ export class AuthWorkflow {
     }
     addMfa.removed = target;
     return undefined;
+  }
+
+  /**
+   * Remove the passkey picked in the menu. The last way into an account without
+   * a password of its own stays, as in `OAuthController.unlink`: the form says
+   * so. The user's other sessions end: one may have been opened with it.
+   */
+  private async removePasskeyOf(
+    ctx: AuthWfCtx & { subject: string },
+    wf: AuthWfForm,
+    user: UserCredentials,
+    unless: (now: UserCredentials) => boolean,
+  ): Promise<void> {
+    const hasOtherSignIn = user.password.isInitial && (await this.hasLinkedProvider(ctx.subject));
+    let removed: boolean;
+    try {
+      removed = await this.withStoreErrorTranslation(() =>
+        this.users.removePasskey(ctx.subject, ctx.addMfa!.passkeyId!, { hasOtherSignIn, unless }),
+      );
+    } catch (err) {
+      if (!(err instanceof UserAuthError && err.type === "LAST_SIGN_IN_METHOD")) throw err;
+      throw this.throwPublic(ctx, wf, { formMessage: userAuthErrorText(err) });
+    }
+    if (!removed) return;
+    const sessionId = useAuth().getSessionId();
+    await (sessionId
+      ? this.auth.revokeOtherSessions(ctx.subject, sessionId)
+      : this.auth.revokeAllForUser(ctx.subject));
+  }
+
+  /** Whether the account can sign in with a provider. An app without provider sign-in has no store for them. */
+  private async hasLinkedProvider(userId: string): Promise<boolean> {
+    let runtime: OAuthRuntime;
+    try {
+      runtime = await this.oauthRuntime();
+    } catch {
+      return false;
+    }
+    return runtime.federated.hasIdentity(userId);
   }
 
   // ── Channel enrolment (2) — login only, parameterized by :channel ──
@@ -5448,7 +5778,7 @@ export class AuthWorkflow {
       this.enrollTarget(ctx, recipient),
     );
     if (pinErr) throw this.throwPublic(ctx, pincodeWf, { errors: pinErr });
-    this.acceptProof();
+    this.acceptProof(ctx);
     // The address the code went to — the stored row may be another run's by now.
     await this.withStoreErrorTranslation(() =>
       this.users.addMfaMethod(ctx.subject, {
@@ -5457,6 +5787,7 @@ export class AuthWorkflow {
         confirmed: true,
       }),
     );
+    this.factorShown(ctx, factorId(isEmail ? "email" : "sms", recipient));
     const channelState = (ctx.channel ??= {});
     if (isEmail) {
       channelState.emailConfirmed = true;
@@ -5537,7 +5868,7 @@ export class AuthWorkflow {
     for (const m of this.checkableFactors(user, own)) {
       const kind = this.mfaKindOf(m.name) as MfaTransport;
       if (!ctx.mfaPolicy?.availableTransports.includes(kind)) continue;
-      if (kind !== "totp") {
+      if (kind === "sms" || kind === "email") {
         const pinned = this.pinnedAddress(kind, await this.resolveEnrollAddress(ctx, kind));
         const address = this.normalizeMfaAddress(kind, m.value ?? "");
         if (pinned && pinned.toLowerCase() !== address.toLowerCase()) continue;
@@ -5551,7 +5882,7 @@ export class AuthWorkflow {
     user: UserCredentials,
     own?: AuthWfChannelState,
   ): UserCredentials["mfa"]["methods"] {
-    return user.mfa.methods.filter((m) => {
+    return this.factorsOf(user).filter((m) => {
       const kind = this.mfaKindOf(m.name);
       return (
         m.confirmed &&
@@ -5572,7 +5903,8 @@ export class AuthWorkflow {
    * account still has no factor to prove but the channels this run confirmed.
    *
    * A run that did prove one may have been left open since: it answers 410 when
-   * the account was deactivated or its password changed elsewhere
+   * the account was deactivated or locked, what the run signed in with is gone
+   * ({@link signInRevoked}), or its password changed elsewhere
    * (`ctx.passwordStamp`; `check-password-unchanged` comes too late for a step
    * that writes), or — when it proved a factor of a dropped transport — once
    * the account has one of an available transport.
@@ -5592,13 +5924,17 @@ export class AuthWorkflow {
     if (ctx.passwordStamp !== undefined && ctx.passwordStamp !== (user.password.lastChanged ?? 0)) {
       throw this.httpError(410, "PASSWORD_CHANGED_SIGN_IN_AGAIN");
     }
-    if (!user.account.active) throw this.httpError(410, "SIGN_IN_AGAIN");
+    if ((await this.isAccountBlocked(user)) || (await this.signInRevoked(ctx, user))) {
+      throw this.httpError(410, "SIGN_IN_AGAIN");
+    }
     // A manage run that stepped up without a factor adds the FIRST one only.
     if (ctx.addMfa?.firstFactor && this.hasCheckableFactor(user)) {
       throw this.httpError(410, "SIGN_IN_AGAIN");
     }
-    if (ctx.otp?.verified || ctx.mfa?.pinnedProof) {
-      if (ctx.mfa?.onlyDropped && (await this.offeredFactors(ctx, user, ctx.channel)).length > 0) {
+    if ((ctx.otp?.verified && !this.enrolmentSkipped(ctx)) || ctx.mfa?.pinnedProof) {
+      // Not one that this run has set up itself.
+      const owed = ctx.mfa?.onlyDropped && !ctx.mfaEnroll?.done;
+      if (owed && (await this.offeredFactors(ctx, user, ctx.channel)).length > 0) {
         throw this.httpError(410, "SIGN_IN_AGAIN");
       }
       return;
@@ -5606,9 +5942,61 @@ export class AuthWorkflow {
     const policyResult = this.resolveMfaPolicy(ctx);
     const policy = policyResult instanceof Promise ? await policyResult : policyResult;
     if (policy.mode === "disabled") return;
+    if (this.hasUnprovenFactor(ctx, user)) throw this.httpError(410, "SIGN_IN_AGAIN");
+  }
+
+  /** Whether the account has a factor other than a channel this run confirmed itself. */
+  private hasUnprovenFactor(ctx: AuthWfCtx, user: UserCredentials): boolean {
     // Without the recorded check, a confirmed channel may be one the user had.
-    const own = ctx.mfa?.hadFactor === false ? ctx.channel : undefined;
-    if (this.hasCheckableFactor(user, own)) throw this.httpError(410, "SIGN_IN_AGAIN");
+    return this.hasCheckableFactor(user, ctx.mfa?.hadFactor === false ? ctx.channel : undefined);
+  }
+
+  /**
+   * "Skip for now" at the setup of a second factor: it sets `otp.verified` to
+   * leave the loop, and nothing was shown. An enrolment that was done keeps its
+   * `method`.
+   */
+  private enrolmentSkipped(ctx: AuthWfCtx): boolean {
+    if (ctx.passkey?.offered === "added") return false; // made up for it at the end
+    return !!ctx.mfaEnroll?.done && !ctx.mfaEnroll.method;
+  }
+
+  /** Note a factor that this run has shown or set up. */
+  private factorShown(ctx: AuthWfCtx, ...factors: string[]): void {
+    const mfa = (ctx.mfa ??= {});
+    mfa.shown = [...(mfa.shown ?? []), ...factors];
+  }
+
+  /**
+   * Whether the run stands on something the owner of the account has taken back
+   * since. Whatever it counts as shown must still be there: the passkey or the
+   * provider account it signed in with, the second factor it has shown or set up
+   * itself, the trusted device in its place. (A changed password:
+   * `ctx.passwordStamp`.)
+   */
+  private async signInRevoked(ctx: AuthWfCtx, user: UserCredentials): Promise<boolean> {
+    const factors = accountFactors(user);
+    const shown = ctx.mfa?.shown;
+    if (shown ? !shown.some((f) => factors.includes(f)) : await this.trustRevoked(ctx, user)) {
+      return true;
+    }
+    const passkey = ctx.passkey?.signIn;
+    if (passkey) return !factors.includes(factorId("passkey", passkey.id));
+    const { provider, subject } = ctx.oauth ?? {};
+    if (!provider || !subject) return false;
+    const { federated } = await this.oauthRuntime();
+    return !(await federated.isLinked({ provider, subject, userId: user.id }));
+  }
+
+  /** Whether the run skipped the second factor on a trusted device that is none any more. */
+  private async trustRevoked(ctx: AuthWfCtx, user: UserCredentials): Promise<boolean> {
+    const token = rememberedDevice(ctx);
+    return !!token && !(await this.isTrustedDevice(user.id, token));
+  }
+
+  private isTrustedDevice(userId: string, token: string): Promise<boolean> {
+    const ip = this.opts.deviceTrust.bindsTo === "cookie+ip" ? this.resolveClientIp() : undefined;
+    return this.users.verifyTrustedDevice(userId, token, ip);
   }
 
   /**
@@ -5624,16 +6012,17 @@ export class AuthWorkflow {
   @Step("check-trusted-device")
   @Public()
   async checkTrustedDevice(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
-    if (!ctx.subject || ctx.session?.riskStepUpReason !== undefined) return undefined;
+    // A passkey needs no remembered device, and does not make this one so.
+    if (!ctx.subject || ctx.passkey?.signIn || ctx.session?.riskStepUpReason !== undefined) {
+      return undefined;
+    }
     const cookieValue = useCookies(current()).getCookie(this.opts.deviceTrust.cookieName);
     const trust = (ctx.trust ??= {});
     if (!cookieValue || changesCredentials(ctx) || (await this.enrolmentDue(ctx, ctx.subject))) {
       trust.newDevice = true;
       return undefined;
     }
-    const ip = this.opts.deviceTrust.bindsTo === "cookie+ip" ? this.resolveClientIp() : undefined;
-    const ok = await this.users.verifyTrustedDevice(ctx.subject, cookieValue, ip);
-    if (ok) {
+    if (await this.isTrustedDevice(ctx.subject, cookieValue)) {
       (ctx.otp ??= {}).verified = true;
       trust.deviceTrustToken = cookieValue;
     } else {
@@ -5707,17 +6096,21 @@ export class AuthWorkflow {
    * AFTER the session exists: a reset writes the password, then ends every
    * session, so either this read sees the new password, or the reset sees the
    * session. The session is ended and the request answers 410
-   * `PASSWORD_CHANGED_SIGN_IN_AGAIN`.
+   * `PASSWORD_CHANGED_SIGN_IN_AGAIN`. The same holds for a run that stands on a
+   * passkey, a provider account or a second factor that is gone by then
+   * (410 `SIGN_IN_AGAIN`).
    */
   private async issueForContext(ctx: AuthWfCtx & { subject: string }): Promise<IssueResult> {
     const issue = await this.auth.issue(ctx.subject, { metadata: this.resolveIssueMetadata(ctx) });
-    if (ctx.passwordStamp === undefined) return issue;
-    const { password } = await this.users.getUser(ctx.subject);
-    if ((password.lastChanged ?? 0) === ctx.passwordStamp) return issue;
+    const stamp = ctx.passwordStamp;
+    if (stamp === undefined && !ctx.passkey?.signIn && !ctx.oauth && !ctx.mfa?.shown) return issue;
+    const user = await this.users.getUser(ctx.subject);
+    const changed = stamp !== undefined && (user.password.lastChanged ?? 0) !== stamp;
+    if (!changed && !(await this.signInRevoked(ctx, user))) return issue;
     // Nobody receives these tokens; a store that cannot revoke them lets them expire.
     const tokens = [issue.accessToken, issue.refreshToken].filter((t) => t !== undefined);
     await Promise.allSettled(tokens.map((token) => this.auth.revoke(token)));
-    throw this.httpError(410, "PASSWORD_CHANGED_SIGN_IN_AGAIN");
+    throw this.httpError(410, changed ? "PASSWORD_CHANGED_SIGN_IN_AGAIN" : "SIGN_IN_AGAIN");
   }
 
   /**
@@ -5742,6 +6135,12 @@ export class AuthWorkflow {
     const rounds = (event.has(mfaRoundsKey) ? event.get(mfaRoundsKey) : 0) + 1;
     event.set(mfaRoundsKey, rounds);
     if (rounds > MAX_MFA_ROUNDS) throw new HttpError(500, "The MFA loop makes no progress");
+    // Signed in with a passkey: both factors are shown. Here, inside the loop,
+    // so that `risk-step-up` is asked all the same; its extra round is not skipped.
+    if (ctx.passkey?.signIn && ctx.session?.riskStepUpReason === undefined) {
+      (ctx.otp ??= {}).verified = true;
+      return undefined;
+    }
     const user = await this.users.getUserSnapshot(ctx.subject, current());
     const mfa = (ctx.mfa ??= {});
     const all = this.confirmedFactors(user);
@@ -5767,7 +6166,11 @@ export class AuthWorkflow {
     if (ctx.addMfa && summary.length === 0) throw this.httpError(410, "SIGN_IN_AGAIN");
     mfa.enrolledMethods = summary;
     mfa.methodCount = summary.length;
-    const trustOptIn = !!(ctx.deviceTrust?.enabled && ctx.deviceTrust?.optIn);
+    const trustOptIn = !!(
+      ctx.deviceTrust?.enabled &&
+      ctx.deviceTrust?.optIn &&
+      !ctx.passkey?.signIn
+    );
     (ctx.trust ??= {}).optIn = trustOptIn;
     return undefined;
   }
@@ -5779,7 +6182,7 @@ export class AuthWorkflow {
     // A sign-in link proved an inbox already: a second code to one is no second factor.
     if (ctx.magicLink) return false;
     for (const method of policy.availableTransports) {
-      if (method === "totp") return false;
+      if (method !== "sms" && method !== "email") return false;
       if (!this.pinnedAddress(method, await this.resolveEnrollAddress(ctx, method))) return false;
     }
     return policy.availableTransports.length > 0;
@@ -5873,6 +6276,7 @@ export class AuthWorkflow {
     if (!ctx.mfa?.method) await enforceRateLimit(SEND_RATE_LIMIT);
     let target: { address: string; channel: "sms" | "email" };
     let account: Awaited<ReturnType<AuthWorkflow["recoveryAccount"]>> = null;
+    let factor: MfaMethod | undefined;
     if (recovery) {
       // Resolved from the typed identifier on every send, never kept in the
       // state. No account (unknown, inactive, M2 without a channel — or a
@@ -5881,6 +6285,11 @@ export class AuthWorkflow {
       account = await this.recoveryAccount(ctx);
       target = await this.recoveryPincodeTarget(ctx, "typed");
     } else {
+      if (ctx.mfa?.method && ctx.subject) {
+        // Read before the address: one that is replaced meanwhile will not be shown.
+        const { mfa } = await this.users.getUser(ctx.subject);
+        factor = mfa.methods.find((m) => m.confirmed && m.name === ctx.mfa?.method);
+      }
       const targetResult = this.resolvePincodeTarget(ctx);
       target = targetResult instanceof Promise ? await targetResult : targetResult;
     }
@@ -5953,6 +6362,8 @@ export class AuthWorkflow {
       const otp = (ctx.otp ??= {});
       otp.deliveredTo = target.address;
       otp.deliveredChannel = target.channel;
+      if (factor) otp.factor = factorId(factor.name, factor.value);
+      else delete otp.factor;
     }
     const cooldownAt = this.armPincodeForm(
       ctx,
@@ -6052,8 +6463,9 @@ export class AuthWorkflow {
       otp.deliveredTo = account.address;
       otp.deliveredChannel = account.channel;
     }
-    this.acceptProof();
+    this.acceptProof(ctx);
     otp.verified = true;
+    if (otp.factor) this.factorShown(ctx, otp.factor);
     // Verified pin DELIVERED to an email address — the user just proved that
     // inbox; record it as the correspondence address. One uniform rule for
     // every pincode surface (login email-MFA challenge, recovery M1/M2).
@@ -6090,12 +6502,16 @@ export class AuthWorkflow {
     }
     const input = wf.resolveInput() as { code: string; rememberDevice?: boolean };
     this.requireSubject(ctx);
+    // Read before the check: one that is replaced meanwhile was not shown.
+    const { mfa } = await this.users.getUser(ctx.subject);
+    const app = mfa.methods.find((m) => m.name === "totp" && m.confirmed);
     try {
       await this.withStoreErrorTranslation(() =>
         this.users.verifyMfa(ctx.subject, input.code, undefined, this.lockoutOverride(ctx)),
       );
-      this.acceptProof();
+      this.acceptProof(ctx);
       (ctx.otp ??= {}).verified = true;
+      if (app) this.factorShown(ctx, factorId(app.name, app.value));
       this.rearmRiskStepUp(ctx);
       if (ctx.deviceTrust?.enabled && ctx.deviceTrust?.optIn) {
         (ctx.trust ??= {}).rememberDevice = Boolean(input.rememberDevice);
@@ -6124,6 +6540,48 @@ export class AuthWorkflow {
       }
       throw err;
     }
+    await this.saveProvenDefault(ctx);
+    return undefined;
+  }
+
+  /**
+   * MFA challenge with a passkey of the account: at a sign-in with a password,
+   * and as the step-up of the manage flow.
+   */
+  @Step("passkey-check")
+  @Public()
+  async passkeyCheck(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
+    // First of all: a request without a user would take any account's passkey.
+    this.requireSubject(ctx);
+    const userId = ctx.subject;
+    const asked = await this.askForPasskey(ctx, "login", userId);
+    const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.passkeyCheck);
+    if (wf.resolveAction() === "useDifferentMethod") {
+      const mfa = (ctx.mfa ??= {});
+      mfa.ignoreDefault = true;
+      delete mfa.method;
+      delete ctx.passkey?.request;
+      return undefined;
+    }
+    const input = wf.resolveInput() as { passkey?: string; rememberDevice?: boolean };
+    try {
+      const { user, passkey } = await this.withStoreErrorTranslation(() =>
+        this.users.loginWithPasskey(this.passkeyAnswer(input.passkey, asked), {
+          recordLogin: false,
+        }),
+      );
+      if (user.id !== userId) throw new UserAuthError("PASSKEY_INVALID");
+      this.factorShown(ctx, factorId("passkey", passkey.id));
+    } catch (err) {
+      const locked = err instanceof UserAuthError && err.type === "LOCKED";
+      const text = locked ? this.msg("AOOTH_ACCOUNT_LOCKED") : undefined;
+      throw await this.passkeyRefused(ctx, wf, err, { purpose: "login", userId }, text);
+    }
+    this.acceptProof(ctx);
+    delete ctx.passkey?.request;
+    (ctx.otp ??= {}).verified = true;
+    this.rearmRiskStepUp(ctx);
+    if (ctx.trust?.optIn) ctx.trust.rememberDevice = Boolean(input.rememberDevice);
     await this.saveProvenDefault(ctx);
     return undefined;
   }
@@ -6401,8 +6859,60 @@ export class AuthWorkflow {
       );
       if (pinErr) throw this.throwPublic(ctx, wf, { errors: pinErr });
     }
-    this.acceptProof();
+    this.acceptProof(ctx);
     await this.confirmEnrolledFactor(ctx);
+    return undefined;
+  }
+
+  /**
+   * MFA enrolment with a passkey, all in one step: the browser makes it and
+   * proves it in the same answer. The account's other passkeys stay. In an
+   * invite only the current link can add one: the request is made for it, and the
+   * write checks it (`UserService.addPasskey`).
+   */
+  @Step("enroll-passkey")
+  @Public()
+  async enrollPasskey(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
+    this.requireSubject(ctx);
+    await this.requireFactorFirst(ctx);
+    this.enrollMode(ctx);
+    const asked = await this.askForPasskey(ctx, "add", ctx.subject);
+    const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.enrollPasskey);
+    if (this.handleEnrollExit(ctx, wf.resolveAction())) return undefined;
+    await this.addAnsweredPasskey(ctx, wf, asked);
+    (ctx.mfaEnroll ??= {}).done = true;
+    (ctx.otp ??= {}).verified = true;
+    return undefined;
+  }
+
+  /**
+   * Offer a passkey at the end of a sign-in, when {@link resolvePasskeyOffer}
+   * says so. A passkey outlives the password, so an account with a second factor
+   * must have shown it in this sign-in: a remembered device is not enough, nor
+   * is a factor that was set up elsewhere after this run skipped its own.
+   */
+  @Step("offer-passkey")
+  @Public()
+  async offerPasskey(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
+    this.requireSubject(ctx);
+    if (!this.users.getConfig().passkeys) return undefined;
+    if (useCookies(current()).getCookie(PASSKEY_OFFER_COOKIE)) return undefined;
+    const user = await this.users.getUser(ctx.subject);
+    if (user.passkeys?.length) return undefined;
+    const shown = !!ctx.otp?.verified && !rememberedDevice(ctx) && !this.enrolmentSkipped(ctx);
+    if (!shown && this.hasUnprovenFactor(ctx, user)) return undefined;
+    if (!(await this.resolvePasskeyOffer(ctx))) return undefined;
+    await this.requireFactorFirst(ctx);
+    const asked = await this.askForPasskey(ctx, "add", ctx.subject);
+    const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.offerPasskey);
+    const state = (ctx.passkey ??= {});
+    if (wf.resolveAction() === "skip") {
+      delete state.request;
+      state.offered = "declined";
+      return undefined;
+    }
+    await this.addAnsweredPasskey(ctx, wf, asked);
+    state.offered = "added";
     return undefined;
   }
 
@@ -6451,6 +6961,7 @@ export class AuthWorkflow {
     }
     m.done = true;
     (ctx.otp ??= {}).verified = true;
+    this.factorShown(ctx, factorId(methodName, value));
     this.clearPin(ctx);
   }
 
@@ -6911,30 +7422,34 @@ export class AuthWorkflow {
 
   /**
    * Whether the run's account can no longer sign in (deactivated, locked or
-   * deleted since it authenticated). If so the run is finished with an error
+   * deleted since it authenticated), or not with this run: what it signed in
+   * with is gone ({@link signInRevoked}), or it skipped the setup of a second
+   * factor and the account has one by now. If so the run is finished with an error
    * (`AOOTH_ACCOUNT_LOCKED` for a lock unless `lockoutDisclosure` is
-   * `'generic'`, else `INVALID_CREDENTIALS`) and `ctx.aborted` is set.
+   * `'generic'`, `SIGN_IN_AGAIN` for the run, else `INVALID_CREDENTIALS`) and
+   * `ctx.aborted` is set.
    */
   private async loginAccountBlocked(ctx: AuthWfCtx): Promise<boolean> {
     this.requireSubject(ctx);
+    const end = (code: AoothMessageCode): true => {
+      ctx.aborted = true;
+      finishWf({ message: { level: "error", text: this.msg(code) } });
+      return true;
+    };
     try {
       // The row `check-password-unchanged` just read, when it ran in this event;
       // else `assertCanSignIn` reads it (an app override is consulted either way).
       const scope = takeSignInScope();
       const fresh = scope && (await this.users.getUserSnapshot(ctx.subject, scope));
-      await this.users.assertCanSignIn(ctx.subject, fresh);
-      return false;
+      const user = await this.users.assertCanSignIn(ctx.subject, fresh);
+      const stale =
+        (await this.signInRevoked(ctx, user)) ||
+        (this.enrolmentSkipped(ctx) && this.hasUnprovenFactor(ctx, user));
+      return stale && end("SIGN_IN_AGAIN");
     } catch (err) {
       if (!(err instanceof UserAuthError)) throw err;
       const locked = err.type === "LOCKED" && this.opts.lockoutDisclosure !== "generic";
-      ctx.aborted = true;
-      finishWf({
-        message: {
-          level: "error",
-          text: this.msg(locked ? "AOOTH_ACCOUNT_LOCKED" : "INVALID_CREDENTIALS"),
-        },
-      });
-      return true;
+      return end(locked ? "AOOTH_ACCOUNT_LOCKED" : "INVALID_CREDENTIALS");
     }
   }
 
@@ -7145,6 +7660,11 @@ export class AuthWorkflow {
       this.opts.deviceRecognition.cookieName,
       ctx.trust?.seenDeviceToken,
       this.opts.deviceRecognition.ttlMs,
+    );
+    attachDeviceCookie(
+      PASSKEY_OFFER_COOKIE,
+      ctx.passkey?.offered === "declined" ? "1" : undefined,
+      PASSKEY_OFFER_PAUSE_MS,
     );
     useWfFinished().set({
       type: "data",
@@ -7955,6 +8475,7 @@ export class AuthWorkflow {
       return undefined;
     }
     ctx.subject = user.id; // before the guards resolve (they may read it)
+    this.limitProvenRun(ctx);
     // A link proves the inbox, not the password policy: an initial or expired
     // password must be changed, exactly as after a password sign-in.
     const guardsResult = this.resolveGuards(ctx);
@@ -8228,10 +8749,12 @@ export class AuthWorkflow {
     ctx.subject = outcome.userId;
     ctx.oauth = {
       provider: profile.provider,
+      subject: profile.subject,
       outcome: outcome.kind,
       isNew: outcome.kind === "created",
       redirect,
     };
+    this.limitProvenRun(ctx);
     // A freshly federated account is a first login (drives `extra-step`).
     if (outcome.kind === "created") {
       ctx.isFirstLogin = true;
@@ -8601,7 +9124,7 @@ export class AuthWorkflow {
       }
     }
 
-    this.acceptProof();
+    this.acceptProof(ctx);
 
     // ── Account-state gate — BEFORE linking / setting subject (mirror the
     // sso-callback success gate; essential for the OTP path since verifyPin,
@@ -8632,6 +9155,7 @@ export class AuthWorkflow {
     ctx.subject = pending.candidateUserId;
     ctx.oauth = {
       provider: pending.provider,
+      subject: pending.subject,
       outcome: "interactively-linked",
       isNew: false,
       ...(pending.redirect ? { redirect: pending.redirect } : {}),
@@ -8731,10 +9255,7 @@ export class AuthWorkflow {
 
     // Extra-step
     { id: "extra-step", condition: (ctx) => !!ctx.isFirstLogin },
-    {
-      id: "terms-bump-prompt",
-      condition: (ctx) => (ctx.consents?.pending?.length ?? 0) > 0 && !ctx.consents?.decidedAt,
-    },
+    ...consentsAndOfferSchema,
 
     ...consentsPersistTailSchema,
 

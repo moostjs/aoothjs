@@ -86,7 +86,8 @@ export interface AuthWorkflowOpts {
    * - `'uniform'` (default) — a locked account answers "Account locked", and
    *   so does an unknown (or inactive) handle after the same number of failed
    *   attempts (a shadow counter, see `lockoutShadowStore`) — so the lock
-   *   message does not reveal which accounts exist.
+   *   message does not reveal which accounts exist. A lock set with
+   *   `lockAccount()` is told to the right password only.
    * - `'generic'` — every failure, locked or not, answers "Invalid credentials".
    * - `'reveal'` — only real locked accounts answer "Account locked" (the
    *   pre-0.2 behaviour; reveals which handles exist).
@@ -193,6 +194,10 @@ export interface AuthWorkflowOpts {
     /** TOTP QR step — shown before the code-entry pause (manage + opt-in). */
     enrollTotpQr?: TAtscriptAnnotatedType;
     enrollConfirm?: TAtscriptAnnotatedType;
+    /** Adding a passkey, in every place where a factor is set up. */
+    enrollPasskey?: TAtscriptAnnotatedType;
+    /** The offer to add a passkey after a sign-in (`resolvePasskeyOffer`). */
+    offerPasskey?: TAtscriptAnnotatedType;
 
     // Manage-MFA (standalone authenticated flow)
     /** Manage-MFA menu (Add / Change / Remove) shown after step-up. */
@@ -208,6 +213,8 @@ export interface AuthWorkflowOpts {
     select2fa?: TAtscriptAnnotatedType;
     mfaCode?: TAtscriptAnnotatedType;
     pincode?: TAtscriptAnnotatedType;
+    /** A passkey as the second factor. */
+    passkeyCheck?: TAtscriptAnnotatedType;
 
     // Password
     setPassword?: TAtscriptAnnotatedType;
@@ -305,6 +312,8 @@ export interface ResolvedAuthWorkflowOpts {
     enrollAddress: TAtscriptAnnotatedType;
     enrollTotpQr: TAtscriptAnnotatedType;
     enrollConfirm: TAtscriptAnnotatedType;
+    enrollPasskey: TAtscriptAnnotatedType;
+    offerPasskey: TAtscriptAnnotatedType;
     manageMfa: TAtscriptAnnotatedType;
     removeMfaConfirm: TAtscriptAnnotatedType;
     passwordReauth: TAtscriptAnnotatedType;
@@ -312,6 +321,7 @@ export interface ResolvedAuthWorkflowOpts {
     select2fa: TAtscriptAnnotatedType;
     mfaCode: TAtscriptAnnotatedType;
     pincode: TAtscriptAnnotatedType;
+    passkeyCheck: TAtscriptAnnotatedType;
     setPassword: TAtscriptAnnotatedType;
     changePassword: TAtscriptAnnotatedType;
     inviteChooseUsername: TAtscriptAnnotatedType;

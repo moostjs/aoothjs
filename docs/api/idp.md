@@ -234,6 +234,10 @@ linkIdentity(params: {
 
 Connects a provider account with a user. It throws a `UserAuthError` of the type `ALREADY_EXISTS` when it belongs to somebody else. Pass the whole profile of `exchange()`: for a provider with `emailDomains`, an address that it does not vouch for, or that is not one of `userId`, throws an `OAuthError` of the type `EMAIL_NOT_TRUSTED`. Take `userId` from the session, never from the request.
 
+### `hasIdentity(userId)`, `isLinked({ provider, subject, userId })` {#linked}
+
+Whether the user has any provider account, or exactly this one.
+
 The stores are in [`@aooth/user`](./user#federated-identity-store).
 
 ## The policy {#federatedpolicy}

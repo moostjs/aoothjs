@@ -1,6 +1,6 @@
 # Second factor, codes, trusted devices
 
-Functions of `@aooth/user` for code of your own. In a Moost app the flows have all of it (policy per user, codes by mail and SMS, "Manage MFA", trusted devices): [workflows.md](workflows.md).
+Functions of `@aooth/user` for code of your own. In a Moost app the flows have all of it (policy per user, codes by mail and SMS, "Manage MFA", trusted devices): [workflows.md](workflows.md). Passkeys: [passkeys.md](passkeys.md).
 
 ## Authenticator app (TOTP)
 
@@ -35,7 +35,7 @@ export async function removeTotp(id: string, password: string, code: string) {
 - `verifyMfa(id, code, totp?, lockout?)` knows only `totp`. Each code works once; wrong ones count together with wrong passwords.
 - After `login()` with `mfaRequired: true`, keep the user id on the server under a random ticket. With an id from the browser a code alone would be enough.
 - Users may remove a factor but not the last one: `removeMfaMethod(id, name, (user) => …)` removes nothing when the function returns `true`, checked in the same write.
-- `mfaRequired` counts every confirmed method, so for `email` or `sms` the check is yours.
+- `mfaRequired` counts every confirmed method and every passkey, so for `email` or `sms` the check is yours. `getAvailableMfaMethods()` does not list passkeys.
 - Never send the `otpauth://` address or the secret to a web service that draws QR codes.
 - `{ window: 2 }` accepts older codes (default 1 step before and after). Leave `digits` 6 and `period` 30.
 - `getAvailableMfaMethods(user.mfa)` gives `{ name, isDefault, masked }[]` for the page. `setDefaultMfaMethod()` sets `autoSend` to `false`.
