@@ -17,7 +17,7 @@ import {
 // accounts, with any role, and have the app send the mail.
 
 let allowed: boolean | undefined;
-/** Forms are opened without the name of the opener in their state. */
+/** The state of a run does not name who opened it. */
 let dropOpener = false;
 /** The roles each user may give; `undefined`: the bundled rule. */
 let grantable: Record<string, string[]> | undefined;
@@ -32,9 +32,9 @@ class InviteWorkflow extends FlowWorkflow {
   protected override deliver(payload: AuthDeliveryPayload): void {
     if ("code" in payload) codes.push(String(payload.code));
   }
-  override async initInviteAdmin(ctx: AuthWfCtx): Promise<undefined> {
-    await super.initInviteAdmin(ctx);
+  protected override resolveInviteContext(ctx: AuthWfCtx) {
     if (dropOpener) delete ctx.admin?.invitedBy;
+    return undefined;
   }
   protected override getAvailableRoles() {
     return grantable ? grantable[useAuth().getUserId()] : super.getAvailableRoles();
@@ -119,13 +119,11 @@ describe("who may issue an invite in an app without ARBAC", () => {
   });
 
   // WHY: a token that a client kept from an older server carries no opener.
-  it("a form whose state does not name its opener is refused", async () => {
+  it("a run whose state does not name its opener shows and takes no form", async () => {
     allowed = true;
     dropOpener = true;
     const { app, headers } = await boot();
-    const { wfs } = (await app.start("auth/invite/start", headers)).body;
-    const form = { formData: { email: "new@example.test", roles: [] } };
-    expect(await app.submit(wfs, form, headers)).toMatchObject(REFUSED);
+    expect(await app.start("auth/invite/start", headers)).toMatchObject(REFUSED);
   });
 
   it("the invitee's link needs neither", async () => {
