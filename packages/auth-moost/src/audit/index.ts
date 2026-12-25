@@ -1,11 +1,8 @@
 /**
- * Audit event emitter — used by `AuthWorkflow`'s audit-login step (and
- * future recovery / invite audit steps) to fan out login.success and similar
- * events to consumer-supplied sinks (DB table, log file, Kafka topic).
- *
- * Aoothjs ships no concrete sink. Workflow subclasses override the
- * `audit(event)` protected method to wire their preferred sink; when not
- * overridden the workflow's default implementation is a no-op.
+ * A shared shape for the audit events of an app and for the sink that takes
+ * them (a table, a log file, a queue). Nothing in this package emits or reads
+ * them: `AuthWorkflow` writes no audit log. Make the events in an overridden
+ * step or hook of a workflow subclass, or in an interceptor.
  */
 
 export interface AuditEvent {
