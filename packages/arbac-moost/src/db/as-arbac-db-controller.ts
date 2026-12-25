@@ -195,7 +195,9 @@ export interface ArbacDbScope<T = unknown> {
    * ARBAC resource — else 403 `Referenced row "<field>" is outside your
    * scope`. `true` = every FK of the table; a list names FK fields or the TO
    * relations they back. A target without a registered ARBAC DB controller or
-   * without a read grant → 403. Null / absent FKs are not checked.
+   * without a read grant → 403. Null / absent FKs are not checked. An update /
+   * replace that sets the stored value again passes when the caller can read
+   * that field of that row; else 403, like any other value.
    *
    * **Union across roles**: enforced for an FK only when EVERY allowing write
    * scope enables it — write scopes grant additively, so a role without the

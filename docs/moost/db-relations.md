@@ -177,6 +177,7 @@ An order for a customer that she cannot read is now `403 Referenced row "custome
 
 - "Can read" means the right to `query` on `customers`. Without a controller for customers, or without that right, every value is refused.
 - An empty key is not checked, and a `PATCH` only when it contains the key.
+- **A key that stays as it is stored passes**, in a `PATCH` and in a `PUT`: a form may send the whole order back. This holds only when the user may `query` the order and see the key there, and in a list of orders only when it is so for each of them. Otherwise the answer would tell whether a guess was right.
 - **Every role of the user that may write orders must have it.** One role without `checkRefs` turns it off.
 - A wrong name in the list is a `500` at each write.
 - In an [action or route of your own](./db-custom-routes) it runs with `writeOptions()`.
