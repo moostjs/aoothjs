@@ -1,7 +1,9 @@
 import {
   FakeIdentityProvider,
   FederatedLoginService,
+  type FederatedLoginServiceDeps,
   type FederatedPolicy,
+  type IdentityProvider,
   type NormalizedProfile,
   OAuthProviderRegistry,
 } from "@aooth/idp";
@@ -20,16 +22,24 @@ import {
   type PrepareFlowOpts,
 } from "./flow-utils";
 
-/** Offers "Continue with Google", asks for no second factor and records what it delivers. */
+export const OAUTH_STATE_SECRET = "test-oauth-state-secret-0123456789";
+
+/** Offers "Continue with …" for every provider, asks for no second factor and records what it delivers. */
 @Inherit()
 @Injectable()
 @Controller()
 export class FederatedWorkflow extends FlowWorkflow {
   static delivered: AuthDeliveryPayload[] = [];
   static deliverError: Error | undefined;
+  static reasons: string[] = [];
+  static ssoProviders: { id: string; label: string }[] = [];
+  protected override resolveOAuthErrorRedirect(ctx: AuthWfCtx, reason: string) {
+    FederatedWorkflow.reasons.push(reason);
+    return super.resolveOAuthErrorRedirect(ctx, reason);
+  }
   protected override resolveAlternateCredentials(ctx: AuthWfCtx) {
     const alternate = super.resolveAlternateCredentials(ctx) as object;
-    return { ...alternate, ssoProviders: [{ id: "google", label: "Google" }] } as never;
+    return { ...alternate, ssoProviders: FederatedWorkflow.ssoProviders } as never;
   }
   protected override resolveMfaPolicy() {
     return { mode: "disabled", availableTransports: [] } as never;
@@ -44,13 +54,21 @@ export class FederatedWorkflow extends FlowWorkflow {
 export interface Leg1 {
   state: string;
   cookie: string;
+  /** What the browser is sent to the provider with. */
+  query: URLSearchParams;
+  /** The provider in the address of the callback page. */
+  provider: string | undefined;
 }
 
 export interface FederatedApp extends PreparedFlowApp {
   federated: FederatedIdentityStoreMemory;
   idp: FakeIdentityProvider;
-  /** Click "Continue with Google" on the login form. */
-  beginSignIn: () => Promise<Leg1>;
+  /** Click "Continue with Google", or another provider, on the login form. */
+  beginSignIn: (providerId?: string) => Promise<Leg1>;
+  /** Why sign-ins failed, as the server's log gets it. */
+  reasons: string[];
+  /** `GET /auth/oauth<path>`: a route that leads to a provider. */
+  beginAt: (path: string, headers?: Record<string, string>) => Promise<Leg1>;
   /** `GET /auth/oauth/google/link` with these headers. */
   beginLink: (headers: Record<string, string>) => Promise<Leg1>;
   /** The provider sends the browser back: the callback page starts the login flow. */
@@ -59,17 +77,27 @@ export interface FederatedApp extends PreparedFlowApp {
 
 /** {@link prepareFlowApp} with a fake Google and `OAuthController` mounted. */
 export async function prepareFederatedApp(
-  opts: PrepareFlowOpts & { policy?: FederatedPolicy } = {},
+  opts: PrepareFlowOpts & {
+    policy?: FederatedPolicy;
+    providers?: IdentityProvider[];
+    /** In place of `FederatedLoginService`. */
+    loginClass?: new (deps: FederatedLoginServiceDeps) => FederatedLoginService;
+  } = {},
 ): Promise<FederatedApp> {
-  const { policy, ...flowOpts } = opts;
+  const { policy, providers = [], loginClass = FederatedLoginService, ...flowOpts } = opts;
   FederatedWorkflow.delivered = [];
   FederatedWorkflow.deliverError = undefined;
+  FederatedWorkflow.reasons = [];
+  FederatedWorkflow.ssoProviders = ["google", ...providers.map(({ id }) => id)].map((id) => ({
+    id,
+    label: id,
+  }));
   const federated = new FederatedIdentityStoreMemory();
   const idp = new FakeIdentityProvider({ id: "google" });
   const registry = new OAuthProviderRegistry({
     baseUrl: "https://app.test",
-    stateSecret: "test-oauth-state-secret-0123456789",
-    providers: [idp],
+    stateSecret: OAUTH_STATE_SECRET,
+    providers: [idp, ...providers],
     ...(policy && { policy }),
   });
   const app = await prepareFlowApp({
@@ -77,36 +105,41 @@ export async function prepareFederatedApp(
     extraControllers: [OAuthController],
     provide: (users) => [
       [OAuthProviderRegistry, () => registry],
-      [
-        FederatedLoginService,
-        () => new FederatedLoginService({ users, federated, policy: registry.policy }),
-      ],
+      [FederatedLoginService, () => new loginClass({ users, federated, policy: registry.policy })],
       [FEDERATED_IDENTITY_STORE_TOKEN, () => federated],
     ],
     ...flowOpts,
   });
-  const leg1 = (target: string | null, setCookies: string[]): Leg1 => ({
-    state: new URL(target!).searchParams.get("state")!,
-    cookie: setCookies.find((c) => c.startsWith("aooth_oauth="))!.split(";")[0],
-  });
+  const leg1 = (target: string | null, setCookies: string[]): Leg1 => {
+    const query = new URL(target!).searchParams;
+    return {
+      state: query.get("state")!,
+      cookie: setCookies.find((c) => c.startsWith("aooth_oauth="))!.split(";")[0],
+      query,
+      provider: new URL(query.get("redirect_uri")!).pathname.split("/").at(-2),
+    };
+  };
+  const beginAt = async (path: string, headers?: Record<string, string>) => {
+    const res = await app.get(`/auth/oauth${path}`, headers);
+    return leg1(res.response!.headers.get("location"), res.setCookies);
+  };
   return {
     ...app,
     federated,
     idp,
-    beginSignIn: async () => {
+    reasons: FederatedWorkflow.reasons,
+    beginAt,
+    beginSignIn: async (ssoProvider = "google") => {
       const form = await app.start("auth/login/flow");
       const res = await app.submit(form.body.wfs, {
         action: "sso",
-        formData: { ssoProvider: "google" },
+        formData: { ssoProvider },
       });
       return leg1(res.body.next.action.target, res.setCookies);
     },
-    beginLink: async (headers) => {
-      const res = await app.get("/auth/oauth/google/link?redirect=/settings", headers);
-      return leg1(res.response!.headers.get("location"), res.setCookies);
-    },
-    callback: ({ state, cookie }, code, headers = {}) =>
-      app.start("auth/login/flow", { cookie, ...headers }, { formData: { state, code } }),
+    beginLink: (headers) => beginAt("/google/link?redirect=/settings", headers),
+    callback: ({ state, cookie, provider }, code, headers = {}) =>
+      app.start("auth/login/flow", { cookie, ...headers }, { formData: { state, code, provider } }),
   };
 }
 

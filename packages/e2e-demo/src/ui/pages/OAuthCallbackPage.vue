@@ -9,7 +9,7 @@ import { wfFormComponents } from "../wfFormComponents";
 
 // The provider's `redirect_uri` lands the browser here
 // (`/auth/oauth/:provider/callback?code=…&state=…`). This page is a thin bridge:
-// it forwards `{ code, state }` (or a provider `error`) into the public
+// it forwards `{ provider, code, state }` (or a provider `error`) into the public
 // `/auth/trigger` as the START input of `auth/login/flow` (federated login is
 // merged into the login workflow: `init-login` sees the inbound `state` and
 // routes to `sso-callback` instead of the password form), then renders the
@@ -29,7 +29,10 @@ const oauthError = computed(() =>
 // START input — `<AsWfForm>` wraps this object as `input.formData`, which is
 // where `sso-callback` reads `code` / `state` / `error` (the shape every
 // aooth form posts). So pass the BARE fields, NOT a nested `{ formData }`.
+// `provider` is the one of THIS address, so that the server can refuse a code
+// that came back at another provider than the sign-in was started with.
 const startInput = computed(() => ({
+  provider: String(route.params.provider),
   ...(code.value ? { code: code.value } : {}),
   ...(state.value ? { state: state.value } : {}),
   ...(oauthError.value ? { error: oauthError.value } : {}),

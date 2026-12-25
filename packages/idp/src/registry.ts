@@ -1,4 +1,5 @@
 import type { Clock } from "@aooth/auth";
+import { normalizeDomain, normalizeDomains } from "./account-policy";
 import { OAuthError } from "./errors";
 import { type SeededPkce, deriveSeededPkce } from "./pkce";
 import {
@@ -54,6 +55,7 @@ export class OAuthProviderRegistry {
   readonly stateSecret: string;
   readonly policy: ResolvedFederatedPolicy;
   private readonly providers = new Map<string, IdentityProvider>();
+  private readonly byEmailDomain = new Map<string, IdentityProvider>();
   private readonly callbackPathTemplate: string;
 
   constructor(opts: OAuthProviderRegistryOptions) {
@@ -79,6 +81,28 @@ export class OAuthProviderRegistry {
       }
       if (isConfigurableProvider(p)) p.applyDefaults(shared);
       this.providers.set(p.id, p);
+      const emailDomains = p.accountPolicy?.emailDomains;
+      for (const domain of new Set(emailDomains && normalizeDomains(emailDomains))) {
+        const other = this.byEmailDomain.get(domain);
+        if (other) {
+          throw new OAuthError(
+            "INVALID_CONFIG",
+            `'${domain}' is in 'emailDomains' of '${other.id}' and of '${p.id}'`,
+          );
+        }
+        this.byEmailDomain.set(domain, p);
+      }
+    }
+    if (
+      this.byEmailDomain.size > 0 &&
+      this.providers.size > 1 &&
+      !this.callbackPathTemplate.includes(":provider")
+    ) {
+      // One address for all: nobody could tell whose code arrives there (RFC 9700, 4.4).
+      throw new OAuthError(
+        "INVALID_CONFIG",
+        "'callbackPathTemplate' needs ':provider' with several providers and 'emailDomains'",
+      );
     }
   }
 
@@ -97,6 +121,16 @@ export class OAuthProviderRegistry {
     const p = this.providers.get(id);
     if (!p) throw new OAuthError("UNKNOWN_PROVIDER", undefined, { provider: id });
     return p;
+  }
+
+  /**
+   * The provider that has `domain` in its `emailDomains`, or `undefined`: for
+   * "type your address, get to the sign-in of your company". Takes the part
+   * after the `@`, not an address.
+   */
+  forEmailDomain(domain: string): IdentityProvider | undefined {
+    const normalized = normalizeDomain(domain);
+    return normalized === undefined ? undefined : this.byEmailDomain.get(normalized);
   }
 
   /** Registered provider ids, in insertion order. */

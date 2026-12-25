@@ -1,13 +1,15 @@
+import { applyAccountPolicy, readAccountPolicy } from "../account-policy";
 import { OAuthError } from "../errors";
 import type {
   AuthorizationUrlArgs,
   ExchangeArgs,
   IdentityProvider,
   NormalizedProfile,
+  ProviderAccountPolicy,
 } from "../types";
 import { buildAuthorizeUrl } from "./oauth2-shared";
 
-export interface FakeIdentityProviderOptions {
+export interface FakeIdentityProviderOptions extends ProviderAccountPolicy {
   /** Provider id. Default `'fake'`. */
   id?: string;
   /** The fake authorization endpoint a phase-3 e2e route bounces through. */
@@ -27,12 +29,14 @@ export interface FakeIdentityProviderOptions {
  */
 export class FakeIdentityProvider implements IdentityProvider {
   readonly id: string;
+  readonly accountPolicy?: ProviderAccountPolicy;
   private readonly authorizationEndpoint: string;
   private readonly defaultProfile?: Omit<NormalizedProfile, "provider">;
   private readonly profiles = new Map<string, Omit<NormalizedProfile, "provider">>();
 
   constructor(opts: FakeIdentityProviderOptions = {}) {
     this.id = opts.id ?? "fake";
+    this.accountPolicy = readAccountPolicy(opts);
     this.authorizationEndpoint = opts.authorizationEndpoint ?? "https://fake-idp.test/authorize";
     this.defaultProfile = opts.defaultProfile;
   }
@@ -56,6 +60,6 @@ export class FakeIdentityProvider implements IdentityProvider {
         new OAuthError("EXCHANGE_FAILED", `Fake IdP has no profile for code '${args.code}'`),
       );
     }
-    return Promise.resolve({ ...base, provider: this.id });
+    return Promise.resolve(applyAccountPolicy({ ...base, provider: this.id }, this.accountPolicy));
   }
 }

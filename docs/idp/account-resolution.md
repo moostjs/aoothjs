@@ -22,13 +22,14 @@ export const accountOf = (profile: NormalizedProfile) => logins.resolveUser(prof
 
 In a Moost app the sign-in flow calls it, and you give only the [policy](#policy).
 
-| Question, in this order                         | Answer                                                                 | `kind`                               |
-| ----------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------ |
-| Is this provider account connected with a user? | that user                                                              | `linked`                             |
-| Does a user have this email address?            | the user must [prove](/moost/oauth-linking) that it is the same person | `needs-link`, with `candidateUserId` |
-| the same, with `auto-link-if-verified`          | that user, connected from now on                                       | `auto-linked`                        |
-| Neither, and `allowSignup` is on                | a new account, active and without a password                           | `created`                            |
-| Neither, and it is off                          | nobody                                                                 | `denied`                             |
+| Question, in this order                                                                                                       | Answer                                                                 | `kind`                               |
+| ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------ |
+| Is this provider account connected with a user?                                                                               | that user                                                              | `linked`                             |
+| Does a user have this email address?                                                                                          | the user must [prove](/moost/oauth-linking) that it is the same person | `needs-link`, with `candidateUserId` |
+| the same, with `auto-link-if-verified`                                                                                        | that user, connected from now on                                       | `auto-linked`                        |
+| Neither, and `allowSignup` is on                                                                                              | a new account, active and without a password                           | `created`                            |
+| Neither, and it is off                                                                                                        | nobody                                                                 | `denied`                             |
+| A provider with [`emailDomains`](./providers#account-settings) and an address that does not count, before the second question | nobody                                                                 | `denied`                             |
 
 A user "has" an address if it is their user name, or stands in the column with [`@aooth.user.email`](/guide/atscript-db#email-and-phone). How strictly the letters are compared is up to your database: SQLite does not find `ana@shop.example` for `Ana@shop.example`.
 
@@ -38,16 +39,18 @@ If your user table has columns that every row needs, `roles` for example, pass t
 
 ## The policy {#policy}
 
-| Field                    | Default                                              | Meaning                                                                          |
-| ------------------------ | ---------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `allowSignup`            | `true`                                               | who is unknown gets an account                                                   |
-| `emailMatch`             | `"require-interactive-link"`                         | what happens when a user has the address already                                 |
-| `trustEmailVerifiedFrom` | `[]`                                                 | ids of the providers for `auto-link-if-verified`. It has no other effect         |
-| `usernameStrategy`       | the address if it is verified, else `google:110169…` | the user name of a new account. If it is taken, the account gets the second form |
+| Field                    | Default                                              | Meaning                                                                                                                  |
+| ------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `allowSignup`            | `true`                                               | who is unknown gets an account                                                                                           |
+| `emailMatch`             | `"require-interactive-link"`                         | what happens when a user has the address already                                                                         |
+| `trustEmailVerifiedFrom` | `[]`                                                 | ids of the providers for `auto-link-if-verified`. It has no other effect                                                 |
+| `usernameStrategy`       | the address if it is verified, else `google:110169…` | the user name of a new account. If somebody has it already, as user name or as address, the account gets the second form |
 
 ::: danger `allowSignup` is on by default
 Everybody with a Google account can then create an account in your app. The switch for [sign-up with a password](/moost/signup) does not change that. Set `false` if people come by invitation, or [check the organization](/moost/oauth#one-company).
 :::
+
+A provider can have its own `allowSignup` and `emailMatch`, in [its options](./providers#account-settings). They win over the policy. `auto-link-if-verified` in the options of a provider needs no entry in `trustEmailVerifiedFrom`.
 
 ## The same address: three ways {#email-match}
 
@@ -72,7 +75,9 @@ Google and Apple check who owns an address. A directory of a partner company per
 - `account.verifiedEmail`, the address for security notices
 - `emailVerified: true` in `prepareUser()`, from which your code may derive a role
 
-`trustEmailVerifiedFrom` does not prevent that. For such a provider, set two things. The user names, in the policy:
+`trustEmailVerifiedFrom` does not prevent that. If the provider belongs to a company, name the [domains of its addresses](./providers#account-settings): then nothing outside of them counts.
+
+If you cannot name domains, set two things for the provider. The user names, in the policy:
 
 ```ts
 import type { FederatedPolicy, NormalizedProfile } from "@aooth/idp";
@@ -96,6 +101,7 @@ protected override resolveFederatedEmailTrust(ctx: AuthWfCtx, profile: Federated
 
 ## User names and addresses {#user-names}
 
+- **Build a name only from the verified address or from `subject`.** `displayName` and other claims are free text: a stranger can write the address of Ana there, before Ana has an account.
 - The name does not follow later changes at the provider. The address, name and picture in the table of the connected accounts are updated at each sign-in; use them only to show them.
 - The address is not written to your own email column. Return it from [`prepareUser()`](/moost/oauth#signup) if you want it there, and only when `emailVerified` is `true`.
 - An account without a password can get one by [recovery](/moost/recovery), if it has an address.
@@ -112,6 +118,8 @@ await logins.linkIdentity({
   profile,
 });
 ```
+
+Pass the whole `profile`, because the settings of its provider are in it. With [`emailDomains`](./providers#account-settings), a provider can be connected only if it vouches for the address, and the address is a user name or a stored address of `userId`: else it throws `OAuthError` with the type `EMAIL_NOT_TRUSTED`.
 
 If the provider account belongs to another user already, it throws `UserAuthError` with the type `ALREADY_EXISTS`. For the same user it changes nothing.
 
@@ -134,6 +142,7 @@ An `OAuthError` has a `type`. Users should see the same text for all of them.
 | `STATE_INVALID`, `STATE_EXPIRED` | the `state` is not from you, or older than ten minutes                                                                           |
 | `EXCHANGE_FAILED`                | the provider refused the code, or could not be reached                                                                           |
 | `JWKS_FAILED`                    | the keys or the settings of the provider could not be read. Nobody gets in meanwhile. Watch this one: it is an outage, no attack |
+| `EMAIL_NOT_TRUSTED`              | [`linkIdentity()`](#link): the provider does not vouch for the address, or it is not one of this user                            |
 | `ID_TOKEN_INVALID`               | the ID token failed [a check](./providers#checks)                                                                                |
 
 ## Next steps

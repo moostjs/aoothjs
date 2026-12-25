@@ -3,12 +3,15 @@ import type { AuthorizationUrlArgs, FetchLike } from "../types";
 
 /** Resolve the effective `fetch`: an injected impl, else the global `fetch`. */
 export function resolveFetch(impl?: FetchLike): FetchLike {
-  return impl ?? (globalThis.fetch as unknown as FetchLike);
+  return impl ?? globalThis.fetch;
 }
+
+/** Anybody can start a sign-in: a provider that hangs must not hold the request. */
+const TIMEOUT_MS = 10_000;
 
 /**
  * `fetch` a JSON endpoint, failing CLOSED as an {@link OAuthError} on a network
- * error, a non-2xx status, or a non-JSON body. `label` names the call in the
+ * error, after {@link TIMEOUT_MS}, a non-2xx status, or a non-JSON body. `label` names the call in the
  * thrown message; `errorType` selects the error class — token / provider-API
  * failures are `EXCHANGE_FAILED`, OIDC discovery fails as `JWKS_FAILED`.
  *
@@ -25,7 +28,7 @@ export async function fetchJson(
   const errorType = opts.errorType ?? "EXCHANGE_FAILED";
   let res: Awaited<ReturnType<FetchLike>>;
   try {
-    res = await fetchFn(url, init);
+    res = await fetchFn(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
   } catch (err) {
     throw new OAuthError(errorType, `${opts.label} request failed`, { cause: String(err) });
   }

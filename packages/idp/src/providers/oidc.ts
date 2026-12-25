@@ -8,6 +8,7 @@ import {
   createRemoteJWKSet,
   jwtVerify,
 } from "jose";
+import { applyAccountPolicy, normalizeDomain, readAccountPolicy } from "../account-policy";
 import { OAuthError } from "../errors";
 import type {
   AuthorizationUrlArgs,
@@ -15,6 +16,7 @@ import type {
   ExchangeArgs,
   FetchLike,
   NormalizedProfile,
+  ProviderAccountPolicy,
   SharedProviderConfig,
 } from "../types";
 import { buildAuthorizeUrl, fetchJson, resolveFetch } from "./oauth2-shared";
@@ -44,7 +46,7 @@ export interface ClientSecretContext {
  */
 export type ClientSecretFactory = (ctx: ClientSecretContext) => string | Promise<string>;
 
-export interface OidcProviderOptions {
+export interface OidcProviderOptions extends ProviderAccountPolicy {
   /** Provider id. Default `oidc:<issuer>`; `GoogleProvider` pins `'google'`. */
   id?: string;
   /** The exact issuer — used for discovery AND `iss` validation (must match). */
@@ -83,6 +85,12 @@ export interface OidcProviderOptions {
   fetch?: FetchLike;
 }
 
+/** Google's OIDC issuer: `GoogleProvider` pins it. */
+export const GOOGLE_ISSUER = "https://accounts.google.com";
+/** Entra ID issuers of many tenants; the GUID is the tenant of all private accounts. */
+const SHARED_ENTRA_ISSUER =
+  /^https:\/\/login\.(partner\.)?microsoftonline\.\w+\/(common|organizations|consumers|9188040d-6c67-4c5b-b112-36a304b66dad)(\/|$)/i;
+
 const DEFAULT_SCOPES = ["openid", "email", "profile"];
 const DEFAULT_SIGNING_ALGS = ["RS256", "ES256"];
 const DEFAULT_CLOCK_TOLERANCE_SEC = 5;
@@ -98,6 +106,7 @@ const DEFAULT_JWKS_CACHE_MS = 3_600_000;
  */
 export class OidcProvider implements ConfigurableProvider {
   readonly id: string;
+  readonly accountPolicy?: ProviderAccountPolicy;
   protected readonly issuer: string;
   protected readonly clientId: string;
   protected readonly clientSecret: string | ClientSecretFactory;
@@ -131,6 +140,13 @@ export class OidcProvider implements ConfigurableProvider {
     // dynamic-secret provider satisfies this without supplying a static value.
     if (!opts.clientSecret) {
       throw new OAuthError("INVALID_CONFIG", "OIDC provider requires a 'clientSecret'");
+    }
+    this.accountPolicy = readAccountPolicy(opts);
+    if (this.accountPolicy?.emailDomains && SHARED_ENTRA_ISSUER.test(opts.issuer)) {
+      throw new OAuthError(
+        "INVALID_CONFIG",
+        "'emailDomains' needs an 'issuer' with the id of one Entra tenant: any tenant can name any address",
+      );
     }
     this.id = opts.id ?? `oidc:${opts.issuer}`;
     this.issuer = opts.issuer;
@@ -307,7 +323,23 @@ export class OidcProvider implements ConfigurableProvider {
       }
     }
 
-    return this.normalize(payload);
+    return this.withAccountPolicy(this.normalize(payload), payload);
+  }
+
+  private withAccountPolicy(profile: NormalizedProfile, payload: JWTPayload): NormalizedProfile {
+    const emailDomains = this.accountPolicy?.emailDomains;
+    if (!emailDomains) return applyAccountPolicy(profile, this.accountPolicy);
+    // Only a claim that is not there leaves the word to the domains.
+    let refused = payload.email_verified !== undefined && profile.emailVerified !== true;
+    if (this.issuer === GOOGLE_ISSUER) {
+      // A private Google account with a company address outlives the employment.
+      const hd = typeof payload.hd === "string" ? normalizeDomain(payload.hd) : undefined;
+      refused ||= hd === undefined || !emailDomains.includes(hd);
+    }
+    return applyAccountPolicy(
+      refused ? { ...profile, emailVerified: false } : profile,
+      this.accountPolicy,
+    );
   }
 
   /**
