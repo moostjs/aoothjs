@@ -79,7 +79,7 @@ export class Trigger extends WfTriggerProvider {
     return new HandleStateStrategy({
       store: waiting,
       hashHandles: true, // a copy of the table continues no run
-      defaultTtl: 60 * 60_000, // without it unfinished runs wait for ever
+      defaultTtl: 60 * 60_000, // without it unfinished runs wait for up to a day, or for ever before the first proof
     });
   }
 
