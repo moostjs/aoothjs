@@ -11,6 +11,7 @@ import { enforceControlsPolicy } from "./as-arbac-db-controller";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { fieldChildrenOf } from "./field-children";
 import { hasSelfOrAncestor, navFieldsOf } from "./helpers";
+import { hasFieldPath } from "./projection-fields";
 import type { RelationNameTree } from "./relation-policy";
 import { visibilityFor } from "./request-scopes";
 import { identifierProjection, isMetaFieldVisible, visibleRelation } from "./visibility";
@@ -50,8 +51,11 @@ export function applyArbacProjection(
 }
 
 /** {@link applyArbacProjection} over an already-built visibility level. */
-function restrictSelect(projection: unknown, vis: MetaVisibility): TProjection | undefined {
-  const ceiling = ownFieldCeiling(vis);
+function restrictSelect(
+  projection: unknown,
+  vis: MetaVisibility,
+  ceiling = ownFieldCeiling(vis),
+): TProjection | undefined {
   if (Object.keys(ceiling).length === 0) return projection as TProjection | undefined;
   const childrenOf = fieldChildrenOf(vis.table);
   const requested = normalizeSelect(projection) ?? {};
@@ -72,12 +76,18 @@ function restrictSelect(projection: unknown, vis: MetaVisibility): TProjection |
  * `vis.allowed` without the relations it names. An inclusion naming nothing
  * else shows the identifiers — `{}` would show every field; a table without
  * identifiers keeps it as is (not executable, so the read fails closed).
+ *
+ * `joined`: also without names the table does not have (`checkProjectionFields`
+ * warned about them) — moost-db checks the `$select` of a `$with` entry and
+ * would answer the client a 400 for a name it never sent.
  */
-function ownFieldCeiling(vis: MetaVisibility): TProjection {
+function ownFieldCeiling(vis: MetaVisibility, joined = false): TProjection {
   const { allowed, alwaysVisible, table } = vis;
   if (!table) return allowed;
   const nav = navFieldsOf(table);
-  const own = Object.entries(allowed).filter(([path]) => !hasSelfOrAncestor(nav, path));
+  const own = Object.entries(allowed).filter(
+    ([path]) => !hasSelfOrAncestor(nav, path) && (!joined || hasFieldPath(table, path)),
+  );
   if (own.length > 0 || getProjectionMode(allowed) !== "include") return Object.fromEntries(own);
   return identifierProjection(alwaysVisible) ?? allowed;
 }
@@ -172,7 +182,7 @@ function applyRelationLevel(controls: Record<string, unknown>, vis: MetaVisibili
     const entryControls = entry.controls ?? {};
     enforceControlsPolicy(sub.controls, entryControls);
 
-    const restricted = restrictSelect(entryControls.$select, level);
+    const restricted = restrictSelect(entryControls.$select, level, ownFieldCeiling(level, true));
     if (restricted !== undefined) {
       entryControls.$select = restricted;
       entry.controls = entryControls;

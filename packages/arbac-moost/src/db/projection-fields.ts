@@ -77,7 +77,7 @@ function exclusionAsWith(table: VisibilityTableSource | undefined, path: string)
 }
 
 /** Whether `path` may name a field of `table`; `true` as well where its schema cannot tell. */
-function hasFieldPath(table: VisibilityTableSource, path: string): boolean {
+export function hasFieldPath(table: VisibilityTableSource, path: string): boolean {
   const { flatMap } = table;
   const relations = navFieldsOf(table);
   if (!flatMap || flatMap.has(path) || relations.has(path) || identifierSet(table).has(path)) {

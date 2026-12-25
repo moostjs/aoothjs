@@ -117,15 +117,36 @@ describe("a projection field the table does not have", () => {
         .use(
           allowTableRead("tasks"),
           allowTableRead<object, ArbacDbScope>("users", {
-            scope: () => ({ projection: { salry: 0 } }),
+            scope: () => ({ projection: { salry: 0, salary: 0 } }),
           }),
         )
         .build(),
     );
-    // With `$with` the exclusion becomes the relation's `$select`, which moost-db checks.
-    expect((await send(http, "GET", "/tasks/query?$with=owner")).status).toBe(400);
+    // WHY: the exclusion becomes the relation's `$select`, which moost-db checks:
+    // the client got a 400 for a name it never sent.
+    for (const path of ["query?$with=owner", "query?$with=owner", "one/1?$with=owner"]) {
+      const res = await send(http, "GET", `/tasks/${path}`);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const { owner } = Array.isArray(res.body) ? res.body[0] : res.body;
+      expect(owner).toHaveProperty("name");
+      expect(owner).not.toHaveProperty("salary");
+    }
+    const asked = await send(http, "GET", "/tasks/query?$with=owner($select=salry)");
+    expect(asked.status, "the client's own unknown name").toBe(400);
     expect(warnings()).toHaveLength(1);
     expect(warnings()[0]).toContain('"salry", which is no field of "rp_users"');
+  });
+
+  it("in a list of allowed fields of a related table: the rest of the list counts", async () => {
+    const owner = async (projection: Record<string, 1>) => {
+      const http = await bootAs(reader("tasks", { with: { owner: { projection } } }));
+      const res = await send(http, "GET", "/tasks/one/1?$with=owner");
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return Object.keys(res.body.owner).toSorted();
+    };
+    expect(await owner({ name: 1, nick1: 1 })).toEqual(["id", "name"]);
+    // Nothing left: the identifiers, never the whole row.
+    expect(await owner({ nick2: 1 })).toEqual(["id"]);
   });
 
   it("on a value-help controller", async () => {
