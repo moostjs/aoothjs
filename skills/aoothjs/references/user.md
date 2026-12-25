@@ -61,7 +61,7 @@ export const users = new UserService(store, {
 | `setPassword(id, next, expectedLastChanged?)`                                                  | Without the old one, checks rules and history, not who is calling. The third argument writes only over that password (`user.password.lastChanged`), else `INVALID_CREDENTIALS` |
 | `isPasswordExpired(user, now?)`, `checkPolicies(password, data?)`, `getTransferablePolicies()` | [password.md](password.md)                                                                                                                                                     |
 | `lockAccount(id, reason, duration?)`                                                           | Without `duration` the lock does not end                                                                                                                                       |
-| `unlockAccount(id)`, `getLockStatus(user.account)`                                             |                                                                                                                                                                                |
+| `unlockAccount(id)`, `getLockStatus(user.account)`                                             | The status is `{ locked, expired, byAttempts, reason, lockEnds }`; `byAttempts`: by wrong passwords or codes, not by `lockAccount()`                                           |
 | `setVerifiedEmail(id, email)`                                                                  | Notes an address that the user has proven. Not a login name                                                                                                                    |
 | `getCorrespondenceEmail(user)`                                                                 | Address for notices: `account.verifiedEmail`, then a confirmed `email` factor, then the column `emailField`. May be overridden with an async method: `await` it                |
 | `onUserWrite((id) => …)`                                                                       | After every write through this service. Returns the function that ends it                                                                                                      |
@@ -114,7 +114,7 @@ phone?: string
 ```
 
 - Without `@db.index.unique` the column is not used (log: `the email handle is DISABLED`): then recovery by email sends nothing. One column for each of the two.
-- Letters must match exactly: store and compare addresses in lower case.
+- Letters must match exactly, until the model says otherwise: `@normalize.trim @normalize.lowercase` on the `email` column, and `annotate User { @normalize.trim @normalize.lowercase username }` for the inherited name. Then the table stores and finds both in lower case (`UsersStoreAtscriptDb` only). Rows from before must be rewritten once.
 - Send mail to the stored address, never to the typed one: `storedHandle(user, typed)`. A database can take two different addresses for the same.
 - Whoever may write these columns, `username` or `roles` owns the sign-in. Never put them into `allowedFields` of a role; ask for a code first ([recovery-and-signup.md](recovery-and-signup.md)).
 

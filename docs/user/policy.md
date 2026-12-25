@@ -26,10 +26,10 @@ Call `checkPolicies()` first when somebody chooses a password for a new account.
 | Rule                    | Default | The password                                                                |
 | ----------------------- | ------- | --------------------------------------------------------------------------- |
 | `ppHasMinLength(n)`     | `8`     | has at least `n` characters                                                 |
-| `ppHasUpperCase(n)`     | `1`     | has at least `n` capital letters, `A` to `Z`                                |
-| `ppHasLowerCase(n)`     | `1`     | has at least `n` small letters, `a` to `z`                                  |
+| `ppHasUpperCase(n)`     | `1`     | has at least `n` capital letters, of any alphabet: `A`, `Ö`, `Я`            |
+| `ppHasLowerCase(n)`     | `1`     | has at least `n` small letters, of any alphabet                             |
 | `ppHasNumber(n)`        | `1`     | has at least `n` digits                                                     |
-| `ppHasSpecialChar(n)`   | `1`     | has at least `n` characters that are none of these. `ä` and the space count |
+| `ppHasSpecialChar(n)`   | `1`     | has at least `n` characters that are no letter and no digit. A space counts |
 | `ppMaxRepeatedChars(n)` | `2`     | does not repeat a character more than `n` times in a row                    |
 
 Without any rule only an empty password is refused, and a value that is no text. The Moost forms ask for 8 characters on their own, or for as many as [`ppHasMinLength()`](/moost/forms#password-length) says.

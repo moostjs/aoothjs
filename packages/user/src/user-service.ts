@@ -789,12 +789,13 @@ export class UserService<T extends object = object> {
 
   getLockStatus(account: UserCredentials["account"]): LockStatus {
     if (!account.locked) {
-      return { locked: false, expired: false, reason: "", lockEnds: 0 };
+      return { locked: false, expired: false, byAttempts: false, reason: "", lockEnds: 0 };
     }
     const expired = account.lockEnds > 0 && account.lockEnds < this.config.clock();
     return {
       locked: true,
       expired,
+      byAttempts: isAttemptLock(account),
       reason: account.lockReason,
       lockEnds: account.lockEnds,
     };

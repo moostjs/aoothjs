@@ -23,7 +23,7 @@ export interface User extends AoothArbacUserCredentials {
 }
 ```
 
-Only `@db.table` is required. From Aooth come `id`, `username`, `roles`, `password`, `account` (active, locked, last sign-in), `mfa`, and two lists of devices. You cannot declare them again: the compiler refuses it. [The User Record](/user/credentials) explains each field.
+Only `@db.table` is required. From Aooth come `id`, `username`, `roles`, `password`, `account` (active, locked, last sign-in), `mfa`, and two lists of devices. You cannot declare them again: the compiler refuses it. To add a rule to one, use [`annotate`](/user/find-users#lower-case). [The User Record](/user/credentials) explains each field.
 
 `@arbac.attribute` marks a column that [roles may read](/moost/atscript).
 
@@ -107,7 +107,7 @@ phone?: string
 
 - The store finds these columns by itself. Sign-in and password recovery then accept the address, and sign-up and invites write it to the column.
 - **`@db.index.unique` is required.** Without it two accounts could have the same address, so Aooth does not use the column, and logs `the email handle is DISABLED`. Take the message seriously: a forgotten password then sends no mail.
-- Letters must match exactly. `Ana@shop.example` does not find `ana@shop.example`, so store addresses in lower case.
+- Letters must match exactly: `Ana@shop.example` does not find `ana@shop.example`. Mark the column with `@normalize.lowercase`, and it does: [Upper and lower case](/user/find-users#lower-case).
 - One column for each of the two. A second `@aooth.user.email` stops the start.
 
 What happens when a user name looks like the address of somebody else is explained in [Login Names](/user/find-users). Codes by SMS are in [Phone Numbers as Login](/moost/recovery-and-handles).

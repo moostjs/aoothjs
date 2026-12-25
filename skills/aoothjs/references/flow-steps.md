@@ -150,6 +150,21 @@ export class ShopAuthController extends AuthController {
 
 Register it in place of `AuthController` ([moost.md](moost.md)). The three bundled routes keep their rate limit when you override them; a new route has none until you write `@RateLimit`. Never leave it out where a step sends mail or checks a secret.
 
+### A link made on the server
+
+`WfTriggerProvider.mint()` starts a flow without a request, up to its first form (setup links, links of a script or an administrator). Nothing is sent:
+
+```ts
+const { token, expiresAt } = await trigger.mint({
+  wfid: "shop/setup",
+  context: { shop },
+  ttl: 24 * 60 * 60_000,
+}); // token: undefined when the flow ended without a form
+const url = `https://shop.example/setup?wfs=${token}`;
+```
+
+Inject `WfTriggerProvider` for it. The lists do not apply to `mint()`: put the flow into `resumeOnly` of its route, never into `allow`. With `storeStrategy()` in a table the link works once, without it again and again until it ends.
+
 ### A flow of your own
 
 ```ts

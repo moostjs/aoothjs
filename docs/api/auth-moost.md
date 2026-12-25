@@ -222,20 +222,21 @@ new WfTriggerProvider(wf: MoostWf, auth: AuthCredential);
 
 Starts and continues the flows, keeps their state, and hands out links. Extend it with `@Injectable()`, and put your class into the replace registry. Guide: [Set Up the Flows](/moost/flow-setup#trigger).
 
-| Member                       | Default                                                             | Meaning                                                                     |
-| ---------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `outlets`                    | forms, invite links, magic links                                    | the ways out of a flow. Add yours with `push()`                             |
-| `token`                      | `{ read: ["body", "query", "cookie"], write: "body", name: "wfs" }` | where the [token of a run](/moost/flow-tokens) travels                      |
-| `wfStateSecret()`            | a key from the secret of your token store                           | must return 32 bytes. Required with sessions in memory, Redis or a database |
-| `pincodeSecret()`            | `wfStateSecret()`                                                   | protects the one-time codes                                                 |
-| `pincodeKey()`               | made from `pincodeSecret()`                                         |                                                                             |
-| `storeStrategy()`            | the state stays with the client, encrypted                          | where a run is kept after the first form                                    |
-| `magicLinkStore()`           | memory, at most 10,000 links                                        | where links are kept                                                        |
-| `wfStateEncapsulatedTtlMs()` | no limit                                                            | how long the first form may wait, in ms                                     |
-| `triggerHooks()`             | none                                                                | the [hooks](/moost/trigger-hooks) for all routes                            |
-| `stateRegistry()`            | made of the methods above                                           | all places for the state, by name                                           |
-| `handle(opts?)`              |                                                                     | answers a request. `@WfTrigger()` calls it                                  |
-| `peek(token)`                |                                                                     | the state behind a token without using it up, or `null`                     |
+| Member                                          | Default                                                             | Meaning                                                                                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `outlets`                                       | forms, invite links, magic links                                    | the ways out of a flow. Add yours with `push()`                                                                                                    |
+| `token`                                         | `{ read: ["body", "query", "cookie"], write: "body", name: "wfs" }` | where the [token of a run](/moost/flow-tokens) travels                                                                                             |
+| `wfStateSecret()`                               | a key from the secret of your token store                           | must return 32 bytes. Required with sessions in memory, Redis or a database                                                                        |
+| `pincodeSecret()`                               | `wfStateSecret()`                                                   | protects the one-time codes                                                                                                                        |
+| `pincodeKey()`                                  | made from `pincodeSecret()`                                         |                                                                                                                                                    |
+| `storeStrategy()`                               | the state stays with the client, encrypted                          | where a run is kept after the first form                                                                                                           |
+| `magicLinkStore()`                              | memory, at most 10,000 links                                        | where links are kept                                                                                                                               |
+| `wfStateEncapsulatedTtlMs()`                    | no limit                                                            | how long the first form may wait, in ms                                                                                                            |
+| `triggerHooks()`                                | none                                                                | the [hooks](/moost/trigger-hooks) for all routes                                                                                                   |
+| `stateRegistry()`                               | made of the methods above                                           | all places for the state, by name                                                                                                                  |
+| `handle(opts?)`                                 |                                                                     | answers a request. `@WfTrigger()` calls it                                                                                                         |
+| `mint({ wfid, context?, input?, ttl?, meta? })` |                                                                     | starts a flow without a request, up to its first form. Returns `{ token, expiresAt }`. Guide: [A link that you make yourself](/moost/trigger#mint) |
+| `peek(token)`                                   |                                                                     | the state behind a token without using it up, or `null`                                                                                            |
 
 ::: warning Never send the result of `peek()` to a client
 It is the whole state of the run, with values that only the server may know. For an invite use [`peekInvite()`](#peekinvite).

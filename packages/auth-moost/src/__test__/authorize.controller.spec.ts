@@ -1535,6 +1535,37 @@ describe("AuthorizeController — refresh_token grant", () => {
     expect((await redeem("v-active")).status).toBe(200);
   });
 
+  // WHY: a lock stops new sign-ins, and a code redeemed after an operator locked the account and
+  // ended its sessions opened a new one.
+  it("the code grant is refused under a lock set by hand, not under one of failed attempts", async () => {
+    h = await buildDcrApp({ clock, withUsers: true });
+    const client = await registerClient();
+    const { id } = await h.users.createUser("alice", "Password123!");
+    await h.users.activateAccount(id);
+    const redeem = async (verifier: string) =>
+      (
+        await h.request(
+          "/auth/token",
+          form({
+            grant_type: "authorization_code",
+            code: await mintCode(client, verifier, undefined, id),
+            code_verifier: verifier,
+            client_id: client.clientId,
+          }),
+        )
+      ).status;
+    await h.users.lockAccount(id, "Unusual payments");
+    expect(await redeem("v-locked")).toBe(400);
+    expect(await h.auth.listSessions(id, { kind: "*" })).toEqual([]);
+    await h.users.unlockAccount(id);
+    await h.users.lockAccount(id, "For a moment", -1);
+    expect(await redeem("v-lock-over")).toBe(200);
+    await h.users.unlockAccount(id);
+    for (let i = 0; i < 12; i++) await h.users.login("alice", "wrong").catch(() => undefined);
+    expect((await h.users.getUser(id)).account.locked).toBe(true);
+    expect(await redeem("v-attempts")).toBe(200);
+  });
+
   // WHY: a client drops its grant on `invalid_grant` / `invalid_client`. A
   // database that is down for a minute must not cost every user their consent.
   it("a store failure is a server error, and the refresh token still works after it", async () => {

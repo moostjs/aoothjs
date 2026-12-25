@@ -340,6 +340,7 @@ interface LoginResult<T extends object = object> {
 interface LockStatus {
   locked: boolean;
   expired: boolean; // the time is over, the next sign-in lifts the lock
+  byAttempts: boolean; // too many wrong passwords or codes; false after lockAccount()
   reason: string;
   lockEnds: number; // 0: does not end
 }

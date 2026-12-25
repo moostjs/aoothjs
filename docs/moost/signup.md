@@ -103,7 +103,9 @@ Your table needs the [`@aooth.user.email` column](/guide/atscript-db#email-and-p
 Aooth compares each letter. Somebody whose phone writes the first letter in upper case gets a second account, and later cannot sign in.
 :::
 
-Let the form write every address in lower case:
+With a database, mark the columns in your user model with `@normalize.lowercase`: [Upper and lower case](/user/find-users#lower-case). Then every form, sign-in and search finds one account, and you need nothing more.
+
+With a store of your own, let the form write every address in lower case:
 
 ```atscript
 // src/forms.as

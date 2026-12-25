@@ -100,7 +100,7 @@ resend: { "wfs": "…", "input": { "action": "resend", "formData": { "email": "c
 | Columns, `app`, `invitedBy`          | new                                                                                                    | stay       |
 | `prepareUser()`, `inferAdminRoles()` | run                                                                                                    | do not run |
 
-Both make a new link and end the old one. Who resends needs the right to give all roles of the invite (no check when nobody can pick a role). Password, factors and confirmed address of a half-done accept are deleted; a picked user name, consents and your columns stay. If a stranger may have opened the old link, revoke and invite anew.
+Both make a new link and end the old one. Who resends needs the right to give all roles of the invite (nobody can pick a role: the sender may always, others only if `prepareUser()` / `inferAdminRoles()` would give the same roles for them, or `invitableRoles` allows them; else "Invite already pending"). Password, factors and confirmed address of a half-done accept are deleted; a picked user name, consents and your columns stay. If a stranger may have opened the old link, revoke and invite anew.
 
 **Revoke with `users.revokeInvitation(id)`**, never with `deleteUser()`: it deletes only while the invite is open, and returns `false` otherwise. There is no ready route: write one that checks the shop. List: `filter: { "account.pendingInvitation": true }`, and return picked columns, never the row.
 

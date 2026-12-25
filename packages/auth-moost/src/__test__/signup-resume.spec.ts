@@ -1,7 +1,10 @@
+import { UsersStoreAtscriptDb } from "@aooth/user/atscript-db";
+import { createAdapter } from "@atscript/db-sqlite";
 import { Controller, Inherit, Injectable } from "moost";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { AuthDeliveryPayload } from "../workflow/auth-workflow";
+import { LowercaseUser } from "./fixtures/lowercase-user.as";
 import {
   type FlowResponse,
   FlowWorkflow,
@@ -39,14 +42,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const boot = () => prepareFlowApp({ workflowClass: SignupWorkflow });
+const boot = (userStore?: UsersStoreAtscriptDb) =>
+  prepareFlowApp({ workflowClass: SignupWorkflow, userStore });
 const formOf = (res: FlowResponse) => res.body.inputRequired?.payload?.id;
 
-/** Sign up with EMAIL up to (and including) the emailed code. */
-async function proveEmail(app: PreparedFlowApp): Promise<FlowResponse> {
+/** Sign up with `email` up to (and including) the emailed code. */
+async function proveEmail(app: PreparedFlowApp, email = EMAIL): Promise<FlowResponse> {
   vi.setSystemTime(Date.now() + 120_000);
   const started = await app.start("auth/signup/flow");
-  const atCode = await app.submit(started.body.wfs, { formData: { email: EMAIL } });
+  const atCode = await app.submit(started.body.wfs, { formData: { email } });
   return app.submit(atCode.body.wfs, {
     formData: { code: delivered.at(-1)!.code, rememberDevice: false },
   });
@@ -103,4 +107,27 @@ describe("a signup abandoned before its password", () => {
     await app.users.deactivateAccount(user!.id);
     expect(formOf(await proveEmail(app))).toBeUndefined();
   });
+});
+
+// WHY: the docs say that `@normalize.lowercase` in the user model is all it takes.
+it("a user model with @normalize.lowercase: one account for every spelling", async () => {
+  const db = createAdapter(":memory:");
+  const table = db.getTable(LowercaseUser);
+  await table.ensureTable();
+  await table.syncIndexes();
+  const app = await boot(new UsersStoreAtscriptDb({ table: table }));
+
+  const atPassword = await proveEmail(app, "New@Example.test");
+  expect((await app.submit(atPassword.body.wfs, setPasswordInput)).status).toBe(201);
+  const user = await app.users.findByHandle(EMAIL);
+  expect(user).toMatchObject({ username: EMAIL, account: { active: true } });
+
+  const again = await proveEmail(app, "NEW@example.test");
+  expect(formOf(again)).toBeUndefined();
+  expect(again.body.finished).toBe(true);
+  expect(await table.count({ filter: {} })).toBe(1);
+
+  const signedIn = await app.login("neW@example.test", "NewPassword456!");
+  expect(signedIn.status).toBe(201);
+  expect(signedIn.body.inputRequired?.payload?.id).not.toBe("LoginCredentialsForm");
 });

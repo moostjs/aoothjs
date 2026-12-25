@@ -35,7 +35,7 @@ export const policies = [
 ];
 ```
 
-- Ready ones: `ppHasMinLength(8)`, `ppHasUpperCase(1)`, `ppHasLowerCase(1)`, `ppHasNumber(1)`, `ppHasSpecialChar(1)`, `ppMaxRepeatedChars(2)`; the numbers are the defaults.
+- Ready ones: `ppHasMinLength(8)`, `ppHasUpperCase(1)`, `ppHasLowerCase(1)`, `ppHasNumber(1)`, `ppHasSpecialChar(1)`, `ppMaxRepeatedChars(2)`; the numbers are the defaults. Letters of every alphabet count as letters, and a special character is neither letter nor digit.
 - `changePassword()` and `setPassword()` check all rules, `createUser()` checks none. Without rules only an empty password, or one that is no text, is refused. The bundled forms ask for 8 characters, or for as many as `ppHasMinLength()` says.
 - `definePasswordPolicy()` **without `args` is checked only on the server**; a rule without values needs `args: []`.
 - The source text of a rule with `args` is sent to the browser: it may use only its arguments and built-ins, no import and no constant from outside. `args` must survive `JSON.stringify()`.
