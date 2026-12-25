@@ -1,7 +1,8 @@
 import { Controller, Inherit, Injectable } from "moost";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createShadowStore, type AuthDeliverySkip } from "../workflow/auth-workflow";
+import { createShadowStore } from "../index";
+import type { AuthDeliverySkip } from "../workflow/auth-workflow";
 import type { AuthWfCtx, AuthWfRecoveryDeliveryMode } from "../workflow/auth-workflow.ctx";
 import type { AuthWorkflowOpts } from "../workflow/auth-workflow.opts";
 import {

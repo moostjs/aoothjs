@@ -131,6 +131,7 @@ export {
   type AuthDeliverySkip,
   buildInviteAlreadyAcceptedEnvelope,
   buildInviteLinkUsedEnvelope,
+  createShadowStore,
   haversineKm,
   humanizeUserAgent,
   parseInviteRoles,

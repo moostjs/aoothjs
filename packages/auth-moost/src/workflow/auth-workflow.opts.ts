@@ -101,7 +101,8 @@ export interface AuthWorkflowOpts {
    * pass a shared store (e.g. `RateLimitStoreRedis`) when several instances
    * serve sign-ins. A store of your own needs `get`, `expire` and `reset` for
    * the shadow lockout to read exactly like a real account (both bundled
-   * stores have them).
+   * stores have them). `createShadowStore(maxEntries)` makes the default store
+   * in another size.
    */
   lockoutShadowStore?: RateLimitStore;
 

@@ -409,7 +409,11 @@ const EVICT_LAST_PREFIXES = [
   MAGIC_LINK_SEND_PREFIX,
 ];
 
-/** Internal: a memory `lockoutShadowStore` as the default one is built (bounded, protected keys evicted last). */
+/**
+ * A memory `lockoutShadowStore` as the default one is built, with a size of its
+ * own (default: 50,000 entries). When it is full, the counters that limit code
+ * guessing, resends and shadow locks are evicted last. Single process only.
+ */
 export function createShadowStore(maxEntries = SHADOW_STORE_MAX_ENTRIES): RateLimitStoreMemory {
   return new RateLimitStoreMemory({
     maxEntries,
