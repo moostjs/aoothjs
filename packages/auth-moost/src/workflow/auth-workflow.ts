@@ -803,6 +803,24 @@ function readUsernameQueryParam(): string | undefined {
   }
 }
 
+/** The token of the trusted device that stands in for the second factor of this run. */
+function rememberedDevice(ctx: AuthWfCtx): string | undefined {
+  return ctx.trust?.newDevice ? undefined : ctx.trust?.deviceTrustToken;
+}
+
+/** One factor of an account as a text that changes with it; hashed, as the value can be a secret. */
+function factorId(name: string, value: string): string {
+  return createHash("sha256").update(`${name}\n${value}`).digest("base64url");
+}
+
+/** The {@link factorId} of every confirmed factor of `user`. */
+function accountFactors(user: UserCredentials): string[] {
+  return [
+    ...user.mfa.methods.filter((m) => m.confirmed).map((m) => factorId(m.name, m.value ?? "")),
+    ...(user.passkeys ?? []).map((p) => factorId("passkey", p.id)),
+  ];
+}
+
 /** Up to this many unused recovery codes, the user is told at the sign-in. */
 const FEW_RECOVERY_CODES = 3;
 
@@ -3554,6 +3572,7 @@ export class AuthWorkflow {
       throw await this.passkeyRefused(ctx, wf, err, next, own ? userAuthErrorText(err) : undefined);
     }
     this.acceptProof(ctx);
+    this.factorShown(ctx, factorId("passkey", added.id));
     delete ctx.passkey?.request;
     await this.alertOwner(ctx, "passkey-added", { name: added.name });
   }
@@ -5819,6 +5838,7 @@ export class AuthWorkflow {
         confirmed: true,
       }),
     );
+    this.factorShown(ctx, factorId(isEmail ? "email" : "sms", recipient));
     const channelState = (ctx.channel ??= {});
     if (isEmail) {
       channelState.emailConfirmed = true;
@@ -5997,18 +6017,42 @@ export class AuthWorkflow {
     return !!ctx.mfaEnroll?.done && !ctx.mfaEnroll.method;
   }
 
+  /** Note a factor that this run has shown or set up. */
+  private factorShown(ctx: AuthWfCtx, ...factors: string[]): void {
+    const mfa = (ctx.mfa ??= {});
+    mfa.shown = [...(mfa.shown ?? []), ...factors];
+  }
+
   /**
-   * Whether the login run stands on something its owner has taken back since:
-   * the passkey is removed, or the provider account unlinked. (A changed
-   * password: `ctx.passwordStamp`.)
+   * Whether the run stands on something the owner of the account has taken back
+   * since. Whatever it counts as shown must still be there: the passkey or the
+   * provider account it signed in with, the second factor it has shown or set up
+   * itself, the trusted device in its place. (A changed password:
+   * `ctx.passwordStamp`.)
    */
   private async signInRevoked(ctx: AuthWfCtx, user: UserCredentials): Promise<boolean> {
+    const factors = accountFactors(user);
+    const shown = ctx.mfa?.shown;
+    if (shown ? !shown.some((f) => factors.includes(f)) : await this.trustRevoked(ctx, user)) {
+      return true;
+    }
     const passkey = ctx.passkey?.signIn;
-    if (passkey) return !user.passkeys?.some((p) => p.id === passkey.id);
+    if (passkey) return !factors.includes(factorId("passkey", passkey.id));
     const { provider, subject } = ctx.oauth ?? {};
     if (!provider || !subject) return false;
     const { federated } = await this.oauthRuntime();
     return !(await federated.isLinked({ provider, subject, userId: user.id }));
+  }
+
+  /** Whether the run skipped the second factor on a trusted device that is none any more. */
+  private async trustRevoked(ctx: AuthWfCtx, user: UserCredentials): Promise<boolean> {
+    const token = rememberedDevice(ctx);
+    return !!token && !(await this.isTrustedDevice(user.id, token));
+  }
+
+  private isTrustedDevice(userId: string, token: string): Promise<boolean> {
+    const ip = this.opts.deviceTrust.bindsTo === "cookie+ip" ? this.resolveClientIp() : undefined;
+    return this.users.verifyTrustedDevice(userId, token, ip);
   }
 
   /**
@@ -6034,9 +6078,7 @@ export class AuthWorkflow {
       trust.newDevice = true;
       return undefined;
     }
-    const ip = this.opts.deviceTrust.bindsTo === "cookie+ip" ? this.resolveClientIp() : undefined;
-    const ok = await this.users.verifyTrustedDevice(ctx.subject, cookieValue, ip);
-    if (ok) {
+    if (await this.isTrustedDevice(ctx.subject, cookieValue)) {
       (ctx.otp ??= {}).verified = true;
       trust.deviceTrustToken = cookieValue;
     } else {
@@ -6111,13 +6153,13 @@ export class AuthWorkflow {
    * session, so either this read sees the new password, or the reset sees the
    * session. The session is ended and the request answers 410
    * `PASSWORD_CHANGED_SIGN_IN_AGAIN`. The same holds for a run that stands on a
-   * passkey or a provider account, whose removal ends the sessions, too
+   * passkey, a provider account or a second factor that is gone by then
    * (410 `SIGN_IN_AGAIN`).
    */
   private async issueForContext(ctx: AuthWfCtx & { subject: string }): Promise<IssueResult> {
     const issue = await this.auth.issue(ctx.subject, { metadata: this.resolveIssueMetadata(ctx) });
     const stamp = ctx.passwordStamp;
-    if (stamp === undefined && !ctx.passkey?.signIn && !ctx.oauth) return issue;
+    if (stamp === undefined && !ctx.passkey?.signIn && !ctx.oauth && !ctx.mfa?.shown) return issue;
     const user = await this.users.getUser(ctx.subject);
     const changed = stamp !== undefined && (user.password.lastChanged ?? 0) !== stamp;
     if (!changed && !(await this.signInRevoked(ctx, user))) return issue;
@@ -6296,6 +6338,7 @@ export class AuthWorkflow {
     if (!ctx.mfa?.method) await enforceRateLimit(SEND_RATE_LIMIT);
     let target: { address: string; channel: "sms" | "email" };
     let account: Awaited<ReturnType<AuthWorkflow["recoveryAccount"]>> = null;
+    let factor: MfaMethod | undefined;
     if (recovery) {
       // Resolved from the typed identifier on every send, never kept in the
       // state. No account (unknown, inactive, M2 without a channel — or a
@@ -6304,6 +6347,11 @@ export class AuthWorkflow {
       account = await this.recoveryAccount(ctx);
       target = await this.recoveryPincodeTarget(ctx, "typed");
     } else {
+      if (ctx.mfa?.method && ctx.subject) {
+        // Read before the address: one that is replaced meanwhile will not be shown.
+        const { mfa } = await this.users.getUser(ctx.subject);
+        factor = mfa.methods.find((m) => m.confirmed && m.name === ctx.mfa?.method);
+      }
       const targetResult = this.resolvePincodeTarget(ctx);
       target = targetResult instanceof Promise ? await targetResult : targetResult;
     }
@@ -6376,6 +6424,8 @@ export class AuthWorkflow {
       const otp = (ctx.otp ??= {});
       otp.deliveredTo = target.address;
       otp.deliveredChannel = target.channel;
+      if (factor) otp.factor = factorId(factor.name, factor.value);
+      else delete otp.factor;
     }
     const cooldownAt = this.armPincodeForm(
       ctx,
@@ -6478,6 +6528,7 @@ export class AuthWorkflow {
     }
     this.acceptProof(ctx);
     otp.verified = true;
+    if (otp.factor) this.factorShown(ctx, otp.factor);
     // Verified pin DELIVERED to an email address — the user just proved that
     // inbox; record it as the correspondence address. One uniform rule for
     // every pincode surface (login email-MFA challenge, recovery M1/M2).
@@ -6515,12 +6566,16 @@ export class AuthWorkflow {
     }
     const input = wf.resolveInput() as { code: string; rememberDevice?: boolean };
     this.requireSubject(ctx);
+    // Read before the check: one that is replaced meanwhile was not shown.
+    const { mfa } = await this.users.getUser(ctx.subject);
+    const app = mfa.methods.find((m) => m.name === "totp" && m.confirmed);
     try {
       await this.withStoreErrorTranslation(() =>
         this.users.verifyMfa(ctx.subject, input.code, undefined, this.lockoutOverride(ctx)),
       );
       this.acceptProof(ctx);
       (ctx.otp ??= {}).verified = true;
+      if (app) this.factorShown(ctx, factorId(app.name, app.value));
       this.rearmRiskStepUp(ctx);
       if (ctx.deviceTrust?.enabled && ctx.deviceTrust?.optIn) {
         (ctx.trust ??= {}).rememberDevice = Boolean(input.rememberDevice);
@@ -6682,12 +6737,13 @@ export class AuthWorkflow {
     }
     const input = wf.resolveInput() as { passkey?: string; rememberDevice?: boolean };
     try {
-      const { user } = await this.withStoreErrorTranslation(() =>
+      const { user, passkey } = await this.withStoreErrorTranslation(() =>
         this.users.loginWithPasskey(this.passkeyAnswer(input.passkey, asked), {
           recordLogin: false,
         }),
       );
       if (user.id !== userId) throw new UserAuthError("PASSKEY_INVALID");
+      this.factorShown(ctx, factorId("passkey", passkey.id));
     } catch (err) {
       const locked = err instanceof UserAuthError && err.type === "LOCKED";
       const text = locked ? this.msg("AOOTH_ACCOUNT_LOCKED") : undefined;
@@ -7015,8 +7071,7 @@ export class AuthWorkflow {
     if (useCookies(current()).getCookie(PASSKEY_OFFER_COOKIE)) return undefined;
     const user = await this.users.getUser(ctx.subject);
     if (user.passkeys?.length) return undefined;
-    const remembered = !!ctx.trust?.deviceTrustToken && !ctx.trust.newDevice;
-    const shown = !!ctx.otp?.verified && !remembered && !this.enrolmentSkipped(ctx);
+    const shown = !!ctx.otp?.verified && !rememberedDevice(ctx) && !this.enrolmentSkipped(ctx);
     if (!shown && this.hasUnprovenFactor(ctx, user)) return undefined;
     if (!(await this.resolvePasskeyOffer(ctx))) return undefined;
     await this.requireFactorFirst(ctx);
@@ -7078,6 +7133,7 @@ export class AuthWorkflow {
     }
     m.done = true;
     (ctx.otp ??= {}).verified = true;
+    this.factorShown(ctx, factorId(methodName, value));
     this.clearPin(ctx);
   }
 

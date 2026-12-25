@@ -211,6 +211,11 @@ export interface AuthWfMfaState {
    * factors (`AuthWfMfaPolicy.droppedFactorProof`).
    */
   pinnedProof?: boolean;
+  /**
+   * The factors this run has shown or set up, hashed (name and value).
+   * One of them must still be on the account when the run goes on.
+   */
+  shown?: string[];
   enrolledMethods?: MfaSummary[];
   current?: MfaTransport;
   method?: MfaTransport;
@@ -543,6 +548,8 @@ export interface AuthWfOtpState {
   deliveredTo?: string;
   /** Wire channel of that delivery — only `email` constitutes an inbox proof. */
   deliveredChannel?: "email" | "sms";
+  /** The second factor that code was sent to, hashed: shown with the right code (`ctx.mfa.shown`). */
+  factor?: string;
 }
 
 /** Invite admin-side (Phase A) state. */
