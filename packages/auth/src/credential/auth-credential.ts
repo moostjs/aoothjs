@@ -209,6 +209,14 @@ function matchesSessionKind(kind: string, filter?: string | string[]): boolean {
   return wanted.includes("*") || wanted.includes(kind);
 }
 
+/**
+ * Whether a stored credential is an access token. An unset kind counts as one
+ * (a custom store may read it back as `null`), a kind of the app's own does not.
+ */
+function isAccess(state: CredentialState): boolean {
+  return (state.kind ?? "access") === "access";
+}
+
 /** {@link AuthContext} `kind` of a credential, from the metadata stamped at mint. */
 function credentialKindOf(metadata: CredentialMetadata | null | undefined): string {
   return (
@@ -631,7 +639,7 @@ export class AuthCredential<TPayload extends object = object> {
       if (!found) return null;
       ({ key, state } = found);
       if (state.expiresAt <= this.clock.now()) return null;
-      if (state.kind === "refresh") return null;
+      if (!isAccess(state)) return null;
       // Not when a revocation ran while this one was reading.
       if (this.validated && this.validated.epoch === epoch) {
         this.validated.set(key, state, this.clock.now());
@@ -1042,17 +1050,15 @@ export class AuthCredential<TPayload extends object = object> {
   async listForUser(userId: string): Promise<Array<AuthContext<TPayload>>> {
     if (!this.store.listForUser) return [];
     const all = await this.store.listForUser(userId);
-    return all
-      .filter((entry) => entry.kind !== "refresh")
-      .map((entry) => ({
-        ...credentialPayloadOf<TPayload>(entry),
-        userId: entry.userId,
-        method: this.method,
-        kind: credentialKindOf(entry.metadata),
-        credentialId: this.fingerprintOfKey(entry.token),
-        sessionId: this.sessionKeyOf(entry),
-        expiresAt: entry.expiresAt,
-      }));
+    return all.filter(isAccess).map((entry) => ({
+      ...credentialPayloadOf<TPayload>(entry),
+      userId: entry.userId,
+      method: this.method,
+      kind: credentialKindOf(entry.metadata),
+      credentialId: this.fingerprintOfKey(entry.token),
+      sessionId: this.sessionKeyOf(entry),
+      expiresAt: entry.expiresAt,
+    }));
   }
 
   /**
@@ -1096,6 +1102,7 @@ export class AuthCredential<TPayload extends object = object> {
       let accessExpiresAt: number | undefined;
       let metadata: CredentialMetadata | undefined;
       for (const e of entries) {
+        if (e.kind !== "refresh" && !isAccess(e)) continue;
         if (e.issuedAt < createdAt) createdAt = e.issuedAt;
         if (
           typeof e.lastSeenAt === "number" &&

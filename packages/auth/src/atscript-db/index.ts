@@ -432,7 +432,7 @@ function rowToState<TPayload extends object>(
     const metadata = (row as Record<string, unknown>)[metadataField];
     if (metadata != null) state.metadata = metadata as CredentialState["metadata"];
   }
-  if (row.kind === "access" || row.kind === "refresh") state.kind = row.kind;
+  if (row.kind != null) state.kind = row.kind;
   if (row.parentCredentialId != null) state.parentCredentialId = row.parentCredentialId;
   if (row.rotatedAt != null) state.rotatedAt = row.rotatedAt;
   if (row.successor != null) state.successor = row.successor;

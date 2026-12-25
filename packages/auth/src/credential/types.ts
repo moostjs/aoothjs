@@ -129,9 +129,11 @@ export interface CredentialState {
   metadata?: CredentialMetadata;
   /**
    * Discriminant between access and refresh credentials persisted in the same store.
-   * Defaults to "access" when omitted.
+   * Defaults to "access" when omitted. A text of your own (`"magic.recovery"`)
+   * marks a token that is neither: stores keep it, and `AuthCredential` never
+   * takes such a token for a session.
    */
-  kind?: "access" | "refresh";
+  kind?: "access" | "refresh" | (string & {});
   /** For rotated refresh tokens — id of the parent credential this one replaced */
   parentCredentialId?: string;
   /** Timestamp of rotation; used by the sliding/always rotation grace window */

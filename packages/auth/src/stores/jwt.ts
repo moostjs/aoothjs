@@ -46,7 +46,7 @@ export interface CredentialStoreJwtOptions {
 }
 
 interface StateClaim {
-  kind?: "access" | "refresh";
+  kind?: CredentialState["kind"];
   /**
    * The credential's typed payload — the consumer's flat root fields — carried
    * as a nested object inside the signed `state` envelope. This nesting is the

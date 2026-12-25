@@ -72,7 +72,8 @@ export interface AoothAuthCredential {
     expiresAt: number.timestamp
 
     /**
-     * "access" | "refresh" discriminant. Stored as a plain string to keep
+     * "access" | "refresh" discriminant, or a text of your own for a token
+     * that is no session (a one-time link). Stored as a plain string to keep
      * the model adapter-portable — engines that lack an enum type collapse
      * literal unions to strings anyway.
      */
