@@ -65,11 +65,11 @@ const store = new UsersStoreAtscriptDb<User>({
 export const users = new UserService(store, { emailField: "email" });
 ```
 
-::: warning Each of these columns needs `@db.index.unique`
+::: warning Each of these columns needs [`@db.index.unique`](https://db.atscript.dev/api/indexes#unique-index)
 With `handleFields` nothing checks that. Without the index two accounts can have the same address, and a sign-in finds one of them by chance.
 :::
 
-`syncSchema(db, [User, …])` creates the table. Always pass [all your models in one call](/guide/atscript-db#create-the-table-and-the-user-service): it drops the tables that are missing in the list.
+`syncSchema(db, [User, …])` [creates the table](https://db.atscript.dev/sync/). Always pass [all your models in one call](/guide/atscript-db#create-the-table-and-the-user-service): it drops the tables that are missing in the list.
 
 ## Connected provider accounts {#federated}
 

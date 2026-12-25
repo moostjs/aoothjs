@@ -107,7 +107,7 @@ export class SignIn extends AuthWorkflow {
 }
 ```
 
-`isSafeRelativeRedirect()` accepts only a path on your own site. It refuses `//evil.example`, `/\evil.example` and `https://…`. The client adds `?next=/orders` to every request to `/auth/trigger`, because the last one counts. `@wooksjs/event-http` comes with `@moostjs/event-http`; with pnpm, [add it](/guide/installation#pnpm) to your project.
+`isSafeRelativeRedirect()` accepts only a path on your own site. It refuses `//evil.example`, `/\evil.example` and `https://…`. The client adds [`?next=/orders`](https://wooks.moost.org/webapp/composables/request#query-parameters) to every request to `/auth/trigger`, because the last one counts. `@wooksjs/event-http` comes with `@moostjs/event-http`; with pnpm, [add it](/guide/installation#pnpm) to your project.
 
 ::: warning Only with cookies
 A redirect takes the place of `data`. If your app has no cookies, the tokens are in `data`, and the client loses them.

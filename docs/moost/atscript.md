@@ -61,7 +61,7 @@ app.setReplaceRegistry(createReplaceRegistry([ArbacUserProviderToken, CurrentUse
 - A user without roles, or one who was deleted, is refused with `403`.
 - Two columns with `@arbac.role` are an error: every checked request is a `500`, and the log names the columns.
 
-::: warning With `@db.table.preferredId.uniqueIndex` on the user table
+::: warning With [`@db.table.preferredId.uniqueIndex`](https://db.atscript.dev/api/tables#preferred-identifier) on the user table
 Then the column of that index is taken for the id, for example `username`. No user is found, and everybody gets a `403`. Mark the right column below the model:
 
 ```atscript
@@ -94,7 +94,7 @@ A user without a shop has `shop: null` on SQL databases. As a filter, `{ shop: n
 
 ## Roles in a table of their own
 
-Use this when a role assignment needs more columns, such as who gave it. Extend the model without `roles`, and mark the relation:
+Use this when a role assignment needs more columns, such as who gave it. Extend the model without `roles`, and mark [the relation](https://db.atscript.dev/relations/navigation#db-rel-from):
 
 ```atscript
 import { AoothUserCredentials } from '@aooth/user/atscript-db/model'
@@ -188,7 +188,7 @@ export class AppUserProvider extends ArbacUserProvider {
 ```
 
 ::: warning Do not cache roles in your own way
-A cache of your own, for example with `cachedBy`, still has the old roles when the [body of a request comes in late](./auth-guard#slow-body). `once()` reads them again then, and after `useArbac().refresh()`.
+A cache of your own, for example with [`cachedBy`](https://wooks.moost.org/wooks/custom-composables#one-result-per-argument), still has the old roles when the [body of a request comes in late](./auth-guard#slow-body). `once()` reads them again then, and after `useArbac().refresh()`.
 :::
 
 ## Forms {#the-forms-model-from-aooth-auth-moost}

@@ -29,7 +29,7 @@ export const connectorsOnlyOnMcp = defineBeforeInterceptor(() => {
 }, TInterceptorPriority.AFTER_GUARD);
 ```
 
-Install it for the whole app, after the guard:
+[Install it for the whole app](https://moost.org/moost/interceptors#apply-an-interceptor), after the guard:
 
 ```ts
 app.applyGlobalInterceptors(

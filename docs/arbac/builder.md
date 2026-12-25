@@ -56,7 +56,7 @@ const support = defineRole<Attrs, ArbacDbScope>()
   .build();
 ```
 
-For tables the scope is an `ArbacDbScope`: `filter` for the rows, `projection` for the columns, and [more](/moost/db-controllers). Rows are limited only by `filter`. A key that nobody knows is a `500`, so that a misspelled `filtr` cannot open the table.
+For tables the scope is an `ArbacDbScope`: [`filter`](https://db.atscript.dev/api/filters) for the rows, `projection` for the columns, and [more](/moost/db-controllers). Rows are limited only by `filter`. A key that nobody knows is a `500`, so that a misspelled `filtr` cannot open the table.
 
 ::: danger A scope function must not be `async`
 A promise is refused: every request that needs the rule is a `500`, and the log says why. Load what the rule needs together with the [attributes of the user](/moost/atscript#read-more-or-compute-the-roles).

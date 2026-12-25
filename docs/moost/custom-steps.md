@@ -44,7 +44,7 @@ export class SignIn extends AuthWorkflow {
 }
 ```
 
-`resolveInput()` shows the form when there is no answer yet, or a wrong one, and returns the checked answer otherwise. **The method runs from its first line each time**, so what stands above `resolveInput()` runs again with every answer. Do not send a mail there.
+`resolveInput()` shows the form when there is no answer yet, or a wrong one, and [returns the checked answer](https://ui.atscript.dev/workflows/form-input#ask-for-a-form) otherwise. **The method runs from its first line each time**, so what stands above `resolveInput()` runs again with every answer. Do not send a mail there.
 
 ## The two places {#places}
 
@@ -114,7 +114,7 @@ Four rules:
 
 1. **Count the attempts per user, outside of `ctx`.** A counter in `ctx` starts at zero in the next run.
 2. **Answer a wrong secret with `requireInput()`, never with an `HttpError`.** In [one transaction](./trigger-hooks#transaction) an error takes back everything the request has written, also your count.
-3. **Call `renewStateToken()` after the right one.** Somebody may have started the run, and sent the page to the person who knows the code. With a new token only the browser of that person goes on.
+3. **Call [`renewStateToken()`](https://moost.org/wf/state#give-out-a-new-token) after the right one.** Somebody may have started the run, and sent the page to the person who knows the code. With a new token only the browser of that person goes on.
 4. **Refuse in `afterLogin()` who has not answered.** A sign-up and a password reset can end with a session without this step. After the refusal the next sign-in asks for the code. Accounts that have signed in before you add the step are never asked: mark them as done first, or this refuses them for ever.
 
 ## Permission of a step {#permission}
@@ -127,7 +127,7 @@ A step has the same checks as a route. `extraStep` and `signupExtraStep` are ope
 - **A step accepts only the answer to its own form.** Do not show the form of the next step from the one before.
 - **Names of steps are global in the app.** Give yours a prefix, such as `shop/badge`. Do not begin the name of a method with `resolve`, `prepare` or `after`: the base class uses these.
 - **Do not call a step yourself**, also not in a test. [Send requests](./flow-policies#test).
-- **Your class exists once for all requests.** Never keep something about a user in a property. A class whose constructor reads the request needs `@Injectable("FOR_EVENT")`.
+- **Your class exists once for all requests.** Never keep something about a user in a property. A class whose constructor reads the request needs [`@Injectable("FOR_EVENT")`](https://moost.org/moost/di/scopes).
 - **If you build a sign-in of your own from the bundled steps**, put `record-login` before the session. Without it a right password does not reset the count of wrong ones, and each sign-in is the first one.
 
 ## Next steps

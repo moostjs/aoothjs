@@ -65,7 +65,7 @@ import atscript from "unplugin-atscript/vite";
 
 export default defineConfig({
   plugins: [atscript()],
-  ssr: { noExternal: [/^@aooth\//] }, // only @aooth: more names can bring a second copy of the framework
+  ssr: { noExternal: [/^@aooth\//] }, // in a backend-only build only @aooth: more names can bring a second copy of the framework
 });
 ```
 
@@ -86,7 +86,7 @@ export default defineConfig({
 - `arbacPlugin()` brings `@arbac.*` and `@aooth.*`. Own forms and the table of waiting flows need more plugins: [forms.md](forms.md#set-up).
 - `tsconfig.json` needs `experimentalDecorators`, `emitDecoratorMetadata`, `"moduleResolution": "bundler"`.
 - `npx asc` writes the types of the models. Run it after each change of an `.as` file and before `tsc` (else `Cannot find name 'AtscriptMetadata'`). Never edit `*.as.d.ts` or `atscript.d.ts`.
-- Dev server with `moostVite`: `plugins: [atscript(), moostVite({ entry: "/src/main.ts" })]`, with the same `ssr.noExternal`. Vite does not put `.env` into `process.env`.
+- Dev server with `moostVite`: `plugins: [atscript(), moostVite({ entry: "/src/main.ts" })]`, with the same `ssr.noExternal`. When it also builds a front end (`middleware: true`): `noExternal: [/^@aooth\//, /^@atscript\//]`, else the finished server loads Moost twice. Vite does not put `.env` into `process.env`.
 
 ## Wiring
 

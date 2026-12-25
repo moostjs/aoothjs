@@ -66,11 +66,13 @@ await app.init();
 | `AuthCredential` | [sessions and tokens](/auth/credentials) | the server does not start      |
 | `MoostArbac`     | your [roles](/arbac/builder)             | nobody has a permission: `403` |
 
-Moost can create `MoostArbac` itself. Provide your own, as above, to register the roles before the first request.
+Moost can create `MoostArbac` itself. [Provide your own](https://moost.org/moost/di/provide-inject#provide-a-value), as above, to register the roles before the first request.
 
 Keep the sessions in your [database](/auth/store-database) or in [Redis](/auth/store-redis). With these stores a sign-out ends the session at once. With JWT that needs [more care](/auth/stores).
 
 ## 2. Replaced classes
+
+Moost makes your class wherever the other one [is asked for](https://moost.org/moost/di/provide-inject#replace-a-class):
 
 | Class                    | Your subclass says                                                                      | Needed                                                             |
 | ------------------------ | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
@@ -100,7 +102,7 @@ An empty secret is refused. Because `secret` is made outside of the class, the s
 
 ## 3. Interceptors {#interceptors}
 
-The order counts:
+[The order counts](https://moost.org/moost/interceptors#order):
 
 1. `rateLimitInterceptors()` refuses a flood before it costs anything. It returns two interceptors, so spread it with `...`. Without it, the [limits of the bundled routes](./rate-limit-bundled) do nothing, and the server says so at the start.
 2. `authGuardInterceptor()` finds the user. Without it, the end of a sign-in is a `500`.

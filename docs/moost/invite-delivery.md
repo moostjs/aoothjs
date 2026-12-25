@@ -115,9 +115,9 @@ super(
 );
 ```
 
-- The pattern in the form is the only check of the name. Keep `@` out of it, or a name can look like the address of somebody else.
+- The [pattern in the form](https://atscript.dev/packages/typescript/validation-rules) is the only check of the name. Keep `@` out of it, or a name can look like the address of somebody else.
 - In [`prepareUser()`](./invites#prepare-user) `email` is the user name now. Do not write it into an email column.
-- `resend` is an action without a button. [Resend an invite](./invite-resend#resend) uses it.
+- `resend` is [an action](https://ui.atscript.dev/workflows/actions) without a button. [Resend an invite](./invite-resend#resend) uses it.
 - Without an address there is no "Forgot password". An administrator [sets a new one](/user/change-password), or the user has a [phone number](./recovery-and-handles).
 
 [Replace a Form](./forms) has the plugins for the model.

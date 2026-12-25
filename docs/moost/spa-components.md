@@ -4,7 +4,7 @@ description: Render the sign-in, sign-up, invite and recovery forms in Vue or Re
 
 # Render the Forms
 
-The server decides which form comes next, and sends it to the browser. One component draws them all, for Vue and for React. You write one page, and use it for every flow.
+The server decides which form comes next, and sends it to the browser. [One component](https://ui.atscript.dev/workflows/) draws them all, for Vue and for React. You write one page, and use it for every flow.
 
 ## Set it up
 
@@ -20,9 +20,9 @@ npm install @atscript/react-wf @atscript/react-form @atscript/react-aooth @atscr
 
 :::
 
-`qrcode` draws the code for the authenticator app. Without it, the user can only type the secret. For the styles, see the installation for [Vue](https://ui.atscript.dev/guide/installation) or [React](https://ui.atscript.dev/guide/installation-react).
+`qrcode` draws the code for the authenticator app. Without it, the user can only type the secret. For the styles, see the installation for [Vue](https://ui.atscript.dev/guide/installation) or [React](https://ui.atscript.dev/guide/installation-react). Colours and sizes come from a [theme](https://ui.atscript.dev/styling/theme) that you can try out in the [theme builder](https://vunor.atscript.dev/theme-builder) of Vunor.
 
-Call this once, where your front end starts:
+[Call this once](https://ui.atscript.dev/forms/dynamic-fields#install-the-resolver), where your front end starts:
 
 ```ts
 // src/ui/main.ts
@@ -128,16 +128,16 @@ export function FlowPage({ flow, path = "/auth/trigger" }: { flow: string; path?
 
 :::
 
-| Option         | For                                                                                                                   |
-| -------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `flow`         | the id of the [flow](./workflows): `auth/login/flow`, `auth/recovery/flow`, `auth/signup/flow` or `auth/invite/start` |
-| `path`         | `/auth/trigger`. The two flows for signed-in users have [routes of their own](./workflows)                            |
-| `components`   | the four special fields, see below                                                                                    |
-| `navigate`     | your router, for the pages of your app. Addresses of other sites are opened by the browser                            |
-| `input`        | what the flow gets at the start. `authz` is needed for [signing in other apps](./authorization-server#set-up)         |
-| `initialToken` | the token `wfs` from a [link in a mail](#links)                                                                       |
-| `persistToken` | a reload goes on where the user was. The token is kept for this tab only                                              |
-| `finished`     | a sign-in ends without a target, unless [the server names one](./login). Then the page decides                        |
+| Option         | For                                                                                                                                                |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `flow`         | the id of the [flow](./workflows): `auth/login/flow`, `auth/recovery/flow`, `auth/signup/flow` or `auth/invite/start`                              |
+| `path`         | `/auth/trigger`. The two flows for signed-in users have [routes of their own](./workflows)                                                         |
+| `components`   | the four special fields, see below                                                                                                                 |
+| `navigate`     | your router, for the pages of your app. Addresses of other sites are opened by the browser                                                         |
+| `input`        | what the flow gets at the start. `authz` is needed for [signing in other apps](./authorization-server#set-up)                                      |
+| `initialToken` | the token `wfs` from a [link in a mail](#links)                                                                                                    |
+| `persistToken` | [a reload goes on](https://ui.atscript.dev/workflows/reloads#keep-the-run-across-a-reload) where the user was. The token is kept for this tab only |
+| `finished`     | a sign-in ends without a target, unless [the server names one](./login). Then the page decides                                                     |
 
 ::: danger Never combine `input` with a token
 When the component has a token, from a link or from `persistToken`, it goes on with that flow and leaves `input` out. A new `authz` in the address of the page would then never arrive, and the user is not sent back to the app that asked. That is why the page above sets `input` only without `wfs`, and `persistToken` only without `authz`.
@@ -158,7 +158,7 @@ A form names the component of such a field as a text. The **key** in `components
 
 If a key is missing, the user gets an ordinary field instead, which is of no use here. Each of these forms can appear during a sign-in, so use the same list on every page, also on the [callback page](./oauth-callback).
 
-To draw a field yourself, put your own component under the same key. In a [form of your own](./forms), keep the annotation `@ui.form.component` on the field. The [UI docs](https://ui.atscript.dev/forms/aooth-components) describe the options of the four.
+To draw a field yourself, put [your own component](https://ui.atscript.dev/forms/custom-components) under the same key. In a [form of your own](./forms), keep the annotation `@ui.form.component` on the field. The [UI docs](https://ui.atscript.dev/forms/aooth-components) describe the options of the four.
 
 ## A page for each flow {#routes}
 

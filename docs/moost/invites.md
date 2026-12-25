@@ -112,7 +112,7 @@ Every invite sends a mail. [Limit](./rate-limit) the route if you [make your own
 
 ## Ask for more {#form}
 
-Give the form more fields. [Replace a Form](./forms#add-a-field) has the example with a `region`, and the plugins. Repeat `@wf.context.pass 'public'` above your form, or it gets no list of roles. The new fields arrive in every method below as `form`, checked by the rules of the form.
+Give the form more fields. [Replace a Form](./forms#add-a-field) has the example with a `region`, and the plugins. Repeat [`@wf.context.pass 'public'`](https://ui.atscript.dev/workflows/context#let-a-key-through) above your form, or it gets no list of roles. The new fields arrive in every method below as `form`, checked by the rules of the form.
 
 ## The shop of the invite {#context}
 

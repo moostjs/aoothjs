@@ -84,7 +84,7 @@ export class SignIn extends AuthWorkflow {
 - The field must have the name `email`, also for a number. `ctx.email` is the typed text.
 - The code goes through [`deliver()`](./flow-setup#deliver) with the channel `sms`.
 - The number goes to the account only if it is stored there, so nobody can send the code to another phone.
-- The pattern refuses other spellings on purpose. The [limits of codes](./codes#identifier) belong to the typed text: if many spellings found one account, each would have limits of its own.
+- [The pattern](https://atscript.dev/packages/typescript/validation-rules) refuses other spellings on purpose. The [limits of codes](./codes#identifier) belong to the typed text: if many spellings found one account, each would have limits of its own.
 
 [Replace a Form](./forms) has the plugins that the form needs.
 

@@ -4,7 +4,7 @@ description: The six ready flows of Aooth - sign-in, sign-up, invite, forgotten 
 
 # Sign-In Flows
 
-A flow asks the user for one thing after the other: name and password, a code, a new password. The server leads. It answers each request with the next form, and at the end with a session. The class `AuthWorkflow` has six flows ready. You register it once, or [your subclass](./flow-setup), and change only what is different in your app.
+A flow is a [workflow of Moost](https://moost.org/wf/) that asks the user for one thing after the other: name and password, a code, a new password. The server leads. It answers each request with the next form, and at the end with a session. The class `AuthWorkflow` has six flows ready. You register it once, or [your subclass](./flow-setup), and change only what is different in your app.
 
 | Flow                                  | Id                          | Route                        | By default                                            |
 | ------------------------------------- | --------------------------- | ---------------------------- | ----------------------------------------------------- |

@@ -29,12 +29,12 @@ The packages without Moost run in plain Node.js, and need no build step. This do
 | `@aooth/auth/client`                | `createAuthedFetch` for the [browser](/auth/client)                                                                                     |
 | `@aooth/auth/authz`                 | the classes of the [sign-in for other apps](/moost/authorization-server)                                                                |
 | `@aooth/arbac-moost/atscript`       | `AtscriptArbacUserProvider`: [roles and attributes](/moost/atscript) from your user model                                               |
-| `@aooth/arbac-moost/plugin`         | the annotations `@arbac.*` and `@aooth.*`, only for `atscript.config.js`                                                                |
+| `@aooth/arbac-moost/plugin`         | the annotations `@arbac.*` and `@aooth.*`, only for [`atscript.config.js`](https://atscript.dev/packages/typescript/configuration)      |
 | `@aooth/auth-moost/atscript/models` | the [forms](/moost/forms) of the flows, to extend them in an `.as` file. `@aooth/auth-moost/atscript` has them compiled, for TypeScript |
 
 ## Models of the tables {#models}
 
-You extend the first two in your own `.as` file. The others are complete tables: pass them to `syncSchema()` when you use the feature, always [all models in one call](./atscript-db#create-the-table-and-the-user-service).
+You [extend](https://atscript.dev/packages/typescript/combine-types#extend-an-interface) the first two in your own `.as` file. The others are complete tables: pass them to `syncSchema()` when you use the feature, always [all models in one call](./atscript-db#create-the-table-and-the-user-service).
 
 | Model                       | Path                                            | Table                                                                          |
 | --------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------ |

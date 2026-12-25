@@ -38,7 +38,7 @@ export async function removeTotp(id: string, password: string, code: string) {
 }
 ```
 
-1. `startTotp()` returns an address that starts with `otpauth://`. Turn it into a QR code in your own page, with a package such as `qrcode`. **Never send it to a service on the web that draws QR codes**: the secret is in it. Show the secret as text too, for people who cannot scan.
+1. `startTotp()` returns an address that starts with `otpauth://`. Turn it into a QR code in your own page, with a package such as [`qrcode`](https://github.com/soldair/node-qrcode). **Never send it to a service on the web that draws QR codes**: the secret is in it. Show the secret as text too, for people who cannot scan.
 2. The user types the first code. `verifyTotpSetupCode()` confirms the method. Before that, no sign-in asks for a code.
 
 A second call after the right code throws `MFA_NOT_CONFIGURED`. When somebody clicks twice, it means "already done".

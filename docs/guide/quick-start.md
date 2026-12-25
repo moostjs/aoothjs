@@ -24,7 +24,7 @@ npm install -D vite unplugin-atscript typescript @types/node
 
 npm may warn that the install script of `better-sqlite3` did not run. That is fine: the package brings ready-made binaries. With pnpm you need [four more packages](/guide/installation#pnpm).
 
-Three files in this folder set up the build:
+Three files in this folder set up [the build](https://atscript.dev/packages/typescript/build-setup#vite):
 
 ```js
 // vite.config.js
@@ -98,7 +98,7 @@ export interface Order {
 npx asc
 ```
 
-This command writes the TypeScript types of the models. Run it again after you change an `.as` file.
+This command [writes the TypeScript types](https://atscript.dev/packages/typescript/cli) of the models. Run it again after you change an `.as` file.
 
 ## 3. Open the database
 
@@ -125,7 +125,7 @@ export const auth = new AuthCredential({
 });
 ```
 
-`users` creates accounts and checks passwords. `auth` makes the tokens of a session, checks them and ends them.
+[`syncSchema()`](https://db.atscript.dev/sync/) creates the tables. `users` creates accounts and checks passwords. `auth` makes the tokens of a session, checks them and ends them.
 
 ```ts
 // src/seed.ts
@@ -234,7 +234,7 @@ arbac.registerRole(finance);
 export class OrdersController extends AsArbacDbController<typeof Order> {}
 ```
 
-`allowTableRead` allows only to read. The controller gets no other code: it asks the roles for every request.
+`allowTableRead` allows only to read. The controller gets no other code: it has the [routes of a table](https://db.atscript.dev/http/), and asks the roles for every request.
 
 ## 6. Start the server
 

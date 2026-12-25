@@ -60,7 +60,7 @@ if (!isFieldAllowed(sortBy, limits.projection)) throw new Error("Unknown column"
 
 ## The form of a filter {#mergescopefilters}
 
-A scope filter has the form of a MongoDB query, which [Atscript DB](https://db.atscript.dev) uses too. For another query builder, translate what `effectiveScope()` returns. It can contain:
+A scope filter has the form of a MongoDB query, which [Atscript DB](https://db.atscript.dev/api/filters) uses too. For another query builder, translate what `effectiveScope()` returns. It can contain:
 
 | Roles                           | `limits.filter`                           |
 | ------------------------------- | ----------------------------------------- |

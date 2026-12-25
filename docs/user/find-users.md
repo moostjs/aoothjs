@@ -28,7 +28,7 @@ With a database, `UsersStoreAtscriptDb` takes them from the model. How to mark t
 
 ## Upper and lower case {#lower-case}
 
-People type `Ana` on a phone and `ana` at a desk, and mean one account. Say it in your user model, and the table stores and looks up every name and address in lower case:
+People type `Ana` on a phone and `ana` at a desk, and mean one account. Say it in your user model, and [the table stores and looks up every name and address in lower case](https://db.atscript.dev/api/normalization):
 
 ```atscript
 // src/user.as
@@ -48,7 +48,7 @@ annotate User {
 }
 ```
 
-`username` comes from Aooth's model, so it is marked with `annotate`. Now `login("ANA", …)` signs Ana in, and a second account `aNa` is refused with `ALREADY_EXISTS`.
+`username` comes from Aooth's model, so it is marked with [`annotate`](https://atscript.dev/packages/typescript/ad-hoc-annotations#when-blocks-apply). Now `login("ANA", …)` signs Ana in, and a second account `aNa` is refused with `ALREADY_EXISTS`.
 
 - This works with `UsersStoreAtscriptDb`. `UserStoreMemory` compares every letter.
 - `createUser()` returns the name as you passed it. Read the account again when you need the stored one.

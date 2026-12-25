@@ -53,7 +53,7 @@ Write the types at `allowTableRead<…>` as shown. Then TypeScript refuses a key
 - For a role that may see little, list the visible fields with `1`.
 - The primary key cannot be hidden, and neither can the [preferred key](https://db.atscript.dev/api/tables#preferred-identifier) of a table that has one.
 - `1` and `0` in one `projection` are a `500` at each request.
-- `$select` of the client can ask for less than the scope shows, never for more.
+- [`$select`](https://db.atscript.dev/http/query-syntax#projection-select) of the client can ask for less than the scope shows, never for more.
 
 ::: warning A misspelled field hides nothing
 With `{ margn: 0 }` the margin is visible. The log says so once: `A scope's projection names "margn", which is no field of "orders".` Look for it after you change a role.
@@ -65,13 +65,13 @@ A field of a **related** table cannot be hidden this way: `{ "customer.creditLim
 
 A hidden field behaves like one that does not exist, so nobody can guess its value by filtering or sorting:
 
-| Request                                                      | Answer                                                                            |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------- |
-| `?margin>100`, `?$sort=margin`, `?$select=margin`            | `400 Unknown field "margin"`                                                      |
-| `?$groupBy=margin&…`, `?$select=sum(margin):m`               | the same                                                                          |
-| [`/meta`](./db-meta)                                         | does not name it, unless the caller [may write it](./db-meta#fields)              |
-| `$search`, on a table without a search index                 | does not look into it. When no visible field can be searched, the text is ignored |
-| `$search`, when the search index of the database contains it | `400 No search index available`                                                   |
+| Request                                                                         | Answer                                                                            |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `?margin>100`, `?$sort=margin`, `?$select=margin`                               | `400 Unknown field "margin"`                                                      |
+| `?$groupBy=margin&…`, `?$select=sum(margin):m`                                  | the same                                                                          |
+| [`/meta`](./db-meta)                                                            | does not name it, unless the caller [may write it](./db-meta#fields)              |
+| [`$search`](https://db.atscript.dev/search/), on a table without a search index | does not look into it. When no visible field can be searched, the text is ignored |
+| `$search`, when the search index of the database contains it                    | `400 No search index available`                                                   |
 
 ### A hidden field that is unique {#hidden-unique-keys}
 
@@ -88,7 +88,7 @@ They are hidden together with their source:
 | [`@db.column.derived`](https://db.atscript.dev/api/derived-columns)                      | its source is visible                                                                                                            |
 | [`@db.compute`](https://db.atscript.dev/views/computed-columns) in a view                | every field in the expression is visible. With `margin` hidden, `total - margin` is hidden too                                   |
 | [`@db.compute.host`](https://db.atscript.dev/views/host-computed), filled by your server | every field that it names is visible. **Name all fields that your code reads**                                                   |
-| `@db.json`, on SQL databases                                                             | everything in it is visible. `{ "extra.secret": 0 }` hides `extra` as a whole, and `{ "extra.color": 1 }` alone does not show it |
+| [`@db.json`](https://db.atscript.dev/api/storage#columns-or-json), on SQL databases      | everything in it is visible. `{ "extra.secret": 0 }` hides `extra` as a whole, and `{ "extra.color": 1 }` alone does not show it |
 
 A column that a view takes from another table is **not** hidden with the foreign key: see [Writable Views](./db-views#fields).
 

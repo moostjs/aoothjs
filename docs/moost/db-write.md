@@ -70,7 +70,7 @@ Without the list, a caller may set every field, hidden ones too. With it, all ot
 
 ### `PUT` keeps the other fields {#keptonreplace}
 
-A `PUT` normally resets every field that the body leaves out. Under `allowedFields` it touches only the listed ones: a listed field that is missing is reset, and all others keep what is stored. The body may leave them out, even required ones.
+A `PUT` [normally resets every field](https://db.atscript.dev/http/crud#put-replace) that the body leaves out. Under `allowedFields` it touches only the listed ones: a listed field that is missing is reset, and all others keep what is stored. The body may leave them out, even required ones.
 
 ::: warning Without `allowedFields`, a `PUT` resets hidden fields
 Somebody who does not see `margin` cannot send it back, and it is set to its default or to empty. Give such a role `allowedFields`, or only `insert` and `update`: a `PUT` is the operation `replace`.
@@ -95,14 +95,14 @@ Write one `allowTableOps` for each, or [`defineTableAccess`](/arbac/privileges) 
 
 - An insert that the caller may not do is a `403`, also when its key exists already. So nobody can test for keys that way. When `check` needs a value that the database fills in, or looks at related rows, such an insert can be a `409`.
 - **A `409` for a permitted insert can come from a row that the caller cannot see.** If a number must be unique per shop, make the index over both fields.
-- `?$onConflict=ignore` checks every row as usual, those that are skipped too. A `check` that cannot be decided before the write is a `403` here.
+- [`?$onConflict=ignore`](https://db.atscript.dev/http/crud#post-insert-ignore) checks every row as usual, those that are skipped too. A `check` that cannot be decided before the write is a `403` here.
 - An old version is a `409` with the `currentVersion`, also for somebody who cannot see that field.
 
 ## Databases without transactions
 
 In memory, and on MongoDB without a replica set, a write cannot be undone. So `check` runs **before** the write, on the row as it will be. What cannot be decided then is a `403`:
 
-- a change like `{ "$inc": 1 }` of a field that `check` looks at. Other fields can be changed like that,
+- a change like [`{ "$inc": 1 }`](https://db.atscript.dev/api/update-patch#field-ops) of a field that `check` looks at. Other fields can be changed like that,
 - `$regex` or [related rows](./db-relations#filter-by-related-rows) in `check`. That includes a `filter` that is used as `check`.
 
 [Time series](https://db.atscript.dev/http/write-hooks#usescheckwrite) are checked before the write on every database, because their rows cannot be read back.

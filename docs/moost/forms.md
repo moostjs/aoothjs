@@ -8,7 +8,7 @@ Each step of a [flow](./workflows) that needs input sends a form: an Atscript mo
 
 ## Prepare the project
 
-The forms use annotations for user interfaces and flows. Install their packages, and add three plugins to `atscript.config.js`:
+The forms use [annotations for user interfaces](https://ui.atscript.dev/forms/annotations) and flows. Install their packages, and add three plugins to `atscript.config.js`:
 
 ```bash
 npm install -D @atscript/ui @atscript/ui-fns
@@ -32,7 +32,7 @@ export default defineConfig({
 
 ## Change a label
 
-`annotate … as` makes a copy of the form with other annotations. Everything that you do not name stays:
+`annotate … as` [makes a copy](https://atscript.dev/packages/typescript/ad-hoc-annotations#make-a-copy) of the form with other annotations. Everything that you do not name stays:
 
 ```atscript
 // src/forms.as
@@ -99,7 +99,7 @@ protected override prepareUser(input: { form?: Record<string, unknown> }) {
 Fields that the form does not declare are dropped before that.
 
 ::: warning Repeat the annotations above the interface
-`extends` takes over the fields, but not what stands above `export interface`: the title, the text of the button, and `@wf.context.pass 'public'`. Without the last one the form gets no data from the server. Then the list of roles stays empty, and links such as "Forgot password?" do not appear.
+`extends` [takes over the fields](https://atscript.dev/packages/typescript/combine-types#extend-an-interface), but not what stands above `export interface`: the title, the text of the button, and [`@wf.context.pass 'public'`](https://ui.atscript.dev/workflows/context#let-a-key-through). Without the last one the form gets no data from the server. Then the list of roles stays empty, and links such as "Forgot password?" do not appear.
 :::
 
 Only the fields of `forms.invite` reach a hook. To ask for more at another place, [add a step of your own](./custom-steps).

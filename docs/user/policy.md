@@ -136,7 +136,7 @@ export function compileRules(rules: TransferablePolicy[]) {
 ```
 
 - `new Function` runs the text as code. Compile only what your own server has sent.
-- A `Content-Security-Policy` must allow `'unsafe-eval'` for it. If yours does not, write the check in the browser by hand.
+- A [`Content-Security-Policy`](https://moost.org/webapp/csp) must allow `'unsafe-eval'` for it. If yours does not, write the check in the browser by hand.
 - Rules for the server only are missing in the list. Tell the user about them in words, or the password looks good and is then refused.
 - The browser is a help for the user. The server checks again.
 
