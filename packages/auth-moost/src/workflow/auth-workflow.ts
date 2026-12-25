@@ -67,19 +67,18 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 
 import { current, key, tryGetCurrent } from "@wooksjs/event-core";
 import { useCookies, useHeaders, useResponse, useUrlParams } from "@wooksjs/event-http";
-import { ArbacAction, ArbacResource, ArbacUserProvider, useArbac } from "@aooth/arbac-moost";
+import { ArbacAction, ArbacResource } from "@aooth/arbac-moost";
 import {
   Controller,
   defineErrorInterceptor,
   Inherit,
-  Injectable,
   Intercept,
-  Optional,
   Param,
   useControllerContext,
   useLogger,
 } from "moost";
 
+import { appArbac } from "../app-arbac";
 import { requireSessionUserId, useAuth } from "../auth.composables";
 import { aoothHttpError, codedHttpError } from "../http-messages";
 import { ConsentStore } from "../consent.store";
@@ -773,12 +772,6 @@ function pickDefined<T extends object, K extends keyof T>(
  */
 class RecoveryMethodUnavailableError extends Error {}
 
-/** The app's ARBAC user provider, when it registered one (an `@Injectable()` class). */
-@Injectable("FOR_EVENT")
-class RegisteredArbacUser {
-  constructor(@Optional() readonly provider?: ArbacUserProvider) {}
-}
-
 /**
  * A step that fails because the run's account was deleted meanwhile answers
  * 410 `SIGN_IN_AGAIN`. A `NOT_FOUND` about anything else stays the error it is.
@@ -1044,31 +1037,12 @@ export class AuthWorkflow {
    * loaded …) throws: it is no grant.
    */
   protected async filterInvitableRolesByArbac(universe: string[]): Promise<string[]> {
-    const arbac = await this.appArbac();
+    const arbac = await appArbac();
     if (!arbac) return [...universe];
     const verdicts = await Promise.all(
       universe.map((role) => arbac.evaluate({ resource: "auth.invite", action: `assign:${role}` })),
     );
     return universe.filter((_, i) => verdicts[i].allowed);
-  }
-
-  /**
-   * `useArbac()`, or `undefined` in an app without ARBAC (no event context, or no
-   * `ArbacUserProvider` registered). A registered provider that cannot be created throws:
-   * the app has ARBAC, so nothing may be answered without it.
-   */
-  private async appArbac(): Promise<ReturnType<typeof useArbac> | undefined> {
-    let arbac: ReturnType<typeof useArbac>;
-    let controller: ReturnType<typeof useControllerContext>;
-    try {
-      arbac = useArbac();
-      controller = useControllerContext();
-    } catch {
-      return undefined;
-    }
-    const { provider } = await controller.instantiate(RegisteredArbacUser);
-    // Not registered: DI yields nothing, or the bare abstract class.
-    return typeof provider?.getUserId === "function" ? arbac : undefined;
   }
 
   /**
@@ -1087,7 +1061,7 @@ export class AuthWorkflow {
    * An anonymous caller is refused before this is asked (401).
    */
   protected async resolveInvitePermission(_ctx: AuthWfCtx): Promise<boolean> {
-    const arbac = await this.appArbac();
+    const arbac = await appArbac();
     return arbac !== undefined && (await arbac.evaluate()).allowed;
   }
 

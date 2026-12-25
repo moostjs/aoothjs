@@ -22,6 +22,8 @@ export const AOOTH_HTTP_MESSAGES = {
   AOOTH_SESSION_REQUIRED: "Sign in to do this",
   /** 403 — `AuthWorkflow.resolveInvitePermission` does not let this user issue invites. */
   AOOTH_INVITE_NOT_ALLOWED: "You may not invite users",
+  /** 403 — `SessionsController.resolveReadAnyPermission` does not let this user read another user's sessions. */
+  AOOTH_SESSIONS_NOT_ALLOWED: "You may not see the sessions of other users",
   /** 401 — "log out other sessions" without a current session. */
   NO_CURRENT_SESSION: "No current session to keep",
   /** 401 — `POST /auth/refresh` without a refresh token. */

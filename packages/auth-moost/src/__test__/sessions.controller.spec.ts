@@ -1,7 +1,7 @@
 import type { TArbacRole } from "@aooth/arbac-moost";
 import type { EnrichedSession, SessionInfo } from "@aooth/auth";
 import { Delete, Get } from "@moostjs/event-http";
-import { Controller, Param } from "moost";
+import { Controller, Inherit, Param } from "moost";
 import { describe, expect, it } from "vite-plus/test";
 
 import { useAuth } from "../auth.composables";
@@ -277,5 +277,55 @@ describe("SessionEnricherProvider", () => {
   it("default enrich is identity (aooth ships no UA/geo derivation)", () => {
     const s: SessionInfo = { sessionId: "s1", userId: "alice", createdAt: 1, expiresAt: 2 };
     expect(new SessionEnricherProvider().enrich(s)).toBe(s);
+  });
+});
+
+describe("the sessions of another user in an app without ARBAC", () => {
+  /** The app's own rule: `root` may look. */
+  @Inherit()
+  @Controller("auth")
+  class OwnRuleSessionsController extends SessionsController {
+    static admin = "";
+    static asked: string[] = [];
+    protected override resolveReadAnyPermission(userId: string): boolean {
+      OwnRuleSessionsController.asked.push(userId);
+      return useAuth().getUserId() === OwnRuleSessionsController.admin;
+    }
+  }
+
+  async function boot(controller: typeof SessionsController) {
+    const app = await prepareControllerApp({ extraControllers: [controller] });
+    const alice = (await app.users.createUser("alice", "Password123")).id;
+    const root = (await app.users.createUser("root", "Password123")).id;
+    await app.auth.issue(alice);
+    const readAlice = async (caller: string) => {
+      const { accessToken } = await app.auth.issue(caller);
+      return app.request(`/auth/sessions/of/${alice}`, {
+        headers: { authorization: `Bearer ${accessToken}` },
+      });
+    };
+    return { app, alice, root, readAlice };
+  }
+
+  const REFUSED = { status: 403, body: { code: "AOOTH_SESSIONS_NOT_ALLOWED" } };
+
+  it("nobody may read them, but everybody their own", async () => {
+    const { app, alice, root, readAlice } = await boot(SessionsController);
+    expect(await readAlice(root)).toMatchObject(REFUSED);
+    const { accessToken } = await app.auth.issue(alice);
+    const own = await app.request("/auth/sessions", {
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    expect(own.body).toHaveLength(2);
+  });
+
+  it("the app opens them with a rule of its own", async () => {
+    const { alice, root, readAlice } = await boot(OwnRuleSessionsController);
+    OwnRuleSessionsController.admin = root;
+    const ok = await readAlice(root);
+    expect(ok.status).toBe(200);
+    expect(ok.body).toHaveLength(1);
+    expect(OwnRuleSessionsController.asked).toEqual([alice]);
+    expect(await readAlice(alice)).toMatchObject(REFUSED);
   });
 });
