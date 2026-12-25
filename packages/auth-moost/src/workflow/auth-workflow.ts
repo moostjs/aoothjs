@@ -947,9 +947,9 @@ export class AuthWorkflow {
   /**
    * A user just authenticated and a session is being established — interactive
    * login, federated (SSO) login, OR invite/signup/recovery auto-login. Fired
-   * from the single `record-login` funnel, AFTER `account.lastLogin` is stamped
-   * and BEFORE the session/code is delivered, so a throw aborts the login
-   * atomically (no half-issued session). `ctx.subject` is set; read
+   * from the single `record-login` funnel, BEFORE `account.lastLogin` is stamped
+   * and the session/code is delivered: a throw aborts the login, no session is
+   * issued, and the next sign-in is again the first one if this one was. `ctx.subject` is set; read
    * `ctx.isFirstLogin` to distinguish the very first sign-in, `ctx.oauth` for
    * federated context. Does NOT fire for the no-session "fresh-login" finalize
    * (where the user is redirected to sign in separately).
@@ -6838,8 +6838,9 @@ export class AuthWorkflow {
    * right after the guards and BEFORE the delivery terminal (`issue` /
    * `mint-authz-code` / `finalize-auto-login`) — so a login can never be
    * delivered without passing this point. Two uniform jobs:
-   *   1. Stamp `account.lastLogin` exactly once (the sole workflow writer of it).
-   *   2. Fire the `afterLogin` customer hook.
+   *   1. Fire the `afterLogin` customer hook.
+   *   2. Stamp `account.lastLogin` exactly once (the sole workflow writer of it),
+   *      after the hook: a sign-in that fails there stays no first login.
    *
    * The sole stamp for every credential: the password steps
    * (`credentials`, `prove-control`) verify with `users.login(…, { recordLogin:
@@ -6860,21 +6861,23 @@ export class AuthWorkflow {
   @Public()
   recordLogin(@WorkflowParam("context") ctx: AuthWfCtx): undefined | Promise<undefined> {
     if (!ctx.subject) return undefined;
+    const subject = ctx.subject;
+    const hook = this.afterLogin(ctx);
     if (!ctx.loginRecorded || ctx.failedCountKept) {
-      ctx.loginRecorded = true;
-      delete ctx.failedCountKept;
       // Stamp branch — every sign-in of this version: genuinely async (store write).
-      return this.users
-        .recordLogin(ctx.subject)
-        .then(() => this.afterLogin(ctx))
-        .then(() => undefined);
+      return Promise.resolve(hook)
+        .then(() => this.users.recordLogin(subject))
+        .then(() => {
+          ctx.loginRecorded = true;
+          delete ctx.failedCountKept;
+          return undefined;
+        });
     }
     // Already stamped this run (a run paused under an earlier version, whose
     // `credentials` stamped + latched): the hook is the only work left — stay
     // on the sync fast path when afterLogin is the default
     // no-op (house "no async on a sync-default @Step body" rule; mirrors the
     // fire* dispatcher steps below).
-    const hook = this.afterLogin(ctx);
     return hook instanceof Promise ? hook.then(() => undefined) : undefined;
   }
 

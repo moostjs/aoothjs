@@ -20,6 +20,8 @@ const PASSWORD = "Password123!";
 let postReset: NonNullable<AuthWfCtx["postReset"]>;
 let vouchedFor: string[];
 let trust: boolean;
+let mfaMode: "required" | "disabled";
+let provision: ((ctx: AuthWfCtx) => Promise<void>) | undefined;
 const delivered: AuthDeliveryPayload[] = [];
 
 @Inherit()
@@ -33,10 +35,13 @@ class PolicyWorkflow extends FlowWorkflow {
     return postReset;
   }
   protected override resolveMfaPolicy() {
-    return { mode: "required" as const, availableTransports: ["email" as const], issuer: "Test" };
+    return { mode: mfaMode, availableTransports: ["email" as const], issuer: "Test" };
   }
   protected override async resolveEnrollAddress(ctx: AuthWfCtx) {
     return ctx.email ?? "collect";
+  }
+  protected override async afterLogin(ctx: AuthWfCtx): Promise<void> {
+    await provision?.(ctx);
   }
   protected override resolveDeviceTrust() {
     return { enabled: trust, optIn: true, skipsMfa: true };
@@ -52,6 +57,8 @@ beforeEach(() => {
   postReset = {};
   vouchedFor = [];
   trust = false;
+  mfaMode = "required";
+  provision = undefined;
   delivered.length = 0;
 });
 
@@ -140,5 +147,30 @@ describe("resolveDeviceTrust() without UserService's `deviceTrust.secret`", () =
     });
     await app.seedUser(EMAIL, PASSWORD);
     expect((await app.login(EMAIL, PASSWORD)).status).toBe(201);
+  });
+});
+
+describe("afterLogin() that throws", () => {
+  // WHY: the place to provision a tenant at the first sign-in. When that fails,
+  // the next sign-in must still be the first one, or it never happens.
+  it("does not use up the first login", async () => {
+    mfaMode = "disabled";
+    const app = await prepareFlowApp({ workflowClass: PolicyWorkflow });
+    const id = await app.seedUser(EMAIL, PASSWORD);
+    const first: Array<boolean | undefined> = [];
+    let down = true;
+    provision = async (ctx) => {
+      first.push(ctx.isFirstLogin);
+      if (down) throw new Error("tenant service is down");
+    };
+    expect((await app.login(EMAIL, PASSWORD)).status).toBe(500);
+    expect((await app.users.getUser(id)).account.lastLogin).toBeFalsy();
+    expect(await app.auth.listSessions(id)).toEqual([]);
+
+    down = false;
+    expect((await app.login(EMAIL, PASSWORD)).body.finished).toBe(true);
+    expect((await app.users.getUser(id)).account.lastLogin).toBeGreaterThan(0);
+    await app.login(EMAIL, PASSWORD);
+    expect(first).toEqual([true, true, false]);
   });
 });
