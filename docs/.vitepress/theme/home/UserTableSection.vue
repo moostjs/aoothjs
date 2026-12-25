@@ -11,7 +11,16 @@ export interface User
 
   ‹own|displayName?: string›
 }`;
-const SHIPPED = ["id", "username", "password", "roles", "mfa", "account", "trustedDevices"];
+const SHIPPED = [
+  "id",
+  "username",
+  "password",
+  "roles",
+  "mfa",
+  "passkeys",
+  "account",
+  "trustedDevices",
+];
 </script>
 
 <template>
