@@ -3,7 +3,7 @@ import { Controller, Inherit, Injectable } from "moost";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { AuthDeliveryPayload } from "../workflow/auth-workflow";
-import { type FlowResponse, FlowWorkflow, prepareFlowApp } from "./flow-utils";
+import { CLICK, type FlowResponse, FlowWorkflow, prepareFlowApp } from "./flow-utils";
 
 // The two flows a signed-in user runs on their own account — change password
 // and manage MFA — pause between requests, while the account changes in another
@@ -76,8 +76,11 @@ describe("manage MFA under a required policy: the last factor stays", () => {
     const two = await submit(await openMenu(), { operation: "remove:totp" });
     expect(formOf(two), bodyOf(two)).toBe("RemoveMfaConfirmForm");
 
-    expect((await submit(one, {})).body.data).toMatchObject({ removed: true, method: "email" });
-    expect((await submit(two, {})).body.data).toEqual({
+    expect((await submit(one, CLICK.formData)).body.data).toMatchObject({
+      removed: true,
+      method: "email",
+    });
+    expect((await submit(two, CLICK.formData)).body.data).toEqual({
       added: false,
       reason: "last-required-factor",
     });
@@ -88,7 +91,7 @@ describe("manage MFA under a required policy: the last factor stays", () => {
     const { factors, openMenu, submit } = await boot();
     const one = await submit(await openMenu(), { operation: "remove:email" });
     const two = await submit(await openMenu(), { operation: "remove:totp" });
-    const done = await Promise.all([submit(one, {}), submit(two, {})]);
+    const done = await Promise.all([submit(one, CLICK.formData), submit(two, CLICK.formData)]);
     expect(done.filter((res) => res.body.data?.removed)).toHaveLength(1);
     expect(done.filter((res) => res.body.data?.reason === "last-required-factor")).toHaveLength(1);
     expect(await factors()).toHaveLength(1);
@@ -198,7 +201,7 @@ describe("manage MFA of a user without a factor asks who is there first", () => 
     });
     expect(formOf(opened), bodyOf(opened)).toBe("StepUpConfirmForm");
     expect(delivered).toEqual([]);
-    const atCode = await submit(opened, { formData: {} });
+    const atCode = await submit(opened, CLICK);
     expect(delivered.map((d) => [d.kind, d.recipient])).toEqual([
       ["mfa-pincode", "alice@example.test"],
     ]);

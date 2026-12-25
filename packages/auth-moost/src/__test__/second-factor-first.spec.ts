@@ -8,6 +8,7 @@ import type { AuthDeliveryPayload } from "../workflow/auth-workflow";
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
 import type { AuthWorkflowOpts } from "../workflow/auth-workflow.opts";
 import {
+  CLICK,
   type FlowResponse,
   FlowWorkflow,
   prepareFlowApp,
@@ -189,7 +190,7 @@ describe("a user with a confirmed factor proves it before the account's credenti
     const atForm = await app.submit(started.body.wfs, { action: "magicLink" });
     await app.submit(atForm.body.wfs, { formData: { identifier: EMAIL } });
     const landing = await app.submit(app.emails.at(-1)!.token, {});
-    const res = await app.submit(landing.body.wfs, { formData: {} });
+    const res = await app.submit(landing.body.wfs, CLICK);
     await expectChallengeFirst(app, id, res);
   });
 

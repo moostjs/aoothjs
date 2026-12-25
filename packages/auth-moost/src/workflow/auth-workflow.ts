@@ -593,6 +593,22 @@ export function haversineKm(
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
+/** The slots of `forms` that hold a `ConfirmForm`. */
+const CONFIRM_FORMS = [
+  "authzConsent",
+  "concurrencyLimit",
+  "magicLinkConfirm",
+  "removeMfaConfirm",
+  "stepUpConfirm",
+] as const;
+
+/** The fields of a form, by name. */
+function formProps(
+  form: Parameters<typeof useAtscriptWf>[0],
+): Map<string, { optional?: boolean }> | undefined {
+  return (form.type as { props?: Map<string, { optional?: boolean }> }).props;
+}
+
 /** Trim + de-duplicate role identifiers submitted via the admin invite form. */
 export function parseInviteRoles(input?: string[]): string[] {
   if (!Array.isArray(input)) return [];
@@ -2271,6 +2287,28 @@ export class AuthWorkflow {
   }
 
   /**
+   * Go on only after a click on the submit button of a `ConfirmForm`, which sends
+   * `confirmed`. Any other form data is no answer: the form is shown again. A
+   * page that resumes a saved run sends its `input` along, and a foreign page can
+   * make it do so: that must not approve an app or sign somebody in.
+   */
+  protected requireClick(
+    ctx: AuthWfCtx,
+    wf: ReturnType<typeof useAtscriptWf>,
+    form: (typeof CONFIRM_FORMS)[number],
+  ): void {
+    if (!formProps(this.opts.forms[form])?.has("confirmed")) {
+      throw new Error(
+        `forms.${form} needs the hidden field of ConfirmForm that says that the user clicked: ` +
+          "extend the bundled form, or add `confirmed: 'yes'` with `@meta.default 'yes'`.",
+      );
+    }
+    const sent = useWfState().input<{ formData?: { confirmed?: unknown } }>()?.formData;
+    if (sent && sent.confirmed !== "yes") throw this.throwPublic(ctx, wf);
+    wf.resolveInput();
+  }
+
+  /**
    * `consents` and `rememberDevice` are required fields the bundled forms mostly
    * hide: a client may leave out what its form does not show (same conditions as
    * in `forms.as`). A shown one stays required — no answer is not a "no". An
@@ -2282,7 +2320,7 @@ export class AuthWorkflow {
     const { consents, trust, newPasswordRequired } = ctx.public ?? {};
     const consentsShown = !!consents?.pending?.length && consents.decidedAt === undefined;
     const trustShown = !!trust?.optIn && !newPasswordRequired;
-    const props = (form.type as { props?: Map<string, { optional?: boolean }> }).props;
+    const props = formProps(form);
     const required = (name: string) => {
       const prop = props?.get(name);
       return prop !== undefined && !prop.optional;
@@ -4193,6 +4231,11 @@ export class AuthWorkflow {
       }
       if (existing) {
         const patch = admin.resend ? { account } : { ...fields, account };
+        // Nobody picked roles: an empty list is what `prepareUser` gives a new
+        // account of a table that requires the column, not a wish to take them away.
+        if ("roles" in patch && Array.isArray(patch.roles) && patch.roles.length === 0) {
+          delete patch.roles;
+        }
         try {
           refreshed = await this.withStoreErrorTranslation(() =>
             this.users.refreshInvitation(existing.id, patch as DeepPartial<UserCredentials>),
@@ -5005,7 +5048,8 @@ export class AuthWorkflow {
       delete mfa.method;
       return undefined;
     }
-    wf.resolveInput(); // pauses on first arrival; the 'Continue' submit resumes here
+    // Pauses on first arrival; the 'Continue' submit resumes here.
+    this.requireClick(ctx, wf, "stepUpConfirm");
     addMfa.stepUpConfirmed = true;
     return undefined;
   }
@@ -5211,7 +5255,8 @@ export class AuthWorkflow {
       ctx.aborted = true;
       return undefined;
     }
-    wf.resolveInput(); // pauses on first arrival; the 'Remove' submit resumes here
+    // Pauses on first arrival; the 'Remove' submit resumes here.
+    this.requireClick(ctx, wf, "removeMfaConfirm");
     const methodName =
       this.policyFactors(ctx, user).find((e) => e.kind === target)?.methodName ?? target;
     await this.withStoreErrorTranslation(() =>
@@ -6674,7 +6719,8 @@ export class AuthWorkflow {
       }
       throw this.throwPublic(ctx, wf, { formMessage: this.msg("SESSION_LIMIT_REACHED") });
     }
-    wf.resolveInput(); // first arrival throws requireInput (pauses); the 'Login' submit resumes here
+    // First arrival throws requireInput (pauses); the 'Login' submit resumes here.
+    this.requireClick(ctx, wf, "concurrencyLimit");
     if (ctx.subject) await this.logoutOtherSessions(ctx.subject);
     return undefined;
   }
@@ -7202,7 +7248,7 @@ export class AuthWorkflow {
       });
       return undefined;
     }
-    wf.resolveInput(); // pause until the 'Authorize' submit
+    this.requireClick(ctx, wf, "authzConsent"); // pause until the 'Authorize' submit
     authz.approved = true;
     return undefined;
   }
@@ -7802,7 +7848,7 @@ export class AuthWorkflow {
     if (!ml?.sentAt || ml.confirmed) return undefined;
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.magicLinkConfirm);
     try {
-      wf.resolveInput();
+      this.requireClick(ctx, wf, "magicLinkConfirm");
     } catch (err) {
       if (err instanceof StepRetriableError) {
         // Same lifetime as the link; same handle (no strategy swap) — not used up.

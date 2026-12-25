@@ -17,3 +17,9 @@ export interface AgreeSignupForm {
 
     consents?: boolean
 }
+
+// An app's own consent form without the field that says that the user clicked.
+@meta.label 'Allow?'
+export interface OwnConsentForm {
+    note?: string
+}

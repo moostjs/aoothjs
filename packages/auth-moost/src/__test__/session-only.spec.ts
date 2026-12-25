@@ -11,6 +11,7 @@ import { Controller, Inherit, Injectable } from "moost";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  CLICK,
   type FlowResponse,
   FlowWorkflow,
   prepareFlowApp,
@@ -97,7 +98,7 @@ async function authorize(app: PreparedFlowApp, bearer: Record<string, string>, c
 async function clientToken(app: PreparedFlowApp, bearer: Record<string, string>): Promise<string> {
   const { res, headers } = await authorize(app, bearer, CLIENT);
   expect(formOf(res)).toBe("AuthorizeConsentForm");
-  const done = await app.submit(res.body.wfs, { formData: {} }, headers);
+  const done = await app.submit(res.body.wfs, CLICK, headers);
   const issued = await app.post("/auth/token", {
     grant_type: "authorization_code",
     code: new URL(done.body.next!.action.target).searchParams.get("code"),

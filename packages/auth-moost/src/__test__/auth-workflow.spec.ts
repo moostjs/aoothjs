@@ -2012,6 +2012,10 @@ class StubFormWorkflow extends TestableAuthWorkflow {
       requireInput: (opts: unknown) => opts,
     } as unknown as ReturnType<typeof useAtscriptWf>;
   }
+  /** Every submit is a click here (`confirm-forms.spec.ts` tells them apart). */
+  protected override requireClick(_ctx: AuthWfCtx, wf: ReturnType<typeof useAtscriptWf>): void {
+    wf.resolveInput();
+  }
 }
 
 function makeStubFormWorkflow(): { wf: StubFormWorkflow; users: UserService } {
