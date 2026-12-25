@@ -1,0 +1,110 @@
+# All checks of the repository. Push a branch `ci/<name>` to test work before its release.
+name: check
+
+on:
+  push:
+    branches: ["ci/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install
+      # Package by package, each after the ones it depends on.
+      - run: pnpm -r --filter './packages/*' exec sh -c 'pnpm run --if-present prepare && pnpm run --if-present gen:atscript && pnpm run build'
+      # The other jobs need what the build made: `dist` and the types of the `.as` files.
+      - run: git ls-files --others --ignored --exclude-standard | grep -v node_modules/ | tar -czf /tmp/built.tgz -T -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: built
+          path: /tmp/built.tgz
+          retention-days: 2
+
+  check:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: format
+            run: pnpm exec vp fmt --check
+          # `vp lint` checks the types, too.
+          - name: types and lint
+            run: pnpm exec vp lint
+          - name: docs
+            run: pnpm docs-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install
+        with:
+          built: true
+      - run: ${{ matrix.run }}
+
+  test:
+    name: test ${{ matrix.packages }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        packages: [arbac-moost arbac arbac-core, auth-moost, auth user idp login-client]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install
+        with:
+          built: true
+      - run: |
+          failed=0
+          for p in ${{ matrix.packages }}; do
+            echo "::group::$p"
+            (cd "packages/$p" && pnpm exec vp test run) || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed
+
+  # Every test resets the demo first, so a part may take single tests of a file. One server and
+  # one worker per part: the tests share the server's database.
+  browser:
+    name: browser ${{ matrix.part }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    defaults:
+      run:
+        working-directory: packages/e2e-demo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install
+        with:
+          built: true
+      - run: pnpm exec playwright install --with-deps chromium
+      # The page answers before the seed is done, and a reset during the seed ends the demo:
+      # hence the wait for its last line.
+      - name: start the demo
+        run: |
+          pnpm dev > /tmp/demo.log 2>&1 &
+          timeout 60 sh -c 'until curl -sf -o /dev/null http://localhost:3001/ && grep -q "e2e-demo running at" /tmp/demo.log; do sleep 0.5; done' || { cat /tmp/demo.log; exit 1; }
+        env:
+          DEMO_MODE: test
+          SEED: "true"
+      - run: pnpm test:e2e --fully-parallel --shard=${{ matrix.part }}/6
+      - run: tail -n 200 /tmp/demo.log
+        if: failure()
