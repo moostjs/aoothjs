@@ -102,7 +102,7 @@ export class SignIn extends AuthWorkflow {
 | `invitedBy`, `app`, `form` | –         | yes             | –                                        |
 
 - Give strangers the role with the fewest rights. Check `emailVerified` before a role or a shop follows from the address. Throw an `HttpError` to refuse a person.
-- `Ana@…` and `ana@…` are two accounts. Lower-case the field with `annotate SignupForm as … { @normalize.lowercase email }`; the same for `InviteForm`, `EmailIdentifierForm`, and `username` of `LoginCredentialsForm`.
+- `Ana@…` and `ana@…` are two accounts. Mark the columns of the user model with `@normalize.lowercase` ([user.md](user.md)), and all forms are right. With a store of your own, lower-case the field with `annotate SignupForm as … { @normalize.lowercase email }`; the same for `InviteForm`, `EmailIdentifierForm`, and `username` of `LoginCredentialsForm`.
 - `collectUsername: true` needs an `@aooth.user.email` column, or the address belongs to no account. "This username is taken" tells strangers which names exist. Own rules: `validateChosenUsername(ctx, name)` returns `"USERNAME_NOT_ALLOWED"`, else `super`.
 - A taken address gets a code too; "You already have an account" comes only after the right one.
 - With a required second factor the new user goes to the login page and sets it up there.

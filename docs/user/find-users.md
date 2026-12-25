@@ -23,8 +23,36 @@ await users.login("ana@shop.example", "correct horse"); // the same account as "
 With a database, `UsersStoreAtscriptDb` takes them from the model. How to mark the columns is in [Your User Table](/guide/atscript-db#email-and-phone), and [without `@aooth/arbac-moost`](./stores#handle-fields) you pass the same list to the store.
 
 - `username` is compared first, then the columns in your order.
-- Every letter counts: `Ana@shop.example` does not find `ana@shop.example`. Store addresses in lower case, and make the typed one lower case too.
+- Every letter counts: `Ana@shop.example` does not find `ana@shop.example`. With a database, two lines in the model change that: see [Upper and lower case](#lower-case).
 - Two accounts cannot have the same address. The second `createUser()` or `update()` throws `ALREADY_EXISTS`.
+
+## Upper and lower case {#lower-case}
+
+People type `Ana` on a phone and `ana` at a desk, and mean one account. Say it in your user model, and the table stores and looks up every name and address in lower case:
+
+```atscript
+// src/user.as
+@db.table 'users'
+export interface User extends AoothUserCredentials {
+    @aooth.user.email
+    @db.index.unique
+    @normalize.trim
+    @normalize.lowercase
+    email?: string.email
+}
+
+annotate User {
+    @normalize.trim
+    @normalize.lowercase
+    username
+}
+```
+
+`username` comes from Aooth's model, so it is marked with `annotate`. Now `login("ANA", …)` signs Ana in, and a second account `aNa` is refused with `ALREADY_EXISTS`.
+
+- This works with `UsersStoreAtscriptDb`. `UserStoreMemory` compares every letter.
+- `createUser()` returns the name as you passed it. Read the account again when you need the stored one.
+- **Rows that are there already are not changed,** and an old `Ana` is not found any more. Rewrite them once, as shown in [Rows from before](https://db.atscript.dev/api/normalization#existing-rows).
 
 ## Which lookup to take
 

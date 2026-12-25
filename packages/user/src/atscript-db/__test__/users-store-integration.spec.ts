@@ -7,6 +7,7 @@ import { UsersStoreAtscriptDb } from "../index";
 // The SHIPPED model (not a fixture copy): its optional `account.*` leaves are
 // nullable columns, which SQLite reads back as `null` when unset.
 import { AoothUserCredentials } from "../user-credentials.as";
+import { ShopUser } from "./fixtures/shop-user.as";
 
 /**
  * SQL engines read an unset column back as `null` (Mongo omits the key). The
@@ -109,4 +110,33 @@ describe("UsersStoreAtscriptDb — integration against real SQLite", () => {
     expect(await users.acceptInvitation(id, "older")).toBe(false);
     expect(await users.acceptInvitation(id, "newer")).toBe(true);
   });
+});
+
+// WHY: apps wrapped the store to write and look up names in lower case; the model says it.
+it("names marked @normalize.lowercase are one account, however they are typed", async () => {
+  const driver = new BetterSqlite3Driver(":memory:");
+  const table = new AtscriptDbTable(ShopUser, new SqliteAdapter(driver));
+  await table.ensureTable();
+  await table.syncIndexes();
+  const store = new UsersStoreAtscriptDb<{ email?: string }>({ table, handleFields: ["email"] });
+  const users = new UserService<{ email?: string }>(store, {
+    password: { scryptN: 1024, scryptR: 1, scryptP: 1 },
+  });
+  const { id } = await users.createUser("Ana", "Password1", { email: "Ana@Shop.example" });
+  await users.activateAccount(id);
+  expect(await users.getUser(id)).toMatchObject({ username: "ana", email: "ana@shop.example" });
+  for (const typed of ["ANA", " ana ", "ANA@shop.example"]) {
+    expect((await users.login(typed, "Password1")).user.id).toBe(id);
+    expect((await users.findByIdentifier(typed))?.id).toBe(id);
+  }
+  expect(await store.exists("ANA")).toBe(true);
+  await expect(users.createUser("aNa")).rejects.toMatchObject({ type: "ALREADY_EXISTS" });
+  await expect(
+    users.createUser("ben", undefined, { email: "ANA@shop.example" }),
+  ).rejects.toMatchObject({ type: "ALREADY_EXISTS" });
+  // the shipped model itself keeps its rules
+  expect(AoothUserCredentials.type.props.get("username")?.metadata.has("normalize.trim")).toBe(
+    false,
+  );
+  driver.close();
 });
