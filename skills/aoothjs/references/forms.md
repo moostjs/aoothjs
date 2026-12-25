@@ -99,7 +99,13 @@ installDynamicResolver();
 ```vue
 <!-- src/ui/FlowPage.vue -->
 <script setup lang="ts">
-import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atscript/vue-aooth";
+import {
+  AsConsentArray,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+} from "@atscript/vue-aooth";
 import { createDefaultTypes } from "@atscript/vue-form";
 import { AsWfForm, type WfFinished } from "@atscript/vue-wf";
 import { computed } from "vue";
@@ -107,7 +113,7 @@ import { useRoute, useRouter } from "vue-router";
 
 const { path = "/auth/trigger" } = defineProps<{ flow: string; path?: string }>();
 const types = createDefaultTypes();
-const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
+const components = { AsConsentArray, AsPasskey, AsPasswordRules, AsQrCode, AsSsoProviders };
 
 const route = useRoute();
 const router = useRouter();
@@ -143,7 +149,7 @@ function finished(end: unknown) {
 React has the same props (`initialToken`, `persistToken`, `onLinkUsed`, `onFinished`); the full page: https://aooth.moost.org/moost/spa-components#page
 
 - **Never combine `input` with a token** (`initialToken`, `persistToken`): the flow of the token goes on and `input` is left out, so an `authz` in it never arrives.
-- `components`: the **key** is the text in the form. Give all four on every page that shows a flow, the callback page of a provider too. `AsPasswordRules` (`SetPasswordForm`, `ChangePasswordForm`), `AsConsentArray` (`SetPasswordForm`, `AskEmailForm`, `AskPhoneForm`, `TermsBumpForm`), `AsQrCode` (`EnrollTotpQrForm`), `AsSsoProviders` (`LoginCredentialsForm`). With [passkeys](passkeys.md) also `AsPasskey`. A component of your own goes under the same key.
+- `components`: the **key** is the text in the form. Give all five on every page that shows a flow, the callback page of a provider too. `AsPasswordRules` (`SetPasswordForm`, `ChangePasswordForm`), `AsConsentArray` (`SetPasswordForm`, `AskEmailForm`, `AskPhoneForm`, `TermsBumpForm`), `AsQrCode` (`EnrollTotpQrForm`), `AsSsoProviders` (`LoginCredentialsForm`), `AsPasskey` (`LoginCredentialsForm`, `PasskeyCheckForm`, `EnrollPasskeyForm`, `OfferPasskeyForm`; [passkeys](passkeys.md)). A component of your own goes under the same key.
 - Default addresses: `/login`, `/recover`, `/signup`; the invite page is yours. The links in mails open the page from `buildMagicLinkUrl`.
 - The flows for signed-in users: `path="/auth/change-password"` or `"/auth/add-mfa"`, and `:fetch="api"` with `createAuthedFetch()` ([client.md](client.md)).
 - Without cookies `finished` gets `data.accessToken` and `data.refreshToken`.

@@ -79,14 +79,20 @@ A missing id, secret or `stateSecret` stops the server at the start. `icon` is a
 
 ```vue
 <script setup lang="ts">
-import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atscript/vue-aooth";
+import {
+  AsConsentArray,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+} from "@atscript/vue-aooth";
 import { createDefaultTypes } from "@atscript/vue-form";
 import { AsWfForm } from "@atscript/vue-wf";
 import { api } from "./api"; // createAuthedFetch()
 
 const { code, state, error } = Object.fromEntries(new URLSearchParams(location.search));
 const types = createDefaultTypes();
-const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
+const components = { AsConsentArray, AsPasskey, AsPasswordRules, AsQrCode, AsSsoProviders };
 </script>
 
 <template>

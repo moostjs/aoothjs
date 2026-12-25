@@ -40,7 +40,7 @@ A wrong value stops the server at the start. On your own computer use `rpId: "lo
 
 That is all for the server. The login form now has a button "Sign in with a passkey", and passkeys are one more kind of second factor. The passkeys are in the column `passkeys` of [your user table](/guide/atscript-db), which comes with the model of Aooth.
 
-In the browser, the forms need the component `AsPasskey`: add it to `components` in [your page](./spa-components#page), next to `AsQrCode`.
+In the browser, the forms need the component `AsPasskey`: add it to `components` in [your page](./spa-components#page), next to `AsQrCode`. It asks the browser, and shows a text of its own when that does not work, for example "This device already has a passkey for this account." If the user closes the dialog, nothing happens. For a button that looks different, take [`useAsPasskey()`](https://ui.atscript.dev/api/vue-aooth).
 
 ::: warning Keep the option while accounts have passkeys
 If you remove `passkeys` from the options, users whose only second factor is a passkey cannot sign in any more: the answer is a `500`. Remove their passkeys first.
@@ -83,7 +83,7 @@ protected override resolveMfaPolicy() {
 }
 ```
 
-Without it nobody can add a passkey as a second factor, and users with several factors are not asked for it. A user whose only factor is a passkey is still asked: a password alone never opens such an account.
+Without it nobody can add a passkey as a second factor, and users with several factors are not asked for it. A user whose only factor is a passkey is still asked for it. Only with the mode `"disabled"` a password alone opens the account.
 
 ## Offer it after a sign-in {#offer}
 

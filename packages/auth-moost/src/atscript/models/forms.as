@@ -147,6 +147,8 @@ export interface LoginCredentialsForm {
 @meta.description 'Confirm with your fingerprint, face, screen lock or security key.'
 @wf.context.pass 'public'
 @ui.form.submit.text 'Continue'
+@ui.form.submit.hidden
+// For clients that do not know `submit.hidden`: no answer, nothing to send.
 @ui.form.fn.submit.disabled '(data) => !data?.passkey'
 export interface PasskeyCheckForm {
     @ui.form.order 10
@@ -767,6 +769,8 @@ export interface EnrollTotpQrForm {
 @meta.description 'Sign in with your fingerprint, face, screen lock or security key.'
 @wf.context.pass 'public'
 @ui.form.submit.text 'Continue'
+@ui.form.submit.hidden
+// For clients that do not know `submit.hidden`: no answer, nothing to send.
 @ui.form.fn.submit.disabled '(data) => !data?.passkey'
 export interface EnrollPasskeyForm {
     @ui.form.order 10
@@ -807,6 +811,8 @@ export interface EnrollPasskeyForm {
 @meta.description 'With a passkey you sign in with your fingerprint, face or screen lock instead of your password.'
 @wf.context.pass 'public'
 @ui.form.submit.text 'Continue'
+@ui.form.submit.hidden
+// For clients that do not know `submit.hidden`: no answer, nothing to send.
 @ui.form.fn.submit.disabled '(data) => !data?.passkey'
 export interface OfferPasskeyForm {
     @ui.form.order 10
