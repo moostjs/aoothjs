@@ -28,6 +28,7 @@ let riskCalls: number;
 let loads: number;
 let exits: boolean;
 let risk: boolean;
+let mfaMode: "required" | "optional" | "disabled";
 const delivered: AuthDeliveryPayload[] = [];
 
 @Inherit()
@@ -44,7 +45,7 @@ class FactorWorkflow extends FlowWorkflow {
     return { ...(await super.resolveGuards(ctx)), ...guards };
   }
   protected override resolveMfaPolicy() {
-    return { mode: "optional" as const, availableTransports: transports, issuer: "Test" };
+    return { mode: mfaMode, availableTransports: transports, issuer: "Test" };
   }
   protected override resolveAlternateCredentials(ctx: AuthWfCtx) {
     return { ...(super.resolveAlternateCredentials(ctx) as object), magicLink: true } as never;
@@ -82,6 +83,7 @@ beforeEach(() => {
   transports = ["email", "sms", "totp"];
   risk = false;
   riskCalls = 0;
+  mfaMode = "optional";
   loads = 0;
   exits = false;
   delivered.length = 0;
@@ -442,7 +444,8 @@ describe("risk step-up", () => {
 
   // WHY: the skip left the enrolment marked done, the step-up asked for another
   // round, and no step of it paused: one request kept the process busy for ever.
-  it("after a skipped enrolment it offers the enrolment once more, then signs in", async () => {
+  // …and a demanded factor is not skipped: the password alone signs nobody in.
+  it("after a skipped enrolment it demands the enrolment, without a skip", async () => {
     const app = await boot();
     await app.seedUser(EMAIL, PASSWORD);
     transports = ["email"];
@@ -454,10 +457,46 @@ describe("risk step-up", () => {
     expect(formOf(atCode)).toBe("EnrollConfirmForm");
     const again = await app.submit(atCode.body.wfs, { action: "skip" });
     expect(formOf(again)).toBe("EnrollAddressForm");
-    expect(formOf(await app.submit(again.body.wfs, typed))).toBe("EnrollConfirmForm");
-    const done = await app.submit(again.body.wfs, { action: "skip" });
+    expect(again.body.inputRequired?.context?.public?.mfaEnroll?.mode).toBe("required");
+    const refused = await app.submit(again.body.wfs, { action: "skip" });
+    expect(formOf(refused)).toBe("EnrollAddressForm");
+    expect(refused.setCookies).toHaveLength(0);
+    vi.setSystemTime(Date.now() + 120_000); // past the wait for another code
+    const demanded = await app.submit(refused.body.wfs, typed);
+    expect(formOf(demanded)).toBe("EnrollConfirmForm");
+    const refusedCode = await app.submit(demanded.body.wfs, { action: "skip" });
+    expect(formOf(refusedCode)).toBe("EnrollConfirmForm");
+    const done = await app.submit(refusedCode.body.wfs, emailCode());
     expect(done.body.finished, JSON.stringify(done.body).slice(0, 300)).toBe(true);
     expect(riskCalls).toBe(1);
+  });
+
+  it("the picker has no skip after the demand either", async () => {
+    const app = await boot();
+    await app.seedUser(EMAIL, PASSWORD);
+    risk = true;
+    const res = await app.login(EMAIL, PASSWORD);
+    expect(formOf(res)).toBe("EnrollPickMethodForm");
+    const again = await app.submit(res.body.wfs, { action: "skip" });
+    expect(formOf(again)).toBe("EnrollPickMethodForm");
+    const refused = await app.submit(again.body.wfs, { action: "skip" });
+    expect(formOf(refused)).toBe("EnrollPickMethodForm");
+    expect(refused.body.finished).toBeFalsy();
+  });
+
+  it("a demand under a disabled policy signs in as before, with one warning in the log", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const ignored = () => warn.mock.calls.filter((c) => String(c[0]).includes("resolveRiskStepUp"));
+    const app = await boot();
+    await app.seedUser(EMAIL, PASSWORD);
+    mfaMode = "disabled";
+    expect((await app.login(EMAIL, PASSWORD)).body.finished).toBe(true);
+    expect(ignored()).toHaveLength(0);
+    risk = true;
+    expect((await app.login(EMAIL, PASSWORD)).body.finished).toBe(true);
+    expect((await app.login(EMAIL, PASSWORD)).body.finished).toBe(true);
+    expect(ignored()).toHaveLength(1);
+    warn.mockRestore();
   });
 });
 

@@ -325,7 +325,7 @@ const DEFAULT_FORMS: ResolvedAuthWorkflowOpts["forms"] = {
  * Process-wide warn-once latches (module level: `AuthWorkflow` may be
  * event-scoped, and a per-instance flag would warn on every request).
  */
-const warnedOnce = { openInviteWhitelist: false, crossIssuerReuse: false };
+const warnedOnce = { openInviteWhitelist: false, crossIssuerReuse: false, ignoredStepUp: false };
 
 /** What `pincode-check` compares a recovery code against when there is no account: matches no code. */
 const NO_CODE = "\u0000";
@@ -1724,7 +1724,9 @@ export class AuthWorkflow {
 
   /**
    * Resolve whether to require an additional MFA round (risk step-up).
-   * Default never requires an extra factor.
+   * Default never requires an extra factor. A user without a factor has to
+   * enrol one then, also when the MFA policy is `'optional'`. Under a
+   * `'disabled'` policy a demand has no effect (a warning in the log says so).
    */
   protected async resolveRiskStepUp(
     _ctx: AuthWfCtx,
@@ -2836,12 +2838,14 @@ export class AuthWorkflow {
    * forms: `'manage'` as `init-add-mfa` set it, else what `ctx.mfaPolicy` says.
    * Every enrol step asks here before it shows its form or reads an action:
    * `enroll-pick-method` does not run when the method is already picked (a
-   * single available transport), and only an optional enrolment may be skipped.
+   * single available transport), and only an optional enrolment may be skipped —
+   * not one that answers a step-up {@link resolveRiskStepUp} demanded.
    */
   private enrollMode(ctx: AuthWfCtx): "required" | "optional" | "manage" {
     const m = (ctx.mfaEnroll ??= {});
     if (m.mode !== "manage" && m.mode !== "required") {
-      m.mode = ctx.mfaPolicy?.mode === "required" ? "required" : "optional";
+      const demanded = ctx.session?.riskStepUpReason !== undefined;
+      m.mode = ctx.mfaPolicy?.mode === "required" || demanded ? "required" : "optional";
     }
     return m.mode;
   }
@@ -3803,10 +3807,31 @@ export class AuthWorkflow {
         },
       );
     };
-    if (policyResult instanceof Promise) {
-      return policyResult.then(applyPolicy);
+    const applied =
+      policyResult instanceof Promise ? policyResult.then(applyPolicy) : applyPolicy(policyResult);
+    // Only a hook of the app's own is asked: the default never demands.
+    if (this.resolveRiskStepUp === AuthWorkflow.prototype.resolveRiskStepUp) return applied;
+    return Promise.resolve(applied).then(() => this.checkIgnoredStepUp(ctx));
+  }
+
+  /** Under a `'disabled'` policy the step-up hook is asked for the warning only, never for the sign-in. */
+  private async checkIgnoredStepUp(ctx: AuthWfCtx): Promise<undefined> {
+    if (ctx.mfaPolicy?.mode !== "disabled" || !ctx.subject || warnedOnce.ignoredStepUp) return;
+    try {
+      if ((await this.resolveRiskStepUp(ctx)).require) this.warnIgnoredStepUp();
+    } catch {
+      // Its answer changes nothing here, so neither does its failure.
     }
-    return applyPolicy(policyResult);
+  }
+
+  private warnIgnoredStepUp(): void {
+    if (warnedOnce.ignoredStepUp) return;
+    warnedOnce.ignoredStepUp = true;
+    useLogger("aooth:auth", current()).warn(
+      "`resolveRiskStepUp()` demanded a second factor, but the MFA policy is 'disabled' or has " +
+        "no transports: the sign-in goes on without one. Return mode 'optional' or 'required' " +
+        "with at least one transport from `resolveMfaPolicy()`, or refuse the sign-in yourself.",
+    );
   }
 
   @Step("prepare-admin-form")
@@ -6008,10 +6033,11 @@ export class AuthWorkflow {
     const mode = this.enrollMode(ctx);
     if (!m.availableTransports) m.availableTransports = [...transports];
 
-    // 0-transport guard — only `required` mode (forced enrolment) is a hard
+    // 0-transport guard — only a `required` policy (forced enrolment) is a hard
     // error; optional/manage finish gracefully.
     if (transports.length === 0) {
-      if (mode !== "required") {
+      if (mode === "manage" || ctx.mfaPolicy?.mode !== "required") {
+        if (ctx.session?.riskStepUpReason !== undefined) this.warnIgnoredStepUp();
         m.done = true;
         (ctx.otp ??= {}).verified = true;
         return undefined;

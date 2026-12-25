@@ -94,7 +94,8 @@ export interface AuthWfMfaEnrollState {
   /**
    * Drives skip / cancel visibility on the enrolment forms:
    * - `'optional'` — login/invite first-time opt-in: "Skip for now" shows.
-   * - `'required'` — forced enrolment: neither skip nor cancel.
+   * - `'required'` — forced enrolment, by the policy or by a demanded risk
+   *   step-up: neither skip nor cancel.
    * - `'manage'` — the standalone manage-MFA flow (user opened it on purpose):
    *   "Skip for now" is hidden, a "Cancel" action shows instead.
    */
