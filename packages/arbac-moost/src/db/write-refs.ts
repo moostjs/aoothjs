@@ -250,10 +250,12 @@ async function firstUnreadable(set: readonly SetRefs[]): Promise<RefForeignKey |
 }
 
 /**
- * `set` without the references an update / replace leaves as they are stored.
- * Only values the caller can read: the FK's fields are visible under its own
- * `query` grant on the written table, and that grant covers every row concerned
- * — else a refusal would tell a wrong guess of a hidden value from a right one.
+ * `set` without the references an update / replace leaves as they are stored,
+ * where the caller can read them: the FK's fields are visible under its own
+ * `query` grant on the written table, and that grant covers EVERY row of the
+ * write — whatever the rows set, so a refusal says nothing about a guessed
+ * value. Each row is named once: an earlier row of the batch could otherwise
+ * move the key another one finds its row by.
  */
 async function withoutKeptRefs(
   ctx: TDbWriteGuardContext,
@@ -263,30 +265,26 @@ async function withoutKeptRefs(
   const own = table.type && (await evaluateTypeRead(table.type));
   const ownTable = own?.table as Partial<RefCountTable> | undefined;
   if (!own || typeof ownTable?.count !== "function") return set;
+  const ids = new Map<string, TScopeFilter>();
+  for (let i = 0; i < ctx.rows.length; i++) {
+    const id = ctx.filterFor(i);
+    if (!id) return set;
+    ids.set(stableKey(id), id);
+  }
+  const all = { $or: [...ids.values()] };
+  const scope = effectiveScope(own.scopes).filter;
+  if ((await countInScope(ownTable as RefCountTable, all, scope)) !== ids.size) return set;
   const visibility = buildScopeVisibility(own.scopes, own.table);
   const pre = await ctx.currentAll();
-  const kept = new Map<string, TScopeFilter>();
-  const rest = set.map(({ fk, rows }): SetRefs => {
-    if (!fk.fields.every((f) => isMetaFieldVisible(f, visibility))) return { fk, rows };
-    const changed = [...rows].filter(([i, tuple]) => {
-      const stored = pre[i];
-      const id = stored && ctx.filterFor(i);
-      if (!id || stableKey(fk.fields.map((f) => readPath(stored, f))) !== stableKey(tuple)) {
-        return true;
-      }
-      kept.set(stableKey(id), id);
-      return false;
-    });
-    return { fk, rows: new Map(changed) };
-  });
-  if (kept.size === 0) return set;
-  const ids = { $or: [...kept.values()] };
-  const readable = await countInScope(
-    ownTable as RefCountTable,
-    ids,
-    effectiveScope(own.scopes).filter,
+  // A key set by a nested object is not kept: that object writes the related row.
+  const isKept = (fk: RefForeignKey, i: number, tuple: unknown[]) =>
+    stableKey(fk.fields.map((f) => readPath(pre[i] ?? {}, f))) === stableKey(tuple) &&
+    !nestedForeignKeys(ctx.rows[i], table).some(([, nested]) => nested === fk);
+  return set.map(({ fk, rows }) =>
+    fk.fields.every((f) => isMetaFieldVisible(f, visibility))
+      ? { fk, rows: new Map([...rows].filter(([i, tuple]) => !isKept(fk, i, tuple))) }
+      : { fk, rows },
   );
-  return readable === kept.size ? rest : set;
 }
 
 /**
@@ -323,8 +321,7 @@ export async function assertRefsInScope(
   });
   let refused = await firstUnreadable(set);
   if (refused && hasPreImage(ctx.action)) {
-    const rest = await withoutKeptRefs(ctx, set, table);
-    if (rest !== set) refused = await firstUnreadable(rest);
+    refused = await firstUnreadable(await withoutKeptRefs(ctx, set, table));
   }
   if (refused) throw outOfScope(refused);
 }
