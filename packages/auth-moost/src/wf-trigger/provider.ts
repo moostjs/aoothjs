@@ -26,7 +26,7 @@ import { createMagicLinkOutlet, MAGIC_LINK_STRATEGY } from "../workflow/magic-li
 import { derivePincodeKey, pincodeKeySlot, WF_STATE_KEY_LABEL } from "../workflow/pincode-key";
 import { withoutPublicProjection } from "../workflow/public-projection";
 import { runExpiresBy } from "../workflow/run-expiry";
-import { aoothHttpError } from "../http-messages";
+import { aoothHttpError, codedHttpError } from "../http-messages";
 
 /** Cap of the default (in-memory) magic-link store. */
 export const MAGIC_LINK_STORE_MAX_ENTRIES = 10_000;
@@ -608,13 +608,24 @@ export class WfTriggerProvider {
       // reads back at pause time. Dropping it leaves the slot unset and the
       // trigger throws `Key "wf.strategyName" is not set` on every request.
       // `expectSchemaId` is the flow the access lists judged: run nothing else.
-      start: (schemaId, context, o) =>
-        wfApp.start(schemaId, context, {
+      start: async (schemaId, context, o) => {
+        const eventContext = (o?.eventContext ?? current()) as never;
+        // Without lists the trigger resolves nothing itself: the engine would throw a 500.
+        const flowId =
+          o?.expectSchemaId ??
+          (await this.wf.resolveSchemaId(schemaId, { eventContext }).catch(() => undefined));
+        if (flowId === undefined) {
+          throw codedHttpError(404, "WF_NOT_FOUND", `Workflow '${schemaId}' not found`, {
+            wfid: schemaId,
+          });
+        }
+        return wfApp.start(schemaId, context, {
           input: o?.input,
-          eventContext: (o?.eventContext ?? current()) as never,
+          eventContext,
           strategy: o?.strategy,
           expectSchemaId: o?.expectSchemaId,
-        }),
+        });
+      },
       resume: (state, o) =>
         wfApp.resume(state, {
           input: o?.input,

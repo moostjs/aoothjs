@@ -408,6 +408,27 @@ describe("@WfTrigger judges the resolved flow, not the request's spelling", () =
   });
 });
 
+describe("@WfTrigger() without any list", () => {
+  it("an id that registers nothing is a 404, as it is with a list", async () => {
+    const open = await prepareFlowApp({ controllerClass: Inherited({}) });
+    const res = await open.start("auth/no-such/flow");
+    expect(res.status).toBe(404);
+    expect((await open.start("auth/login/flow")).status).toBe(201);
+    const listed = await prepareFlowApp({
+      controllerClass: Inherited({ block: ["auth/recovery/flow"] }),
+    });
+    expect(res.body).toEqual((await listed.start("auth/no-such/flow")).body);
+  });
+
+  it("a flow that only onNotFound reaches still runs", async () => {
+    const app = await prepareFlowApp({
+      controllerClass: Inherited({}),
+      wfOptions: { onNotFound: () => ({ id: "/auth/login/flow" }) },
+    });
+    expect((await app.start("ghost/flow")).status).toBe(201);
+  });
+});
+
 function Inherited(opts: Parameters<typeof WfTrigger>[0]): typeof AuthController {
   @Inherit()
   @Controller("auth")
