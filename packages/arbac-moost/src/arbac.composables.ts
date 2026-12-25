@@ -94,8 +94,9 @@ interface ArbacBindings {
   /**
    * The current principal — user id, held and effective roles, lazy
    * attributes and credential attenuation — read through the
-   * `ArbacUserProvider`, the same source `evaluate()` uses. Loaded fresh on
-   * every call (like `evaluate()`), so a role change applies immediately.
+   * `ArbacUserProvider`, the same source `evaluate()` uses. A role change
+   * counts from the next request: the bundled database provider reads the user
+   * once per request (as for `evaluate()`).
    * Decide on `effectiveRoles` (or `evaluate()`), never on `roles`.
    */
   principal: <TUserAttrs extends object = object>() => Promise<ArbacPrincipal<TUserAttrs>>;
