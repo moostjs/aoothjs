@@ -68,7 +68,9 @@ function parseKindFilter(kind: string | undefined): string[] | undefined {
  * comma list takes several (`?kind=session,cli-session`) and `?kind=*` returns
  * every kind.
  * NOT `@Public()` — the auth guard rejects unauthenticated callers with 401 and
- * ARBAC gates each action; a customer enables it with `allow("auth.sessions", "*")`.
+ * ARBAC gates each action; an app opens a user's own sessions with
+ * `allow("auth.sessions", "read")` and `"revoke"`. Not with `"*"`: that also opens
+ * the sessions of every user (`readAny`).
  * In an app without ARBAC everybody reads and revokes their own sessions, and
  * nobody reads another user's ({@link SessionsController.resolveReadAnyPermission}).
  */

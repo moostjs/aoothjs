@@ -34,6 +34,15 @@ const testRoles: TArbacRole<unknown, unknown>[] = [
 ];
 
 describe("extractResourceActions", () => {
+  it("takes roles of `defineRole()` with typed attributes and scope", () => {
+    // A type error until the parameter asked only for what is read.
+    const sales = defineRole<{ region: string }, { filter?: object }>()
+      .id("sales")
+      .allow("orders", "read", ({ region }) => ({ filter: { region } }))
+      .build();
+    expect([...extractResourceActions([sales]).resources]).toEqual([["orders", new Set(["read"])]]);
+  });
+
   it("must extract literal resource/action strings", () => {
     const map = extractResourceActions(testRoles);
     expect([...map.allResources].toSorted()).toStrictEqual(["articles", "comments", "users"]);
