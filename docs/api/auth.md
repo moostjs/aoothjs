@@ -164,6 +164,8 @@ interface CredentialMetadata {
   // written by Aooth
   credentialKind?: string;
   authzClientId?: string;
+  authzClientName?: string; // the app chose it: show it as text, with the host
+  authzClientHost?: string;
   scope?: string;
   accessTtl?: number;
   refreshRotation?: "none" | "always" | "sliding";
@@ -171,7 +173,7 @@ interface CredentialMetadata {
 }
 ```
 
-[Add your own keys](/auth/credentials#keep-where-the-sign-in-came-from) with `declare module`. Never set the last six yourself.
+[Add your own keys](/auth/credentials#keep-where-the-sign-in-came-from) with `declare module`. Never set the last eight yourself. The name and host of a [connected app](/moost/sessions#kinds) are only there for an app with a `client_id`.
 
 ## Stores
 

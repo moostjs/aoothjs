@@ -118,6 +118,27 @@ A repeated `?kind=a&kind=b` counts only the first one.
 It ends the tokens of **every** kind, also those that the page does not show, so scripts and connected apps of the user stop working. [How to keep them](/auth/api-tokens#list-and-end-them).
 :::
 
+A token of [another app](./authorization-server) says in `metadata` whose it is:
+
+```json
+{
+  "sessionId": "01a2ab91-…",
+  "kind": "mcp-session",
+  "metadata": {
+    "authzClientId": "5d0c…",
+    "authzClientName": "My Assistant",
+    "authzClientHost": "assistant.example",
+    "scope": "orders:read"
+  }
+}
+```
+
+The name and the host are those of the moment when the user agreed. A later change, or a deleted registration, does not change them. An app without a `client_id`, such as your [command line tool](./authz-cli), has neither.
+
+::: warning The name can be any text
+An app that registers itself chooses its name, and `Chrome on macOS` is a name too. Mark such an entry as a connected app, by its `kind` or `authzClientId`, and show the host next to the name. The host cannot be faked: the user's code was sent there.
+:::
+
 ## Names for device and place {#device-names}
 
 Turn the raw text into names with a class of your own, and [put it in place of](https://moost.org/moost/di/provide-inject#replace-a-class) `SessionEnricherProvider`:

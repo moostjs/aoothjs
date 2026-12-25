@@ -94,7 +94,7 @@ The model of the package has no column for [metadata](./credentials#keep-where-t
 
 Without the column the store drops address, browser and label, and warns once. It **refuses** what would make a token stronger if it got lost, such as its kind: `issue()` throws `INVALID_CONFIG`, and the text names what is missing.
 
-- Build the type on `AoothCredentialMetadataBase`. It has all keys that Aooth writes, among them the `scope` of tokens for other apps.
+- Build the type on `AoothCredentialMetadataBase`. It has all keys that Aooth writes, among them the `scope` and the name of [other apps](/moost/sessions#kinds). A type of your own without these fields loses them, with one warning.
 - A key of your own must be in the column and in the [TypeScript type](./credentials#keep-where-the-sign-in-came-from). If it is only in the type, every sign-in fails with `metadata.country: Unexpected property`.
 - The column cannot have the name of another column of the row.
 

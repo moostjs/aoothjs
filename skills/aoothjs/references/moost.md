@@ -97,6 +97,7 @@ Register `SessionsController`: `GET /auth/sessions` (action `read`), `DELETE /au
 - No route ends sessions of another user: write one with `auth.revokeAllForUser(id)`.
 - `?kind=session,cli-session` or `?kind=*` for other tokens. `?others=true` ends tokens of **every** kind.
 - Scripts and other apps can use these routes too. To let only the person in, add `@Intercept` with a check of `kind` on a subclass.
+- A token of another app has `metadata.authzClientName` and `authzClientHost`. The app chose the name (`Chrome on macOS` is possible): mark the entry by `kind`, show the host next to it. No lookup of the registration needed.
 - Names for devices: a subclass of `SessionEnricherProvider` in the replace registry, `enrich(session)` with `humanizeUserAgent(session.metadata?.userAgent)`.
 - Needs a store that lists (not JWT).
 
