@@ -189,6 +189,28 @@ describe("isFirstLogin", () => {
     expect(notices()).toBe(1);
   });
 
+  it("the new-device mail names the browser and the system, when they are known", async () => {
+    const app = await boot();
+    await seedNeverSignedIn(app, "alice@example.test");
+    const signIn = async (userAgent?: string) => {
+      const started = await app.start("auth/login/flow");
+      const res = await app.submit(
+        started.body.wfs,
+        { formData: { username: "alice@example.test", password: PASSWORD } },
+        userAgent ? { "user-agent": userAgent } : {},
+      );
+      expectFinished(res);
+      later();
+    };
+    await signIn(); // the first login sends none
+    await signIn("Mozilla/5.0 (Windows NT 10.0) Firefox/130.0");
+    await signIn();
+    const labels = delivered
+      .filter((d) => d.kind === "new-device-notice")
+      .map((d) => "deviceLabel" in d && d.deviceLabel);
+    expect(labels).toEqual(["Firefox on Windows", false]);
+  });
+
   it("password + a second factor: still the first login once the code is entered", async () => {
     const app = await boot();
     seams.mfa = true;

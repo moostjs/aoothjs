@@ -74,6 +74,7 @@ type BooleanControl =
   | "$page"
   | "$size"
   | "$search"
+  | "$snippet"
   | "$index"
   | "$fuzzy"
   | "$rank"

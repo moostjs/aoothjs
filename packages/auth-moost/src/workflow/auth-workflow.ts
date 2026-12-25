@@ -264,6 +264,7 @@ type AuthDeliveryPayloadOf =
       kind: "new-device-notice";
       channel: "email";
       recipient: string;
+      /** Browser and system by the `User-Agent`, e.g. `Chrome on macOS`; the caller can fake it. */
       deviceLabel?: string;
       loginAt: number;
     }
@@ -7084,10 +7085,12 @@ export class AuthWorkflow {
   async notifyNewDevice(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
     const recipient = ctx.notice?.email;
     if (!recipient) return undefined;
+    const deviceLabel = humanizeUserAgent(this.resolveUserAgent());
     await this.dispatch({
       kind: "new-device-notice",
       channel: "email",
       recipient,
+      ...(deviceLabel !== undefined && { deviceLabel }),
       loginAt: Date.now(),
     });
     return undefined;
