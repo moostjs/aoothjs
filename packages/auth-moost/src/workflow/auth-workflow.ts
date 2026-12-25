@@ -2272,12 +2272,30 @@ export class AuthWorkflow {
     };
     return {
       resolveInput: (opts) =>
-        stamped(
-          () => wf.resolveInput(opts),
-          useWfState().input<{ formData?: unknown }>()?.formData === undefined,
-        ),
+        stamped(() => {
+          this.fillHiddenFields(ctx);
+          return wf.resolveInput(opts);
+        }, useWfState().input<{ formData?: unknown }>()?.formData === undefined),
       resolveAction: () => stamped(() => wf.resolveAction()),
       requireInput: (opts) => this.stampPauseExpiry(ctx, wf.requireInput(opts), false),
+    };
+  }
+
+  /**
+   * `consents` and `rememberDevice` are required fields the bundled forms mostly
+   * hide: a client may leave out what its form does not show (same conditions as
+   * in `forms.as`). A shown one stays required — no answer is not a "no".
+   */
+  private fillHiddenFields(ctx: AuthWfCtx): void {
+    const envelope = useWfState().input<{ formData?: unknown }>();
+    if (!envelope?.formData || typeof envelope.formData !== "object") return;
+    const { consents, trust, newPasswordRequired } = ctx.public ?? {};
+    const consentsShown = !!consents?.pending?.length && consents.decidedAt === undefined;
+    const trustShown = !!trust?.optIn && !newPasswordRequired;
+    envelope.formData = {
+      ...(!consentsShown && { consents: [] }),
+      ...(!trustShown && { rememberDevice: false }),
+      ...envelope.formData,
     };
   }
 
