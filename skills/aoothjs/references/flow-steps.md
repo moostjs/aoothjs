@@ -196,6 +196,7 @@ export class Refunds {
 ```
 
 - **The same request can come twice.** Until a step calls `swapStrategy("store")` (`@moostjs/event-wf`) the client holds the state and can send it again. Make the work repeatable.
+- **`finishWf()` only sets the answer.** Later steps still run, and can replace it. To stop early, set a flag in the context and put `{ break: (ctx) => !!ctx.done }` after the step in the schema.
 - For people who are not signed in: `@Public()` on the class.
 - Schemas, conditions and loops: https://moost.org/wf/
 

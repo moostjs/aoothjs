@@ -102,6 +102,7 @@ export const auth = new AuthCredential({
 });
 ```
 
+- `jose` comes with `@aooth/auth`; with pnpm add it to your project to import from it.
 - **Without a denylist (option of the store, not of `AuthCredential`) `revoke()` throws, and every refresh fails** unless `rotation: "none"`: the route answers `401` as for a wrong token. `DenylistStoreMemory` forgets at a restart.
 - `HS256`: a secret of 32 random bytes. An empty one is refused, a short one or the text `"undefined"` is not. Use it for nothing else.
 - Everybody can read a JWT, the metadata with the IP address too.
@@ -120,3 +121,5 @@ Implement `CredentialStore<Own>` (generic, else `issue(id, { … })` with own fi
 5. `retrieve()` rejects when the store is down.
 6. A token or user id that is no string finds nothing.
 7. `persistAs(token, state, ttl?)` is needed for `hashAtRest` and `generate`; `persist()` makes a random token.
+
+Docs: https://aooth.moost.org/auth/stores · https://aooth.moost.org/auth/store-database · https://aooth.moost.org/auth/store-security · https://aooth.moost.org/auth/tokens

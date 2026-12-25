@@ -66,7 +66,7 @@ app.setProvideRegistry(
 app.registerControllers(OAuthController);
 ```
 
-A missing id, secret or `stateSecret` stops the server at the start.
+A missing id, secret or `stateSecret` stops the server at the start. `icon` is a CSS class of your front end: it comes from the server, so a tool that collects classes from your files (UnoCSS, Tailwind) needs it in its safelist.
 
 ## New accounts
 
@@ -110,10 +110,10 @@ const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders }
 
 ## Connected accounts
 
-- The address belongs to a user already: the user proves it with the password, or with a code to the confirmed factor. No code to write; forms `proveControl`, `proveControlOtp`. Other rules: `emailMatch` in [idp.md](idp.md#policy).
+- The address belongs to a user already: the user proves it with the password, or with a code to the confirmed email or phone factor; with neither the sign-in fails. No code to write; forms `proveControl`, `proveControlOtp`. Other rules: `emailMatch` in [idp.md](idp.md#policy).
 - Settings page: a **navigation** (no `fetch`) to `GET /auth/oauth/google/link?redirect=/settings`. `GET /auth/oauth/identities` lists, `DELETE /auth/oauth/:provider/:subject` disconnects and **ends all sessions**. `409 LAST_SIGN_IN_METHOD` when there is no password.
 - **The link route asks for no password:** one minute at an unlocked laptop connects a stranger's account for good. Override `link()` in a subclass of `OAuthController`, and ask for a fresh sign-in: https://aooth.moost.org/moost/oauth-linking#connect
 - It works only in the live session that started it: `401` or `403 AOOTH_SESSION_REQUIRED` otherwise. The owner gets a `security-alert` with `reason: "account-linked"`, through `deliver()`.
 - **A new password disconnects nothing.** After a theft, and when you delete a user: `accounts.deleteAllForUser(userId)`.
 
-Docs: https://aooth.moost.org/moost/oauth
+Docs: https://aooth.moost.org/moost/oauth · https://aooth.moost.org/moost/oauth-callback · https://aooth.moost.org/moost/oauth-linking

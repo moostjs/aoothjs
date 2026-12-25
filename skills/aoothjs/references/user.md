@@ -33,7 +33,7 @@ export const users = new UserService(store, {
 - **Check values of a request body for `typeof x === "string"`** before you pass them on. A name that is no text belongs to nobody, a password that is no text is wrong or refused.
 - **`createUser()` makes an inactive account.** Call `activateAccount(id)`, else sign-in fails with `INACTIVE`, which the flow shows as "wrong password".
 - **`createUser()` checks no rules** and accepts a user name that is the address of somebody else. For values from a form: call `checkPolicies(password)` first, and allow only names such as `/^[a-z][a-z0-9._-]{2,29}$/` (no `@`, no `+`, no digit in front). `username` is looked up first, so such a name takes over the address.
-- `extras` of `createUser()` replaces whole fields: with `{ account: {…} }` give all of `account`. Pass required columns, `roles` too.
+- `extras` of `createUser()` replaces whole fields: with `{ account: {…} }` give all of `account`. Pass required columns, `roles` too. `id` is made for you, unless you pass one.
 - **Never pass a request body to `update()`**: it writes `roles`, `account` and `mfa` too. Pick the columns by name.
 - **One answer for every refusal of a sign-in.** `login()` throws `NOT_FOUND`, `INACTIVE`, `LOCKED` or `INVALID_CREDENTIALS`; a stranger may not see which one.
 - **`UserService` knows nothing about sessions.** After `setPassword`, `changePassword`, `deactivateAccount`, `deleteUser` or `lockAccount` call `auth.revokeAllForUser(id)` ([auth.md](auth.md)). The bundled flows do it.
@@ -131,4 +131,6 @@ phone?: string
 | `MFA_NOT_CONFIGURED`, `PASSWORDS_MISMATCH`, `PASSWORD_IN_HISTORY` | 400    |                                                                                   |
 | `POLICY_VIOLATION`                                                | 422    | `details.policies`: every rule. Also for an empty password or one that is no text |
 
-In Moost, `@Intercept(userAuthErrorInterceptor)` of `@aooth/auth-moost` on a controller answers with these. Not on a route that signs in, and not globally: `404` and `403` tell who has an account.
+In Moost, `@Intercept(userAuthErrorInterceptor)` of `@aooth/auth-moost` on a controller answers with these (`userAuthErrorToHttp(error)` for one place). Not on a route that signs in, and not globally: `404` and `403` tell who has an account.
+
+Docs: https://aooth.moost.org/user/ · https://aooth.moost.org/user/service · https://aooth.moost.org/api/user

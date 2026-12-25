@@ -305,6 +305,7 @@ Then users must not be able to write that column through your API.
 
 - Typed addresses: `validateMfaAddress(ctx, method, value)` returns an error text or `super.validateMfaAddress(…)`.
 - No second code after an invite: `resolveEnrollPreConfirmed(ctx, method, address)` returns `!!ctx.accept && method === "email" && address === ctx.email`. Keep all three conditions.
+- The authenticator app shows `issuer` and the address or user name. Another name: `resolveTotpAccountLabel(ctx)`. It stays in the app until the user sets it up again.
 - Offer the set-up only in the profile: return `"optional"` for users with a confirmed method, else `"disabled"`.
 - Lost phone: an administrator calls `users.removeMfaMethod(id, "totp")`. A password reset does not remove a factor.
 - You stop accepting a method: go on sending its codes. Users whose only factor it is prove it once, then set up another one. With `droppedFactorProof: "pinned-address"` a code to the known address is the proof instead: only with `"required"`, and when each offered method is email or SMS tied by `resolveEnrollAddress()`.
@@ -319,7 +320,7 @@ Both need `deviceTrust: { secret }` in `UserService`; without it nobody can trus
 - **Known device** (`resolveFinalize` → `notifyNewDevice: true`): only keeps the mail `new-device-notice` away.
 - Notices go to: the confirmed `email` factor, then `account.verifiedEmail`, then the `@aooth.user.email` column. No address, no mail.
 - `resolveRiskStepUp(ctx)` → `{ require: true, reason }` asks for the factor once more. Useful on trusted devices only: begin with `if (!ctx.trust?.deviceTrustToken) return { require: false }`. **It does not stop a thief if the account has no factor**, and does nothing with `"disabled"`: refuse in `afterLogin()` instead.
-- `sendSecurityAlert(ctx, reason, context)` sends a `security-alert`. `resolveIssueMetadata(ctx)` adds fields to the session (spread `super`; in a database they must be in the metadata column). `haversineKm(a, b)` for distances.
+- `sendSecurityAlert(ctx, reason, context)` sends a `security-alert`. `resolveIssueMetadata(ctx)` adds fields to the session (spread `super`; in a database they must be in the metadata column, or every sign-in fails). In `resolveRiskStepUp` `this.auth.listSessions(ctx.subject!)` has the older sessions to compare with; `haversineKm(a, b)` for distances. Recipe: https://aooth.moost.org/moost/risk-step-up
 
 ## Change the password
 
@@ -334,4 +335,4 @@ The device gets a new session; all others, personal access tokens and tokens of 
 - **What was written before stays when the method throws**, and only `afterLogin` is called again at the next try. Work that must happen (the workspace of a new customer): make it repeatable in `afterLogin`, or use one transaction ([flow-steps.md](flow-steps.md#hooks)). Mails and statistics: only queue a job.
 - A notice about a changed factor goes to the address in your table, not to the confirmed one: that may be the thief's.
 
-Docs: https://aooth.moost.org/moost/workflows
+Docs: https://aooth.moost.org/moost/flow-setup · https://aooth.moost.org/moost/login · https://aooth.moost.org/moost/mfa-policy · https://aooth.moost.org/moost/manage-mfa · https://aooth.moost.org/moost/codes · https://aooth.moost.org/moost/config

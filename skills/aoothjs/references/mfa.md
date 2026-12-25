@@ -34,6 +34,7 @@ export async function removeTotp(id: string, password: string, code: string) {
 - `verifyTotpSetupCode()` a second time throws `MFA_NOT_CONFIGURED`: already done. No `confirmMfaMethod()` after it; that one is for methods that you check yourself.
 - `verifyMfa(id, code, totp?, lockout?)` knows only `totp`. Each code works once; wrong ones count together with wrong passwords.
 - After `login()` with `mfaRequired: true`, keep the user id on the server under a random ticket. With an id from the browser a code alone would be enough.
+- Users may remove a factor but not the last one: `removeMfaMethod(id, name, (user) => …)` removes nothing when the function returns `true`, checked in the same write.
 - `mfaRequired` counts every confirmed method, so for `email` or `sms` the check is yours.
 - Never send the `otpauth://` address or the secret to a web service that draws QR codes.
 - `{ window: 2 }` accepts older codes (default 1 step before and after). Leave `digits` 6 and `period` 30.
@@ -95,3 +96,5 @@ const trusted = await users.verifyTrustedDevice(id, token); // after the right p
 - `listTrustedDevices()` returns the tokens too: do not send them to the page. Expired ones stay in the list until the next is added.
 - With `ip` at issue and at check, another address ends the trust.
 - Known devices (`issueSeenDevice`, `addSeenDevice`, `verifySeenDevice`, `revokeSeenDevices`) only answer "was it here before", for a mail about a new device. They never skip a factor.
+
+Docs: https://aooth.moost.org/user/mfa · https://aooth.moost.org/user/one-time-codes · https://aooth.moost.org/user/trusted-devices

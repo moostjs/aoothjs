@@ -17,7 +17,7 @@ const tokens = await auth.issue("ana-id", {
   metadata: { ip: "203.0.113.7", userAgent: "Mozilla/5.0 …", label: "Office laptop" },
 });
 const session = await auth.validate(tokens.accessToken); // null for every bad token
-const next = await auth.refresh(tokens.refreshToken!); // a new pair, the same session
+const next = await auth.refresh(tokens.refreshToken!); // a new pair, the same session; also has `userId`
 await auth.revokeSession("ana-id", session!.sessionId!);
 ```
 
@@ -81,6 +81,40 @@ const cli = await auth.issue("ana-id", {
 });
 ```
 
+Let people make one themselves:
+
+```ts
+import { ArbacAction, ArbacResource } from "@aooth/arbac-moost";
+import { AuthCredential } from "@aooth/auth";
+import { useAuth } from "@aooth/auth-moost";
+import { Body, HttpError, Post } from "@moostjs/event-http";
+import { Controller } from "moost";
+
+@Controller("tokens")
+@ArbacResource("tokens") // role: .allow("tokens", "create")
+export class TokensController {
+  constructor(private readonly auth: AuthCredential) {}
+
+  @Post("")
+  @ArbacAction("create")
+  async create(@Body() body: { label?: unknown }) {
+    const session = useAuth().getAuthContext();
+    // without this line a token makes new tokens, for ever
+    if (session?.kind !== "session") throw new HttpError(403, "Sign in to do this");
+    const label = typeof body?.label === "string" ? body.label.slice(0, 80) : "Token";
+    const { accessToken } = await this.auth.issue(session.userId, {
+      kind: "pat", // without a kind it is a full sign-in
+      ttl: 90 * 24 * 60 * 60_000,
+      refresh: false,
+      metadata: { label },
+    });
+    return { token: accessToken };
+  }
+}
+```
+
+List and end them: `SessionsController` with `?kind=pat` ([moost.md](moost.md#sessions-page)). The script sends `Authorization: Bearer <token>`.
+
 - **Such a token can do everything that its user can.** Fewer rights: [scopes.md](scopes.md#tokens-with-fewer-rights).
 - A database store needs the metadata column for `kind` and own lifetimes, else `INVALID_CONFIG`.
 - `tokens.generate: () => "shop_" + randomBytes(32).toString("base64url")` gives a prefix for secret scanners. At least 128 random bits.
@@ -96,3 +130,5 @@ const cli = await auth.issue("ana-id", {
 `AuthError` with `type`: `INVALID_TOKEN`, `REFRESH_REUSE_DETECTED` (`401`, delete the cookies), `MAX_CONCURRENT_REACHED` (`409`), `STATELESS_OPERATION_UNSUPPORTED`, `INVALID_CONFIG` (`500`, fix the set-up). Do not tell the client which one.
 
 A complete server without Moost, with cookies: <https://aooth.moost.org/auth/plain-node>.
+
+Docs: https://aooth.moost.org/auth/ · https://aooth.moost.org/auth/refresh · https://aooth.moost.org/auth/api-tokens · https://aooth.moost.org/api/auth

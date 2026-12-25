@@ -258,6 +258,7 @@ Rules of the wiring:
 - `syncSchema()` comes from `@atscript/db/sync` and **drops every table whose model is not in the list**. `asc db sync` and the generated model list see only your `src` folder: declare the models of Aooth yourself there (`@db.table 'aooth_credentials' export interface Session extends AoothAuthCredential {}`) and keep the table name.
 - `createUser()` makes an inactive account. Call `users.activateAccount(user.id)`, or nobody can sign in.
 - Decorators are not inherited: a subclass of a provider needs `@Injectable()` again, one of `AuthWorkflow` or a controller needs `@Inherit() @Controller()`.
+- A constructor of your own replaces the one of the base class: list all services again and pass them to `super()`.
 - Import services that a constructor asks for as values, never with `import type`.
 - Without `authGuardInterceptor()` the end of a sign-in is a `500`. With the permission check in front of the guard every checked request is a `401`.
 - Common prefix: `app.registerControllers(["api/auth", AuthController], SignIn)`. The path of the refresh cookie follows.
@@ -287,12 +288,15 @@ const users = new UserService(new UserStoreMemory(), {
   password: { scryptN: 1024, scryptR: 1, scryptP: 1, keyLength: 32 }, // fast, for tests only
   clock: () => now, // a function here
 });
+const clock = { now: () => now }; // an object here
 const auth = new AuthCredential({
-  store: new CredentialStoreMemory(),
+  store: new CredentialStoreMemory({ clock }), // the store too, or nothing ever expires
   accessTtl: 5_000,
-  clock: { now: () => now }, // an object here
+  clock,
 });
 ```
 
 - Compare `error.type` (`UserAuthError` of `@aooth/user`, `AuthError` of `@aooth/auth`), not the text.
 - Test a flow through `POST /auth/trigger`, never by calling a step: steps work only inside a run. First request `{ wfid: "auth/login/flow" }` → `{ wfs, … }`, second `{ wfs, input: { formData: { username, password } } }` → cookies.
+
+Docs: https://aooth.moost.org/guide/quick-start · https://aooth.moost.org/moost/setup · https://aooth.moost.org/guide/atscript-db

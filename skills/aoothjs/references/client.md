@@ -19,3 +19,5 @@ export const api = createAuthedFetch({
 - A client with an `Authorization` header refreshes on its own: `POST /auth/refresh` with `{ "refreshToken": "…" }` answers with the new pair in the body. It must keep the new refresh token.
 - Other options: `logoutOn: "any-failure"`, `refreshOn: [401]`, `fetch`.
 - At the start of the app ask `api("/auth/status")` once.
+
+Docs: https://aooth.moost.org/auth/client
