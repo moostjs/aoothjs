@@ -8,6 +8,7 @@ export type {
   UserServiceConfig,
   PasswordConfig,
   LockoutConfig,
+  LockoutOverride,
   PasswordPolicyDef,
   PasswordPolicyEvalFn,
   PasswordPolicyContext,

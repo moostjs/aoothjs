@@ -96,7 +96,8 @@ export interface AuthWorkflowOpts {
    */
   lockoutDisclosure?: "uniform" | "generic" | "reveal";
   /**
-   * Counter store for the `'uniform'` shadow lockout of typed handles and
+   * Counter store for the `'uniform'` shadow lockout of typed handles, for the
+   * failed attempts of known devices (`deviceRecognition.passLockout`) and
    * for the magic-link send cooldown (one link per account and purpose per
    * `mfa.pincodeResendTimeoutMs`). Default: one process-wide in-memory store —
    * pass a shared store (e.g. `RateLimitStoreRedis`) when several instances
@@ -160,14 +161,13 @@ export interface AuthWorkflowOpts {
   /**
    * Device RECOGNITION infra — the always-on `seenDevices` ledger + cookie
    * that suppress the "new sign-in" notification on devices the user has
-   * already logged in from. Strictly a notification suppressor, NOT an MFA
-   * bypass (that is `deviceTrust`, which stays opt-in and strict).
-   * Cookie-only binding by design — recognition is pure noise control, so it
-   * never binds to IP (IP churn must not re-trigger the email).
+   * already logged in from. NOT an MFA bypass (that is `deviceTrust`, which
+   * stays opt-in and strict). Cookie-only binding by design: it never binds to
+   * IP (IP churn must not re-trigger the email).
    *
    * `cookieName` defaults to `<deviceTrust.cookieName>_seen` so a consumer
    * renaming the trust cookie gets a matching recognition name for free.
-   * No policy flags here — the on/off gate is the existing
+   * The on/off gate of the notification is the existing
    * `resolveFinalize().notifyNewDevice` policy.
    */
   deviceRecognition?: {
@@ -175,6 +175,20 @@ export interface AuthWorkflowOpts {
     ttlMs?: number;
     /** Cap on the per-user `seenDevices` ledger — LRU-evicted beyond it. */
     maxDevices?: number;
+    /**
+     * `true`: on a device the user has signed in from before, the right password
+     * is accepted although failed attempts of others have locked the account.
+     * Wrong passwords and authenticator codes there count per device (in
+     * `lockoutShadowStore`: the account's `threshold` per `duration`), not on
+     * the account; past that limit the device is treated like any other. A
+     * sign-in there leaves the account's lock and count as they are. Locks set
+     * with `lockAccount()`, and locks without an end (the modes `admin-only` and
+     * `self-service`), hold as ever. The same goes for a signed-in user who
+     * enters the password again (change password, manage MFA). Needs
+     * `deviceTrust.secret` of `UserService`, else a warning at the start says
+     * that it does nothing. Default `false`.
+     */
+    passLockout?: boolean;
   };
 
   // ── Form schemas ──
@@ -309,6 +323,7 @@ export interface ResolvedAuthWorkflowOpts {
     cookieName: string;
     ttlMs: number;
     maxDevices: number;
+    passLockout: boolean;
   };
   forms: {
     loginCredentials: TAtscriptAnnotatedType;

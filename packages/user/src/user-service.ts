@@ -29,6 +29,7 @@ import type {
   DeepPartial,
   LockStatus,
   LockoutConfig,
+  LockoutOverride,
   LoginResult,
   MfaData,
   MfaMethod,
@@ -402,7 +403,7 @@ export class UserService<T extends object = object> {
   async login(
     handle: string,
     password: string,
-    lockoutOverride?: Partial<LockoutConfig>,
+    lockoutOverride?: LockoutOverride,
     opts?: { recordLogin?: boolean },
   ): Promise<LoginResult<T>> {
     const found = await this.store.findByHandle(handle);
@@ -431,10 +432,11 @@ export class UserService<T extends object = object> {
       // the sign-in completes (`verifyMfa` success, or the caller's
       // `recordLogin`) — else each correct password would restart the second
       // factor's guesses.
-      const now = await this.recordLogin(user.id, { keepFailedCount: mfaRequired });
+      const keepFailedCount = mfaRequired || attempt.elsewhere;
+      const now = await this.recordLogin(user.id, { keepFailedCount });
       // Patch in-memory instead of re-reading from store
       user.account.lastLogin = now;
-      if (!mfaRequired) user.account.failedLoginAttempts = 0;
+      if (!keepFailedCount) user.account.failedLoginAttempts = 0;
       return { user, mfaRequired, firstLogin };
     }
 
@@ -452,12 +454,16 @@ export class UserService<T extends object = object> {
    * `fresh`: the account's row the caller has just read fresh
    * (e.g. to run another check on the same read first) — used instead of a
    * read of its own when its `id` is `id`. The lapsed-lock lift still re-reads
-   * under compare-and-set.
+   * under compare-and-set. `lockout`: only its `countedElsewhere` matters here.
    */
-  async assertCanSignIn(id: string, fresh?: UserCredentials & T): Promise<UserCredentials & T> {
+  async assertCanSignIn(
+    id: string,
+    fresh?: UserCredentials & T,
+    lockout?: LockoutOverride,
+  ): Promise<UserCredentials & T> {
     const user = fresh?.id === id ? fresh : await this.getUser(id);
     if (!user.account.active) throw new UserAuthError("INACTIVE");
-    await this.ensureNotLockedOrThrow(user.id, user.account);
+    await this.ensureNotLockedOrThrow(user.id, user.account, lockout);
     return user;
   }
 
@@ -511,7 +517,7 @@ export class UserService<T extends object = object> {
   async reauthenticate(
     id: string,
     password: string,
-    lockoutOverride?: Partial<LockoutConfig>,
+    lockoutOverride?: LockoutOverride,
   ): Promise<UserCredentials & T> {
     const attempt = await this.takeAttempt(id, lockoutOverride, PASSWORD);
     if (!(await this.isPasswordOf(attempt.user, password))) {
@@ -535,7 +541,7 @@ export class UserService<T extends object = object> {
     currentPassword: string,
     newPassword: string,
     repeatPassword?: string,
-    lockoutOverride?: Partial<LockoutConfig>,
+    lockoutOverride?: LockoutOverride,
   ): Promise<number> {
     if (repeatPassword !== undefined && newPassword !== repeatPassword) {
       throw new UserAuthError("PASSWORDS_MISMATCH");
@@ -992,9 +998,9 @@ export class UserService<T extends object = object> {
     id: string,
     code: string,
     config?: TotpConfig,
-    lockoutOverride?: Partial<LockoutConfig>,
+    lockoutOverride?: LockoutOverride,
   ): Promise<void> {
-    const account = await this.assertCanSignIn(id);
+    const account = await this.assertCanSignIn(id, undefined, lockoutOverride);
     if (!account.mfa.methods.some((m) => m.name === "totp" && m.confirmed)) {
       throw new UserAuthError("MFA_NOT_CONFIGURED");
     }
@@ -1030,7 +1036,7 @@ export class UserService<T extends object = object> {
         const methods = current.mfa.methods.map((m) =>
           m.name === "totp" && m.confirmed ? { ...m, lastUsedWindow: matchedCounter } : m,
         );
-        return { set: { mfa: { methods }, ...countStartsOver(current.account) } };
+        return { set: { mfa: { methods }, ...countStartsOver(attempt, current.account) } };
       };
       await this.store.withCas(id, accept, { maxAttempts: attempt.casAttempts });
       if (!replayDuringCas) return;
@@ -1457,11 +1463,12 @@ export class UserService<T extends object = object> {
    *
    * `opts.recordLogin: false` checks without stamping the sign-in, as in
    * {@link login}: for a second factor or a proof, or a sign-in that is
-   * completed later with `recordLogin(id)`.
+   * completed later with `recordLogin(id)`. `opts.lockout`: only its
+   * `countedElsewhere` matters here.
    */
   async loginWithPasskey(
     answer: PasskeyAnswer,
-    opts?: { recordLogin?: boolean },
+    opts?: { recordLogin?: boolean; lockout?: LockoutOverride },
   ): Promise<PasskeyLoginResult<T>> {
     const config = this.requirePasskeyConfig();
     const challenge = this.openPasskeyChallenge(answer.challenge, "login");
@@ -1484,7 +1491,7 @@ export class UserService<T extends object = object> {
     await this.store.withCas(
       id,
       (user) => {
-        const lapsed = this.requireUsable(user.account).expired;
+        const lapsed = this.requireUsable(user.account, opts?.lockout).expired;
         const current = user.passkeys?.find((p) => p.id === passkey.id);
         if (current?.publicKey !== passkey.publicKey) throw passkeyInvalid("unknown");
         const now = this.config.clock();
@@ -1696,7 +1703,7 @@ export class UserService<T extends object = object> {
         const rest = codes.filter((stored) => stored !== hash);
         if (rest.length === codes.length || !hasFactor(user)) return null;
         left = rest.length;
-        return { set: { recoveryCodes: rest, ...countStartsOver(user.account) } };
+        return { set: { recoveryCodes: rest, ...countStartsOver(attempt, user.account) } };
       },
       { maxAttempts: attempt.casAttempts },
     );
@@ -1873,19 +1880,17 @@ export class UserService<T extends object = object> {
   private async ensureNotLockedOrThrow(
     id: string,
     account: UserCredentials["account"],
+    lockout?: LockoutOverride,
   ): Promise<void> {
-    const lockStatus = this.getLockStatus(account);
-    if (!lockStatus.locked) return;
-    if (!lockStatus.expired) throw lockedError(account);
+    if (!this.requireUnlocked(account, lockout).expired) return;
     await this.store.withCas(id, (current) => {
-      const status = this.getLockStatus(current.account);
-      if (status.locked && !status.expired) throw lockedError(current.account);
+      const { expired } = this.requireUnlocked(current.account, lockout);
       // Already lifted (by a racing request or an admin): nothing to write.
-      const { locked, lockReason, lockEnds, failedLoginAttempts } = status.locked
+      const { locked, lockReason, lockEnds, failedLoginAttempts } = expired
         ? LIFTED_LOCK
         : current.account;
       Object.assign(account, { locked, lockReason, lockEnds, failedLoginAttempts });
-      return status.locked ? { set: { account: { ...LIFTED_LOCK } } } : null;
+      return expired ? { set: { account: { ...LIFTED_LOCK } } } : null;
     });
   }
 
@@ -1895,11 +1900,26 @@ export class UserService<T extends object = object> {
     return locked && !expired && !byAttempts;
   }
 
-  /** Throw `INACTIVE` / `LOCKED` for an account that may not sign in, else its lock status (none, or lapsed). */
-  private requireUsable(account: UserCredentials["account"]): LockStatus {
+  /** Throw `INACTIVE` / `LOCKED` for an account that may not sign in, else its lock status. */
+  private requireUsable(
+    account: UserCredentials["account"],
+    lockout?: LockoutOverride,
+  ): LockStatus {
     if (!account.active) throw new UserAuthError("INACTIVE");
+    return this.requireUnlocked(account, lockout);
+  }
+
+  /**
+   * Throw `LOCKED` while a lock holds, else the lock status: none, a lapsed one,
+   * or one that does not hold a sign-in up whose attempts are `countedElsewhere`.
+   */
+  private requireUnlocked(
+    account: UserCredentials["account"],
+    lockout?: LockoutOverride,
+  ): LockStatus {
     const status = this.getLockStatus(account);
-    if (status.locked && !status.expired) throw lockedError(account);
+    const passes = lockout?.countedElsewhere && status.byAttempts && status.lockEnds > 0;
+    if (status.locked && !status.expired && !passes) throw lockedError(account);
     return status;
   }
 
@@ -1925,10 +1945,13 @@ export class UserService<T extends object = object> {
    * (`lockedByHand`). These attempts leave the lock alone, and once `threshold`
    * are counted each further one throws `INVALID_CREDENTIALS` unchecked — else
    * the two answers would let a stranger search for the password.
+   *
+   * With `lockoutOverride.countedElsewhere` nothing is written, but for a lock
+   * set by hand.
    */
   private async takeAttempt(
     id: string,
-    lockoutOverride?: Partial<LockoutConfig>,
+    lockoutOverride?: LockoutOverride,
     proof?: typeof PASSWORD,
   ): Promise<Attempt<T>> {
     const { threshold, duration } = { ...this.config.lockout, ...lockoutOverride };
@@ -1949,7 +1972,11 @@ export class UserService<T extends object = object> {
           const failedLoginAttempts = account.failedLoginAttempts + 1;
           return counted ? { set: { account: { failedLoginAttempts } } } : null;
         }
-        const status = this.requireUsable(account);
+        const status = this.requireUsable(account, lockoutOverride);
+        if (lockoutOverride?.countedElsewhere) {
+          attempt = { user, counted: false, elsewhere: true, threshold, casAttempts };
+          return null;
+        }
         if (status.expired) Object.assign(account, LIFTED_LOCK);
         attempt = { user, counted: threshold > 0, threshold, casAttempts };
         const lifted = status.expired && { ...LIFTED_LOCK };
@@ -2009,7 +2036,7 @@ export class UserService<T extends object = object> {
     attempt: Attempt<T>,
     errorCode: "INVALID_CREDENTIALS" | "MFA_INVALID",
   ): Promise<never> {
-    if (!attempt.counted) {
+    if (!attempt.counted && !attempt.elsewhere) {
       await this.store.update(id, { inc: { "account.failedLoginAttempts": 1 } });
     }
     throw new UserAuthError(
@@ -2074,6 +2101,8 @@ interface Attempt<T extends object> {
   user: UserCredentials & T;
   /** Whether the attempt was added to the failed count (`false` with lockout off). */
   counted: boolean;
+  /** `LockoutOverride.countedElsewhere`: the failed count and a lock stay as they are. */
+  elsewhere?: boolean;
   /** The account is locked by hand: a right password throws `LOCKED`. */
   lockedByHand?: boolean;
   threshold: number;
@@ -2116,11 +2145,13 @@ const LIFTED_LOCK = Object.freeze({
 /**
  * The account patch of a second factor that was right: the count it shares with
  * the password starts over, and with it a lock that only this and parallel
- * attempts tripped.
+ * attempts tripped. Not with an attempt that is counted elsewhere.
  */
 function countStartsOver(
+  attempt: Pick<Attempt<object>, "elsewhere">,
   account: UserCredentials["account"],
 ): Pick<DeepPartial<UserCredentials>, "account"> | undefined {
+  if (attempt.elsewhere) return undefined;
   if (isAttemptLock(account)) return { account: { ...LIFTED_LOCK } };
   return account.failedLoginAttempts > 0 ? { account: { failedLoginAttempts: 0 } } : undefined;
 }

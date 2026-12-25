@@ -49,7 +49,7 @@ export class SignIn extends AuthWorkflow {
 | `"admin-only"`          | only with `users.unlockAccount(id)`                      | it stays, and the user is told to ask an administrator |
 
 ::: danger With the last two modes a stranger can lock every account
-Ten wrong passwords for a known name are enough, and the owner cannot sign in any more. With `"admin-only"` your support has to help each of them. Choose these modes only for few accounts whose names are not public, and always together with a [rate limit](./rate-limit). With `"temporary"` the same trick works too, but the account opens again by itself.
+Ten wrong passwords for a known name are enough, and the owner cannot sign in any more. With `"admin-only"` your support has to help each of them. Choose these modes only for few accounts whose names are not public, and always together with a [rate limit](./rate-limit). With `"temporary"` the same trick works too, but the account opens again by itself, and [browsers that the user knows](#known-browsers) need not wait.
 :::
 
 With `"temporary"`, a user who has just set a new password may still be locked. The message says "Password updated. Redirecting to sign-in…", and then the sign-in refuses the new password. Lift the lock with the reset:
@@ -66,6 +66,41 @@ export class SignIn extends AuthWorkflow {
   }
 }
 ```
+
+## Keep strangers from locking a user out {#known-browsers}
+
+Whoever knows a name can lock its account again and again. With `passLockout`, a browser in which the user has signed in before does not wait for such a lock:
+
+```ts
+// src/db.ts
+export const users = new UserService(new UsersStoreAtscriptDb<User>({ table: db.getTable(User) }), {
+  deviceTrust: { secret: process.env.DEVICE_SECRET! }, // openssl rand -base64 32
+});
+```
+
+```ts
+// in the constructor of your sign-in class
+super({ deviceRecognition: { passLockout: true } }, users, auth, consents);
+```
+
+Without the secret the option does nothing, and a warning at the start says so. It does nothing either without `duration` in `lockout`. Several instances must [share the counters](./flow-setup#several-instances).
+
+| Who                                                    | A wrong password or code of an app counts | While strangers keep the account locked                            |
+| ------------------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------ |
+| a [known device](./devices)                            | for this device only                      | the right password works, and the second factor is asked as always |
+| a known device after `threshold` wrong tries           | for the account, like a stranger's        | refused, until `duration` after its first wrong try                |
+| everybody else, also the user in a browser that is new | for the account                           | refused                                                            |
+
+The same goes for a signed-in user who types the password again to [change it](./change-password) or to [manage the factors](./manage-mfa).
+
+A sign-in on a known device leaves the lock and the count of the account as they are, so strangers get no new tries from it. They read the same messages as without the option.
+
+What it does not do:
+
+- **It does not lift other locks.** One that you set with `lockAccount()` holds, and so does one of `"self-service"` or `"admin-only"`.
+- **A new browser waits.** Every browser is new after a password change or reset, until its next sign-in. After a reset, [lift the lock](#modes).
+- **It is only for the password.** Sign-in links, providers and a [passkey](./passkeys) without a password are refused during a lock. "Manage MFA" too, when it asks for a code of an app or a passkey instead of the password.
+- **It does not replace the second factor.** Somebody with a stolen cookie can try `threshold` passwords more per `duration`. Take the cookies of a user away with `users.revokeSeenDevices(id)`.
 
 ## What a stranger learns {#messages}
 

@@ -108,16 +108,17 @@ Import the three classes as values, not with `import type`: Moost [finds the ser
 
 ### Locks and devices
 
-| Option                         | Default                     | Meaning                                                                                                                                                                       |
-| ------------------------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lockoutDisclosure`            | `"uniform"`                 | what a failed sign-in [says about a lock](./lockout): `"uniform"`, `"generic"` or `"reveal"`                                                                                  |
-| `lockoutShadowStore`           | in memory, for this process | counts wrong codes, sent codes and failed sign-ins with unknown names, and remembers used [passkey](./passkeys) answers. With several instances, pass a `RateLimitStoreRedis` |
-| `deviceTrust.cookieName`       | `"aooth_trusted_device"`    | cookie of a [trusted device](./devices)                                                                                                                                       |
-| `deviceTrust.ttlMs`            | 24 hours                    | how long a device is trusted                                                                                                                                                  |
-| `deviceTrust.bindsTo`          | `"cookie"`                  | `"cookie+ip"`: another IP address ends the trust                                                                                                                              |
-| `deviceRecognition.cookieName` | the name above with `_seen` | cookie of a known device. It only avoids mails about a new sign-in                                                                                                            |
-| `deviceRecognition.ttlMs`      | 180 days                    | how long a device is known. Each sign-in extends it                                                                                                                           |
-| `deviceRecognition.maxDevices` | `5`                         | known devices per user. The oldest goes first                                                                                                                                 |
+| Option                          | Default                     | Meaning                                                                                                                                                                                             |
+| ------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lockoutDisclosure`             | `"uniform"`                 | what a failed sign-in [says about a lock](./lockout): `"uniform"`, `"generic"` or `"reveal"`                                                                                                        |
+| `lockoutShadowStore`            | in memory, for this process | counts wrong codes, sent codes, and failed sign-ins with unknown names and on known devices, and remembers used [passkey](./passkeys) answers. With several instances, pass a `RateLimitStoreRedis` |
+| `deviceTrust.cookieName`        | `"aooth_trusted_device"`    | cookie of a [trusted device](./devices)                                                                                                                                                             |
+| `deviceTrust.ttlMs`             | 24 hours                    | how long a device is trusted                                                                                                                                                                        |
+| `deviceTrust.bindsTo`           | `"cookie"`                  | `"cookie+ip"`: another IP address ends the trust                                                                                                                                                    |
+| `deviceRecognition.cookieName`  | the name above with `_seen` | cookie of a [known device](./devices#device-recognition). It avoids mails about a new sign-in                                                                                                       |
+| `deviceRecognition.ttlMs`       | 180 days                    | how long a device is known. Each sign-in extends it                                                                                                                                                 |
+| `deviceRecognition.maxDevices`  | `5`                         | known devices per user. The oldest goes first                                                                                                                                                       |
+| `deviceRecognition.passLockout` | `false`                     | `true`: a known device [does not wait for a lock](./lockout#known-browsers) after wrong passwords                                                                                                   |
 
 Trusted devices are off until [`resolveDeviceTrust()`](./devices) switches them on.
 

@@ -221,6 +221,18 @@ export interface LockoutConfig {
   duration?: number;
 }
 
+/** The lockout of one call (`login`, `verifyMfa` …). What is missing comes from `UserServiceConfig.lockout`. */
+export interface LockoutOverride extends LockoutConfig {
+  /**
+   * `true`: the caller limits the attempts of this sign-in itself, e.g. per
+   * browser. They are not counted on the account, its count does not start over,
+   * and its lock after failed attempts neither refuses them nor is lifted. Two
+   * locks hold all the same: one set with `lockAccount()` (the attempts during
+   * it count on the account as ever), and one that does not end by itself.
+   */
+  countedElsewhere?: boolean;
+}
+
 // ---- Password Policy ----
 
 export interface PasswordPolicyDef {

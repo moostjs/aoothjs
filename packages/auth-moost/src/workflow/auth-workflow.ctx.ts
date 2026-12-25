@@ -277,6 +277,13 @@ export interface AuthWfTrustState {
    * or a freshly minted one.
    */
   seenDeviceToken?: string;
+  /**
+   * The password was entered on a known device within the device's own limit of
+   * failed attempts (`deviceRecognition.passLockout`): a lock from failed
+   * attempts does not hold this run up, and it leaves that lock and the
+   * account's count as they are.
+   */
+  passesLockout?: boolean;
 }
 
 /** Session-policy state (login). */
