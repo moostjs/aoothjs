@@ -31,6 +31,9 @@ export class FederatedWorkflow extends FlowWorkflow {
     const alternate = super.resolveAlternateCredentials(ctx) as object;
     return { ...alternate, ssoProviders: [{ id: "google", label: "Google" }] } as never;
   }
+  protected override resolveMfaPolicy() {
+    return { mode: "disabled", availableTransports: [] } as never;
+  }
   protected override deliver(payload: AuthDeliveryPayload): void {
     FederatedWorkflow.delivered.push(payload);
     if (FederatedWorkflow.deliverError) throw FederatedWorkflow.deliverError;

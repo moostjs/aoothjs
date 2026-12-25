@@ -1257,13 +1257,17 @@ export class AuthWorkflow {
   /**
    * Resolves the post-login redirect URL. Default reads `finalize.redirect`:
    * `false` / `null` → no redirect; `'home'` → `/`; `'referer'` → request
-   * `Referer` header (undefined when absent).
+   * `Referer` header (undefined when absent). A sign-in with a provider goes
+   * to the `redirect` it was started with; in an app without cookies
+   * (`enableCookie: false`) it ends as a password sign-in does, with the tokens
+   * in the body.
    */
   protected resolveRedirect(ctx: AuthWfCtx): string | undefined {
     // OAuth flow: honor the validated app redirect carried across the bounce
     // (already screened by `resolveOAuthRedirect` in `sso-callback`), ahead of
-    // the generic `finalize.redirect` policy.
-    if (ctx.oauth?.redirect) return ctx.oauth.redirect;
+    // the generic `finalize.redirect` policy. Not without cookies: the redirect
+    // replaces the response body, the only place the tokens are in.
+    if (ctx.oauth?.redirect && useAuth().options.enableCookie) return ctx.oauth.redirect;
     const r = ctx.finalize?.redirect;
     if (!r) return undefined;
     if (r === "home") return "/";
