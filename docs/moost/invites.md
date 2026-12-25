@@ -45,12 +45,14 @@ const manager = defineRole()
   .build();
 ```
 
-`shop` is a column of [your user table](/guide/atscript-db), as `region` is. The link goes out through the mail outlet of [Set Up the Flows](./flow-setup#trigger), or [in another way](./invite-delivery).
+`shop` is a column of [your user table](/guide/atscript-db), as `region` is. With more than one shop you also need the check from [Keep the shops apart](./invite-resend#tenants): without it a manager can take over the open invites of another shop. The link goes out through the mail outlet of [Set Up the Flows](./flow-setup#trigger), or [in another way](./invite-delivery).
 
 ## Which roles may be given {#roles}
 
 ::: danger Without a list, whoever may invite can make an administrator
 If you do not say which roles can be given, every role is accepted, `admin` too. The grant `auth.invite` / `start` is enough for that. The form offers no roles then, but a request by hand gets through. The only sign is one warning in the log of the server.
+
+**An empty list, `invitableRoles: []`, counts as no list.** To let nobody give a role, use `collectRoles: false` as below.
 
 Set `invitableRoles` before you give the first grant, and leave `admin` out of the list. With permissions in the app, the person who invites also needs `assign:<role>` for each role. So a manager can hand out `sales`, and nothing else.
 
@@ -59,7 +61,7 @@ Do not write `.allow("auth.invite", "*")`: that includes `assign:` for every rol
 
 - With the list and only the grant `start`, the person can invite, but give no role.
 - Without `@aooth/arbac-moost` the list counts as it is, for everybody who may invite.
-- For a list that depends on the person, override `getAvailableRoles()`. It then decides alone: `invitableRoles` and the `assign:` grants are not asked. An empty list allows none, `undefined` allows all.
+- For a list that depends on the person, override `getAvailableRoles()`. It then decides alone: `invitableRoles` and the `assign:` grants are not asked. Here an empty list allows none, and `undefined` allows all.
 - A role that is not allowed is refused on the form with "Invalid role".
 
 To let nobody pick, return `{ collectRoles: false }` from `resolveAdminForm()`, and give the roles on the server. Submitted ones are then ignored:
@@ -128,6 +130,8 @@ protected override async resolveInviteContext(ctx: AuthWfCtx, start?: Record<str
 ```
 
 The value stays on the server, and arrives in the methods below as `app`. It is stored as JSON with the open invite, so return texts, numbers and plain objects. When the invite is accepted, it is deleted: copy what the account needs into columns, with `prepareUser()`.
+
+The roles and the shop are decided when the form is opened, not when it is sent. Read [Let an open form end](./invite-resend#open-form).
 
 ## The columns of the account {#prepare-user}
 

@@ -25,7 +25,7 @@ A user is a row in your user table, with columns of Aooth, such as the password 
 
 ## Session, access token, refresh token
 
-A **session** is one sign-in on one device. It has two tokens. The **access token** goes with each request and lives for a short time, one hour by default. The **refresh token** gets a new pair when the access token has expired, so that nobody has to type the password again. In a browser both are [cookies](/moost/cookies) that scripts cannot read. See [Sessions and Tokens](/auth/).
+A **session** is one sign-in on one device. The **access token** goes with each request and lives for a short time, one hour by default. The **refresh token**, if you [turn it on](/auth/refresh), gets a new pair when the access token has expired, so that nobody has to type the password again. In a browser both are [cookies](/moost/cookies) that scripts cannot read. See [Sessions and Tokens](/auth/).
 
 ## Flow
 
@@ -44,7 +44,10 @@ An attribute is a column of the user that rules may read, for example the region
 A scope is the second half of an allowed action: on which rows, and with which columns. It is a function of the user's attributes:
 
 ```ts
-scope: (user) => ({ filter: { region: user.region }, projection: { margin: 0 } });
+const scope = (user: { region: string }) => ({
+  filter: { region: user.region }, // rows
+  projection: { margin: 0 }, // every column except this one
+});
 ```
 
 A rule without a scope means every row and every column. See [Tables with Permissions](/moost/db-controllers).

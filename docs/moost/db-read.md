@@ -69,7 +69,7 @@ A hidden field behaves like one that does not exist, so nobody can guess its val
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------- |
 | `?margin>100`, `?$sort=margin`, `?$select=margin`            | `400 Unknown field "margin"`                                                      |
 | `?$groupBy=margin&…`, `?$select=sum(margin):m`               | the same                                                                          |
-| [`/meta`](./db-meta)                                         | does not name it                                                                  |
+| [`/meta`](./db-meta)                                         | does not name it, unless the caller [may write it](./db-meta#fields)              |
 | `$search`, on a table without a search index                 | does not look into it. When no visible field can be searched, the text is ignored |
 | `$search`, when the search index of the database contains it | `400 No search index available`                                                   |
 

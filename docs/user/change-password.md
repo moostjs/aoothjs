@@ -17,6 +17,7 @@ In a Moost app, the flow [Change Password](/moost/change-password) does the firs
 ## Let users change their own
 
 ```ts
+// src/change-password.ts
 import { AuthCredential, CredentialStoreMemory } from "@aooth/auth";
 import { UserAuthError } from "@aooth/user";
 import { users } from "./users.ts";
@@ -47,7 +48,7 @@ A refused change writes nothing. The checks come in this order:
 | `PASSWORDS_MISMATCH`              | the fourth argument is there and differs from the third                                                                                          |
 | `NOT_FOUND`, `INACTIVE`, `LOCKED` | there is no such account, or it may not sign in                                                                                                  |
 | `INVALID_CREDENTIALS`             | the old password is wrong. This [counts as a wrong try](./lockout). It also comes when the password was changed by somebody else in the meantime |
-| `POLICY_VIOLATION`                | a [rule](./policy) refuses the new one                                                                                                           |
+| `POLICY_VIOLATION`                | a [rule](./policy) refuses the new one, or it is empty or no text                                                                                |
 | `PASSWORD_IN_HISTORY`             | it is the current one, or [one of the last](./password#history)                                                                                  |
 
 Both methods return the time of the change, and drop all [trusted devices](./trusted-devices). The next sign-in asks for the second factor again.
@@ -57,11 +58,13 @@ Both methods return the time of the change, and drop all [trusted devices](./tru
 A session can be stolen, or a computer left open. Before you delete an account or change its address, let the user type the password:
 
 ```ts
+import { auth } from "./change-password.ts";
 import { users } from "./users.ts";
 
 export async function deleteMyAccount(id: string, password: string) {
   await users.reauthenticate(id, password); // throws when it is wrong
   await users.deleteUser(id);
+  await auth.revokeAllForUser(id); // or the session goes on without the account
 }
 ```
 

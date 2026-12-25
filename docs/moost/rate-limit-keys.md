@@ -49,7 +49,7 @@ export const shopLimit = defineBeforeInterceptor(async () => {
   const session = useAuth().getAuthContext();
   if (!session) return; // nobody is signed in: the address counts
   const user = await users.getUser(session.userId);
-  setRateLimitSubject("shop", `shop:${user.shop}`);
+  if (user.shop) setRateLimitSubject("shop", `shop:${user.shop}`);
 }, TInterceptorPriority.GUARD);
 ```
 
@@ -62,6 +62,7 @@ app.applyGlobalInterceptors(...rateLimitInterceptors(), authGuardInterceptor(), 
 ```
 
 - Register the interceptor **after** the guard, with the priority `GUARD`. What is set later, in the handler for example, is not seen.
+- Check that there is a value, as above. Otherwise all users without a shop share the budget `shop:null`.
 - Put a prefix of your own into the value, `shop:` here. Values with the same `id` and the same text share one budget.
 - An app with another sign-in than Aooth sets `"user"` in the same way. A value that you set wins over the user of Aooth.
 

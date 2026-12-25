@@ -28,7 +28,7 @@ export const auth = new AuthCredential({
 
 ## Keys
 
-Make them once, and give every instance the same ones through the environment. A key that is made at the start signs everybody out at each restart.
+Make them once, and give every instance the same ones through the environment. A key that is made at the start signs everybody out at each restart. A key has several lines: in an `.env` file, put it in quotes.
 
 ```bash
 npm install jose

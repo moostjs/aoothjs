@@ -72,7 +72,7 @@ export async function connect(provider: string) {
 
 Google sends the browser to the [callback page](./oauth-callback), the same one as for a sign-in. There the account is connected, and the browser goes on to `/settings`.
 
-- Only a sign-in may connect something. For a personal access token, or the token of another app, the answer is `403 AOOTH_SESSION_REQUIRED`.
+- Only a sign-in may connect something. For a personal access token, or the token of another app, the answer is `403 AOOTH_SESSION_REQUIRED`. The class above sends them to the login page instead.
 - The session that started must still be alive at the end. After a sign-out, or in the session of somebody else, nothing is connected: `401` or `403`.
 - If only the access token ran out meanwhile, it works in a store that [lists sessions](/auth/stores). With JWT the answer is a `401`, and the callback page [refreshes and sends the same again](./oauth-callback#rules).
 - If the Google account belongs to another user already, the browser ends at `/login?error=oauth`.

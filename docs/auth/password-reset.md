@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { CredentialStoreMemory, generateMagicLinkToken } from "@aooth/auth";
 import { UserAuthError } from "@aooth/user";
 import { auth, users } from "./auth.ts";
-import { sendMail } from "./mail.ts";
+import { sendMail } from "./mail.ts"; // yours: sends a text to an address
 
 const TTL = 15 * 60_000;
 const links = new CredentialStoreMemory<{ lastChanged: number }>(); // not the store of `auth`
@@ -52,7 +52,17 @@ export async function resetPassword(token: string, password: string) {
 
 `setPassword()` with a third argument writes only while the password is still the one from the moment of the request. After the first use, the same link and every older one do nothing, also when two requests come at the same moment. If the new password is refused, too short or used before, nothing has changed, and the user can try again with the same link.
 
-The rules for the token, its store and the address in the mail are those of all [One-Time Links](./magic-links).
+The rules for the token, its store and the address in the mail are those of all [One-Time Links](./magic-links). In a database table this link needs one more column, otherwise the request fails with `lastChanged: Unexpected property`:
+
+```atscript
+// src/reset-link.as
+import { AoothAuthCredential } from '@aooth/auth/atscript-db/model'
+
+@db.table 'reset_links'
+export interface ResetLink extends AoothAuthCredential {
+    lastChanged: number
+}
+```
 
 ## What it must not do
 

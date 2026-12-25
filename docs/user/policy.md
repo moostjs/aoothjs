@@ -32,7 +32,7 @@ Call `checkPolicies()` first when somebody chooses a password for a new account.
 | `ppHasSpecialChar(n)`   | `1`     | has at least `n` characters that are none of these. `ä` and the space count |
 | `ppMaxRepeatedChars(n)` | `2`     | does not repeat a character more than `n` times in a row                    |
 
-Without any rule only an empty password is refused. The Moost forms ask for 8 characters on their own, or for as many as [`ppHasMinLength()`](/moost/forms#password-length) says.
+Without any rule only an empty password is refused, and a value that is no text. The Moost forms ask for 8 characters on their own, or for as many as [`ppHasMinLength()`](/moost/forms#password-length) says.
 
 ## Write a rule
 
@@ -106,7 +106,7 @@ try {
 
 The message has the texts of all rules that failed, joined with `; `.
 
-To check without changing anything, call `checkPolicies(password)`. It returns `{ passed, policies, errors }` and does not throw. The history is not part of it: an old password passes here, and is [refused later](./password#history).
+To check without changing anything, call `checkPolicies(password)`. It returns `{ passed, policies, errors }` and does not throw. The history is not part of it: an old password passes here, and is [refused later](./password#history). Pass only a text: a rule may accept something else, such as a list.
 
 ## Show the rules in a form {#transferable-policies}
 

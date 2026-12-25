@@ -21,16 +21,16 @@ The packages without Moost run in plain Node.js, and need no build step. This do
 
 ## What to import from where {#subpaths}
 
-| Path                                | What you get                                                                                                        |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `@aooth/user/atscript-db`           | the [user store](/user/stores) for a database, `UsersStoreAtscriptDb`, and the store of connected provider accounts |
-| `@aooth/auth/atscript-db`           | the stores for a database: [sessions](/auth/store-database), and those of the sign-in for other apps                |
-| `@aooth/auth/redis`                 | the stores for Redis: [sessions](/auth/store-redis), revoked tokens, rate limits                                    |
-| `@aooth/auth/client`                | `createAuthedFetch` for the [browser](/auth/client)                                                                 |
-| `@aooth/auth/authz`                 | the classes of the [sign-in for other apps](/moost/authorization-server)                                            |
-| `@aooth/arbac-moost/atscript`       | `AtscriptArbacUserProvider`: [roles and attributes](/moost/atscript) from your user model                           |
-| `@aooth/arbac-moost/plugin`         | the annotations `@arbac.*` and `@aooth.*`, only for `atscript.config.js`                                            |
-| `@aooth/auth-moost/atscript/models` | the [forms](/moost/forms) of the flows                                                                              |
+| Path                                | What you get                                                                                                                            |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `@aooth/user/atscript-db`           | the [user store](/user/stores) for a database, `UsersStoreAtscriptDb`, and the store of connected provider accounts                     |
+| `@aooth/auth/atscript-db`           | the stores for a database: [sessions](/auth/store-database), and those of the sign-in for other apps                                    |
+| `@aooth/auth/redis`                 | the stores for Redis: [sessions](/auth/store-redis), revoked tokens, rate limits                                                        |
+| `@aooth/auth/client`                | `createAuthedFetch` for the [browser](/auth/client)                                                                                     |
+| `@aooth/auth/authz`                 | the classes of the [sign-in for other apps](/moost/authorization-server)                                                                |
+| `@aooth/arbac-moost/atscript`       | `AtscriptArbacUserProvider`: [roles and attributes](/moost/atscript) from your user model                                               |
+| `@aooth/arbac-moost/plugin`         | the annotations `@arbac.*` and `@aooth.*`, only for `atscript.config.js`                                                                |
+| `@aooth/auth-moost/atscript/models` | the [forms](/moost/forms) of the flows, to extend them in an `.as` file. `@aooth/auth-moost/atscript` has them compiled, for TypeScript |
 
 ## Models of the tables {#models}
 

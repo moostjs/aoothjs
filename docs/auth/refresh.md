@@ -43,6 +43,8 @@ export function refresh(token: string) {
 }
 ```
 
+For a deleted user the error is a `UserAuthError`, `NOT_FOUND`. Answer `401` to that too.
+
 Do not check the lock here: anybody can lock Ana's account with ten wrong passwords, and would sign her out with it.
 
 The bundled route of `@aooth/auth-moost` has this check.

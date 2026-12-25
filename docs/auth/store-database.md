@@ -31,8 +31,10 @@ export const auth = new AuthCredential({
 });
 ```
 
+`User` is the model of [your user table](/guide/atscript-db).
+
 ::: danger Name all your tables
-`syncSchema()` deletes every table that it created before and that is missing in the list, with all rows. So call it once, with every model of the app. The command `asc db sync` does not find models inside packages: if you use it, declare a [model of your own](#your-own-fields), also when you add no field.
+`syncSchema()` deletes the tables that are missing in the list, with all rows. Call it once, with every model of the app. If you use the command `asc db sync`, you need a model of your own: see [Create the table](/guide/atscript-db#create-the-table-and-the-user-service).
 :::
 
 Each token is a row, with `userId`, `sessionId` and `expiresAt` among its columns. This is enough for sign-in and sign-out. For the two things below, make a model of your own.
@@ -45,7 +47,7 @@ A [field that you pass to `issue()`](./credentials#keep-your-own-fields) needs a
 // src/session.as
 import { AoothAuthCredential, AoothCredentialMetadataBase } from '@aooth/auth/atscript-db/model'
 
-@db.table 'sessions'
+@db.table 'aooth_credentials'
 export interface Session extends AoothAuthCredential {
     shopId?: string
 
@@ -54,7 +56,9 @@ export interface Session extends AoothAuthCredential {
 }
 ```
 
-`src/auth.ts` then uses it:
+The table has the same name as before, so the sessions in it stay, and the columns are added. With another name everybody is signed out once.
+
+`src/auth.ts` then uses the model:
 
 ```ts
 // src/auth.ts

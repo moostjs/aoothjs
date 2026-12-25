@@ -55,7 +55,7 @@ When your app starts:
 
 Later, at the call:
 
-- `issue()` with `ttl` and `expiresAt` together, with a `ttl` that is not above 0, or with `refresh: {}` when no lifetime is known.
+- `issue()` with `ttl` and `expiresAt` together, with a `ttl` or `refresh.ttl` that is not above 0, with a `refresh.graceMs` below 0, or with `refresh: {}` when no lifetime is known.
 - `issue()` on a database without a metadata column, for a token whose [kind or lifetime](./store-database#metadata-column-options-and-the-fail-closed-rule) would be lost.
 
 ## Plain errors

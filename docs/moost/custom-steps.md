@@ -6,7 +6,7 @@ description: Ask a question of your own during a sign-in, an invite or a sign-up
 
 The sign-in should ask new people for the name on their badge. That is a step: a method that shows a form, and goes on when the answer is good. `AuthWorkflow` has two empty steps for this, and you override one.
 
-The form is a model, as in [Replace a Form](./forms), which also has the plugins for it:
+The name goes into `displayName`, a [column of your own](/guide/atscript-db). The form is a model, as in [Replace a Form](./forms), which also has the plugins for it:
 
 ```atscript
 // src/forms.as
@@ -53,6 +53,7 @@ export class SignIn extends AuthWorkflow {
 | `extraStep`       | at a sign-in, **only until the first one is finished**; and in an accepted invite, after the password and the second factor |
 | `signupExtraStep` | in a sign-up, when the account is active, before the session                                                                |
 
+- **Not every way in passes here.** A sign-up, and a [password reset that signs in](./recovery#end), end with a session without `extraStep`, and count as the first sign-in. If nobody may get in without the answer, see [below](#secret).
 - In an invite the account is not accepted yet when `extraStep` runs. If the person stops here and gets a new link, what you have written [stays in the row](./invite-resend#kept).
 - For data that you can ask for **before** the account exists, extend the [invite form](./forms#add-a-field).
 - For work without a question use the [methods after a flow](./flow-hooks).
@@ -72,12 +73,13 @@ A step can end a request in two ways. Ask yourself: can the user repair it on th
 
 ## A step that checks a secret {#secret}
 
-Say the shop hands out a code on paper, and the sign-in asks for it. Three rules:
+Say the shop hands out a code on paper, and the first sign-in asks for it. `paperCodes` is your own table. `use()` compares the code and marks it as used, in one query:
 
 ```ts
 import { RateLimiter } from "@aooth/auth";
 import { type AuthWfCtx, AuthWorkflow } from "@aooth/auth-moost";
 import { useAtscriptWf } from "@atscript/moost-wf";
+import { HttpError } from "@moostjs/event-http";
 import { renewStateToken } from "@moostjs/event-wf";
 import { Controller, Inherit } from "moost";
 import { PaperCodeForm } from "./forms.as";
@@ -100,12 +102,20 @@ export class SignIn extends AuthWorkflow {
     }
     renewStateToken();
   }
+
+  protected override async afterLogin(ctx: AuthWfCtx) {
+    if (await paperCodes.isUsed(ctx.subject!)) return;
+    throw new HttpError(403, "Please sign in again, and enter your paper code");
+  }
 }
 ```
+
+Four rules:
 
 1. **Count the attempts per user, outside of `ctx`.** A counter in `ctx` starts at zero in the next run.
 2. **Answer a wrong secret with `requireInput()`, never with an `HttpError`.** In [one transaction](./trigger-hooks#transaction) an error takes back everything the request has written, also your count.
 3. **Call `renewStateToken()` after the right one.** Somebody may have started the run, and sent the page to the person who knows the code. With a new token only the browser of that person goes on.
+4. **Refuse in `afterLogin()` who has not answered.** A sign-up and a password reset can end with a session without this step. After the refusal the next sign-in asks for the code. Accounts that have signed in before you add the step are never asked: mark them as done first, or this refuses them for ever.
 
 ## Permission of a step {#permission}
 

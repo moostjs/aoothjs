@@ -46,7 +46,7 @@ There are two ways out. Let people set up the factor while they accept an [invit
 
 ## Tie the factor to a known address {#pin-the-address}
 
-`resolveEnrollAddress()` returns the address. The user does not see a field for it, and the code goes there:
+`resolveEnrollAddress()` returns the address, here from the [column `email`](/guide/atscript-db#email-and-phone). The user does not see a field for it, and the code goes there:
 
 ```ts
 import { type AuthWfCtx, AuthWorkflow, type MfaTransport } from "@aooth/auth-moost";

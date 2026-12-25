@@ -80,6 +80,18 @@ protected override invitePostRedemptionEnabled() {
 }
 ```
 
+## Switch off "Manage MFA" or "Change password" {#no-route}
+
+In an app with permissions, leave out the grant. In an app without them, close the route:
+
+```ts
+override addMfa() {
+  throw new HttpError(404, "Not found");
+}
+```
+
+`changePassword()` works in the same way. `/auth/trigger` does not accept these two flows, so there is no way around it.
+
 ## Next steps
 
 - [Trigger Routes](./trigger): routes for flows of your own

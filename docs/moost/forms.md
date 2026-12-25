@@ -149,7 +149,7 @@ All come from `@aooth/auth-moost/atscript/models`. The slot is the name in `form
 Some fields need a component of their own in the browser, for example the QR code. [Render the Forms](./spa-components) has the list.
 
 ::: warning Forms with only a button
-`authzConsent`, `concurrencyLimit`, `magicLinkConfirm`, `removeMfaConfirm` and `stepUpConfirm` ask for one click. They have a hidden field, `confirmed`, which only the submit button sends. Without it the server shows the form again, so that nobody approves something by opening a page. `annotate X as Y` and `extends` keep the field. A form that you write from nothing has to `extends ConfirmForm`, else the step fails. An own client sends `{ "formData": { "confirmed": "yes" } }`.
+`authzConsent`, `concurrencyLimit`, `magicLinkConfirm`, `removeMfaConfirm` and `stepUpConfirm` ask for one click. They have a hidden field, `confirmed`, which only the submit button sends. Without it the server shows the form again, so that nobody approves something by opening a page. `annotate X as Y` and `extends` keep the field. A form that you write from nothing must extend `ConfirmForm`, else the step answers `500`. A client of your own sends `{ "formData": { "confirmed": "yes" } }`.
 :::
 
 ## Minimum length of a password {#password-length}

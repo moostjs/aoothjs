@@ -50,7 +50,7 @@ A role allows it with `.allow("reports", "read")`. Without that, the answer is:
 Without the interceptor, a controller of your own answers everybody, and its `@ArbacResource` does nothing. The ready routes of a [table with permissions](./db-controllers) always check, but a route that you add to such a controller does not.
 :::
 
-The check also runs for WebSocket messages and commands. The guard reads HTTP requests only, so there your user class must find the user in another way.
+The check also runs for WebSocket messages and commands. In a message, the user is the one who [opened the connection](./auth-guard#websocket). A refused message is answered with the error code `500` and the text `Internal Error`, not with a `403`; the reason is in the log. A command has no signed-in user, so there your user class must find one in another way.
 
 `@ArbacAuthorize()` installs the check for one controller or route. Use it only in an app that must not check the rest.
 
@@ -89,8 +89,12 @@ These parts of Aooth check a permission too. Without it they are off:
 | `.allow("auth.sessions", "read")`        | [see the own sessions](./sessions)                           |
 | `.allow("auth.sessions", "revoke")`      | end own sessions                                             |
 | `.allow("auth.sessions", "readAny")`     | see the sessions of **every** user                           |
-| `.allow("auth.invite", "start")`         | [invite somebody](./invites)                                 |
+| `.allow("auth.invite", "start")`         | [invite somebody](./invites). Set `invitableRoles` first     |
 | `.allow("auth.invite", "assign:sales")`  | give the role `sales` with an invite, one rule for each role |
+
+::: danger The right to invite can make administrators
+Without the option [`invitableRoles`](./invites#roles), `.allow("auth.invite", "start")` alone is enough to give **every** role, `admin` too. The rules with `assign:` count only for roles in that list.
+:::
 
 ::: warning Do not write `*` for the last two resources
 `.allow("auth.sessions", "*")` shows a user the sessions of all others. `.allow("auth.invite", "*")` lets them give every role that an invite can give.

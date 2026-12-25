@@ -49,7 +49,8 @@ It accepts the password `1`, and a user name that is the email address of somebo
 ```ts
 import { users } from "./users.ts";
 
-export async function signUp(name: string, password: string, region: string) {
+export async function signUp(name: unknown, password: unknown, region: string) {
+  if (typeof name !== "string" || typeof password !== "string") return { error: "Missing" };
   if (!/^[a-z][a-z0-9._-]{2,29}$/.test(name)) return { error: "Choose another name" };
   const { passed, errors } = await users.checkPolicies(password);
   if (!passed) return { error: errors.join(" ") };
@@ -67,7 +68,10 @@ export async function signUp(name: string, password: string, region: string) {
 import { UserAuthError } from "@aooth/user";
 import { users } from "./users.ts";
 
-export async function signIn(name: string, password: string) {
+export async function signIn(name: unknown, password: unknown) {
+  if (typeof name !== "string" || typeof password !== "string") {
+    return { error: "Wrong name or password" };
+  }
   try {
     const { user, mfaRequired } = await users.login(name, password);
     return mfaRequired ? { next: "code" } : { userId: user.id };
@@ -90,7 +94,7 @@ export async function signIn(name: string, password: string) {
 `login()` says why it refused: `NOT_FOUND`, `INACTIVE`, `LOCKED` or `INVALID_CREDENTIALS`. That is for your log. Shown to a stranger, it tells who has an account. All four take nearly the same time.
 :::
 
-- Check that both values are texts before you call it. `JSON.parse` can give you anything.
+- A JSON body can have anything in it, so check that name and password are texts, as above. A name that is no text belongs to nobody (`NOT_FOUND`), and a password that is no text is wrong.
 - Wrong passwords are counted, and [lock the account](./lockout). That does not stop somebody who tries one password on a thousand names, so [limit attempts per address](/auth/rate-limit) too.
 - After a sign-in, `auth.issue(user.id)` gives the user a [session](/auth/credentials).
 

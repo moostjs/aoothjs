@@ -117,7 +117,7 @@ override async update(@Body() payload: { id: number }) {
 }
 ```
 
-It gives `undefined` when the caller may not read the row, or when `getOne` has an interceptor of its own.
+It gives `undefined` when the caller may not read the row, or when `getOne` has an interceptor of its own. The body of a `PATCH` can also be a list of orders. This example then changes all of them, and answers `{ "row": null }`.
 
 ## Another base class
 

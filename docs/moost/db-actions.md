@@ -84,9 +84,9 @@ import { Order } from "./shop.as";
 export class OrdersController extends AsArbacDbController<typeof Order> {
   // …the method ship() as above
 
-  protected override async actionRowScope(name: string, ctx?: TDbActionScopeContext) {
+  protected override async actionRowScope(name: string, ctx: TDbActionScopeContext) {
     const allowed = await super.actionRowScope(name, ctx);
-    if (name !== "ship" || !ctx) return allowed;
+    if (name !== "ship") return allowed;
     const rows = await ctx.loadRows(["id"]);
     const paid = await paidOrders(rows.map((row) => row.id as number));
     return conjoinScopeFilters(allowed, { id: { $in: paid } });

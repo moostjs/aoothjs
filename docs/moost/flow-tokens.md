@@ -26,7 +26,7 @@ This is so **with** `storeStrategy()` in your `Trigger`. Without it the first ro
 
 You see it in the token: `encapsulated.…` is held by the client, `store.…` by your table. Do not build on more than that.
 
-The login form itself holds nothing worth stealing, so it may wait for ever. For a limit all the same, override `wfStateEncapsulatedTtlMs()` in your `Trigger`.
+The login form itself holds nothing worth stealing, so it may wait for ever. The [form of an invite](./invite-resend#open-form) does. For a limit, override `wfStateEncapsulatedTtlMs()` in your `Trigger`.
 
 ## When it changes {#renewal}
 

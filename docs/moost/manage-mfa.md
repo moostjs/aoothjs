@@ -26,7 +26,7 @@ The rest is like [every other flow](./workflows#over-http): forms, answers, the 
 - It needs a real session. A [personal access token](/auth/api-tokens) or the token of another app gets `403 AOOTH_SESSION_REQUIRED`.
 
 ::: warning Without permissions in the app
-If you do not use `@aooth/arbac-moost`, every signed-in user can use the route. To switch it off, leave out the grant, or [take away the route](./extend-routes).
+If you do not use `@aooth/arbac-moost`, every signed-in user can use the route. To switch it off, leave out the grant, or [close the route](./extend-routes#no-route).
 :::
 
 ## Proof first {#proof-first}

@@ -60,6 +60,8 @@ The guard takes the token from `Authorization: Bearer …`, else from the cookie
 | another scheme, such as `Authorization: Basic …`, and a good cookie | the cookie counts              | the cookie counts   |
 | a token, while the session store is down                            | `500`                          | `500`               |
 
+An address that no route has is a `401` too for somebody who is not signed in, not a `404`.
+
 A refresh token opens nothing. The guard never refreshes a session by itself: the client does that, in the browser with [`createAuthedFetch()`](/auth/client).
 
 ## The user and the session in a handler {#useauth}

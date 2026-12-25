@@ -129,7 +129,6 @@ The command writes the types: a `.as.d.ts` file next to each model, and `atscrip
     "moduleResolution": "bundler",
     "strict": true,
     "noEmit": true,
-    "skipLibCheck": true,
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "types": ["node"]
@@ -139,7 +138,7 @@ The command writes the types: a `.as.d.ts` file next to each model, and `atscrip
 ```
 
 - The two decorator options are for Moost. Without the second one it does not know which class a constructor asks for.
-- `skipLibCheck` is needed: the types of the user models extend each other in a way that TypeScript reports as an error.
+- Run `npx asc` before `npx tsc`. Without the generated files TypeScript reports `Cannot find name 'AtscriptMetadata'`.
 
 ## Next steps
 

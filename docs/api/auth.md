@@ -48,7 +48,7 @@ class AuthCredential<TPayload extends object = object> {
 | `accessTtl`            | `number`                                       | one hour                                                                                                                              |
 | `refresh`              | [`RefreshConfig`](#refreshconfig)              | none: there are no refresh tokens                                                                                                     |
 | `tokens.hashAtRest`    | `boolean \| "migrate"`                         | `false`. `true` stores [only a hash](/auth/store-security)                                                                            |
-| `tokens.generate`      | `() => string`                                 | 32 random bytes. Yours needs at least 128 random bits                                                                                 |
+| `tokens.generate`      | `() => string`                                 | a random UUID, and 32 random bytes with `hashAtRest`. Yours needs at least 128 random bits                                            |
 | `tokens.isLegacyToken` | `(token: string) => boolean`                   | the form of a UUID. For `"migrate"`: which tokens may still be in the store as they are                                               |
 | `maxConcurrent`        | `number`                                       | none. The [limit of sessions](/auth/session-limit)                                                                                    |
 | `onLimit`              | `"reject" \| "evict-oldest"`                   | `"reject"`                                                                                                                            |

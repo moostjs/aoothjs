@@ -64,12 +64,12 @@ A secret without `type: "confidential"`, and the other way round, throws `INVALI
 new DynamicClientPolicy(opts: DynamicClientPolicyOptions);
 ```
 
-| Option          | Default                                                                  |
-| --------------- | ------------------------------------------------------------------------ |
-| `store`         | required, a [`DynamicClientStore`](#stores)                              |
-| `tokenPolicy`   | `{ kind: "dynamic-session", ttl: 30 days }`, without a refresh token     |
-| `allowedScopes` | what the app has registered. It writes that itself, so set your own list |
-| `clock`         | the time of the computer                                                 |
+| Option          | Default                                                                                                                                                                          |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `store`         | required, a [`DynamicClientStore`](#stores)                                                                                                                                      |
+| `tokenPolicy`   | `{ kind: "dynamic-session", ttl: 30 days }`, without a refresh token. Its `refresh` counts only for an app that has registered the grant type `refresh_token`, or no grant types |
+| `allowedScopes` | what the app has registered, or all if it has registered none. It writes that itself, so set your own list                                                                       |
+| `clock`         | the time of the computer                                                                                                                                                         |
 
 It gives access tokens only, never an identity token.
 
@@ -380,11 +380,11 @@ function canonicalizeIssuer(issuer: string): string; // without a slash at the e
 
 The documents that tell an app [where to sign in](/moost/authz-discovery), as objects to send as JSON, and the text of the header `WWW-Authenticate` for a `401`.
 
-| Function                              | Required                           | Optional                                                                                                                            |
-| ------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `buildAuthorizationServerMetadata`    | `issuer`                           | `authorizationEndpoint`, `tokenEndpoint`, `registrationEndpoint`, `jwksUri`, `scopesSupported`, `tokenEndpointAuthMethodsSupported` |
-| `buildProtectedResourceMetadata`      | `resource`, `authorizationServers` | `scopesSupported`, `bearerMethodsSupported` (`["header"]`), `resourceName`                                                          |
-| `buildWwwAuthenticateBearerChallenge` | nothing                            | `resourceMetadataUrl`, `error`, `errorDescription`, `scope`, `realm`                                                                |
+| Function                              | Required                           | Optional                                                                                                                                                                      |
+| ------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `buildAuthorizationServerMetadata`    | `issuer`                           | `authorizationEndpoint` (`{issuer}/authorize`), `tokenEndpoint` (`{issuer}/token`), `registrationEndpoint`, `jwksUri`, `scopesSupported`, `tokenEndpointAuthMethodsSupported` |
+| `buildProtectedResourceMetadata`      | `resource`, `authorizationServers` | `scopesSupported`, `bearerMethodsSupported` (`["header"]`), `resourceName`                                                                                                    |
+| `buildWwwAuthenticateBearerChallenge` | nothing                            | `resourceMetadataUrl`, `error`, `errorDescription`, `scope`, `realm`                                                                                                          |
 
 Values in the header are cleaned: control characters are removed and quotes escaped.
 

@@ -26,9 +26,9 @@ export async function trustDevice(id: string, name: string) {
   return `device=${device.token}; Path=/auth; Max-Age=${TTL / 1000}; HttpOnly; Secure; SameSite=Lax`;
 }
 
-/** Call it after the right password, with the value of the cookie. */
-export async function isTrusted(id: string, token: string) {
-  return users.verifyTrustedDevice(id, token);
+/** Call it after the right password, with the value of the cookie, if there is one. */
+export async function isTrusted(id: string, token: string | undefined) {
+  return token !== undefined && (await users.verifyTrustedDevice(id, token));
 }
 ```
 

@@ -30,7 +30,7 @@ In a Moost app the routes for this page are ready: [Active Sessions Page](/moost
 
 ## What a session tells you
 
-The newest comes first.
+The newest comes first, or the one used last if you [keep the last activity](#activity-tracking-lastseenat).
 
 | Field        | Meaning                                                                                                                          |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------- |

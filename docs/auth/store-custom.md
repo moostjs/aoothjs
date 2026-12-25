@@ -6,7 +6,7 @@ description: Keep sessions in a place that Aooth has no store for - the methods,
 
 A store is a class with the methods of `CredentialStore`. Write one when your sessions must live somewhere that is neither Redis nor a [database of Atscript DB](./store-database).
 
-This one is complete. It uses the SQLite of Node.js, and the SQL is the same elsewhere:
+This one is complete. It uses the SQLite of Node.js 22.13 or newer, and the SQL is the same elsewhere:
 
 ```ts
 // src/sql-store.ts
@@ -94,6 +94,7 @@ Delete expired rows on a schedule: `DELETE FROM sessions WHERE expires_at < …`
 4. **An expired token is `null`**, also when its row is still there.
 5. **Give back every field.** Without `sessionId` each token counts as a session of its own; without `successor` a [second tab](./refresh#the-grace-window-and-concurrency) ends the session.
 6. **`retrieve()` rejects when the store is down.** `null` would mean "signed out".
+7. **Only a text finds something.** A token or a user id can come from a JSON body. In a query builder an object such as `{ "$ne": "" }` is a condition and finds the session of somebody else, so answer "not found" for everything that is not a string.
 
 ## The methods
 
@@ -108,7 +109,7 @@ Delete expired rows on a schedule: `DELETE FROM sessions WHERE expires_at < …`
 | `listForUser(userId)`           | All living tokens, each with its `token`. Without it there is no list, no limit, no `revokeSession()`, and refresh tokens work [as with JWT](./refresh#stateless-stores-the-window-is-per-instance) |
 | `persistAs(token, state, ttl?)` | As `persist()` with a given key. Needed for [`hashAtRest`](./store-security) and `generate`                                                                                                         |
 | `markRotated(token, state)`     | Rule 1. Return whether it wrote. Leave it out only if you use no refresh tokens                                                                                                                     |
-| `touch(token, at, state?)`      | Set `lastSeenAt` of an existing row, for [`trackLastSeen: "validate"`](./sessions#activity-tracking-lastseenat)                                                                                     |
+| `touch(token, at, state?)`      | Set `lastSeenAt` of an existing row, for [`trackLastSeen: "validate"`](./sessions#activity-tracking-lastseenat). Without it that option does nothing                                                |
 
 The last four are optional in the type.
 

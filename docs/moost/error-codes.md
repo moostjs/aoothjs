@@ -43,7 +43,7 @@ These come from `/auth/trigger`, `/auth/change-password` and `/auth/add-mfa`. Af
 | ------ | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `410`  | `WF_EXPIRED`                              | the token `wfs` is too old, was used before, or is unknown. **The most frequent one,** for example in a tab that was open for too long |
 | `410`  | `WF_INVALID_TOKEN`                        | `wfs` is no token at all                                                                                                               |
-| `410`  | `SIGN_IN_AGAIN`                           | something changed meanwhile: a second factor was removed, or the account was deactivated or deleted                                    |
+| `410`  | `SIGN_IN_AGAIN`                           | something changed meanwhile: a second factor was added or removed, or the account was locked, deactivated or deleted                   |
 | `410`  | `PASSWORD_CHANGED_SIGN_IN_AGAIN`          | the password was changed elsewhere during this run                                                                                     |
 | `400`  | `WF_MISSING`                              | neither `wfid` nor `wfs` was sent                                                                                                      |
 | `400`  | `WF_INVALID`                              | `wfid` is no text                                                                                                                      |

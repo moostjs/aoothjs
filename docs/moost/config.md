@@ -83,13 +83,13 @@ Import the three classes as values, not with `import type`: Moost finds the serv
 
 ### Invites
 
-| Option               | Default           | Meaning                                                                                                                                                          |
-| -------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invitableRoles`     | not set: any role | the roles that an [invite](./invites) may give. With permissions, the inviting user also needs the action `assign:<role>` on `auth.invite`                       |
-| `allowAnyInviteRole` | `false`           | `true` only silences the warning about a missing list                                                                                                            |
-| `inviteDelivery`     | `"outlet-email"`  | [how the link travels](./invite-delivery): by the mail outlet, with `"deliver"` through your `deliver()`, or with `"return-link"` back to the person who invites |
-| `inviteLinkUrl`      | –                 | `(token, { userId }) => string`. Required for `"deliver"` and `"return-link"`                                                                                    |
-| `inviteUsername`     | `"email"`         | `"choose"`: the invited person picks a user name                                                                                                                 |
+| Option               | Default           | Meaning                                                                                                                                                                           |
+| -------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invitableRoles`     | not set: any role | the roles that an [invite](./invites) may give. **An empty list also means any role.** With permissions, the inviting user also needs the action `assign:<role>` on `auth.invite` |
+| `allowAnyInviteRole` | `false`           | `true` only silences the warning about a missing list                                                                                                                             |
+| `inviteDelivery`     | `"outlet-email"`  | [how the link travels](./invite-delivery): by the mail outlet, with `"deliver"` through your `deliver()`, or with `"return-link"` back to the person who invites                  |
+| `inviteLinkUrl`      | –                 | `(token, { userId }) => string`. Required for `"deliver"` and `"return-link"`                                                                                                     |
+| `inviteUsername`     | `"email"`         | `"choose"`: the invited person picks a user name                                                                                                                                  |
 
 ### Codes and links
 

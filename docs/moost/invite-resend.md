@@ -52,17 +52,22 @@ They can resend it, or invite the same address into their own shop, with roles o
 
 ```ts
 // src/sign-in.ts
-import { AuthWorkflow } from "@aooth/auth-moost";
+import { AuthWorkflow, useAuth } from "@aooth/auth-moost";
+import { HttpError } from "@moostjs/event-http";
 import { Controller, Inherit } from "moost";
+import type { User } from "./shop.as";
 
 type Invite = Parameters<AuthWorkflow["duplicateInviteCheck"]>[0];
 
 @Inherit()
 @Controller()
 export class SignIn extends AuthWorkflow {
-  protected override duplicateInviteCheck(invite: Invite) {
+  protected override async duplicateInviteCheck(invite: Invite) {
     const { existingUser, pending, app, resend } = invite;
-    const ours = pending?.app?.shop === app?.shop;
+    const me = (await this.users.getUser(useAuth().getUserId())) as User;
+    // a form that was opened for another shop
+    if (app?.shop !== me.shop) throw new HttpError(403, "This is not your shop");
+    const ours = pending?.app?.shop === me.shop;
     if (resend) return pending && ours ? "resend" : "reject";
     if (!existingUser) return "allow";
     return pending && ours ? "reuse" : "reject";
@@ -70,9 +75,23 @@ export class SignIn extends AuthWorkflow {
 }
 ```
 
-`pending` describes the open invite, with its `app` and `invitedBy`. `app` is that of the new one, from [`resolveInviteContext()`](./invites#context). A refused invite shows "Invite already pending" or "User already exists" on the form.
+`pending` describes the open invite, with its `app` and `invitedBy`. `app` is that of the new one, from [`resolveInviteContext()`](./invites#context), and was made when the form [was opened](#open-form). If your managers have several shops, compare `app.shop` with your list of them instead of `me.shop`. A refused invite shows "Invite already pending" or "User already exists" on the form.
 
 The text tells a manager of another shop that the address is known. You cannot avoid that: one address has one account in the whole app.
+
+## Let an open form end {#open-form}
+
+The form for a new invite holds the roles that may be given and the shop. Both are decided when it is opened, and not asked again when it is sent. The form never expires, and works for everybody who may invite. So somebody who has lost a right can still use a form from before, and whoever has the token of a form that the boss opened can give the roles of the boss.
+
+Give such forms an end, with this method in your [`Trigger`](./flow-setup#trigger). It counts for the login form too:
+
+```ts
+protected override wfStateEncapsulatedTtlMs() {
+  return 30 * 60_000; // half an hour
+}
+```
+
+The shop is checked again by the class above.
 
 ## Revoke {#revoking-an-invite}
 

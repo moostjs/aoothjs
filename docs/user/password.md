@@ -32,13 +32,13 @@ export const users = new UserService(new UserStoreMemory(), {
 
 ## Cost {#cost-tuning}
 
-The defaults are the [smallest setting that OWASP recommends](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#scrypt), in the form that needs least memory: 16 MiB for each password that is checked. With more memory a stolen hash is harder to attack:
+The defaults are one of the [settings that OWASP recommends](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#scrypt). They need 16 MiB for each password that is checked. With more memory a stolen hash is harder to attack:
 
 ```ts
 const users = new UserService(store, { password: { scryptN: 2 ** 17, scryptP: 1 } }); // 128 MiB
 ```
 
-- One hash needs `128 × N × r` bytes. The limit is 1 GiB.
+- One hash needs `128 × N × r` bytes. It must be less than 1 GiB, or every new password fails with a `RangeError`.
 - Every sign-in pays the price, also one with a wrong password. Measure it on your server.
 - Node.js runs four hashes at a time. The variable `UV_THREADPOOL_SIZE` changes that.
 

@@ -18,6 +18,8 @@ await auth.issue(userId, {
 
 For a token without these fields nothing changes.
 
+On this page a user has a list of regions, `@arbac.attribute regions: string[]` in the [user model](/moost/atscript#mark-the-columns). The roles use it as `{ filter: { region: { $in: user.regions } } }`.
+
 ## Set it up
 
 **1. Add the fields to the table of the [sessions](/auth/store-database#your-own-fields).** The annotations say what they limit. You choose the names of the fields.
@@ -107,6 +109,7 @@ The fields are then stored, but nobody reads them. Try a token once: a request t
 ## Let users create such a token
 
 ```ts
+// src/tokens.controller.ts
 import { ArbacAction, ArbacResource } from "@aooth/arbac-moost";
 import { AuthCredential } from "@aooth/auth";
 import { useAuth } from "@aooth/auth-moost";
@@ -142,13 +145,15 @@ export class TokensController {
 }
 ```
 
+Register the controller. The roles that may use it need `.allow("tokens", "create")`.
+
 ::: danger Check the kind, and refuse an empty choice
 - Without the check of `kind`, a limited token can ask this route for a token without limits.
 - Without `kind: "pat"`, the new token counts as a sign-in: it can change the password.
 - If the client leaves out `roles`, the token would have all rights.
 :::
 
-A role that the user does not have is no danger. It is ignored.
+A role that the user does not have is ignored, as long as they do not have it. If Ana becomes an administrator later, her token with `admin` in the list gets these rights at once. If you do not want that, compare the list with the `roles` of [`principal()`](/moost/check-in-code#principal) first.
 
 ## What the limits do
 

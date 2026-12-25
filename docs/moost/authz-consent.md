@@ -10,7 +10,7 @@ Before another app gets anything, the user reads who is asking, and clicks **Aut
 
 - The name in quotes comes from the app. An app that [registered itself](./authz-connectors) can call itself anything. The host behind it is checked: the code goes there.
 - A command line tool has no name: "A local application wants to sign in to your account."
-- The scopes stand there as they are, so choose names that people understand.
+- The scopes stand there as they are, so choose names that people understand. Give the policy a list of them (`allowedScopes`, or `scopes` of a [service](./authz-service-sso)). Without a list, the app can put any text there.
 - The text is computed in the browser. If the screen shows only the buttons, [one line](./spa-components#set-it-up) is missing at the start of your front end.
 - **Deny** sends the user back to the app with `error=access_denied`.
 - The user has 15 minutes from `/auth/authorize` to the click. After that, "Authorization request expired. Please try again."

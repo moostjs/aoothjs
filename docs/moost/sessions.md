@@ -125,14 +125,13 @@ Turn the raw text into names with a class of your own, and put it in place of `S
 ```ts
 // src/device-names.ts
 import type { EnrichedSession, SessionInfo } from "@aooth/auth";
-import { SessionEnricherProvider } from "@aooth/auth-moost";
+import { humanizeUserAgent, SessionEnricherProvider } from "@aooth/auth-moost";
 import { Injectable } from "moost";
 
 @Injectable()
 export class DeviceNames extends SessionEnricherProvider {
   override enrich(session: SessionInfo): EnrichedSession {
-    const agent = session.metadata?.userAgent ?? "";
-    return { ...session, browser: /Firefox|Edg|Chrome|Safari/.exec(agent)?.[0] };
+    return { ...session, device: humanizeUserAgent(session.metadata?.userAgent) };
   }
 }
 ```
@@ -141,7 +140,7 @@ export class DeviceNames extends SessionEnricherProvider {
 app.setReplaceRegistry(createReplaceRegistry([SessionEnricherProvider, DeviceNames]));
 ```
 
-Do this before `app.init()`; a further call adds to the pairs that are [there already](./setup). The fields are `device`, `browser`, `os`, `location` and `geo`. The method may be `async`.
+Do this before `app.init()`; a further call adds to the pairs that are [there already](./setup). `humanizeUserAgent()` gives a text such as `Chrome on macOS`. The fields are `device`, `browser`, `os`, `location` and `geo`. The method may be `async`.
 
 The sign-in records what `resolveIssueMetadata()` of your [sign-in class](./flow-setup) returns. Override it to store less, or a `label`.
 

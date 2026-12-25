@@ -63,7 +63,7 @@ app.applyGlobalInterceptors(
 A request that the guard, the permission check or a rate limit refuses never gets to interceptors that come later. With another priority, exactly the refused requests are missing in your log.
 :::
 
-- An address that no route has is not recorded.
+- An address that no route has is recorded too, with the `kind` `Moost.` and no action. If scanners fill your log, leave these out with `if (!action) return;` below the line with `useArbac()`.
 - `kind` is the [resource and the action](./arbac-authorize#which-names-a-route-has) of the route. For a refused request it says what was tried.
 - `ip` is the address of your proxy, unless you set [`trustProxy`](./client-ip).
 - The request waits until the event is saved. Use a queue if that takes long.
@@ -126,6 +126,8 @@ export class AuditedUsers<T extends object> extends UserService<T> {
   }
 }
 ```
+
+Create your `users` from this class, in `src/db.ts`, in place of `UserService`.
 
 Do not save the name that somebody typed: people type their password there by mistake.
 

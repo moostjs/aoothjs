@@ -148,11 +148,13 @@ Leave out `MoostArbac`, `ArbacUserProviderToken` and `arbacAuthorizeInterceptor`
 
 ```ts
 import { AoothAuthCredential } from "@aooth/auth/atscript-db/model.as";
+import { db } from "./db";
+import { WfState } from "./flows.as"; // your table of waiting flows
 
 export async function deleteExpired() {
   const expired = { expiresAt: { $lt: Date.now() } };
   await db.getTable(AoothAuthCredential).deleteMany(expired);
-  await db.getTable(WfState).deleteMany(expired); // your table of waiting flows
+  await db.getTable(WfState).deleteMany(expired);
 }
 ```
 

@@ -125,6 +125,7 @@ export class CurrentUser extends AtscriptArbacUserProvider<User> {
 
 A request now needs both: the user may do it, **and** a role of the scope allows it. Ana still sees only her region and no margin, and with `orders:read` nothing can be changed. With an empty scope, nothing is allowed at all.
 
+- Keep `allowedScopes` in the [policy](./authz-connectors#policy). Without it an app can ask for `sales`, the name of one of your ordinary roles, and gets all that this role allows.
 - Give the route `/mcp` a permission, here `@ArbacResource("mcp")` with `@ArbacAction("use")`, and allow it to the roles of your users too. So you also decide who may connect an assistant.
 - The limit counts wherever permissions are checked. A tool that reads the database itself has to [ask first](./check-in-code).
 - Keep `connectorsOnlyOnMcp`: it also closes routes that ask for no permission.
@@ -133,7 +134,7 @@ A request now needs both: the user may do it, **and** a role of the scope allows
 
 ## Show and end connections {#list-and-end}
 
-The protocol has a way for an app to give its token back. Aooth does not offer it. The user ends a connection in your app. This controller lists them with the name and host of the app:
+The protocol has a way for an app to give its token back. Aooth does not offer it. The user ends a connection in your app. This controller lists them with the name and the hosts of the app:
 
 ```ts
 // src/connected-apps.controller.ts
@@ -156,9 +157,9 @@ export class ConnectedAppsController {
     return Promise.all(
       sessions.map(async ({ sessionId, createdAt, metadata }) => {
         const client = await clients.get(metadata?.authzClientId ?? "");
-        const host = client && new URL(client.redirectUris[0]).host;
+        const hosts = client?.redirectUris.map((uri) => new URL(uri).host);
         const scope = metadata?.scope;
-        return { sessionId, since: createdAt, name: client?.clientName, host, scope };
+        return { sessionId, since: createdAt, name: client?.clientName, hosts, scope };
       }),
     );
   }
@@ -171,7 +172,11 @@ export class ConnectedAppsController {
 }
 ```
 
-`DELETE` ends the access token and the refresh token at once. Another user's connection cannot be ended this way. The name was chosen by the app, so show the host next to it.
+`DELETE` ends the access token and the refresh token at once. Another user's connection cannot be ended this way. The name was chosen by the app, so show the hosts next to it.
+
+::: warning Show all hosts, not only the first
+An app can register up to five addresses. If you show one, a foreign app puts a well-known host first, and gets its codes at another. Which one was used is not stored: only the [consent screen](./authz-consent) shows it.
+:::
 
 - "Sign out all other devices" [ends connections too](./sessions#kinds).
 - A deactivated user gets no new tokens, but an access token works until it expires. `auth.revokeAllForUser(userId)` ends it at once.

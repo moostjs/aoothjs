@@ -21,6 +21,7 @@ The answer protects nothing by itself. The server checks each request again, by 
 ## Fields
 
 - **A hidden field is missing**, also in the types for forms and in the list of search indexes. When no search is possible, `searchable` is `false`.
+- **A hidden field that the caller may write is listed,** with `writeOnly: true`, so its name is no secret. To leave it out, forbid to write it with [`allowedFields`](./db-write#allowedfields-and-set).
 - Somebody who may write but not read gets all fields, because a form needs them.
 - A relation is listed when the caller [may load it](./db-relations#with). One that they may only [write](./db-relations#nested-writes) is marked with `db.writeOnly`.
 - A link to another table, for a selection field, is left out when the caller cannot read that table or the field that it uses.

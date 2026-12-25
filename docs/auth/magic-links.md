@@ -54,7 +54,7 @@ With JWT and encrypted tokens a link would need a denylist to work only once. Do
 // src/sign-in-link.ts
 import { auth, users } from "./auth.ts";
 import { createLink, useLink } from "./links.ts";
-import { sendMail } from "./mail.ts";
+import { sendMail } from "./mail.ts"; // yours: sends a text to an address
 
 export async function sendSignInLink(name: string) {
   const user = await users.findByHandle(name);

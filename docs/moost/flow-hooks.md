@@ -25,7 +25,7 @@ export class SignIn extends AuthWorkflow {
 }
 ```
 
-`ctx.subject` is the id of the user. The flow waits for the method.
+`queue` is your own list of jobs, `ctx.subject` the id of the user. The flow waits for the method.
 
 | Method                    | Runs when                                                                           | Does `afterLogin` follow?                                      |
 | ------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------- |

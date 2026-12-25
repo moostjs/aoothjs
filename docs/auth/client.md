@@ -44,7 +44,7 @@ A wrong password is a `401` too. While an older refresh cookie still works, `api
 :::
 
 - On the sign-in page itself, do not call `api` with an `onLogout` that goes to the sign-in page: the page would load again and again.
-- A body that can be read only once, a `ReadableStream`, cannot be sent again. Use text, `FormData` or a `Blob`.
+- A body that can be read only once, a `ReadableStream`, cannot be sent again, and neither can a `Request` object with a body: the second try throws a `TypeError`. Pass the address and the options, with text, `FormData` or a `Blob` as the body.
 
 ## Start the app
 

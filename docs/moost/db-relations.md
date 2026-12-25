@@ -17,6 +17,9 @@ export interface Customer {
     name: string
     region: string
     creditLimit: number
+
+    @db.rel.from
+    orders?: Order[]
 }
 
 @db.table 'orders'

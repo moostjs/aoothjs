@@ -27,7 +27,7 @@ The rest is like [every other flow](./workflows#over-http). At the end the user 
 - Who has no password, because they came in with a [provider](./oauth), sets the first one with the [recovery](./recovery).
 
 ::: warning Without permissions in the app
-If you do not use `@aooth/arbac-moost`, every signed-in user can use the route. To switch it off, leave out the grant, or [take away the route](./extend-routes).
+If you do not use `@aooth/arbac-moost`, every signed-in user can use the route. To switch it off, leave out the grant, or [close the route](./extend-routes#no-route).
 :::
 
 ## The sessions {#sessions}

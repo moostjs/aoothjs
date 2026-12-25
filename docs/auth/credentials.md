@@ -103,7 +103,7 @@ session?.shopId; // "berlin"
 - **They are a copy from the sign-in.** A role kept here still counts weeks after you took it away. Read roles from the user, and keep only what belongs to the session, such as the shop somebody chose.
 - In a database each field needs a [column](./store-database#your-own-fields). Without it the sign-in fails.
 - In a JWT everybody who has the token can read them.
-- These names are taken: `metadata`, `sessionId`, `ttl`, `expiresAt`, `kind`, `refresh`, `userId`, `issuedAt`, `token`, `parentCredentialId`, `rotatedAt`, `successor`, `lastSeenAt`.
+- These names are taken: `metadata`, `sessionId`, `ttl`, `expiresAt`, `kind`, `refresh`, `userId`, `issuedAt`, `token`, `parentCredentialId`, `rotatedAt`, `successor`, `lastSeenAt`, `method`, `credentialId`.
 
 ## Keep where the sign-in came from
 

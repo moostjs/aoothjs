@@ -183,13 +183,13 @@ Is called when an anonymous request sends nothing, for example because the addre
 
 For a step that sends a code of its own. Guide: [One-Time Codes](/moost/codes).
 
-| Method                                     | What it does                                                                                               |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `claimCodeSend(address, userId?)`          | asks the limits. `false`: do not send, and call `withholdPin()`. Throws a `429` after too many wrong codes |
-| `mintPin(state, binding, length?, ttlMs?)` | makes a code and returns it. The state keeps only a hash. `binding` says for whom it is                    |
-| `verifyPin(state, code, binding, address)` | `null` for the right code, else `{ code: text }` for the form. It counts the tries                         |
-| `withholdPin(state)`, `clearPin(state)`    | makes the code impossible to guess; removes it                                                             |
-| `pincodeKey()`                             | the key of the hashes. Override it only if you do not use `WfTriggerProvider`                              |
+| Method                                     | What it does                                                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claimCodeSend(address, userId?)`          | asks the limits. `false`: do not send, and call `withholdPin()`. Throws a `429` after too many wrong codes, or too many codes for this user |
+| `mintPin(state, binding, length?, ttlMs?)` | makes a code and returns it. The state keeps only a hash. `binding` says for whom it is                                                     |
+| `verifyPin(state, code, binding, address)` | `null` for the right code, else `{ code: text }` for the form. It counts the tries                                                          |
+| `withholdPin(state)`, `clearPin(state)`    | makes the code impossible to guess; removes it                                                                                              |
+| `pincodeKey()`                             | the key of the hashes. Override it only if you do not use `WfTriggerProvider`                                                               |
 
 `state` is `ctx`.
 

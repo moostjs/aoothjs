@@ -25,6 +25,7 @@ const isObject = (value: unknown): value is Fields =>
 /** Objects are merged, lists replaced, and `null` removes the field. */
 function merge(target: Fields, patch: Fields) {
   for (const [key, value] of Object.entries(patch)) {
+    if (key === "__proto__") continue; // rule 6
     if (value === null) delete target[key];
     else if (isObject(value) && isObject(target[key])) merge(target[key], value);
     else target[key] = value;
@@ -115,9 +116,10 @@ export const users = new UserService(new SqlUserStore());
 3. **One account for each login name.** `create()` and `update()` throw `ALREADY_EXISTS` for a `username`, email or phone that is taken. Let a unique index decide. A check before the write lets two requests through.
 4. **Compare exactly.** Some databases find `ana` when somebody asks for `Ána`. Choose a binary collation for these columns.
 5. **`findByHandle()` looks at `username` first**, then at the others in a fixed order. Do not search all columns with one `OR`, or the row is a matter of chance.
-6. **Merge objects, replace lists.** A patch `{ account: { failedLoginAttempts: 0 } }` keeps the other fields of `account`.
+6. **Merge objects, replace lists.** A patch `{ account: { failedLoginAttempts: 0 } }` keeps the other fields of `account`. Skip the key `__proto__`: a JSON body can have it, and merging it would change every object in your server.
 7. **`null` in a patch removes the field**, and a field that is not set reads back as missing, not as `null`.
 8. **Reject when the database is down.** `null` would mean that there is no such user.
+9. **Only a text finds something.** An id or a name can come from a JSON body. In a query builder an object such as `{ "$ne": "" }` is a condition and finds the account of somebody else, so answer "not found" for everything that is not a string.
 
 ## The methods
 

@@ -137,7 +137,7 @@ export class Refunds {
 Register the class in `registerControllers()`. The page starts it with `POST /refunds` and `{ "wfid": "shop/refund" }`. `finishWf()` makes the last answer: `data`, a `message`, and where to go `next`, as described in [Finish Screens](https://ui.atscript.dev/workflows/finish-screens).
 
 ::: danger The same request can come twice
-A run starts with its state in the token, on the side of the client. Whoever sends such a token again runs the step again, here with a second payment. Let `payBack()` remember which order was refunded. A step can also move the run to your [table](./flow-setup#state) with `swapStrategy("store")` from `@moostjs/event-wf`: from the next form on, each token works once.
+A run starts with its state in the token, on the side of the client. Whoever sends such a token again runs the step again, here with a second payment. Let `payBack()`, your own function, check the order and the amount, and remember which order was refunded. A step can also move the run to your [table](./flow-setup#state) with `swapStrategy("store")` from `@moostjs/event-wf`: from the next form on, each token works once.
 :::
 
 A flow for people who are **not** signed in needs `@Public()` on the class. Put it on `/auth/trigger`, as in [Change the Bundled Routes](./extend-routes), and do not trust anything in it that was not checked by a step.
