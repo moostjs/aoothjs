@@ -9,8 +9,8 @@ const GROUPS: Array<[title: string, all: string, links: Link[]]> = [
     "/user/",
     [
       ["Sign in with a phone number", "/moost/recovery-and-handles#log-in-by-phone"],
-      ["Trusted devices", "/user/mfa#trusted-devices"],
-      ["Consent to your terms", "/moost/workflows#consent-collection-—-consentstore"],
+      ["Trusted devices", "/user/trusted-devices"],
+      ["Consent to your terms", "/moost/consents"],
       ["Texts in other languages", "/moost/messages"],
       ["Your own mail and SMS sender", "/auth/delivery"],
     ],
@@ -20,7 +20,7 @@ const GROUPS: Array<[title: string, all: string, links: Link[]]> = [
     "/arbac/",
     [
       ["Allow or deny by pattern", "/arbac/concepts"],
-      ["Several roles for one user", "/arbac/scopes"],
+      ["Several roles for one user", "/arbac/several-roles"],
       ["Tokens with fewer rights", "/arbac/attenuation"],
       [
         "View as another role",
@@ -47,7 +47,7 @@ const GROUPS: Array<[title: string, all: string, links: Link[]]> = [
       ["Rate limits", "/moost/rate-limit"],
       ["Types for your own audit log", "/moost/audit"],
       ["REST for a sessions screen", "/moost/sessions"],
-      ["Sign-in for MCP connectors", "/moost/authorization-server#wiring-mcp-connectors"],
+      ["Sign-in for MCP connectors", "/moost/authz-connectors"],
     ],
   ],
 ];
