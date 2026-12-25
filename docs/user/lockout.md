@@ -78,6 +78,12 @@ await users.login(name, password, { threshold: 3 }); // the duration stays that 
 
 The count is the same as always, so pass the same numbers in every call for this account.
 
+## Limit the tries yourself {#own-limit}
+
+With `{ countedElsewhere: true }` as `lockout`, a call counts nothing on the account, and a lock after wrong tries does not refuse it. A lock that you set yourself does, and one that does not end.
+
+The sign-in of a Moost app uses this for [browsers that the user knows](/moost/lockout#known-browsers). In your own code, count each try **before** the call, and refuse it when there are too many. Without that, somebody can try passwords for ever.
+
 ## Next steps
 
 - [Limit Attempts](/auth/rate-limit): against one computer that tries many accounts

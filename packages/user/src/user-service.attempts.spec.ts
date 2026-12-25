@@ -380,3 +380,82 @@ describe("account.pendingSignup", () => {
     await expect(svc.deactivateAccount("nobody")).rejects.toMatchObject({ type: "NOT_FOUND" });
   });
 });
+
+// WHY: a caller that bounds the attempts of a known browser itself lets it past
+// the lock that strangers caused; nothing else may open with it.
+describe("a sign-in whose attempts are counted elsewhere", () => {
+  const ELSEWHERE = { countedElsewhere: true };
+  const secret = generateTotpSecret();
+  let now: number;
+  let svc: UserService;
+  let id: string;
+
+  beforeEach(async () => {
+    now = 1_000_000_000;
+    svc = new UserService(new UserStoreMemory(), {
+      password: FAST_SCRYPT,
+      clock: () => now,
+      lockout: { threshold: 3, duration: 60_000 },
+    });
+    id = (
+      await svc.createUser("alice", PASSWORD, {
+        mfa: { methods: [{ name: "totp", value: secret, confirmed: true }] },
+      })
+    ).id;
+    await svc.activateAccount(id);
+  });
+
+  const account = async () => (await svc.getUser(id)).account;
+  const lockByFailures = () => tally(wrongPasswords(3).map((p) => svc.login("alice", p)));
+  const code = () => generateTotpCode(secret, { clock: () => now });
+
+  it("passes the lock, and changes neither the lock nor the count", async () => {
+    await lockByFailures();
+    const before = await account();
+    expect(before.locked).toBe(true);
+    await expect(svc.login("alice", "wrong", ELSEWHERE)).rejects.toMatchObject({
+      type: "INVALID_CREDENTIALS",
+    });
+    await svc.login("alice", PASSWORD, ELSEWHERE, { recordLogin: false });
+    await expect(svc.verifyMfa(id, "000000", undefined, ELSEWHERE)).rejects.toMatchObject({
+      type: "MFA_INVALID",
+    });
+    await svc.verifyMfa(id, code(), undefined, ELSEWHERE);
+    await svc.assertCanSignIn(id, undefined, ELSEWHERE);
+    expect(await account()).toEqual(before);
+    // The sign-in that stamps itself leaves them alone too.
+    await svc.login("alice", PASSWORD, ELSEWHERE);
+    expect(await account()).toEqual({ ...before, lastLogin: now });
+    await expect(svc.login("alice", PASSWORD)).rejects.toMatchObject({ type: "LOCKED" });
+  });
+
+  it("counts nothing on an account that is not locked, and does not start its count over", async () => {
+    await tally([svc.login("alice", "wrong")]);
+    await tally(wrongPasswords(5).map((p) => svc.login("alice", p, ELSEWHERE)));
+    await svc.login("alice", PASSWORD, ELSEWHERE);
+    await svc.verifyMfa(id, code(), undefined, ELSEWHERE);
+    expect(await account()).toMatchObject({ locked: false, failedLoginAttempts: 1 });
+  });
+
+  it("no passage through a lock by hand, one without an end, or an inactive account", async () => {
+    const refused = async (type: string, password = type) => {
+      await expect(svc.login("alice", PASSWORD, ELSEWHERE)).rejects.toMatchObject({
+        type: password,
+      });
+      await expect(svc.verifyMfa(id, code(), undefined, ELSEWHERE)).rejects.toMatchObject({ type });
+      await expect(svc.assertCanSignIn(id, undefined, ELSEWHERE)).rejects.toMatchObject({ type });
+    };
+    await svc.lockAccount(id, "Unusual payments", 60_000);
+    await refused("LOCKED");
+    // The guesses during a lock by hand stay limited by the account.
+    await tally(wrongPasswords(3).map((p) => svc.login("alice", p, ELSEWHERE)));
+    await refused("LOCKED", "INVALID_CREDENTIALS");
+    await svc.unlockAccount(id);
+    await tally(wrongPasswords(3).map((p) => svc.login("alice", p, { duration: 0 })));
+    expect(await account()).toMatchObject({ locked: true, lockEnds: 0 });
+    await refused("LOCKED");
+    await svc.unlockAccount(id);
+    await svc.deactivateAccount(id);
+    await refused("INACTIVE");
+  });
+});
