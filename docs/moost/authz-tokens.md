@@ -141,7 +141,7 @@ Until the policy has accepted the app and its address, `/auth/authorize` answers
 | Status | `error`                  | When                                                                                                                          |
 | ------ | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | `400`  | `invalid_grant`          | the code or the refresh token is unknown, used, expired or of another app; a wrong `code_verifier`; the account is not active |
-| `401`  | `invalid_client`         | unknown app, wrong secret, another app's code, or a `client_id` for the code of a command line tool                           |
+| `401`  | `invalid_client`         | unknown app, wrong secret, another app's code, no `client_id`, or one for the code of a command line tool                     |
 | `400`  | `invalid_request`        | a field is missing or is no text, or there is nothing to give                                                                 |
 | `400`  | `unsupported_grant_type` | another `grant_type`                                                                                                          |
 | `400`  | `invalid_target`         | `resource` is not the one from `/auth/authorize`                                                                              |

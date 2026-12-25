@@ -149,6 +149,8 @@ export class CompanyLogin extends FederatedLoginService<User> {
 
 Use `CompanyLogin` in place of `FederatedLoginService` in `src/providers.ts`, with `allowSignup: true`.
 
+The rule counts only for a sign-in with the button. Somebody who leaves the company keeps the open session, and a password if they [set one](./recovery). So deactivate the account too, and end its sessions.
+
 ## When it fails {#errors}
 
 Whatever goes wrong before the user is known, the browser ends at `/login?error=oauth`: the user said no, the ten minutes for the way there and back are over, another browser, a wrong token, no account, a locked or deactivated one. Show one text for all. A more exact one helps an attacker.

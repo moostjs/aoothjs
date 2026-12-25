@@ -1,13 +1,13 @@
 <p align="center">
   <a href="https://aooth.moost.org">
-    <img src="https://aooth.moost.org/logo.svg" alt="aoothjs" width="120" />
+    <img src="https://aooth.moost.org/logo.svg" alt="Aooth" width="120" />
   </a>
 </p>
 
 <h1 align="center">@aooth/auth</h1>
 
 <p align="center">
-  Framework-agnostic auth method layer for aoothjs — session and token stores (in-memory, JWT, encapsulated AES-GCM), refresh rotation, denylist, magic-link + email primitives.
+  Sessions and tokens for TypeScript servers: in a database, Redis, memory or JWT, with refresh tokens, rate limits and one-time links. Works with or without Moost.
 </p>
 
 <p align="center">
@@ -19,21 +19,44 @@
 ## Install
 
 ```bash
-pnpm add @aooth/auth @aooth/user
+npm install @aooth/auth @aooth/user
 ```
+
+## Example
+
+```ts
+import { AuthCredential, CredentialStoreMemory } from "@aooth/auth";
+
+const auth = new AuthCredential({
+  store: new CredentialStoreMemory(),
+  refresh: { ttl: 30 * 24 * 60 * 60_000 },
+});
+
+const { accessToken, refreshToken } = await auth.issue("user-1");
+const session = await auth.validate(accessToken); // null for a wrong or expired token
+console.log(session?.userId);
+
+const next = await auth.refresh(refreshToken!);
+await auth.revokeAllForUser("user-1"); // sign out everywhere
+console.log(await auth.validate(next.accessToken)); // null
+```
+
+| Path                      | What it has                                                     |
+| ------------------------- | --------------------------------------------------------------- |
+| `@aooth/auth/atscript-db` | stores for SQL and MongoDB                                      |
+| `@aooth/auth/redis`       | stores for Redis                                                |
+| `@aooth/auth/client`      | `createAuthedFetch()`, which refreshes a session in the browser |
+| `@aooth/auth/authz`       | parts of an authorization server, for the sign-in of other apps |
 
 ## Documentation
 
-Full docs, API reference, and recipes: **https://aooth.moost.org/auth/**
-
-- [Quick start](https://aooth.moost.org/guide/quick-start)
-- [Credentials orchestrator](https://aooth.moost.org/auth/credentials)
-- [Token stores](https://aooth.moost.org/auth/tokens)
-- [Refresh rotation](https://aooth.moost.org/auth/refresh)
-- [Magic links](https://aooth.moost.org/auth/magic-links)
+- [Sessions without Moost](https://aooth.moost.org/auth/plain-node)
+- [Issue and check](https://aooth.moost.org/auth/credentials)
+- [Refresh](https://aooth.moost.org/auth/refresh)
+- [Which store](https://aooth.moost.org/auth/stores)
+- [One-time links](https://aooth.moost.org/auth/magic-links)
 - [Password reset](https://aooth.moost.org/auth/password-reset)
-- [Stores (Redis, atscript-db)](https://aooth.moost.org/auth/stores)
-- [API reference](https://aooth.moost.org/api/auth)
+- [API](https://aooth.moost.org/api/auth)
 
 ## License
 

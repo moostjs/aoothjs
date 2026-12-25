@@ -101,9 +101,12 @@ export async function fromGoogle(req: IncomingMessage, res: ServerResponse) {
 
 ## 3. The routes
 
-In `src/server.ts`, put them first in the `try` block. They write their answer themselves:
+In `src/server.ts`, add the import, and put the other lines first in the `try` block. The two functions write their answer themselves:
 
 ```ts
+import { fromGoogle, toGoogle } from "./google.ts";
+
+// first in the `try` block
 const { pathname } = new URL(req.url ?? "", "http://localhost");
 if (req.method === "GET" && pathname === "/auth/google") return await toGoogle(res);
 if (req.method === "GET" && pathname === "/auth/google/callback") return await fromGoogle(req, res);
@@ -129,12 +132,23 @@ For `redirect` pass a fixed path, as above. If you take it from the request, che
 
 ## An address that has an account already {#needs-link}
 
-`result.kind` is `needs-link` then, and `fromGoogle` refuses. The user signs in with the password, and connects Google afterwards. For that, make two more routes for signed-in users, and with them:
+`result.kind` is `needs-link` then, and `fromGoogle` refuses. The user signs in with the password, and connects Google afterwards:
 
-- Put the id of the user into the state: `signState({ random, provider, redirect, userId })`.
-- In the callback, compare it with the user of the session. If they are the same, call `logins.linkIdentity({ provider, subject, userId, profile })` in place of `resolveUser()`.
+1. Give `toGoogle()` a second parameter, `userId?: string`, and put it into the state: `signState({ random, provider: "google", redirect: "/", userId })`.
+2. Add a `POST` route for signed-in users. It checks the password [with `reauthenticate()`](/user/change-password#confirm), and then calls `toGoogle(res, session.userId)`. Without the password, whoever sits at an unlocked laptop connects **their** Google account, and it stays a way in after every change of the password.
 
-Ask for the password again before that. A connected account stays a way in after every change of the password.
+   Call the route with an HTML form, not with `fetch()`, because the answer leads the browser to Google. Read the body with `new URLSearchParams(text)`: `readJson()` ignores forms.
+
+3. In `fromGoogle()`, take `userId` from `verifyState()` too, and add this before `resolveUser()`:
+
+```ts
+if (userId) {
+  const session = await auth.validate(readCookie(req, "session"));
+  if (session?.userId !== userId) throw new Error("Another user is signed in");
+  await logins.linkIdentity({ provider, subject: profile.subject, userId, profile });
+  return void res.writeHead(302, { Location: redirect }).end();
+}
+```
 
 ## Before you publish it {#production}
 

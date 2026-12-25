@@ -41,7 +41,8 @@ With a plain `fetch`, somebody who comes back after an hour gets a `401`: the ac
 
 - The route ends the whole session on this device: access token, refresh token and all their successors. Other devices stay signed in.
 - It deletes both cookies.
-- An app without cookies sends its access token as usual, or only `{ "refreshToken": "…" }`. That is enough, also when the access token has expired. The cookies are not touched then.
+- An app without cookies sends its access token as usual. Its refresh token does not have to be in the request.
+- When the access token has expired, send `{ "refreshToken": "…" }`. That ends the whole session too, and does not touch the cookies.
 - Without any token the answer is `401 AOOTH_NOT_AUTHENTICATED`.
 
 ::: warning With JWT a sign-out is not the end

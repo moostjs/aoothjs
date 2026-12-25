@@ -116,7 +116,7 @@ In a key of your own, wrap the address: `ipNetwork(useRequest().getIp())`, with 
 
 `rateLimitInterceptors({ key: "user" })` changes the key of all limits that name none, also of the [bundled ones](./rate-limit-bundled). The limits inside the sign-in flows always count by address. So a `key` that reads the address from a header of your own is no replacement for [`trustProxy`](./client-ip).
 
-With a name as the default key, the limits run after the guard: a flood of wrong tokens then costs one lookup each.
+With a name as the default key, the limits run after the guard. A flood of wrong tokens then costs one lookup each, and on a route that needs a sign-in it is never counted: the guard answers `401` before.
 
 ## Next steps
 

@@ -22,6 +22,7 @@ The routes and flows of Aooth have limits ready. They count as soon as you [inst
 - "Address" in the first rows is the [`key` option](./rate-limit-keys#default-key) of the interceptors. The last two rows always count as written.
 - `aooth.trigger` counts every request, also those without a sign-in to the two protected routes.
 - `aooth.send` counts also when nothing is sent, because the address is unknown. So the limit tells nobody who has an account.
+- `aooth.send-user` counts every sign-in that gets to the code, also when no new message goes out because the last one was sent only seconds ago.
 - The logout, the status, the [sessions](./sessions), the [provider accounts](./oauth-linking) and `GET /auth/authorize` have no limit of their own. They follow [your `rules` for all routes](./rate-limit#default-rules).
 
 These limits hold back one caller. Against many computers there are more counters: wrong codes and sent codes [per account](./codes), and the [lock](./lockout) after wrong passwords.

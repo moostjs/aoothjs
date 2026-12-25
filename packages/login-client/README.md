@@ -1,70 +1,69 @@
-# @aooth/login-client
+<p align="center">
+  <a href="https://aooth.moost.org">
+    <img src="https://aooth.moost.org/logo.svg" alt="Aooth" width="120" />
+  </a>
+</p>
 
-Zero-dependency helper that logs a user in through their **browser** and hands a
-token back to a local process — the `gh auth login` pattern, for any
-[aoothjs](https://github.com/moostjs/aoothjs) authorization server.
+<h1 align="center">@aooth/login-client</h1>
 
-It runs the authorization-code + PKCE flow against a one-shot **loopback**
-redirect (`http://127.0.0.1:<ephemeral-port>/callback`), so nothing is ever
-copy-pasted. Built on Node built-ins (`node:http`, `node:crypto`,
-`node:child_process`) and global `fetch` only — **no runtime dependencies**.
+<p align="center">
+  Signs a user in to a command line tool over the browser. No dependencies, Node.js 18 or newer.
+</p>
+
+<p align="center">
+  <a href="https://aooth.moost.org/moost/authz-cli"><strong>Documentation →</strong></a>
+</p>
+
+---
 
 ## Install
 
 ```bash
-npm i @aooth/login-client   # Node >= 18
+npm install @aooth/login-client
 ```
 
-## Use
+## Example
 
-```ts
-import { authorize } from "@aooth/login-client";
+```js
+import { authorize, AuthorizeError } from "@aooth/login-client";
 
-const { accessToken, expiresIn, userId } = await authorize({
-  authorizeUrl: "https://main.example.com/auth/authorize",
-  tokenUrl: "https://main.example.com/auth/token",
-  // clientId,                 // omit for a public/loopback client (PKCE is the binding)
-  // scope: ["api"],
-  // statusUrl: "https://main.example.com/auth/status",  // optional: confirm the token works
-});
+const server = "https://shop.example"; // an app with @aooth/auth-moost
 
-// send it: Authorization: Bearer <accessToken>
+try {
+  const { accessToken, userId } = await authorize({
+    authorizeUrl: `${server}/auth/authorize`,
+    tokenUrl: `${server}/auth/token`,
+    onUrl: (url) => console.log(`If no browser opens, open this address:\n${url}`),
+  });
+  console.log(`Signed in as ${userId}`);
+  // send it as `Authorization: Bearer …`, keep it in a file that only this user can read
+} catch (error) {
+  if (!(error instanceof AuthorizeError)) throw error;
+  console.error(`Sign-in failed: ${error.code}`);
+}
 ```
 
-What it does: opens a one-shot `127.0.0.1` listener, generates `state` + PKCE,
-opens the browser to `authorizeUrl`, awaits the single callback, **verifies
-`state`** (the CSRF check), then `POST tokenUrl { code, code_verifier }` and
-returns the token. It does **not** crypto-validate the token — that is the
-server's opaque credential; TLS + PKCE + `state` are the binding.
+`authorize()` waits on a free port of `127.0.0.1` for the answer of the browser, checks that it belongs to this sign-in (`state` and PKCE), and exchanges the code for a token. The browser must run on the same computer.
 
-### Headless / SSH
+| Option         | Default   |                                                                                                 |
+| -------------- | --------- | ----------------------------------------------------------------------------------------------- |
+| `authorizeUrl` | required  | `GET /auth/authorize` of the server                                                             |
+| `tokenUrl`     | required  | `POST /auth/token` of the server                                                                |
+| `onUrl`        | none      | gets the address of the sign-in before the browser opens                                        |
+| `openBrowser`  | `true`    | `false` only calls `onUrl`                                                                      |
+| `statusUrl`    | none      | is asked with the new token, to check it, for example `GET /auth/status`                        |
+| `scope`        | none      | a list of scopes to ask for                                                                     |
+| `timeoutMs`    | 5 minutes | how long to wait for the browser                                                                |
+| `signal`       | none      | an `AbortSignal` to stop earlier                                                                |
+| `clientId`     | none      | only for a server that knows your tool by an id. For the usual command line set-up leave it out |
 
-```ts
-await authorize({
-  authorizeUrl,
-  tokenUrl,
-  openBrowser: false,
-  onUrl: (url) => console.log(`Open this URL to sign in:\n${url}`),
-});
-```
+`error.code` is `provider_denied`, `state_mismatch`, `exchange_failed`, `timeout` or `status_check_failed`.
 
-The loopback listener still catches the callback once the user opens the URL
-elsewhere on the same machine.
+## Documentation
 
-## Options
+- [Sign in from a CLI, with the server side](https://aooth.moost.org/moost/authz-cli)
+- [API](https://aooth.moost.org/api/login-client)
 
-| Option         | Default  | Notes                                                        |
-| -------------- | -------- | ------------------------------------------------------------ |
-| `authorizeUrl` | —        | the server's `GET /auth/authorize`                           |
-| `tokenUrl`     | —        | the server's `POST /auth/token`                              |
-| `clientId`     | —        | omit for a public/loopback client                            |
-| `scope`        | —        | `string[]`, joined with spaces                               |
-| `openBrowser`  | `true`   | set `false` + `onUrl` for headless                           |
-| `onUrl`        | —        | always called with the authorize URL (print a fallback line) |
-| `statusUrl`    | —        | optional bearer-confirm `GET`; adopts its `userId`           |
-| `timeoutMs`    | `300000` | wait for the browser callback                                |
-| `signal`       | —        | `AbortSignal` to cancel (e.g. on SIGINT)                     |
+## License
 
-Failures throw an `AuthorizeError` with a `.code`
-(`provider_denied` · `state_mismatch` · `exchange_failed` · `timeout` ·
-`status_check_failed`).
+MIT

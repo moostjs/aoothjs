@@ -69,7 +69,7 @@ node dist/main.js
 
 ### Restart on every change
 
-The [Vite plugin of Moost](https://moost.org/webapp/vite) gives you a development server. It needs `externals: false`, otherwise its build ignores `noExternal`:
+The [Vite plugin of Moost](https://moost.org/webapp/vite) gives you a development server:
 
 ```bash
 npm install -D @moostjs/vite
@@ -82,7 +82,7 @@ import atscript from "unplugin-atscript/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [atscript(), moostVite({ entry: "/src/main.ts", externals: false })],
+  plugins: [atscript(), moostVite({ entry: "/src/main.ts" })],
   ssr: { noExternal: [/^@aooth\//] },
 });
 ```

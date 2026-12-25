@@ -50,7 +50,10 @@ const types = createDefaultTypes();
 const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
 
 export function OAuthCallback() {
-  const [input] = useState(() => Object.fromEntries(new URLSearchParams(location.search)));
+  const [input] = useState(() => {
+    const { code, state, error } = Object.fromEntries(new URLSearchParams(location.search));
+    return { code, state, error };
+  });
   return (
     <>
       <h1>Signing you in…</h1>

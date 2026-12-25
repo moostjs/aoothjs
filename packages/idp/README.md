@@ -1,40 +1,67 @@
-# @aooth/idp
+<p align="center">
+  <a href="https://aooth.moost.org">
+    <img src="https://aooth.moost.org/logo.svg" alt="Aooth" width="120" />
+  </a>
+</p>
 
-Framework-agnostic OAuth2 / OIDC federated-login core for [aoothjs](https://github.com/moostjs/aoothjs).
+<h1 align="center">@aooth/idp</h1>
 
-This is the **phase 2** layer of the [External IdP RFC](../../IDP.md): the portable
-pieces that have no framework dependency — provider clients, PKCE/state primitives,
-ID-token verification, and the account-resolution algorithm. The moost wiring
-(`OAuthController`, the provider-login workflow, DI binding) lives in `@aooth/auth-moost`
-(phase 3).
+<p align="center">
+  Sign-in with Google, GitHub, Apple or any OpenID Connect provider. Checks the answer of the provider, and finds or creates the user.
+</p>
 
-## What's here
+<p align="center">
+  <a href="https://aooth.moost.org/idp/"><strong>Documentation →</strong></a>
+</p>
 
-- **`IdentityProvider`** — the provider abstraction (`authorizationUrl` / `exchange`).
-- **`OidcProvider`** — generic OpenID Connect: discovery, remote JWKS, and the full
-  OIDC Core 3.1.3.7 ID-token validation (pinned algs, `iss`/`aud`/`azp`, `exp`/`iat`/`nbf`
-  with clock skew, `nonce`, `at_hash`). Fails **closed** on JWKS/discovery errors.
-- **`GoogleProvider`** — `OidcProvider` pinned to Google's issuer + `RS256`.
-- **`FakeIdentityProvider`** — deterministic, network-free, for unit + e2e tests.
-- **`OAuthProviderRegistry`** — holds the providers + `FederatedPolicy` + shared
-  signing/verification config; resolves `:provider`; builds the fixed `redirect_uri`.
-- **PKCE / state** — `createPkcePair`, `generateNonce`, and `signState`/`verifyState`
-  (a compact HS256 JWT binding random + provider + redirect + optional verifier/nonce).
-- **`FederatedLoginService`** — `resolveUser(profile)` (known → email-match → new) and
-  `linkIdentity` (interactive-link completion with the cross-user guard).
+---
 
 ## Install
 
 ```bash
-pnpm add @aooth/idp @aooth/user @aooth/auth
+npm install @aooth/idp @aooth/user
 ```
 
-`@aooth/idp` depends on the concrete `UserService` (`@aooth/user`) and the shared
-`Clock` (`@aooth/auth`), and uses [`jose`](https://github.com/panva/jose) for all
-JWT/JWKS work.
+## Example
 
-## Security
+```ts
+import { FederatedLoginService, GoogleProvider, OAuthProviderRegistry } from "@aooth/idp";
+import { FederatedIdentityStoreMemory, UserService, UserStoreMemory } from "@aooth/user";
 
-Account matching by email is account-takeover sensitive — the default
-`FederatedPolicy.emailMatch` is `require-interactive-link` (never silently merge).
-See [IDP.md §4 / §7](../../IDP.md) for the full posture.
+const users = new UserService(new UserStoreMemory());
+
+export const providers = new OAuthProviderRegistry({
+  baseUrl: "https://shop.example",
+  stateSecret: process.env.OAUTH_SECRET ?? "",
+  providers: [
+    new GoogleProvider({
+      clientId: process.env.GOOGLE_ID ?? "",
+      clientSecret: process.env.GOOGLE_SECRET ?? "",
+    }),
+  ],
+  policy: { allowSignup: false }, // the default is true: everybody with a Google account gets in
+});
+
+export const logins = new FederatedLoginService({
+  users,
+  federated: new FederatedIdentityStoreMemory(),
+  policy: providers.policy,
+});
+```
+
+In a Moost app, `@aooth/auth-moost` has the routes, the button and the forms. Without Moost you write two routes.
+
+When the address of a provider account belongs to a user already, the user must prove that it is the same person. [Which account a sign-in gets](https://aooth.moost.org/idp/account-resolution) explains why, and how to change it.
+
+## Documentation
+
+- [In a Moost app](https://aooth.moost.org/moost/oauth)
+- [Without Moost](https://aooth.moost.org/idp/without-moost)
+- [Providers](https://aooth.moost.org/idp/providers)
+- [Which account a sign-in gets](https://aooth.moost.org/idp/account-resolution)
+- [Your own provider](https://aooth.moost.org/idp/own-provider)
+- [API](https://aooth.moost.org/api/idp)
+
+## License
+
+MIT

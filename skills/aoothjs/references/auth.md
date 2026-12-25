@@ -1,149 +1,98 @@
-# @aooth/auth
+# Sessions and tokens
 
-## Quick start
-
-```ts
-import { AuthCredential, CredentialStoreJwt, DenylistStoreMemory } from "@aooth/auth";
-
-// Stateless tokens, HS256-signed. Denylist is in-memory — swap for
-// DenylistStoreRedis in production multi-instance deployments.
-const denylist = new DenylistStoreMemory();
-const auth = new AuthCredential<{ roles: string[] }>({
-  store: new CredentialStoreJwt({
-    algorithm: "HS256",
-    secret: process.env.JWT_SECRET!,
-    issuer: "https://api.example.com",
-    audience: "example-app",
-    denylist,
-  }),
-  accessTtl: 15 * 60 * 1000, // 15min
-  refresh: { ttl: 30 * 24 * 3600 * 1000, rotation: "always" },
-});
-
-const { accessToken, refreshToken } = await auth.issue("alice", {
-  roles: ["admin"], // typed payload field, flat (no `claims` container)
-  metadata: { ip: "1.1.1.1", userAgent: "ua-string" },
-});
-
-const ctx = await auth.validate(accessToken);
-// ctx = { userId: 'alice', method: 'token', kind: 'session', credentialId: '<sha256>', expiresAt, roles }
-
-const rotated = await auth.refresh(refreshToken!);
-await auth.revoke(rotated.accessToken); // requires denylist
-await auth.revokeAllForUser("alice"); // bumps in-memory epoch
-```
-
-## Invariants
-
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | **On stateless stores the refresh grace window is per instance.** `CredentialStoreJwt` / `CredentialStoreEncapsulated` can't mark an issued token: `'sliding'` and `'always'` consume it (denylist) and mint. The instance that did re-delivers the same pair within `rotationGraceMs` (second tab, SSR + browser, retry); another instance → `INVALID_TOKEN`. After the window: `'sliding'` → `INVALID_TOKEN`, other sessions go on; `'always'` → `REFRESH_REUSE_DETECTED` + `revokeAllForUser`. Several instances without sticky routing ⇒ stateful store.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| 2   | **`credentialId = sha256(accessToken)`** — a stable fingerprint, never the raw token. Safe to log, persist as a session id, and surface to clients. It cannot be replayed against the API.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| 3   | **JWT / Encapsulated revocation epoch is in-memory.** `epochs: Map<userId, ms>` resets on process restart and does not sync across instances. Production multi-pod deployments back the same machinery with `CredentialStoreRedis` or `CredentialStoreAtscriptDb` for durable per-user cascades.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| 4   | **Epoch gate is `>=`, not `>`.** A token whose `iatMs === epoch` passes. This is load-bearing for recovery / invite auto-login: a workflow can `revokeAllForUser(uid)` and immediately `issue(uid, …)` inside the same millisecond and the freshly minted token survives.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| 5   | **JWT verify pins `algorithms: [this.algorithm]`.** Algorithm-confusion defense — `jose`'s default infers a set from key shape, which would accept any `HS*` for a `Uint8Array` secret. Aoothjs restricts to the configured algorithm at the call site.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 6   | **`maxConcurrent` counts sessions**, a token family once however often refreshed. `'reject'` counts those with a live access token (one that can only still refresh takes no place); `'evict-oldest'` counts all still usable and ends whole sessions, earliest sign-in first, refresh token included. Other kinds (PAT, CLI, OAuth client) take no place and are never refused / evicted.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| 7   | **Reuse of a rotated refresh token ends the compromised session.** `'sliding'` (after the grace window) and `'always'` (any reuse) throw `REFRESH_REUSE_DETECTED` and revoke that token family; `reuseResponse: 'user'` revokes every session of the user. Stateless stores: rule 1. The `onRotationReuse` hook fires before the cascade so consumers can audit-log.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| 8   | **Encapsulated KDF uses a fixed library salt.** String secrets and non-32-byte buffers run through scrypt with that salt (so `secret: "hunter2"` derives the same key everywhere — domain separation only, not per-deployment uniqueness). Passing a 32-byte random buffer skips the KDF path entirely — required for maximum protection against rainbow tables on weak passphrases.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| 9   | **`CredentialStoreRedis.persist` fails loud on already-dead credentials.** TTL <= 0 throws a plain `Error` (NOT an `AuthError('INVALID_CONFIG')`) synchronously rather than writing a phantom token. The atscript-db adapter mirrors the same posture in `update`: pushing `state.expiresAt` past `now` is treated as a revoke.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| 10  | **`update` may return a different token.** Stateless stores re-issue (the old `jti` lands on the denylist, the new state is freshly signed); stateful stores return the same token id. Callers MUST use the returned value rather than the input.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| 11  | **`EmailSender.send` / `SmsSender.send` are `await`ed inline.** Workflows do not background them. Blocking transports must push onto a queue and return — otherwise issue / refresh / consume calls stall on SES / Twilio latency.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| 12  | **`CredentialMetadata` is open to declaration merging.** Augment it with project-specific fields via `declare module '@aooth/auth' { interface CredentialMetadata { geoCountry?: string } }` — every store carries the extra fields through `persist` / `retrieve` / `listForUser` unchanged.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| 13  | **`consume` on a stateless store without a `denylist` throws `STATELESS_OPERATION_UNSUPPORTED`.** Same for `revoke` and `update`. Magic-link flows are stateless-incompatible without a denylist — wire `DenylistStoreMemory` (single-process) or `DenylistStoreRedis` (multi-pod) before persisting magic-link state into JWT / Encapsulated.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| 14  | **`accessTtl <= 0`, missing HS `secret`, or missing asymmetric keypair throw `INVALID_CONFIG` at construction.** Boot-time fail-loud — never produce tokens that fail `validate()` the moment they exist. `refresh.ttl <= 0` does the same.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| 15  | **`revokeAllForUser` cascades across `kind: 'access'` AND `kind: 'refresh'`.** Stateful stores delete every row keyed on `userId`; stateless stores bump the epoch which rejects both kinds on the next `retrieve`. The return value is a count for stateful stores and sentinel `1` for stateless ("epoch bumped, count unknown").                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| 16  | **Token kind is enforced on validate.** `auth.validate()` rejects refresh tokens with `null`; `auth.refresh()` rejects access tokens with `AuthError('INVALID_TOKEN', 'Token is not a refresh credential')`. The discriminator lives on `CredentialState.kind` and is mirrored into the JWT `state` claim.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| 17  | **`validateCache` is OPT-IN and lags cross-node revocation.** `new AuthCredential({ store, validateCache: { ttlMs, max? } })` reuses a validated token state for `ttlMs`. Hits re-check expiry; refresh/unknown tokens never cached; this instance's `revoke` / `revokeAllForUser` / `revokeSession` / `revokeOtherSessions` / `maxConcurrent` eviction / reuse response evict at once. Revocations on another process / instance or direct store / denylist writes are seen <= `ttlMs` later — keep it seconds; leave it off where instant cross-node logout is required.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| 18  | **`validate` reads the denylist and the store concurrently** and hands the read state to `store.touch(token, at, state)` — custom stores may use `state` to skip a re-read (atscript-db patches only `lastSeenAt` when the table has `updateOne`; Redis skips its `GET`). `credentialId` is computed on first read (still enumerable + writable).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| 19  | **`tokens.hashAtRest` (opt-in) keeps only SHA-256 of each token in the store.** `new AuthCredential({ store, tokens: { hashAtRest: true \| 'migrate', generate? } })`. Rows keyed by hash; rotated-refresh successor pair encrypted with a key derived from that refresh token; `parentCredentialId` = hash; tokens become 256-bit random base64url (or `generate()`, e.g. a scanner-friendly prefix). `true` signs out live sessions (raw-keyed rows not found) → apps with live sessions deploy `'migrate'` (also looks up the raw token — ONLY raw-token shape: `isLegacyToken`, default randomUUID, exact anchored match; never 64-hex or whitespace; raw refresh re-issued hashed on next rotation; PATs / `rotation: 'none'` never are → re-issue them before switching), switch to `true` after the longest refresh lifetime. RECOMMEND `true` for new apps. Needs store `persistAs` (Memory / Redis / AtscriptDb); JWT / Encapsulated → `INVALID_CONFIG` at construction. `credentialId` / session ids unchanged. |
-| 20  | **`CredentialStoreAtscriptDb` without a metadata column FAILS CLOSED**: credentials whose metadata carries `AUTHORITY_METADATA_KEYS` (per-mint `accessTtl` / `refreshRotation` / `rotationGraceMs`, `credentialKind`, `authzClientId`) → `AuthError('INVALID_CONFIG')` on persist/update. The column is auto-resolved from `table.type`. See [auth-stores.md](auth-stores.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-
-## Key imports
+`AuthCredential` of `@aooth/auth`: issue, check, refresh, list and end sessions. It works without Moost. In a Moost app the guard and the routes call it ([moost.md](moost.md)). Stores: [auth-stores.md](auth-stores.md). Browser: [client.md](client.md). Links in mails: [magic-links.md](magic-links.md).
 
 ```ts
-// Core orchestrator + types
-import { AuthCredential, AuthError } from "@aooth/auth";
-import type {
-  AuthCredentialOptions,
-  IssueOptions,
-  AuthContext,
-  CredentialMetadata,
-  CredentialState,
-  IssueResult,
-  RefreshConfig,
-  AuthErrorType,
-  Clock,
-} from "@aooth/auth";
-import { defaultClock } from "@aooth/auth";
+import { AuthCredential, CredentialStoreMemory } from "@aooth/auth";
 
-// Store interfaces
-import type { CredentialStore, DenylistStore } from "@aooth/auth";
+export const auth = new AuthCredential<{ shopId?: string | null }>({
+  store: new CredentialStoreMemory(), // production: database or Redis
+  accessTtl: 15 * 60_000, // default: an hour
+  refresh: { ttl: 30 * 24 * 60 * 60_000 }, // left out: no refresh tokens
+  tokens: { hashAtRest: true },
+});
 
-// In-memory + stateless stores (main subpath)
-import {
-  CredentialStoreMemory,
-  DenylistStoreMemory,
-  CredentialStoreJwt,
-  CredentialStoreEncapsulated,
-} from "@aooth/auth";
-import type {
-  CredentialStoreJwtOptions,
-  CredentialStoreEncapsulatedOptions,
-  JwtAlgorithm,
-} from "@aooth/auth";
-
-// Redis adapters (subpath)
-import { CredentialStoreRedis, DenylistStoreRedis } from "@aooth/auth/redis";
-import type { RedisLike } from "@aooth/auth/redis";
-
-// atscript-db adapter (subpath)
-import {
-  CredentialStoreAtscriptDb,
-  getAoothCredentialMetadataSpec, // diagnostics; the store resolves the column itself
-  AUTHORITY_METADATA_KEYS, // metadata keys a column-less store refuses to drop
-} from "@aooth/auth/atscript-db";
-import type {
-  AuthCredentialRow,
-  AuthCredentialTable,
-  AoothCredentialMetadataSpec,
-} from "@aooth/auth/atscript-db";
-// .as model — raw file export, consumed by `unplugin-atscript` / `asc`
-import { AoothAuthCredential } from "@aooth/auth/atscript-db/model.as";
-
-// Transport contracts (consumer ships impl)
-import type {
-  EmailSender,
-  AuthEmailEvent,
-  AuthEmailKind,
-  SmsSender,
-  AuthSmsEvent,
-  AuthSmsKind,
-} from "@aooth/auth";
-
-// Rate limiting — see rate-limit.md
-import { RateLimiter, RateLimitStoreMemory } from "@aooth/auth";
-import { RateLimitStoreRedis } from "@aooth/auth/redis";
-
-// Browser silent refresh — see client.md
-import { createAuthedFetch } from "@aooth/auth/client";
-import type { AuthedFetchRefreshFailure } from "@aooth/auth/client";
-
-// Magic-link helpers
-import { generateMagicLinkToken } from "@aooth/auth";
-import type { BuildMagicLinkUrl } from "@aooth/auth";
+const tokens = await auth.issue("ana-id", {
+  shopId: "berlin", // a field of your own
+  metadata: { ip: "203.0.113.7", userAgent: "Mozilla/5.0 …", label: "Office laptop" },
+});
+const session = await auth.validate(tokens.accessToken); // null for every bad token
+const next = await auth.refresh(tokens.refreshToken!); // a new pair, the same session
+await auth.revokeSession("ana-id", session!.sessionId!);
 ```
 
-## References — load only what's needed
+A **session** is one sign-in on one device: both tokens and all that replace them. `sessionId` stays, `credentialId` (a hash of the access token) changes with each refresh.
 
-| Domain             | File                                     | When                                                                                                                                                                                                                                 |
-| ------------------ | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| First contact      | [getting-started.md](getting-started.md) | Hello-world with `CredentialStoreMemory`, switching to JWT stateless, swapping in Redis, swapping in atscript-db, testing patterns with injected `Clock`                                                                             |
-| Tokens & sessions  | [tokens.md](./tokens.md)                 | `CredentialStoreJwt` options, algorithm matrix (HS / RS / ES / EdDSA), JWT claim layout (`sub` / `iat` / `exp` / `jti` / `state.iatMs` / `state.expMs`), `CredentialStoreEncapsulated`, sessions vs tokens (`method` discriminator)  |
-| Refresh & rotation | [refresh.md](./refresh.md)               | `RefreshConfig` (`ttl` / `rotation` / `rotationGraceMs` / `onRotationReuse`), three rotation modes with timeline diagrams, stateless degradation, `MAX_CONCURRENT_REACHED` + `onLimit`, epoch revocation, `revokeAllForUser` cascade |
-| Magic links        | [magic-links.md](./magic-links.md)       | `generateMagicLinkToken()`, persistence pattern (`persist(state, ttlMs)` + `consume(token)`), stateless `DenylistStore` requirement, `BuildMagicLinkUrl`, recovery flow recipe                                                       |
-| Rate limiting      | [rate-limit.md](./rate-limit.md)         | `RateLimiter.check` / `peek`, memory + Redis stores, `@RateLimit` stacking / skip keys, client IP from the HTTP app (`trustProxy` there), policy precedence, testing                                                                 |
-| Stores             | [auth-stores.md](./auth-stores.md)       | `CredentialStore<TPayload>` + `DenylistStore` contracts, `CredentialStoreMemory`, `CredentialStoreRedis` (3 key namespaces + `RedisLike`), `CredentialStoreAtscriptDb` (`AuthCredentialTable` shape, GC), the shipped `.as` model    |
+## Rules
 
-## See also
+- **`issue()` checks nothing**: it works for deactivated, locked and unknown users, and for one with a second factor due. Check with `users.login()` or `assertCanSignIn()` first. Pass the `id`, not the name.
+- **`validate()` and `refresh()` do not know your users.** When you deactivate or delete one, or change a password, call `revokeAllForUser(id)`; and check the account in each refresh: `auth.refresh(token, { guard: async ({ userId }) => { … } })`. An error in the guard stops the refresh. Answer `401` for it, also for a `UserAuthError` `NOT_FOUND`. Do not check the lock there: a stranger can cause one. The bundled route has this check.
+- `validate()` returns `null` for unknown, expired, ended and refresh tokens and for a value that is no text: answer `401`. It **rejects when the store is down**: answer `500`, or an outage signs everybody out.
+- **Only access tokens are sessions.** A credential stored with a kind of its own (a link) is `null` for `validate()`; one stored without a kind is a session. Keep links in a store of their own.
+- Own fields are a copy from the sign-in: no roles there. In a database each needs a column; in a JWT everybody can read them. Taken names: `metadata`, `sessionId`, `ttl`, `expiresAt`, `kind`, `refresh`, `userId`, `issuedAt`, `token`, `parentCredentialId`, `rotatedAt`, `successor`, `lastSeenAt`, `method`, `credentialId`. Tokens for other apps carry `scope`: do not use that name either.
+- `kind` is `"session"` for a person who signed in. Check it before an action that only the person may do (password, new tokens). `method` is a label without effect.
+- `accessTtl`, `refresh.ttl`, `rotationGraceMs`: `NaN` (a missing variable) and values out of range throw `INVALID_CONFIG`.
 
-Reference docs: https://aooth.moost.org. Source: https://github.com/moostjs/aoothjs/tree/main/packages/auth.
+## End sessions
+
+| To end                 | Call                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| this session           | `revokeSession(userId, sessionId)`                                                                                              |
+| all others             | `revokeOtherSessions(userId, sessionId)`                                                                                        |
+| everything             | `revokeAllForUser(userId)`; `issue()` right after it works                                                                      |
+| the session of a token | `revokeSessionOf(token)`: an access or refresh token, also one that was replaced. With JWT and encrypted tokens only this token |
+| one token              | `revoke(token)`. Not a sign-out: the rest of the session lives                                                                  |
+
+- Take `userId` from the session of the caller, never from the request.
+- `revokeOtherSessions()` and `revokeAllForUser()` also end personal access tokens and tokens of other apps. To keep those, loop over `listSessions(userId)` and end each.
+- **With JWT and encrypted tokens** `revokeSession()` and `revokeOtherSessions()` do nothing, and `revokeAllForUser()` works only on this instance until it restarts: [auth-stores.md](auth-stores.md#what-ends-when). `auth.canEnumerateSessions` tells.
+
+## List sessions
+
+`listSessions(userId, { kind?, enrich? })` → `{ sessionId, userId, createdAt, expiresAt, lastSeenAt?, metadata?, kind? }[]`. Without `kind` only sign-ins; a name, a list, or `"*"`. `enrich(session)` may add `device`, `browser`, `os`, `location`, `geo` from `metadata`. `trackLastSeen: "refresh"` keeps `lastSeenAt` for free, `"validate"` costs a write per request. Metadata needs a column in a database. An own `sessionId` for `issue()` must be a UUIDv7.
+
+## Refresh
+
+| Option of `refresh`                     | Default     |                                                                                                                                                         |
+| --------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ttl`                                   | required    |                                                                                                                                                         |
+| `rotation`                              | `"sliding"` | `"sliding"`: ends after `ttl` without a visit. `"always"`: ends `ttl` after the sign-in. `"none"`: the refresh token stays, a stolen one is not noticed |
+| `rotationGraceMs`                       | `30_000`    | how long an old token gets **the same pair** again (two tabs, a lost answer). Five minutes for phones and installed web apps. `0`: no second use        |
+| `reuseResponse`                         | `"session"` | what ends when an old token comes too late (`REFRESH_REUSE_DETECTED`); `"user"`: all sessions                                                           |
+| `onRotationReuse`, `onRotationGraceHit` | none        | for your log. They cannot stop anything                                                                                                                 |
+
+## Tokens for scripts and command line tools
+
+```ts
+const DAY = 24 * 60 * 60_000;
+
+// a personal access token: show it once
+const pat = await auth.issue("ana-id", {
+  kind: "pat",
+  ttl: 90 * DAY,
+  refresh: false,
+  metadata: { label: "Export script" },
+});
+// a CLI session with a fixed end after 90 days
+const cli = await auth.issue("ana-id", {
+  kind: "cli-session",
+  ttl: 60 * 60_000,
+  refresh: { ttl: 90 * DAY },
+});
+```
+
+- **Such a token can do everything that its user can.** Fewer rights: [scopes.md](scopes.md#tokens-with-fewer-rights).
+- A database store needs the metadata column for `kind` and own lifetimes, else `INVALID_CONFIG`.
+- `tokens.generate: () => "shop_" + randomBytes(32).toString("base64url")` gives a prefix for secret scanners. At least 128 random bits.
+- On the bundled routes such a token cannot change the password, manage the second factor or connect provider accounts (`403 AOOTH_SESSION_REQUIRED`), but can list and end the sessions of the user.
+- Bundled kinds: `"cli-session"`, `"dynamic-session"` (connectors), `"oauth-client"` (other apps without a kind).
+
+## Limit sessions
+
+`maxConcurrent: 3, onLimit: "reject"` throws `MAX_CONCURRENT_REACHED` with `details: { userId, limit, active }`; `"evict-oldest"` ends the first. Only sign-ins count. Not exact for sign-ins at the same moment. No effect with JWT and encrypted tokens. In a Moost app use the limit of the sign-in flow (`resolveSessionPolicy`) and not both.
+
+## Errors
+
+`AuthError` with `type`: `INVALID_TOKEN`, `REFRESH_REUSE_DETECTED` (`401`, delete the cookies), `MAX_CONCURRENT_REACHED` (`409`), `STATELESS_OPERATION_UNSUPPORTED`, `INVALID_CONFIG` (`500`, fix the set-up). Do not tell the client which one.
+
+A complete server without Moost, with cookies: <https://aooth.moost.org/auth/plain-node>.

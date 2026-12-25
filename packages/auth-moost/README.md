@@ -1,13 +1,13 @@
 <p align="center">
   <a href="https://aooth.moost.org">
-    <img src="https://aooth.moost.org/logo.svg" alt="aoothjs" width="120" />
+    <img src="https://aooth.moost.org/logo.svg" alt="Aooth" width="120" />
   </a>
 </p>
 
 <h1 align="center">@aooth/auth-moost</h1>
 
 <p align="center">
-  Moost integration for <code>@aooth/auth</code> — <code>AuthGuard</code> interceptor, <code>useAuth()</code> composable, REST endpoints (<code>/auth/*</code>), and login / recovery / invite workflows driven by typed <code>.as</code> forms.
+  Sign-in for <a href="https://moost.org">Moost</a> apps: the guard, the <code>/auth</code> routes, complete sign-in flows with second factor, recovery and invites, rate limits, and the sign-in for other apps.
 </p>
 
 <p align="center">
@@ -19,21 +19,24 @@
 ## Install
 
 ```bash
-pnpm add @aooth/auth-moost @aooth/auth @aooth/user
+npm install @aooth/auth-moost @aooth/auth @aooth/user
 ```
+
+Your app also needs Moost and Atscript, and with pnpm four more packages: `pnpm add @wooksjs/event-core @wooksjs/event-http @wooksjs/http-body @uniqu/core`. [Installation](https://aooth.moost.org/guide/installation) has all of it, and the build set-up.
+
+Start with the [Quick Start](https://aooth.moost.org/guide/quick-start): it has the complete code of a small app.
 
 ## Documentation
 
-Full docs, API reference, and recipes: **https://aooth.moost.org/moost/**
-
-- [Setup](https://aooth.moost.org/moost/setup)
-- [Config](https://aooth.moost.org/moost/config)
-- [Auth guard](https://aooth.moost.org/moost/auth-guard)
-- [Controllers](https://aooth.moost.org/moost/controllers)
-- [Decorators](https://aooth.moost.org/moost/decorators)
-- [Workflows (login / recovery / invite)](https://aooth.moost.org/moost/workflows)
-- [Audit](https://aooth.moost.org/moost/audit)
-- [API reference](https://aooth.moost.org/api/auth-moost)
+- [Wire the app](https://aooth.moost.org/moost/setup)
+- [Options](https://aooth.moost.org/moost/config)
+- [The guard](https://aooth.moost.org/moost/auth-guard)
+- [Routes](https://aooth.moost.org/moost/controllers)
+- [Sign-in flows](https://aooth.moost.org/moost/workflows)
+- [Invites](https://aooth.moost.org/moost/invites)
+- [Sign in with Google](https://aooth.moost.org/moost/oauth)
+- [Sign-in for other apps](https://aooth.moost.org/moost/authorization-server)
+- [API](https://aooth.moost.org/api/auth-moost)
 
 ## License
 

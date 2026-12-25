@@ -117,6 +117,8 @@ app.applyGlobalInterceptors(
 
 A request without `Origin` passes, because it does not come from a page in a browser: apps and scripts send none. Remove the paths in `openPaths` that you do not use. The first two belong to the [sign-in for other apps](./authorization-server), the third to Apple.
 
+A WebSocket starts with a `GET`, which this check lets through. Compare the `Origin` [in the upgrade route](./auth-guard#websocket).
+
 A client that sends only the `Authorization` header is not affected by CSRF.
 
 ## Next steps
