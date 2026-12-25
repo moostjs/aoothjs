@@ -112,13 +112,15 @@ export class CredentialStoreJwt<
     this.clock = opts.clock ?? defaultClock;
 
     if (HS_ALGS.has(this.algorithm)) {
-      if (opts.secret == null) {
+      const { secret } = opts;
+      // A `CryptoKey` has no length to look at.
+      if (secret == null || secret === "" || (secret instanceof Uint8Array && !secret.length)) {
         throw new AuthError(
           "INVALID_CONFIG",
-          `Algorithm ${this.algorithm} requires a 'secret' option`,
+          `Algorithm ${this.algorithm} requires a non-empty 'secret' option`,
         );
       }
-      const key = normalizeSecret(opts.secret);
+      const key = normalizeSecret(secret);
       this.signingKey = key;
       this.verifyingKey = key;
     } else {

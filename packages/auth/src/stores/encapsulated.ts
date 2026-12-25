@@ -71,8 +71,11 @@ export class CredentialStoreEncapsulated<
   private readonly epochs = new Map<string, number>();
 
   constructor(opts: CredentialStoreEncapsulatedOptions) {
-    if (opts.secret == null) {
-      throw new AuthError("INVALID_CONFIG", "CredentialStoreEncapsulated requires a 'secret'");
+    if (!opts.secret?.length) {
+      throw new AuthError(
+        "INVALID_CONFIG",
+        "CredentialStoreEncapsulated requires a non-empty 'secret'",
+      );
     }
     this.key = deriveKey(opts.secret);
     this.denylist = opts.denylist;
