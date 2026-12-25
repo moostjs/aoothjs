@@ -14,16 +14,17 @@ Times are in milliseconds, `0` means never. "Secret" fields must never leave the
 
 ## At the top
 
-| Field            | Meaning                                                                                                             | May be shown                        |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `id`             | Never changes. Sessions, permissions and your own tables point to it                                                | yes                                 |
-| `username`       | A [login name](./find-users), unique                                                                                | to others only if your app wants it |
-| `version`        | [Goes up with each write](https://db.atscript.dev/api/versioning). The store writes it                              | yes                                 |
-| `password`       | [below](#password)                                                                                                  | no                                  |
-| `account`        | [below](#account)                                                                                                   | parts, to administrators            |
-| `mfa`            | [below](#mfa)                                                                                                       | with `getAvailableMfaMethods()`     |
-| `trustedDevices` | [Trusted devices](./trusted-devices): `token`, `ip?`, `issuedAt`, `expiresAt`, `name?`. Missing when there are none | without `token`                     |
-| `seenDevices`    | [Known devices](./trusted-devices#seen-devices), the same fields                                                    | without `token`                     |
+| Field            | Meaning                                                                                                                                                        | May be shown                        |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `id`             | Never changes. Sessions, permissions and your own tables point to it                                                                                           | yes                                 |
+| `username`       | A [login name](./find-users), unique                                                                                                                           | to others only if your app wants it |
+| `version`        | [Goes up with each write](https://db.atscript.dev/api/versioning). The store writes it                                                                         | yes                                 |
+| `password`       | [below](#password)                                                                                                                                             | no                                  |
+| `account`        | [below](#account)                                                                                                                                              | parts, to administrators            |
+| `mfa`            | [below](#mfa)                                                                                                                                                  | with `getAvailableMfaMethods()`     |
+| `passkeys`       | [Passkeys](./passkeys): `id`, `publicKey`, `alg`, `signCount`, `backedUp`, `transports?`, `name`, `createdAt`, `lastUsedAt?`. Missing when there never was one | with `listPasskeys()`               |
+| `trustedDevices` | [Trusted devices](./trusted-devices): `token`, `ip?`, `issuedAt`, `expiresAt`, `name?`. Missing when there are none                                            | without `token`                     |
+| `seenDevices`    | [Known devices](./trusted-devices#seen-devices), the same fields                                                                                               | without `token`                     |
 
 There is no email address and no phone number. Add the columns that you need, and [mark them as login names](/guide/atscript-db#email-and-phone).
 
@@ -60,13 +61,13 @@ The last six are missing when they are not set. The flows write the ones for inv
 | Field           | Meaning                                                                                    |
 | --------------- | ------------------------------------------------------------------------------------------ |
 | `methods`       | The second factors. Each has `name`, `confirmed`, `value`, and `lastUsedWindow` for `totp` |
-| `defaultMethod` | The `name` of the one to offer first, or an empty text                                     |
+| `defaultMethod` | The `name` of the one to offer first, `passkey`, or an empty text                          |
 | `autoSend`      | `true`: the Moost sign-in sends the code of the default method without a click             |
 
 `value` is an address, a phone number, or for `totp` the **secret**. `name` is `totp`, `email` or `sms` in the flows. Each name exists once.
 
 ## Write to it
 
-Change your own columns with `users.update(id, { … })`. For the fields of Aooth there are methods: [passwords](./change-password), [locks](./lockout), [second factors](./mfa). They check what has to be checked, and write in one step what belongs together.
+Change your own columns with `users.update(id, { … })`. For the fields of Aooth there are methods: [passwords](./change-password), [locks](./lockout), [second factors](./mfa), [passkeys](./passkeys). They check what has to be checked, and write in one step what belongs together.
 
 The types are on the [API page](/api/user#core-record-shapes).

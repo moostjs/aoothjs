@@ -12,7 +12,7 @@
 | `@arbac.attenuate.role`, `@arbac.attenuate.attr 'name'` | columns of the session table                                                                 | a token with fewer rights ([scopes.md](scopes.md#tokens-with-fewer-rights))                                    |
 
 - With `@db.table.preferredId.uniqueIndex` on the user table and no `@arbac.userId`, the user is looked up by that column, not by the id: everybody gets no roles. Put `@arbac.userId` on `id`.
-- When you declare `password`, `account`, `mfa` or `trustedDevices` again in your model, repeat `@db.patch.strategy 'merge'`: else each sign-in overwrites the whole object.
+- When you declare `password`, `account`, `mfa`, `passkeys` or `trustedDevices` again in your model, repeat `@db.patch.strategy 'merge'`: else each sign-in overwrites the whole object.
 - Annotations of forms (`@ui.form.*`, `@wf.context.pass`): [forms.md](forms.md). `@db.*`, `@expect.*`, `@meta.*` belong to Atscript.
 
 Docs: https://aooth.moost.org/moost/atscript · https://aooth.moost.org/arbac/attenuation

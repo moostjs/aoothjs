@@ -4,7 +4,7 @@ Methods of the sign-in class. The set-up (table, outlet, `deliver()`) is in [wor
 
 ## Forgotten password
 
-`auth/recovery/flow`: address → code (`recovery-pincode`) → new password. On by default; needs `deliver()` and a column for the address, unless people sign in with it. After it all sessions end and trusted devices are forgotten.
+`auth/recovery/flow`: address → code (`recovery-pincode`) → new password. On by default; needs `deliver()` and a column for the address, unless people sign in with it. After it all sessions end and trusted devices are forgotten; passkeys and connected accounts stay.
 
 - The code goes to the **typed** address if it belongs to the account. So only proven addresses may be in the column, and no user may write it through your API.
 - `autoLoginOnRecover: true` signs in after the reset, but not when the account has or needs a second factor, or is locked.

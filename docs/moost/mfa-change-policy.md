@@ -35,6 +35,8 @@ Nobody is locked out, and nobody gets in with the password alone. This is what u
 Users who only have SMS need one more code by SMS. Remove it from [`deliver()`](./flow-setup#deliver) only when nobody has it as the only factor.
 :::
 
+A [passkey](./passkeys) is dropped in the same way, but signing in **with** it stays possible while the button is there.
+
 A [trusted device](./devices) does not replace the setup. An empty list is no way to drop everything: use `mode: "disabled"`.
 
 A factor on an old address is treated in the same way, if you [tie factors to an address](./mfa-policy#pin-the-address) and the address of the user has changed.

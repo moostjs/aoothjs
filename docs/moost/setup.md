@@ -140,7 +140,7 @@ Leave out `MoostArbac`, `ArbacUserProviderToken` and `arbacAuthorizeInterceptor`
 - **A durable store for flows that wait.** Without one, the client holds the state of a half-finished sign-in, which never expires and [can be used again](./flow-setup), even after "sign out everywhere".
 - **Sessions in a database or Redis,** with `hashAtRest: true`, so that nobody can sign in with a copy of the table. See [Protect Stored Tokens](/auth/store-security).
 - **Rate limits** installed. With several instances, count in Redis: `rateLimitInterceptors({ limiter })`. See [Limit Requests](./rate-limit).
-- **One counter store for the flows,** when you have several instances: [`lockoutShadowStore`](./config#authworkflowopts). It counts wrong codes and failed sign-ins.
+- **One counter store for the flows,** when you have several instances: [`lockoutShadowStore`](./config#authworkflowopts). It counts wrong codes and failed sign-ins, and remembers used [passkey](./passkeys) answers.
 - **`trustProxy`** on `MoostHttp` when a proxy or load balancer is in front. Otherwise all users share one address, and one limit. See [Client IP Behind a Proxy](./client-ip).
 - **Cookies with `Secure`.** That is the default: check that no `secure: false` from your laptop is left. See [Cookies and CSRF](./cookies).
 - **A second factor.** Decide [who needs one](./mfa-policy), and set the secret for [trusted devices](/user/trusted-devices) if you use them.

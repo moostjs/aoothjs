@@ -71,14 +71,14 @@ These come from `/auth/trigger`, `/auth/change-password` and `/auth/add-mfa`. Af
 
 ## Sessions and provider accounts {#sessions}
 
-| Status | Code                                  | When                                                       |
-| ------ | ------------------------------------- | ---------------------------------------------------------- |
-| `400`  | `LOGOUT_OTHERS_REQUIRED`              | `DELETE /auth/sessions` without `?others=true`             |
-| `401`  | `NO_CURRENT_SESSION`                  | "all others" from a token without a session                |
-| `403`  | `AOOTH_SESSIONS_NOT_ALLOWED`          | the [sessions](./sessions#permissions) of somebody else    |
-| `404`  | `LINKED_IDENTITY_NOT_FOUND`           | this user has no such [provider account](./oauth-linking)  |
-| `404`  | `AOOTH_UNKNOWN_PROVIDER` `{provider}` | the account belongs to a provider that is no longer set up |
-| `409`  | `LAST_SIGN_IN_METHOD`                 | without this one, the user could not sign in any more      |
+| Status | Code                                  | When                                                                                                                  |
+| ------ | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `LOGOUT_OTHERS_REQUIRED`              | `DELETE /auth/sessions` without `?others=true`                                                                        |
+| `401`  | `NO_CURRENT_SESSION`                  | "all others" from a token without a session                                                                           |
+| `403`  | `AOOTH_SESSIONS_NOT_ALLOWED`          | the [sessions](./sessions#permissions) of somebody else                                                               |
+| `404`  | `LINKED_IDENTITY_NOT_FOUND`           | this user has no such [provider account](./oauth-linking)                                                             |
+| `404`  | `AOOTH_UNKNOWN_PROVIDER` `{provider}` | the account belongs to a provider that is no longer set up                                                            |
+| `409`  | `LAST_SIGN_IN_METHOD`                 | without this one, the user could not sign in any more. Also a text of [Manage MFA](./manage-mfa) for the last passkey |
 
 ## Permissions {#permissions}
 
@@ -113,7 +113,7 @@ These are no HTTP errors. They stand in a form or on the last screen, and are he
 
 | Where                        | Codes                                                                                                                                                                                                                                                                                                                                                                                        |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sign-in                      | `INVALID_CREDENTIALS`, `AOOTH_ACCOUNT_LOCKED`, `INVALID_PASSWORD`, `INCORRECT_PASSWORD`, `SESSION_LIMIT_REACHED`                                                                                                                                                                                                                                                                             |
+| Sign-in                      | `INVALID_CREDENTIALS`, `AOOTH_ACCOUNT_LOCKED`, `INVALID_PASSWORD`, `INCORRECT_PASSWORD`, `SESSION_LIMIT_REACHED`, `PASSKEY_INVALID`                                                                                                                                                                                                                                                          |
 | One-time codes               | `AOOTH_INVALID_CODE`, `AOOTH_CODE_EXPIRED`, `AOOTH_TOO_MANY_CODE_ATTEMPTS`, `AOOTH_RESEND_WAIT` `{seconds}`, `AOOTH_RESEND_WAIT_ANOTHER` `{seconds}`, `AOOTH_RESEND_WAIT_CHANNEL` `{seconds}` `{channel}`, `TOTP_RESEND_NOT_APPLICABLE`                                                                                                                                                      |
 | Addresses                    | `AOOTH_ADDRESS_REQUIRED`, `AOOTH_INVALID_EMAIL_ADDRESS`, `AOOTH_INVALID_PHONE_NUMBER`, `OTP_DISCLOSURE_EMAIL`, `OTP_DISCLOSURE_PHONE`                                                                                                                                                                                                                                                        |
 | Second factors               | `UNKNOWN_MFA_METHOD`, `AOOTH_UNKNOWN_METHOD`, `AOOTH_METHOD_UNAVAILABLE`, `AOOTH_METHOD_NOT_CHANGEABLE`, `KEEP_ONE_MFA_METHOD`, `LAST_MFA_METHOD_NOT_REMOVABLE`, `AOOTH_CHOOSE_OPTION`, `ALL_MFA_METHODS_SET_UP`, `NO_MFA_CHANGES`, `MFA_METHOD_TOTP`, `MFA_METHOD_EMAIL`, `MFA_METHOD_SMS`, `MFA_METHOD_ADDED` `{method}`, `MFA_METHOD_UPDATED` `{method}`, `MFA_METHOD_REMOVED` `{method}` |

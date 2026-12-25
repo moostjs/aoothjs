@@ -60,7 +60,7 @@ export async function useLink(kind: string, token: string) {
 - In the database: a model `@db.table 'links' export interface Link extends AoothAuthCredential {}`.
 - Send to an address of the account that the user has proven (`account.verifiedEmail`), never to the typed one. Show the same text for unknown names, and put the mail into a queue, so that the time tells nothing. Limit requests per address and per name.
 - Do not use up the link when the page opens (mail scanners do that): show a button and send the token with `POST`. Put it after `#` in the address. Build the address from your settings, never from the `Host` header.
-- A sign-in link is only the first factor: `assertCanSignIn(userId)`, check `user.mfa.methods` for a confirmed one, `recordLogin()`, then `issue()`.
+- A sign-in link is only the first factor: `assertCanSignIn(userId)`, check `user.mfa.methods` for a confirmed one and `user.passkeys`, `recordLogin()`, then `issue()`.
 - Lifetimes: sign-in 5 to 10 minutes, reset 10 to 15 minutes, confirm an address up to 24 hours.
 
 ## Password reset

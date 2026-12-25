@@ -38,7 +38,7 @@ export const users = new UserService(store, {
 - **One answer for every refusal of a sign-in.** `login()` throws `NOT_FOUND`, `INACTIVE`, `LOCKED` or `INVALID_CREDENTIALS`; a stranger may not see which one.
 - **`UserService` knows nothing about sessions.** After `setPassword`, `changePassword`, `deactivateAccount`, `deleteUser` or `lockAccount` call `auth.revokeAllForUser(id)` ([auth.md](auth.md)). The bundled flows do it.
 - `verifyPassword()` counts nothing and ignores locks: never behind a route. Use `reauthenticate()`.
-- The record has the password hash, the TOTP secret and device tokens: never send `user` or `user.mfa` to a browser.
+- The record has the password hash, the TOTP secret and device tokens: never send `user`, `user.mfa` or `user.passkeys` to a browser.
 - Delete connected provider accounts yourself: `federatedStore.deleteAllForUser(id)`.
 
 ## Methods
@@ -91,7 +91,7 @@ export async function signIn(name: unknown, password: unknown) {
 ```
 
 - Without `recordLogin: false`, `login()` writes `lastLogin` at once. Use it when a code or a new password still has to follow.
-- After a sign-in without `login()` (a link, a provider) call `assertCanSignIn(id)`, ask for the second factor if `getAvailableMfaMethods(user.mfa)` is not empty, and call `recordLogin(id)` at the end.
+- After a sign-in without `login()` (a link, a provider) call `assertCanSignIn(id)`, ask for the second factor if `getAvailableMfaMethods(user.mfa)` or `user.passkeys` has an entry, and call `recordLogin(id)` at the end.
 - Limit attempts per address too ([rate-limit.md](rate-limit.md)): the lock does not stop one password that is tried on many names.
 
 ## Locks
@@ -130,6 +130,7 @@ phone?: string
 | `INVALID_CREDENTIALS`, `MFA_INVALID`                              | 400    | `details.lockEnds` only when this try locked the account                          |
 | `MFA_NOT_CONFIGURED`, `PASSWORDS_MISMATCH`, `PASSWORD_IN_HISTORY` | 400    |                                                                                   |
 | `POLICY_VIOLATION`                                                | 422    | `details.policies`: every rule. Also for an empty password or one that is no text |
+| `PASSKEY_…`, `LAST_SIGN_IN_METHOD`                                |        | [passkeys.md](passkeys.md#in-your-own-code)                                       |
 
 In Moost, `@Intercept(userAuthErrorInterceptor)` of `@aooth/auth-moost` on a controller answers with these (`userAuthErrorToHttp(error)` for one place). Not on a route that signs in, and not globally: `404` and `403` tell who has an account.
 

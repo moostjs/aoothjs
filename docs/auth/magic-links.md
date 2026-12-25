@@ -68,7 +68,9 @@ export async function signInByLink(token: string) {
   const userId = await useLink("sign-in", token);
   if (!userId) return { error: "This link has expired" };
   const user = await users.assertCanSignIn(userId); // throws when locked or deactivated
-  if (user.mfa.methods.some((method) => method.confirmed)) return { error: "Second factor needed" };
+  if (user.passkeys?.length || user.mfa.methods.some((method) => method.confirmed)) {
+    return { error: "Second factor needed" };
+  }
   await users.recordLogin(user.id);
   return { tokens: await auth.issue(user.id) };
 }

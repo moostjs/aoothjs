@@ -107,19 +107,19 @@ Write in the mail where to disconnect it.
 
 `provider` and `subject` go into the address of the `DELETE`, encoded with `encodeURIComponent()`.
 
-**Disconnecting ends all sessions of the user**, also this one, because one of them may have come from that account. Send the user to the login page afterwards.
+**Disconnecting ends all sessions of the user**, also this one, because one of them may have come from that account. A sign-in with it that still waits at a form cannot be finished. Send the user to the login page afterwards.
 
-| Error                           | When                                                                                          |
-| ------------------------------- | --------------------------------------------------------------------------------------------- |
-| `404 LINKED_IDENTITY_NOT_FOUND` | the user has no such account                                                                  |
-| `404 AOOTH_UNKNOWN_PROVIDER`    | you have no such provider                                                                     |
-| `409 LAST_SIGN_IN_METHOD`       | it is the only one, and the user never chose a password. Let them [set one](./recovery) first |
+| Error                           | When                                                                                                                        |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `404 LINKED_IDENTITY_NOT_FOUND` | the user has no such account                                                                                                |
+| `404 AOOTH_UNKNOWN_PROVIDER`    | you have no such provider                                                                                                   |
+| `409 LAST_SIGN_IN_METHOD`       | it is the only one, the user has no [passkey](./passkeys), and never chose a password. Let them [set one](./recovery) first |
 
 The routes belong to the signed-in user and need no [permission](./arbac-authorize). Any kind of token can read the list.
 
 ## After an account was stolen {#after-a-takeover}
 
-A new password and "sign out everywhere" do **not** disconnect anything. Look at the connected accounts too, or remove them all:
+A new password and "sign out everywhere" do **not** disconnect anything, and do not remove [passkeys](./passkeys#lost-device). Look at the connected accounts too, or remove them all:
 
 ```ts
 import { accounts } from "./providers";

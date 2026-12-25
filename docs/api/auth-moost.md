@@ -427,7 +427,7 @@ interface AuditEvent {
 `@aooth/auth-moost/atscript` and `@aooth/auth-moost/atscript/models` have one model for each form of the flows. [The bundled forms](/moost/forms#forms) says what each one asks for, and how to replace it.
 
 - **Sign-in:** `LoginCredentialsForm`, `AskEmailForm`, `AskPhoneForm`, `TermsBumpForm`, `ConcurrencyLimitForm`, `MagicLinkRequestForm`, `MagicLinkConfirmForm`
-- **Second factor:** `Select2faForm`, `MfaCodeForm`, `PincodeForm`, `EnrollPickMethodForm`, `EnrollAddressForm`, `EnrollTotpQrForm`, `EnrollConfirmForm`, `ManageMfaForm`, `RemoveMfaConfirmForm`, `PasswordReauthForm`, `StepUpConfirmForm`
+- **Second factor:** `Select2faForm`, `MfaCodeForm`, `PincodeForm`, `EnrollPickMethodForm`, `EnrollAddressForm`, `EnrollTotpQrForm`, `EnrollConfirmForm`, `PasskeyCheckForm`, `EnrollPasskeyForm`, `OfferPasskeyForm`, `ManageMfaForm`, `RemoveMfaConfirmForm`, `PasswordReauthForm`, `StepUpConfirmForm`
 - **Passwords:** `SetPasswordForm`, `ChangePasswordForm`, `EmailIdentifierForm`, `RecoveryModeSelectForm`
 - **Sign-up and invites:** `SignupForm`, `SignupUsernameForm`, `InviteForm`, `InviteChooseUsernameForm`
 - **Providers and other apps:** `ProveControlForm`, `ProveControlOtpForm`, `AuthorizeConsentForm`

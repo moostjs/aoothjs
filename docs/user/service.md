@@ -84,11 +84,11 @@ export async function signIn(name: unknown, password: unknown) {
 
 `login()` takes a login name, everything else the `id`. It returns:
 
-| Field         | Meaning                                                                            |
-| ------------- | ---------------------------------------------------------------------------------- |
-| `user`        | The [whole record](./credentials), with the password hash. Do not send it anywhere |
-| `mfaRequired` | The account has a second factor. The sign-in is **not finished**                   |
-| `firstLogin`  | Nobody has signed in to this account before                                        |
+| Field         | Meaning                                                                                                    |
+| ------------- | ---------------------------------------------------------------------------------------------------------- |
+| `user`        | The [whole record](./credentials), with the password hash. Do not send it anywhere                         |
+| `mfaRequired` | The account has a second factor, or a [passkey](./passkeys#second-factor). The sign-in is **not finished** |
+| `firstLogin`  | Nobody has signed in to this account before                                                                |
 
 ::: danger One answer for every refusal
 `login()` says why it refused: `NOT_FOUND`, `INACTIVE`, `LOCKED` or `INVALID_CREDENTIALS`. That is for your log. Shown to a stranger, it tells who has an account. All four take nearly the same time.
@@ -118,7 +118,7 @@ await users.recordLogin(user.id);
 
 `recordLogin()` also sets the count of wrong tries to zero. Call it after every sign-in that does not use `login()`, such as a link in a mail. Otherwise the next one looks like the first.
 
-For such a sign-in, `assertCanSignIn(id)` does the checks without a password. It throws `NOT_FOUND`, `INACTIVE` or `LOCKED`, and returns the user. Look at `user.mfa.methods` then: `users.getAvailableMfaMethods(user.mfa)` is not empty when a second factor is due.
+For such a sign-in, `assertCanSignIn(id)` does the checks without a password. It throws `NOT_FOUND`, `INACTIVE` or `LOCKED`, and returns the user. Then ask for a second factor, if `users.getAvailableMfaMethods(user.mfa)` or `user.passkeys` has an entry.
 
 ## Change an account
 

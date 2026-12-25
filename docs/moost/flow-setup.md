@@ -203,7 +203,7 @@ super({ lockoutShadowStore: counters }, users, auth, consents);
 By default the counters are in memory, 50,000 of them. `createShadowStore(200_000)` makes a bigger one for a single process. A store of your own needs `get`, `expire` and `reset`.
 
 ::: warning Do not build this store with your own `evictLast`
-The store holds the counters for wrong codes, sent codes and links next to the locks. If a flood of made-up names can push these out, an attacker guesses codes without a limit. `createShadowStore()` and Redis keep them.
+The store holds the counters for wrong codes, sent codes and links, and the used [passkey](./passkeys) answers, next to the locks. If a flood of made-up names can push these out, an attacker guesses codes without a limit. `createShadowStore()` and Redis keep them.
 :::
 
 ## Next steps

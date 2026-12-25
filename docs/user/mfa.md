@@ -49,7 +49,7 @@ A second call after the right code throws `MFA_NOT_CONFIGURED`. When somebody cl
 
 ## Ask for the code at the sign-in {#sign-in}
 
-`login()` returns `mfaRequired: true` when the account has a confirmed method. Between the two forms your server must remember who has given the right password:
+`login()` returns `mfaRequired: true` when the account has a confirmed method or a [passkey](./passkeys#second-factor). Between the two forms your server must remember who has given the right password:
 
 ```ts
 // src/sign-in.ts

@@ -17,7 +17,7 @@ POST /auth/trigger
 | 2   | the code                | `deliver()` gets the kind `recovery-pincode`. See [One-Time Codes](./codes) for the limits                     |
 | 3   | "Reset your password"   | the new password, twice, checked by [your rules](/user/policy). Open [consents](./consents) are asked here too |
 
-After that all sessions of the user end, and all [trusted devices](./devices) are forgotten. The user reads "Password updated. Redirecting to sign-in…", and goes to `loginUrl`.
+After that all sessions of the user end, and all [trusted devices](./devices) are forgotten. [Passkeys](./passkeys#lost-device) and [connected accounts](./oauth-linking) stay. The user reads "Password updated. Redirecting to sign-in…", and goes to `loginUrl`.
 
 The whole thing by [link](./magic-link-flow) instead of a code is one method. Each form waits an hour ([`recoveryStateTtlMs`](./config#codes-and-links)). A wrong code does not make it longer.
 

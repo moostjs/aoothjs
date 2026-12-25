@@ -49,7 +49,7 @@ Pass one policy to both: `new FederatedLoginService({ users, federated, policy: 
 | `needs-link`                       | `candidateUserId`: ask for a proof, then `linkIdentity({ provider, subject, userId, profile })`, with `userId` from the session |
 | `denied`                           | unknown, and `allowSignup` is `false`                                                                                           |
 
-- **It does not look at the account:** no lock, no `deactivated`, no second factor. Without Moost call `users.assertCanSignIn(userId)` and check `user.mfa.methods` before `auth.issue()`.
+- **It does not look at the account:** no lock, no `deactivated`, no second factor. Without Moost call `users.assertCanSignIn(userId)` and check `user.mfa.methods` and `user.passkeys` before `auth.issue()`.
 - `prepare: () => ({ roles: [] })` returns the columns of a new account; it runs before the row is written.
 - Stores: `FederatedIdentityStoreAtscriptDb` (`@aooth/user/atscript-db`), `FederatedIdentityStoreMemory` for tests. Deleting a user does not delete the rows: `deleteAllForUser(userId)`.
 

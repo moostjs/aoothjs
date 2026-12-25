@@ -206,6 +206,10 @@ linkIdentity(params: {
 
 Connects a provider account with a user. It throws a `UserAuthError` of the type `ALREADY_EXISTS` when it belongs to somebody else. Take `userId` from the session, never from the request.
 
+### `hasIdentity(userId)`, `isLinked({ provider, subject, userId })` {#linked}
+
+Whether the user has any provider account, or exactly this one.
+
 The stores are in [`@aooth/user`](./user#federated-identity-store).
 
 ## The policy {#federatedpolicy}

@@ -87,7 +87,23 @@ class UserService<T extends object = object> {
 | `setMfaAutoSend(id, value)`            | Whether the code goes out without a click                                                                                             |                                                                              |
 | `getAvailableMfaMethods(user.mfa)`     | Not async. The confirmed ones as [`MfaMethodInfo`](#mfa-types), with a masked address                                                 | nothing                                                                      |
 
-The first confirmed method of an account drops its trusted devices.
+The first confirmed method of an account drops its trusted devices, and so does the first passkey. `setDefaultMfaMethod(id, "passkey")` offers the passkeys first.
+
+### Passkeys {#passkeys}
+
+They need the option `passkeys`; without it the first four throw an `Error`. Guide: [Passkeys](/user/passkeys). Types: [below](#passkey-types).
+
+| Method                                                               | Does                                                                                                                                         | Throws                                                                                 |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `passkeyAddOptions(id)`                                              | Starts an add. Returns `{ options, challenge }`                                                                                              | `PASSKEY_LIMIT_REACHED`                                                                |
+| `addPasskey(id, { response, challenge, uses, name })`                | Checks the answer and adds the passkey. Returns a `PasskeyInfo`. For an invited account the request counts only while its invite is the same | `PASSKEY_INVALID`, `PASSKEY_EXPIRED`, `PASSKEY_ALREADY_ADDED`, `PASSKEY_LIMIT_REACHED` |
+| `passkeyLoginOptions(id?)`                                           | Starts a sign-in with any passkey, or with one of this user. Returns `{ options, challenge }`                                                | `PASSKEY_NOT_FOUND` when the user has none                                             |
+| `loginWithPasskey({ response, challenge, uses }, { recordLogin? }?)` | Checks the answer and the account, and notes the sign-in. Returns a `PasskeyLoginResult`. A refused passkey does not count towards the lock  | `PASSKEY_INVALID`, `PASSKEY_EXPIRED`, `INACTIVE`, `LOCKED`                             |
+| `listPasskeys(id)`                                                   | The passkeys as `PasskeyInfo[]`, the oldest first                                                                                            |                                                                                        |
+| `renamePasskey(id, passkeyId, name)`                                 | Gives it another name                                                                                                                        | `PASSKEY_NOT_FOUND`                                                                    |
+| `removePasskey(id, passkeyId, { hasOtherSignIn?, unless? }?)`        | Removes it. `false` when there is none, or when `unless(user)` returns `true` in the same write                                              | `LAST_SIGN_IN_METHOD`                                                                  |
+
+`MAX_PASSKEYS` is 20, the most that an account can have.
 
 ### Devices {#devices}
 
@@ -130,6 +146,7 @@ The [invite flow](/moost/invites) calls these. In your own code you need only th
 | `password`           | `PasswordConfig`                             | see below                                                                                                                 |
 | `lockout`            | `LockoutConfig`: `{ threshold?, duration? }` | 10 tries, 15 minutes. If you pass an object, each missing field is `0`: `threshold: 0` is off, `duration: 0` does not end |
 | `deviceTrust.secret` | `string`                                     | not set. Signs the tokens of [devices](#devices)                                                                          |
+| `passkeys`           | `{ rpId, rpName, origins }`                  | not set: no [passkeys](/moost/passkeys#set-up). A wrong value is an `Error` at the start                                  |
 | `emailField`         | `string`                                     | the one that the store has found. Your [email column](/user/find-users#email-field)                                       |
 | `clock`              | `() => number`                               | `Date.now`                                                                                                                |
 
@@ -302,6 +319,7 @@ interface UserCredentials {
   password: PasswordData;
   account: AccountData;
   mfa: MfaData;
+  passkeys?: PasskeyRecord[];
   trustedDevices?: TrustedDeviceRecord[];
   seenDevices?: TrustedDeviceRecord[];
 }
@@ -390,6 +408,39 @@ interface TransferablePolicy {
   params?: PasswordPolicyParams;
 }
 ```
+
+### Passkeys {#passkey-types}
+
+```ts
+interface PasskeyInfo {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastUsedAt?: number;
+  synced: boolean; // saved in an account, not only on one device
+}
+interface PasskeyRequest<TOptions> {
+  options: TOptions; // for the browser: PasskeyAddOptions or PasskeyLoginOptions
+  challenge: PasskeyChallenge; // stays on the server
+}
+interface PasskeyChallenge {
+  value: string;
+  purpose: "add" | "login";
+  userId?: string; // missing: any account may answer
+  inviteNonce?: string;
+  expiresAt: number;
+}
+interface PasskeyUseCounter {
+  hit(key: string, ttlMs: number): Promise<number>; // a RateLimitStore
+}
+interface PasskeyLoginResult<T extends object = object> extends LoginResult<T> {
+  mfaRequired: false;
+  passkey: PasskeyInfo;
+  signCountWentBack: boolean; // may mean a copy. Also logged as a warning
+}
+```
+
+`PasskeyRecord` is a [row of the column `passkeys`](/user/credentials). `PasskeyAnswer` is what `loginWithPasskey()` takes, `PasskeyConfig` the option, `PasskeyDescriptor` an entry of the lists in the options, and `PasskeyInvalidReason` the texts of `details.reason`.
 
 ### Second factors {#mfa-types}
 

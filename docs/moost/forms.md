@@ -125,6 +125,9 @@ All come from `@aooth/auth-moost/atscript/models`. The slot is the name in `form
 | `enrollAddress`                   | `EnrollAddressForm`                                           | the email address or phone number                                               |
 | `enrollTotpQr`                    | `EnrollTotpQrForm`                                            | shows the QR code                                                               |
 | `enrollConfirm`                   | `EnrollConfirmForm`                                           | the first code                                                                  |
+| `passkeyCheck`                    | `PasskeyCheckForm`                                            | a passkey of the account                                                        |
+| `enrollPasskey`                   | `EnrollPasskeyForm`                                           | a new passkey, and its name                                                     |
+| `offerPasskey`                    | `OfferPasskeyForm`                                            | a new passkey, or "Not now"                                                     |
 | **Manage MFA**                    |                                                               |                                                                                 |
 | `manageMfa`                       | `ManageMfaForm`                                               | add, change or remove a method                                                  |
 | `removeMfaConfirm`                | `RemoveMfaConfirmForm`                                        | confirm the removal                                                             |
