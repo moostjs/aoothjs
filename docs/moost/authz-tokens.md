@@ -97,7 +97,7 @@ grant_type=authorization_code&code=050777bf-…&code_verifier=dBjftJeZ…&client
 - **What an app gets was fixed at `/auth/authorize`.** Nothing that it sends here can change it. A new policy counts for the next sign-in.
 - **A code is used up at the first try,** also when the secret or the `code_verifier` was wrong.
 - **PKCE with `S256` is required** for every app.
-- The account is checked: a user who was deactivated or deleted since the click gets `invalid_grant`. In a subclass of `AuthorizeController` with a constructor of its own, pass `users` on to `super()`, or this check is gone. Better have no constructor.
+- The account is checked: a user who was deactivated, deleted or [locked by you](/user/lockout#lock-by-hand) since the click gets `invalid_grant`. A lock after wrong passwords does not count here, because a stranger can cause it. In a subclass of `AuthorizeController` with a constructor of its own, pass `users` on to `super()`, or this check is gone. Better have no constructor.
 
 ## Refresh tokens for apps {#refresh-token-grant}
 

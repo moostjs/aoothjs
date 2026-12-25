@@ -59,7 +59,9 @@ export async function unlock(id: string) {
 
 Without the third argument the lock does not end. To end the sessions as well, call `auth.revokeAllForUser(id)`.
 
-To show the state on a page for administrators, call `getLockStatus(user.account)`. It returns `{ locked, expired, reason, lockEnds }`. With `expired: true` the time is over, and the next sign-in lifts the lock.
+To show the state on a page for administrators, call `getLockStatus(user.account)`. It returns `{ locked, expired, byAttempts, reason, lockEnds }`. With `expired: true` the time is over, and the next sign-in lifts the lock. `byAttempts` is `true` after too many wrong passwords or codes, and `false` for `lockAccount()`.
+
+To close an account for longer, call `deactivateAccount(id)` instead, and end the sessions too.
 
 ## Other numbers for some accounts {#per-call}
 

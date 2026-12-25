@@ -285,7 +285,7 @@ export class ShopAuthorizeController extends AuthorizeController {
 
 ## Errors of `/auth/token`
 
-`{ "error": "…" }`: `invalid_grant` (`400`: code or refresh token unknown, used, expired, of another app; account not active), `invalid_client` (`401`: wrong secret, or a `client_id` for the code of a command line tool), `invalid_request`, `unsupported_grant_type`, `invalid_target` (another `resource`), `server_error` (`500`: no signer). A code is used up at the first try. `/auth/authorize` answers `400` without a reason until the policy has accepted the app.
+`{ "error": "…" }`: `invalid_grant` (`400`: code or refresh token unknown, used, expired, of another app; account not active; for a code also: account locked with `lockAccount()`), `invalid_client` (`401`: wrong secret, or a `client_id` for the code of a command line tool), `invalid_request`, `unsupported_grant_type`, `invalid_target` (another `resource`), `server_error` (`500`: no signer). A code is used up at the first try. `/auth/authorize` answers `400` without a reason until the policy has accepted the app.
 
 `resource` is kept and compared, but does not limit the token to that server: check `kind` and scope.
 

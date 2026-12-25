@@ -312,6 +312,8 @@ export interface LockStatus {
   locked: boolean;
   /** True when lock has a non-zero lockEnds that is in the past */
   expired: boolean;
+  /** True for a lock of too many failed attempts, which a stranger can cause; false for `lockAccount()`. */
+  byAttempts: boolean;
   reason: string;
   lockEnds: number;
 }

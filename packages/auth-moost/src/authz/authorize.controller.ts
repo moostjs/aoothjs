@@ -434,9 +434,9 @@ export class AuthorizeController {
       signing = { signer, audience };
     }
 
-    // The account may be gone or deactivated since it consented.
+    // The account may be gone, deactivated or locked by hand since it consented.
     try {
-      await assertAccountActive(this.users, row.userId);
+      await assertAccountActive(this.users, row.userId, { newSession: true });
     } catch (err) {
       return this.invalidGrant(err);
     }
