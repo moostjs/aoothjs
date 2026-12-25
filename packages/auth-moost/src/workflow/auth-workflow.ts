@@ -8415,6 +8415,7 @@ export class AuthWorkflow {
       return undefined;
     }
     ctx.subject = user.id; // before the guards resolve (they may read it)
+    this.limitProvenRun(ctx);
     // A link proves the inbox, not the password policy: an initial or expired
     // password must be changed, exactly as after a password sign-in.
     const guardsResult = this.resolveGuards(ctx);

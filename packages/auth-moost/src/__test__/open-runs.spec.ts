@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { ConsentStore } from "../consent.store";
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
 import { googleProfile, prepareFederatedApp } from "./federated-utils";
-import { type FlowResponse, FlowWorkflow, type PrepareFlowOpts } from "./flow-utils";
+import { CLICK, type FlowResponse, FlowWorkflow, type PrepareFlowOpts } from "./flow-utils";
 import {
   addPasskey,
   answer,
@@ -33,6 +33,9 @@ let ensureEmail: boolean;
 @Injectable()
 @Controller()
 class OpenRunWorkflow extends PasskeyWorkflow {
+  protected override resolveAlternateCredentials(ctx: AuthWfCtx) {
+    return { ...(super.resolveAlternateCredentials(ctx) as object), magicLink: true } as never;
+  }
   protected override resolveEnrollment(_ctx: AuthWfCtx) {
     return { ensureEmail, ensurePhone: false };
   }
@@ -77,6 +80,14 @@ async function boot(opts: PrepareFlowOpts = {}) {
     app.idp.setProfile("code", googleProfile());
     return app.callback(await app.beginSignIn(), "code");
   };
+  const withLink = async () => {
+    await app.users.setVerifiedEmail(id, "ann@x.example");
+    const form = await app.start("auth/login/flow");
+    const ask = await app.submit(form.body.wfs, { action: "magicLink" });
+    await app.submit(ask.body.wfs, { formData: { identifier: "ann" } });
+    const opened = await app.submit(app.emails.at(-1)!.token);
+    return app.submit(opened.body.wfs, CLICK);
+  };
   /** With the password, past the setup of a second factor. */
   const withPassword = async () => {
     const setup = await app.login("ann", PASSWORD);
@@ -85,7 +96,7 @@ async function boot(opts: PrepareFlowOpts = {}) {
   };
   const addTotp = () => app.users.addMfaMethod(id, { name: "totp", value: TOTP, confirmed: true });
   const sessions = async () => (await app.auth.listSessions(id)).length;
-  return { app, id, device, withPasskey, withProvider, withPassword, addTotp, sessions };
+  return { app, id, device, withPasskey, withProvider, withLink, withPassword, addTotp, sessions };
 }
 type Kit = Awaited<ReturnType<typeof boot>>;
 
@@ -163,12 +174,13 @@ describe("a sign-in left open, and what it stood on is gone", () => {
 });
 
 describe("a run in which somebody has proven something ends after 24 hours", () => {
-  const ways = ["withPasskey", "withProvider", "withPassword"] as const;
+  const ways = ["withPasskey", "withProvider", "withLink", "withPassword"] as const;
   it.each(ways.flatMap((way) => [[way, "durable"] as const, [way, "encapsulated"] as const]))(
     "%s, %s state",
     async (way, storeMode) => {
       askForTerms();
-      if (way === "withProvider") knobs.policy = { mode: "disabled", availableTransports: [] };
+      if (way === "withProvider" || way === "withLink")
+        knobs.policy = { mode: "disabled", availableTransports: [] };
       const kit = await boot({ storeMode });
       const early = await kit[way]();
       expect(formOf(early)).toBe("TermsBumpForm");

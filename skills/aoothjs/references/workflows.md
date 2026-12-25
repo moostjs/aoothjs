@@ -170,14 +170,14 @@ POST /auth/trigger   { "wfs": "…", "input": { "formData": { "username": "ana",
 - `context.public.pincode.notSent` in place of `sentTo`: no code went out. Show it.
 - Forms with only a button (`authzConsent`, `concurrencyLimit`, `magicLinkConfirm`, `removeMfaConfirm`, `stepUpConfirm`): send `{ "formData": { "confirmed": "yes" } }`. With `{}` the same form comes again, without an error text. `<AsWfForm>` does it for you.
 
-| The run waits at                                                   | It ends after                                        |
-| ------------------------------------------------------------------ | ---------------------------------------------------- |
-| the first form (state in the token)                                | never, or `wfStateEncapsulatedTtlMs()`               |
-| a form of the recovery after the address                           | `recoveryStateTtlMs`; a wrong code does not renew it |
-| a sign-in or recovery link                                         | `magicLinkTtlMs`                                     |
-| an invite link and its forms up to the password                    | 7 days after it was sent                             |
-| everything else in the table                                       | `defaultTtl`                                         |
-| any form after the first proof (password, code, passkey, provider) | 24 h after that proof at the latest; no option       |
+| The run waits at                                                         | It ends after                                        |
+| ------------------------------------------------------------------------ | ---------------------------------------------------- |
+| the first form (state in the token)                                      | never, or `wfStateEncapsulatedTtlMs()`               |
+| a form of the recovery after the address                                 | `recoveryStateTtlMs`; a wrong code does not renew it |
+| a sign-in or recovery link                                               | `magicLinkTtlMs`                                     |
+| an invite link and its forms up to the password                          | 7 days after it was sent                             |
+| everything else in the table                                             | `defaultTtl`                                         |
+| any form after the first proof (password, link, code, passkey, provider) | 24 h after that proof at the latest; no option       |
 
 Expired rows stay in the table: delete them with a job.
 

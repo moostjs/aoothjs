@@ -47,7 +47,7 @@ In a step of your own that checks a secret, call [`renewStateToken()`](./custom-
 | each form of a [recovery](./recovery), after the address was sent                           | after an hour, `recoveryStateTtlMs`. A wrong code does not start it again, a reload does                            |
 | a [sign-in or recovery link](./magic-link-flow), and its form "Continue as …"               | after 15 minutes, `magicLinkTtlMs`                                                                                  |
 | everything else in your table: second factor, terms, sign-up, profile pages, your own flows | after the [`defaultTtl`](https://moost.org/wf/state#how-long-a-run-can-wait) that you give to `HandleStateStrategy` |
-| any form after the first proof: a password, a code, a passkey, a provider                   | 24 hours after that proof at the latest. The next form does not start it again                                      |
+| any form after the first proof: a password, a link, a code, a passkey, a provider           | 24 hours after that proof at the latest. The next form does not start it again                                      |
 | a form whose state the client holds, before that                                            | never                                                                                                               |
 
 ::: warning Give `defaultTtl`
