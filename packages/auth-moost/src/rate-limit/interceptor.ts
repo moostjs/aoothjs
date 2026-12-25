@@ -321,10 +321,19 @@ export function rateLimitInterceptors(opts?: RateLimitInterceptorOptions): TInte
     answerDecision(decision, headers, emitHeaders, ctx);
   };
 
-  return [
+  const pair = [
     defineBeforeInterceptor(() => evaluate("pre"), TInterceptorPriority.BEFORE_GUARD),
     defineBeforeInterceptor(() => evaluate("post"), TInterceptorPriority.AFTER_GUARD),
   ];
+  for (const def of pair) madeHere.add(def);
+  return pair;
+}
+
+const madeHere = new WeakSet<object>();
+
+/** Internal: whether `handler` is one of a {@link rateLimitInterceptors} pair. */
+export function isRateLimitInterceptor(handler: object): boolean {
+  return madeHere.has(handler);
 }
 
 async function resolveSubject(

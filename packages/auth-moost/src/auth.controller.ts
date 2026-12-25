@@ -7,7 +7,9 @@ import { Body, Get, HttpError, Post, Query } from "@moostjs/event-http";
 import {
   Controller,
   HandlerPaths,
+  InjectMoost,
   InjectMoostLogger,
+  Moost,
   MoostInit,
   Optional,
   type TConsoleBase,
@@ -18,6 +20,7 @@ import { resolveRefreshToken, useAuth } from "./auth.composables";
 import { Public } from "./auth.decorator";
 import { normalizeCookiePath, RefreshCookiePathHolder } from "./auth.route";
 import { RateLimit } from "./rate-limit/decorator";
+import { warnUnenforcedRateLimits } from "./rate-limit/start-check";
 import { assertAccountActive } from "./account-guard";
 import type {
   AuthLoginResponse,
@@ -118,6 +121,15 @@ export class AuthController {
     // `invitePostRedemption` returns 500.
     @Optional() protected readonly users?: UserService,
   ) {}
+
+  /** Warn at the start of an app whose `@RateLimit` routes nothing limits. */
+  @MoostInit()
+  checkRateLimits(
+    @InjectMoost() app: Moost,
+    @InjectMoostLogger("aooth:auth") logger: TConsoleBase,
+  ): void {
+    warnUnenforcedRateLimits(app, logger);
+  }
 
   /**
    * Scope the refresh cookie to this controller's REAL mounted route, resolved
