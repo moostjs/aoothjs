@@ -29,12 +29,30 @@ export function isSafeRelativeRedirect(target: string | undefined): target is st
   return true;
 }
 
+/** Whether `target` is a route below `routes`, however it is written. */
+function leadsInto(target: string, routes: string): boolean {
+  const { pathname } = new URL(target, "http://localhost"); // without `/../`
+  const path = pathname.replace(/%[\da-f]{2}/gi, (code) =>
+    String.fromCharCode(Number.parseInt(code.slice(1), 16)),
+  );
+  const below = `/${routes}/`.replace(/\/+/g, "/").toLowerCase();
+  return `${path}/`.replace(/\/+/g, "/").toLowerCase().includes(below);
+}
+
 /**
  * Return `requested` when it is a safe same-origin relative redirect, else
- * `fallback`. Used at `/start` (before signing) and re-checked in
+ * `fallback`. Never a route of the `OAuthController` (`ownRoutes`, its prefix):
+ * a sign-in that goes on to `/:provider/link` would connect an account that the
+ * user did not ask for. Used at `/start` (before signing) and re-checked in
  * `oauth-exchange` (before honoring) — defense in depth around the signed
  * round-trip.
  */
-export function resolveOAuthRedirect(requested: string | undefined, fallback: string): string {
-  return isSafeRelativeRedirect(requested) ? requested : fallback;
+export function resolveOAuthRedirect(
+  requested: string | undefined,
+  fallback: string,
+  ownRoutes = "auth/oauth",
+): string {
+  return isSafeRelativeRedirect(requested) && !leadsInto(requested, ownRoutes)
+    ? requested
+    : fallback;
 }

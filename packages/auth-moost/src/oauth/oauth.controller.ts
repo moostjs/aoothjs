@@ -4,7 +4,7 @@ import { FederatedIdentityStore, UserService, type FederatedIdentity } from "@ao
 import { Body, Delete, Get, Post, Query } from "@moostjs/event-http";
 import { current, useLogger } from "@wooksjs/event-core";
 import { useResponse } from "@wooksjs/event-http";
-import { Controller, Inject, Param } from "moost";
+import { Controller, Inject, Param, useControllerContext } from "moost";
 
 import { requireSessionUserId, useAuth } from "../auth.composables";
 import { Public } from "../auth.decorator";
@@ -88,6 +88,9 @@ export class OAuthController {
    * domain and a provider that cannot be reached get the same answer. Whoever
    * tries a domain still learns whether it is known: override this method to
    * close the route.
+   *
+   * Whoever is signed in goes straight to `redirect`: any page can lead a
+   * browser here, and must not replace the session by one of its own choice.
    */
   @Get("start")
   @Public()
@@ -97,15 +100,26 @@ export class OAuthController {
     @Query("authz") authz: string | undefined,
   ): Promise<string> {
     const provider = this.registry.forEmailDomain(domain ?? "");
-    try {
-      if (provider) return await this.begin(provider.id, redirect, undefined, authz);
-    } catch (err) {
-      useLogger("aooth:auth", current()).error(`Sign-in with "${provider?.id}" cannot start`, err);
+    let target = `${this.loginPath()}?error=oauth`;
+    if (provider && !authz && useAuth().isAuthenticated()) {
+      target = this.screenRedirect(redirect);
+    } else if (provider) {
+      try {
+        return await this.begin(provider.id, redirect, undefined, authz);
+      } catch (err) {
+        useLogger("aooth:auth", current()).error(`Sign-in with "${provider.id}" cannot start`, err);
+      }
     }
     const res = useResponse(current());
     res.status = 302;
-    res.setHeader("Location", `${this.loginPath()}?error=oauth`);
+    res.setHeader("Location", target);
     return "";
+  }
+
+  /** `redirect` when it is a path of this app, and no route of this controller. */
+  private screenRedirect(redirect: string | undefined): string {
+    const prefix = useControllerContext().getPrefix();
+    return resolveOAuthRedirect(redirect, this.defaultRedirect(), prefix || undefined);
   }
 
   /**
@@ -157,7 +171,7 @@ export class OAuthController {
     handle?: string,
   ): Promise<string> {
     const provider = this.requireProvider(providerId);
-    const safeRedirect = resolveOAuthRedirect(redirect, this.defaultRedirect());
+    const safeRedirect = this.screenRedirect(redirect);
     const sessionId = useAuth().getSessionId();
     const { seed, authUrl } = await buildOAuthAuthorizeRequest(this.registry, provider, {
       redirect: safeRedirect,

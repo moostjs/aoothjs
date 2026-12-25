@@ -57,15 +57,14 @@ describe("the provider of one company names an address of another", () => {
     expect(after.account.verifiedEmail).toBe("ann@acme.example");
   });
 
-  it("does not store it as verified when a user connects the account", async () => {
+  it("is not connected by a user on the settings page", async () => {
     const { app, names } = await boot();
     const id = await app.seedUser("ann", "Password123!");
     names(BOSS);
     const session = { authorization: `Bearer ${(await app.auth.issue(id)).accessToken}` };
-    await app.callback(await app.beginAt("/acme/link", session), "code", session);
-    expect(await app.federated.listForUser(id)).toMatchObject([
-      { email: BOSS, emailVerified: false },
-    ]);
+    const res = await app.callback(await app.beginAt("/acme/link", session), "code", session);
+    expect(res.body.next.action).toEqual(FAILED);
+    expect(await app.federated.listForUser(id)).toEqual([]);
     expect((await app.users.getUser(id)).account.verifiedEmail).toBeUndefined();
   });
 });

@@ -1014,8 +1014,9 @@ export interface AuthWfCtx {
    * skips `credentials`; `sso-callback` reads the callback inputs from HERE (not
    * the step input) because the wf engine clears the step input after
    * `init-login` runs — before `sso-callback` (the next step) executes.
+   * `provider` is the one in the address of the callback page.
    */
-  idpInbound?: { code?: string; state: string; error?: string }; // [login — federated leg]
+  idpInbound?: { code?: string; state: string; error?: string; provider?: string }; // [login — federated leg]
 
   /**
    * Authorization-server marker (AUTH-SERVER.md §4.4). Set when this login was

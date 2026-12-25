@@ -1,6 +1,7 @@
 import {
   FakeIdentityProvider,
   FederatedLoginService,
+  type FederatedLoginServiceDeps,
   type FederatedPolicy,
   type IdentityProvider,
   type NormalizedProfile,
@@ -53,6 +54,10 @@ export class FederatedWorkflow extends FlowWorkflow {
 export interface Leg1 {
   state: string;
   cookie: string;
+  /** What the browser is sent to the provider with. */
+  query: URLSearchParams;
+  /** The provider in the address of the callback page. */
+  provider: string | undefined;
 }
 
 export interface FederatedApp extends PreparedFlowApp {
@@ -72,9 +77,14 @@ export interface FederatedApp extends PreparedFlowApp {
 
 /** {@link prepareFlowApp} with a fake Google and `OAuthController` mounted. */
 export async function prepareFederatedApp(
-  opts: PrepareFlowOpts & { policy?: FederatedPolicy; providers?: IdentityProvider[] } = {},
+  opts: PrepareFlowOpts & {
+    policy?: FederatedPolicy;
+    providers?: IdentityProvider[];
+    /** In place of `FederatedLoginService`. */
+    loginClass?: new (deps: FederatedLoginServiceDeps) => FederatedLoginService;
+  } = {},
 ): Promise<FederatedApp> {
-  const { policy, providers = [], ...flowOpts } = opts;
+  const { policy, providers = [], loginClass = FederatedLoginService, ...flowOpts } = opts;
   FederatedWorkflow.delivered = [];
   FederatedWorkflow.deliverError = undefined;
   FederatedWorkflow.reasons = [];
@@ -95,18 +105,20 @@ export async function prepareFederatedApp(
     extraControllers: [OAuthController],
     provide: (users) => [
       [OAuthProviderRegistry, () => registry],
-      [
-        FederatedLoginService,
-        () => new FederatedLoginService({ users, federated, policy: registry.policy }),
-      ],
+      [FederatedLoginService, () => new loginClass({ users, federated, policy: registry.policy })],
       [FEDERATED_IDENTITY_STORE_TOKEN, () => federated],
     ],
     ...flowOpts,
   });
-  const leg1 = (target: string | null, setCookies: string[]): Leg1 => ({
-    state: new URL(target!).searchParams.get("state")!,
-    cookie: setCookies.find((c) => c.startsWith("aooth_oauth="))!.split(";")[0],
-  });
+  const leg1 = (target: string | null, setCookies: string[]): Leg1 => {
+    const query = new URL(target!).searchParams;
+    return {
+      state: query.get("state")!,
+      cookie: setCookies.find((c) => c.startsWith("aooth_oauth="))!.split(";")[0],
+      query,
+      provider: new URL(query.get("redirect_uri")!).pathname.split("/").at(-2),
+    };
+  };
   const beginAt = async (path: string, headers?: Record<string, string>) => {
     const res = await app.get(`/auth/oauth${path}`, headers);
     return leg1(res.response!.headers.get("location"), res.setCookies);
@@ -126,8 +138,8 @@ export async function prepareFederatedApp(
       return leg1(res.body.next.action.target, res.setCookies);
     },
     beginLink: (headers) => beginAt("/google/link?redirect=/settings", headers),
-    callback: ({ state, cookie }, code, headers = {}) =>
-      app.start("auth/login/flow", { cookie, ...headers }, { formData: { state, code } }),
+    callback: ({ state, cookie, provider }, code, headers = {}) =>
+      app.start("auth/login/flow", { cookie, ...headers }, { formData: { state, code, provider } }),
   };
 }
 
