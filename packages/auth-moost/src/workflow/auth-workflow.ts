@@ -285,7 +285,8 @@ type AuthDeliveryPayloadOf =
    * (e.g. `"impossible-travel"`); `context` is free-form template data
    * (distances, cities). The base class sends two itself: `"account-linked"`,
    * when a signed-in user linked a provider account (`context`: `provider` and,
-   * if known, its `email`), and `"passkey-added"` (`context`: its `name`).
+   * if known, its `email`), and `"passkey-added"` (`context`: its `name`,
+   * free text of whoever added it: show it in quotes, as a name).
    */
   | {
       kind: "security-alert";
@@ -412,6 +413,9 @@ const SHADOW_LOCK_PREFIX = "shadow-lock:";
 
 /** Cap of the default (process-wide, in-memory) shadow-lockout store. */
 const SHADOW_STORE_MAX_ENTRIES = 50_000;
+
+/** How long a run may be left open after the first proof (a password, a code, a passkey …). */
+const PROVEN_RUN_MS = 24 * 60 * 60_000;
 
 /** Key prefix under which `UserService` counts the uses of a passkey challenge. */
 const PASSKEY_USED_PREFIX = "passkey:";
@@ -1447,7 +1451,10 @@ export class AuthWorkflow {
 
   /**
    * Resolve the alternate-credentials policy (forgot-password / signup /
-   * magic-link / SSO providers). Reached from login.flow.
+   * magic-link / passkey / SSO providers). Reached from login.flow. The passkey
+   * button is on once `UserServiceConfig.passkeys` is set. An app that turns it
+   * off keeps passkeys as a second factor only, while `DELETE /auth/oauth/…`
+   * and the removal of a passkey still count them as a way to sign in.
    */
   protected resolveAlternateCredentials(
     _ctx: AuthWfCtx,
@@ -1458,7 +1465,7 @@ export class AuthWorkflow {
       forgotPassword: true,
       signup: false,
       magicLink: false,
-      passkey: false,
+      passkey: !!this.users.getConfig().passkeys,
       ssoProviders: [],
       recoveryUrl: "/recover",
       signupUrl: "/signup",
@@ -3103,6 +3110,7 @@ export class AuthWorkflow {
     }
     if (await this.isAccountBlocked(user)) return false;
     ctx.subject = session.userId;
+    this.limitProvenRun(ctx);
     const authz = ctx.authz!;
     authz.silent = true;
     authz.signedInAs = user.username;
@@ -3352,7 +3360,7 @@ export class AuthWorkflow {
       // pauses survive restarts. Pre-validation stays encapsulated (no server row),
       // so an idle login form can't 410-GONE. Sticky for the rest of the run.
       swapStrategy("store");
-      this.acceptProof(); // a run may have started in that store (`stateRegistry()`)
+      this.acceptProof(ctx); // a run may have started in that store (`stateRegistry()`)
       await this.clearShadowLockout(input.username);
       delete ctx.passkey;
       await this.bindSignedInUser(ctx, result.user);
@@ -3393,7 +3401,7 @@ export class AuthWorkflow {
       throw await this.passkeyRefused(ctx, wf, err, { purpose: "login" });
     }
     swapStrategy("store");
-    this.acceptProof();
+    this.acceptProof(ctx);
     const { user, passkey, firstLogin } = result;
     await this.seedChannelState(ctx, user);
     ctx.subject = user.id;
@@ -3511,12 +3519,16 @@ export class AuthWorkflow {
       const own = err instanceof UserAuthError && err.type !== "PASSKEY_INVALID";
       throw await this.passkeyRefused(ctx, wf, err, next, own ? userAuthErrorText(err) : undefined);
     }
-    this.acceptProof();
+    this.acceptProof(ctx);
     delete ctx.passkey?.request;
     await this.alertPasskeyAdded(ctx, added.name);
   }
 
-  /** Tell the owner of a new way to sign in. The passkey stays: a failed send is logged. */
+  /**
+   * Tell the owner of a new way to sign in: at the proven address, else at the
+   * one every security alert goes to (`UserService.getCorrespondenceEmail`). The
+   * passkey stays: a failed send is logged.
+   */
   private async alertPasskeyAdded(
     ctx: AuthWfCtx & { subject: string },
     name: string,
@@ -4712,7 +4724,7 @@ export class AuthWorkflow {
     (ctx.admin ??= {}).inviteNonce = next;
     const linkEnds = ctx.admin.linkExpiresAt;
     if (linkEnds !== undefined) ctx.expiresBy = linkEnds;
-    this.acceptProof();
+    this.acceptProof(ctx);
   }
 
   /**
@@ -4724,8 +4736,14 @@ export class AuthWorkflow {
    * (encapsulated) state has no token to end: the old one still holds the state
    * from before the secret, which is counted or used up on the server.
    */
-  private acceptProof(): void {
+  private acceptProof(ctx: AuthWfCtx): void {
     renewStateToken();
+    this.limitProvenRun(ctx);
+  }
+
+  /** A run that somebody has proven something in ends: its pauses expire a day after the first proof. */
+  private limitProvenRun(ctx: AuthWfCtx): void {
+    ctx.expiresBy ??= Date.now() + PROVEN_RUN_MS;
   }
 
   /**
@@ -4903,7 +4921,7 @@ export class AuthWorkflow {
         }
         throw err;
       }
-      this.acceptProof();
+      this.acceptProof(ctx);
     }
     ctx.isPasswordInitial = false;
     ctx.isPasswordExpired = false;
@@ -5354,7 +5372,7 @@ export class AuthWorkflow {
       if (err.type !== "LOCKED") throw userAuthErrorToHttp(err);
       throw this.throwPublic(ctx, wf, { formMessage: this.msg("AOOTH_ACCOUNT_LOCKED") });
     }
-    this.acceptProof();
+    this.acceptProof(ctx);
     (ctx.otp ??= {}).verified = true;
     return undefined;
   }
@@ -5739,7 +5757,7 @@ export class AuthWorkflow {
       this.enrollTarget(ctx, recipient),
     );
     if (pinErr) throw this.throwPublic(ctx, pincodeWf, { errors: pinErr });
-    this.acceptProof();
+    this.acceptProof(ctx);
     // The address the code went to — the stored row may be another run's by now.
     await this.withStoreErrorTranslation(() =>
       this.users.addMfaMethod(ctx.subject, {
@@ -5863,7 +5881,8 @@ export class AuthWorkflow {
    * account still has no factor to prove but the channels this run confirmed.
    *
    * A run that did prove one may have been left open since: it answers 410 when
-   * the account was deactivated or its password changed elsewhere
+   * the account was deactivated or locked, what the run signed in with is gone
+   * ({@link signInRevoked}), or its password changed elsewhere
    * (`ctx.passwordStamp`; `check-password-unchanged` comes too late for a step
    * that writes), or — when it proved a factor of a dropped transport — once
    * the account has one of an available transport.
@@ -5883,12 +5902,14 @@ export class AuthWorkflow {
     if (ctx.passwordStamp !== undefined && ctx.passwordStamp !== (user.password.lastChanged ?? 0)) {
       throw this.httpError(410, "PASSWORD_CHANGED_SIGN_IN_AGAIN");
     }
-    if (!user.account.active) throw this.httpError(410, "SIGN_IN_AGAIN");
+    if ((await this.isAccountBlocked(user)) || (await this.signInRevoked(ctx, user))) {
+      throw this.httpError(410, "SIGN_IN_AGAIN");
+    }
     // A manage run that stepped up without a factor adds the FIRST one only.
     if (ctx.addMfa?.firstFactor && this.hasCheckableFactor(user)) {
       throw this.httpError(410, "SIGN_IN_AGAIN");
     }
-    if (ctx.otp?.verified || ctx.mfa?.pinnedProof) {
+    if ((ctx.otp?.verified && !this.enrolmentSkipped(ctx)) || ctx.mfa?.pinnedProof) {
       if (ctx.mfa?.onlyDropped && (await this.offeredFactors(ctx, user, ctx.channel)).length > 0) {
         throw this.httpError(410, "SIGN_IN_AGAIN");
       }
@@ -5897,9 +5918,37 @@ export class AuthWorkflow {
     const policyResult = this.resolveMfaPolicy(ctx);
     const policy = policyResult instanceof Promise ? await policyResult : policyResult;
     if (policy.mode === "disabled") return;
+    if (this.hasUnprovenFactor(ctx, user)) throw this.httpError(410, "SIGN_IN_AGAIN");
+  }
+
+  /** Whether the account has a factor other than a channel this run confirmed itself. */
+  private hasUnprovenFactor(ctx: AuthWfCtx, user: UserCredentials): boolean {
     // Without the recorded check, a confirmed channel may be one the user had.
-    const own = ctx.mfa?.hadFactor === false ? ctx.channel : undefined;
-    if (this.hasCheckableFactor(user, own)) throw this.httpError(410, "SIGN_IN_AGAIN");
+    return this.hasCheckableFactor(user, ctx.mfa?.hadFactor === false ? ctx.channel : undefined);
+  }
+
+  /**
+   * "Skip for now" at the setup of a second factor: it sets `otp.verified` to
+   * leave the loop, and nothing was shown. An enrolment that was done keeps its
+   * `method`.
+   */
+  private enrolmentSkipped(ctx: AuthWfCtx): boolean {
+    if (ctx.passkey?.offered === "added") return false; // made up for it at the end
+    return !!ctx.mfaEnroll?.done && !ctx.mfaEnroll.method;
+  }
+
+  /**
+   * Whether the login run stands on something its owner has taken back since:
+   * the passkey is removed, or the provider account unlinked. (A changed
+   * password: `ctx.passwordStamp`.)
+   */
+  private async signInRevoked(ctx: AuthWfCtx, user: UserCredentials): Promise<boolean> {
+    const passkey = ctx.passkey?.signIn;
+    if (passkey) return !user.passkeys?.some((p) => p.id === passkey.id);
+    const { provider, subject } = ctx.oauth ?? {};
+    if (!provider || !subject) return false;
+    const { federated } = await this.oauthRuntime();
+    return !(await federated.isLinked({ provider, subject, userId: user.id }));
   }
 
   /**
@@ -6001,17 +6050,21 @@ export class AuthWorkflow {
    * AFTER the session exists: a reset writes the password, then ends every
    * session, so either this read sees the new password, or the reset sees the
    * session. The session is ended and the request answers 410
-   * `PASSWORD_CHANGED_SIGN_IN_AGAIN`.
+   * `PASSWORD_CHANGED_SIGN_IN_AGAIN`. The same holds for a run that stands on a
+   * passkey or a provider account, whose removal ends the sessions, too
+   * (410 `SIGN_IN_AGAIN`).
    */
   private async issueForContext(ctx: AuthWfCtx & { subject: string }): Promise<IssueResult> {
     const issue = await this.auth.issue(ctx.subject, { metadata: this.resolveIssueMetadata(ctx) });
-    if (ctx.passwordStamp === undefined) return issue;
-    const { password } = await this.users.getUser(ctx.subject);
-    if ((password.lastChanged ?? 0) === ctx.passwordStamp) return issue;
+    const stamp = ctx.passwordStamp;
+    if (stamp === undefined && !ctx.passkey?.signIn && !ctx.oauth) return issue;
+    const user = await this.users.getUser(ctx.subject);
+    const changed = stamp !== undefined && (user.password.lastChanged ?? 0) !== stamp;
+    if (!changed && !(await this.signInRevoked(ctx, user))) return issue;
     // Nobody receives these tokens; a store that cannot revoke them lets them expire.
     const tokens = [issue.accessToken, issue.refreshToken].filter((t) => t !== undefined);
     await Promise.allSettled(tokens.map((token) => this.auth.revoke(token)));
-    throw this.httpError(410, "PASSWORD_CHANGED_SIGN_IN_AGAIN");
+    throw this.httpError(410, changed ? "PASSWORD_CHANGED_SIGN_IN_AGAIN" : "SIGN_IN_AGAIN");
   }
 
   /**
@@ -6356,7 +6409,7 @@ export class AuthWorkflow {
       otp.deliveredTo = account.address;
       otp.deliveredChannel = account.channel;
     }
-    this.acceptProof();
+    this.acceptProof(ctx);
     otp.verified = true;
     // Verified pin DELIVERED to an email address — the user just proved that
     // inbox; record it as the correspondence address. One uniform rule for
@@ -6398,7 +6451,7 @@ export class AuthWorkflow {
       await this.withStoreErrorTranslation(() =>
         this.users.verifyMfa(ctx.subject, input.code, undefined, this.lockoutOverride(ctx)),
       );
-      this.acceptProof();
+      this.acceptProof(ctx);
       (ctx.otp ??= {}).verified = true;
       this.rearmRiskStepUp(ctx);
       if (ctx.deviceTrust?.enabled && ctx.deviceTrust?.optIn) {
@@ -6464,7 +6517,7 @@ export class AuthWorkflow {
       const text = locked ? this.msg("AOOTH_ACCOUNT_LOCKED") : undefined;
       throw await this.passkeyRefused(ctx, wf, err, { purpose: "login", userId }, text);
     }
-    this.acceptProof();
+    this.acceptProof(ctx);
     delete ctx.passkey?.request;
     (ctx.otp ??= {}).verified = true;
     this.rearmRiskStepUp(ctx);
@@ -6746,7 +6799,7 @@ export class AuthWorkflow {
       );
       if (pinErr) throw this.throwPublic(ctx, wf, { errors: pinErr });
     }
-    this.acceptProof();
+    this.acceptProof(ctx);
     await this.confirmEnrolledFactor(ctx);
     return undefined;
   }
@@ -6775,7 +6828,8 @@ export class AuthWorkflow {
   /**
    * Offer a passkey at the end of a sign-in, when {@link resolvePasskeyOffer}
    * says so. A passkey outlives the password, so an account with a second factor
-   * must have shown it in this sign-in: a remembered device is not enough.
+   * must have shown it in this sign-in: a remembered device is not enough, nor
+   * is a factor that was set up elsewhere after this run skipped its own.
    */
   @Step("offer-passkey")
   @Public()
@@ -6786,8 +6840,8 @@ export class AuthWorkflow {
     const user = await this.users.getUser(ctx.subject);
     if (user.passkeys?.length) return undefined;
     const remembered = !!ctx.trust?.deviceTrustToken && !ctx.trust.newDevice;
-    const shown = !!ctx.otp?.verified && !remembered;
-    if (!shown && this.hasCheckableFactor(user)) return undefined;
+    const shown = !!ctx.otp?.verified && !remembered && !this.enrolmentSkipped(ctx);
+    if (!shown && this.hasUnprovenFactor(ctx, user)) return undefined;
     if (!(await this.resolvePasskeyOffer(ctx))) return undefined;
     await this.requireFactorFirst(ctx);
     const asked = await this.askForPasskey(ctx, "add", ctx.subject);
@@ -7308,30 +7362,34 @@ export class AuthWorkflow {
 
   /**
    * Whether the run's account can no longer sign in (deactivated, locked or
-   * deleted since it authenticated). If so the run is finished with an error
+   * deleted since it authenticated), or not with this run: what it signed in
+   * with is gone ({@link signInRevoked}), or it skipped the setup of a second
+   * factor and the account has one by now. If so the run is finished with an error
    * (`AOOTH_ACCOUNT_LOCKED` for a lock unless `lockoutDisclosure` is
-   * `'generic'`, else `INVALID_CREDENTIALS`) and `ctx.aborted` is set.
+   * `'generic'`, `SIGN_IN_AGAIN` for the run, else `INVALID_CREDENTIALS`) and
+   * `ctx.aborted` is set.
    */
   private async loginAccountBlocked(ctx: AuthWfCtx): Promise<boolean> {
     this.requireSubject(ctx);
+    const end = (code: AoothMessageCode): true => {
+      ctx.aborted = true;
+      finishWf({ message: { level: "error", text: this.msg(code) } });
+      return true;
+    };
     try {
       // The row `check-password-unchanged` just read, when it ran in this event;
       // else `assertCanSignIn` reads it (an app override is consulted either way).
       const scope = takeSignInScope();
       const fresh = scope && (await this.users.getUserSnapshot(ctx.subject, scope));
-      await this.users.assertCanSignIn(ctx.subject, fresh);
-      return false;
+      const user = await this.users.assertCanSignIn(ctx.subject, fresh);
+      const stale =
+        (await this.signInRevoked(ctx, user)) ||
+        (this.enrolmentSkipped(ctx) && this.hasUnprovenFactor(ctx, user));
+      return stale && end("SIGN_IN_AGAIN");
     } catch (err) {
       if (!(err instanceof UserAuthError)) throw err;
       const locked = err.type === "LOCKED" && this.opts.lockoutDisclosure !== "generic";
-      ctx.aborted = true;
-      finishWf({
-        message: {
-          level: "error",
-          text: this.msg(locked ? "AOOTH_ACCOUNT_LOCKED" : "INVALID_CREDENTIALS"),
-        },
-      });
-      return true;
+      return end(locked ? "AOOTH_ACCOUNT_LOCKED" : "INVALID_CREDENTIALS");
     }
   }
 
@@ -8612,10 +8670,12 @@ export class AuthWorkflow {
     ctx.subject = outcome.userId;
     ctx.oauth = {
       provider: profile.provider,
+      subject: profile.subject,
       outcome: outcome.kind,
       isNew: outcome.kind === "created",
       redirect,
     };
+    this.limitProvenRun(ctx);
     // A freshly federated account is a first login (drives `extra-step`).
     if (outcome.kind === "created") {
       ctx.isFirstLogin = true;
@@ -8985,7 +9045,7 @@ export class AuthWorkflow {
       }
     }
 
-    this.acceptProof();
+    this.acceptProof(ctx);
 
     // ── Account-state gate — BEFORE linking / setting subject (mirror the
     // sso-callback success gate; essential for the OTP path since verifyPin,
@@ -9016,6 +9076,7 @@ export class AuthWorkflow {
     ctx.subject = pending.candidateUserId;
     ctx.oauth = {
       provider: pending.provider,
+      subject: pending.subject,
       outcome: "interactively-linked",
       isNew: false,
       ...(pending.redirect ? { redirect: pending.redirect } : {}),

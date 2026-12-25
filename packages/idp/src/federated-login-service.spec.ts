@@ -270,3 +270,20 @@ describe("linkIdentity — interactive link completion (§4)", () => {
     ).rejects.toMatchObject({ name: "UserAuthError", type: "ALREADY_EXISTS" });
   });
 });
+
+describe("hasIdentity, isLinked", () => {
+  it("follow the row: linked, another user, unlinked", async () => {
+    const a = await users.createUser("a");
+    const b = await users.createUser("b");
+    const s = svc();
+    const link = { provider: "google", subject: "sub-9", userId: a.id };
+    expect(await s.isLinked(link)).toBe(false);
+    await s.linkIdentity(link);
+    expect(await s.isLinked(link)).toBe(true);
+    expect(await s.isLinked({ ...link, userId: b.id })).toBe(false);
+    expect([await s.hasIdentity(a.id), await s.hasIdentity(b.id)]).toEqual([true, false]);
+    await fed.unlink("google", "sub-9");
+    expect(await s.isLinked(link)).toBe(false);
+    expect(await s.hasIdentity(a.id)).toBe(false);
+  });
+});

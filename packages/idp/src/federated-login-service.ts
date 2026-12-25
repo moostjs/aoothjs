@@ -167,6 +167,11 @@ export class FederatedLoginService<T extends object = object> {
     return (await this.federated.listForUser(userId)).length > 0;
   }
 
+  /** Whether this provider account is (still) linked to the user. */
+  async isLinked(link: { provider: string; subject: string; userId: string }): Promise<boolean> {
+    return (await this.federated.find(link.provider, link.subject))?.userId === link.userId;
+  }
+
   // --- internals -------------------------------------------------------
 
   /** Email-verified AND the provider is explicitly trusted (RFC §4). */

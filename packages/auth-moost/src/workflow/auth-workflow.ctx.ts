@@ -325,8 +325,8 @@ export interface AuthWfAltCredsPolicy {
    */
   magicLinkSameBrowser?: boolean;
   /**
-   * Sign-in with a passkey on the login form. Needs `UserServiceConfig.passkeys`,
-   * without which it stays off. Default `false`.
+   * Sign-in with a passkey on the login form. Default: on once
+   * `UserServiceConfig.passkeys` is set; without that it stays off.
    */
   passkey?: boolean;
   ssoProviders: SsoProvider[];
@@ -607,6 +607,8 @@ export interface AuthWfDefaults {
 export interface AuthWfOAuthState {
   /** The provider id (`google`, `oidc:<issuer>`, …) the subject authenticated with. */
   provider: string;
+  /** The user's id at the provider: the run ends when this link is gone. */
+  subject?: string;
   /**
    * The `FederatedLoginService.resolveUser` outcome that set `ctx.subject`.
    * `interactively-linked` is the `prove-control` completion of a `needs-link`
@@ -996,7 +998,8 @@ export interface AuthWfCtx {
    * The latest moment (ms since epoch) any paused state of this run may live:
    * a pause whose expiry would be later — or that would never expire — is
    * persisted with this one. Set by an invite accept once the password is set
-   * (the link's own expiry). Server-only; read by `WfTriggerProvider`.
+   * (the link's own expiry), else 24 hours after the first proof (a password, a
+   * code, a passkey, a provider). Server-only; read by `WfTriggerProvider`.
    */
   expiresBy?: number;
   // Mirrors `AuthWorkflowOpts.autoLoginOn{Invite|Recover}` onto ctx so the

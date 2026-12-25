@@ -57,6 +57,7 @@ class PrepareWorkflow extends FlowWorkflow {
           await opts.prepare();
           return { kind: "created", userId: federatedUser };
         },
+        isLinked: async () => true,
       },
     } as unknown as OAuthRuntime);
   }
