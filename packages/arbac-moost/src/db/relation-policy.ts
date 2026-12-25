@@ -21,9 +21,11 @@ import {
   handlerArbacIds,
   markDbController,
   refuseUnknownScopeKeys,
+  requireControllerContext,
 } from "../arbac.evaluate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { filterFieldPaths, getOrCreate, hasSelfOrAncestor } from "./helpers";
+import { warnUnknownProjectionFields } from "./projection-fields";
 import {
   buildScopeVisibility,
   identifierProjection,
@@ -113,6 +115,14 @@ export function registerArbacValueHelpTarget(
   return registerArbacDbTarget(controller);
 }
 
+/** What the scopes of `controller` are about: its readable, or its value-help source. */
+export function readableOf(controller: object): VisibilityTableSource | undefined {
+  return (
+    valueHelpTargets.get(controller)?.source ??
+    (controller as { readable?: VisibilityTableSource }).readable
+  );
+}
+
 /** The controllers answering for `target`: its own, else its read models. */
 function registeredControllers(target: object): object[] {
   const ctx = tryGetCurrent();
@@ -166,15 +176,18 @@ export async function evaluateHandlers(
 
 /**
  * The raw per-handler outcomes behind {@link evaluateHandlers} (memoized per
- * event). A grant with an unknown scope key is refused ({@link refuseUnknownScopeKeys}).
+ * event). A grant with an unknown scope key is refused ({@link refuseUnknownScopeKeys}),
+ * an unknown field in its projection warned about ({@link warnUnknownProjectionFields}).
  */
 export function evaluateHandlerOutcomes(
   ids: ReadonlyArray<ArbacHandlerIds>,
 ): Promise<Array<{ allowed: boolean; scopes?: ArbacDbScope[] }>> {
+  const own = readableOf(requireControllerContext().instance);
   return Promise.all(
     ids.map(async (id) => {
       const outcome = await evaluateArbacCached(id.resource, id.action, id.table);
       await refuseUnknownScopeKeys(outcome.scopes, id.resource, id.action);
+      warnUnknownProjectionFields(outcome.scopes, id.table ?? own);
       return outcome;
     }),
   );
@@ -203,12 +216,10 @@ export interface TypeReadGrant {
 export async function evaluateTypeRead(type: object): Promise<TypeReadGrant | null> {
   const controllers = registeredControllers(type) as Array<{ readable?: VisibilityTableSource }>;
   if (controllers.length === 0) return null;
-  const tableOf = (c: object) =>
-    valueHelpTargets.get(c)?.source ?? (c as { readable?: VisibilityTableSource }).readable;
   const scopes = await evaluateHandlers(
     controllers.map((c) => ({
       ...resolveHandlerArbacIds(c, valueHelpTargets.get(c)?.method ?? "query"),
-      table: tableOf(c),
+      table: readableOf(c),
     })),
   );
   if (!scopes) return null;
@@ -219,7 +230,7 @@ export async function evaluateTypeRead(type: object): Promise<TypeReadGrant | nu
     viewFields ??= new Set();
     for (const f of writableViewReadOnlyFields(view as TAtscriptAnnotatedType)) viewFields.add(f);
   }
-  return { scopes, table: tableOf(controllers[0]), viewFields };
+  return { scopes, table: readableOf(controllers[0]), viewFields };
 }
 
 /**
