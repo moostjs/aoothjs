@@ -1,178 +1,124 @@
-# MFA Primitives
+---
+description: Add a second factor with an authenticator app - show the QR code, confirm it, ask for the code at the sign-in, and avoid the mistakes that switch it off.
+---
 
-`@aooth/user` ships **primitives**, not a delivery system. This page documents what's in the package — TOTP secret/URI/code/verify, one-time MFA-code helpers, trusted devices — and what's deliberately out of scope.
+# Authenticator Apps (TOTP)
 
-## What's here vs. what's not
+An authenticator app shows a new six-digit code every 30 seconds. Your server and the app share a secret, and both work out the same code. You add three things to your app: set it up, ask for the code at the sign-in, and remove it.
 
-| Capability                                                                 | Where it lives                                  |
-| -------------------------------------------------------------------------- | ----------------------------------------------- |
-| TOTP secret generation, otpauth URI, code generation, constant-time verify | `@aooth/user` (exported from the package root)  |
-| SHA-256 one-time-code hash + verify (for email/SMS challenges)             | `@aooth/user` (exported from the package root)  |
-| `UserService.verifyMfa` / `verifyTotpSetupCode` + lockout-counter sharing  | `@aooth/user`                                   |
-| Trusted-device HMAC tokens + IP binding                                    | `@aooth/user`                                   |
-| **Email / SMS delivery**                                                   | Your transport layer (or `@aooth/auth` senders) |
-| **Challenge state machine** ("issue OTP → wait → verify within N min")     | `@aooth/auth` + `@aooth/auth-moost` workflows   |
-| **Backup / recovery codes**                                                | Not bundled — see [below](#backup-codes)        |
-| **WebAuthn / FIDO2**                                                       | Not provided                                    |
+In a Moost app the flows have all of it: [Two-Factor Sign-In](/moost/mfa-policy) and [Let Users Manage MFA](/moost/manage-mfa).
 
-The split is deliberate: this package keeps the primitives pure so you can compose them into any workflow (HTTP, CLI, custom).
-
-## TOTP
-
-Sources: [`packages/user/src/mfa/totp.ts`](https://github.com/moostjs/aoothjs/blob/main/packages/user/src/mfa/totp.ts).
-
-### Generate a secret
+## Set it up
 
 ```ts
-import { generateTotpSecret } from "@aooth/user";
+// src/totp.ts
+import { generateTotpSecret, generateTotpUri } from "@aooth/user";
+import { users } from "./users.ts";
 
-const secret = generateTotpSecret(); // 20 random bytes, base32-encoded, unpadded, uppercase
-const secret32 = generateTotpSecret(32); // optional byte length
+const isTotp = (method: { name: string; confirmed: boolean }) =>
+  method.name === "totp" && method.confirmed;
+
+/** `id` comes from the session. Show the result as a QR code. */
+export async function startTotp(id: string, password: string) {
+  const user = await users.reauthenticate(id, password); // throws when it is wrong
+  if (user.mfa.methods.some(isTotp)) throw new Error("Remove the old app first");
+  const secret = generateTotpSecret();
+  await users.addMfaMethod(id, { name: "totp", value: secret, confirmed: false });
+  return generateTotpUri(secret, "Tea Shop", user.username);
+}
+
+export async function confirmTotp(id: string, code: string) {
+  await users.verifyTotpSetupCode(id, code); // throws MFA_INVALID for a wrong code
+}
+
+export async function removeTotp(id: string, password: string, code: string) {
+  await users.reauthenticate(id, password);
+  await users.verifyMfa(id, code);
+  await users.removeMfaMethod(id, "totp");
+}
 ```
 
-The output is the **base32-encoded** secret as plain ASCII — that's the format authenticator apps expect. Store it in `MfaMethod.value`.
+1. `startTotp()` returns an address that starts with `otpauth://`. Turn it into a QR code in your own page, with a package such as `qrcode`. **Never send it to a service on the web that draws QR codes**: the secret is in it. Show the secret as text too, for people who cannot scan.
+2. The user types the first code. `verifyTotpSetupCode()` confirms the method. Before that, no sign-in asks for a code.
 
-### Build the otpauth URI (for QR codes)
+A second call after the right code throws `MFA_NOT_CONFIGURED`. When somebody clicks twice, it means "already done".
 
-```ts
-import { generateTotpUri } from "@aooth/user";
-
-const uri = generateTotpUri(secret, "AcmeCorp", "alice@acme.dev", {
-  period: 30, // default 30 s
-  digits: 6, // default 6
-});
-// → "otpauth://totp/AcmeCorp:alice@acme.dev?secret=...&issuer=AcmeCorp&algorithm=SHA1&digits=6&period=30"
-```
-
-Render it through any QR encoder (`qrcode`, `qrcode-svg`) on enrollment. The algorithm is fixed at **SHA1** — that's what every consumer authenticator app supports universally.
-
-### Generate / verify codes
-
-```ts
-import { generateTotpCode, verifyTotpCode } from "@aooth/user";
-
-const code = generateTotpCode(secret); // RFC-4226 HOTP at the current TOTP step
-verifyTotpCode(secret, code); // → matched HOTP counter (number), or null on failure
-verifyTotpCode(secret, code, { window: 1 }); // ± 1 step (≈ ±30 s) for clock drift
-verifyTotpCode(secret, code, { period: 60 }); // 60 s steps
-```
-
-`verifyTotpCode` walks the full `[-window..+window]` range; verification is constant-time and length-checked, so a mismatched-length code returns `null` without leaking timing or step information. On success it returns the **matched HOTP counter** — `UserService.verifyMfa` persists it (`lastUsedWindow`) and rejects any code whose counter is `<=` the last accepted one, so a sniffed code can't be replayed inside the validity window (RFC 6238 §5.2). Check `!== null`, not truthiness — counter `0` is a valid match.
-
-### Wiring into a user
-
-```ts
-// Service methods key on the surrogate `id` (the token subject); `username`
-// here is only the human label baked into the TOTP URI.
-const { id, username } = user;
-
-// 1. enrollment
-const secret = generateTotpSecret();
-const uri = generateTotpUri(secret, "AcmeCorp", username);
-await users.addMfaMethod(id, { name: "totp", value: secret, confirmed: false });
-// render uri as QR → user scans → enters first code
-
-// 2. confirm — `verifyTotpSetupCode` verifies the first code against the
-//    *unconfirmed* stored method and flips it to confirmed in one call
-//    (throws UserAuthError("MFA_INVALID") on a bad code).
-await users.verifyTotpSetupCode(id, submittedCode, { window: 1 });
-
-// 3. login-time verify (uses the user's stored secret internally)
-await users.verifyMfa(id, submittedCode);
-```
-
-`UserService.verifyMfa` reads the stored `totp` method, calls `verifyTotpCode` under the hood, and **shares the lockout counter with `login`** — combined `login + verifyMfa` failures count toward the same `failedLoginAttempts`, not two separate counters. As in `login`, the attempt is counted before the code is checked, so parallel guesses stay within the threshold.
-
-## One-time MFA codes (email / SMS)
-
-For challenges where you mail a 6-digit code, hash it before storing the expected value.
-
-```ts
-import { generateMfaCode, hashMfaCode, verifyMfaCode } from "@aooth/user";
-
-// at challenge issue
-const code = generateMfaCode(); // default 6 digits, crypto-random
-const expectedHash = hashMfaCode(code); // SHA-256 hex
-// send `code` to user via email/SMS, persist `expectedHash` with a TTL
-
-// at submit
-verifyMfaCode(submitted, expectedHash); // timingSafeEqual after re-hash
-```
-
-`generateMfaCode(length)` accepts a custom length; output is digits-only.
-
-::: tip Persistence is your problem
-This package does **not** persist the issued challenge or its TTL. Use `@aooth/auth` (or your own short-lived KV) for the challenge state machine. The primitives here are pure.
+::: danger A new secret replaces the old one at once
+`addMfaMethod()` with the name `totp` overwrites the method of that name, a confirmed one too. The account then has no second factor until the new one is confirmed. So the code above asks for the password, and refuses while there is a confirmed one. Without these two checks, whoever has a stolen session can switch off the second factor.
 :::
 
-## TOTP enrollment QR (moost workflows)
+## Ask for the code at the sign-in {#sign-in}
 
-`@aooth/user` gives you the `otpauth://` URI via `generateTotpUri`; rendering it as a scannable QR is the SPA's job. In the moost stack, the bundled `EnrollConfirmForm.qrCode` field carries that URI plus a `@ui.form.component 'AsQrCode'` annotation, so the SPA's `AsQrCode` component (from `@atscript/vue-aooth`) renders the QR + the manual base32 secret automatically. See [Moost — SPA Components](/moost/spa-components#asqrcode-totp-enrollment).
-
-## Backup codes
-
-Backup / recovery codes are **not a bundled primitive.** There is no `generateBackupCodePlaintext` export and no `generateBackupCodes` / `consumeBackupCode` `UserService` method, and the base `UserCredentials` carries **no** `backupCodes` field — nothing reads or writes one.
-
-If you need recovery codes, compose them from the primitives above: declare your own `backupCodes?: string[]` column on your user model (like any other custom field on `T`), generate random codes yourself, hash each with `hashMfaCode`, store the hashes via `users.update(id, { backupCodes })`, and verify a submitted code with `verifyMfaCode` against the stored hashes (removing the matched hash). Wrap consume in a store-layer transaction if you need strict one-shot semantics.
-
-## Trusted devices
-
-A trusted-device token lets a user skip MFA on a remembered device. The package mints an opaque HMAC token; you store it (cookie, localStorage) and present it on subsequent logins.
+`login()` returns `mfaRequired: true` when the account has a confirmed method. Between the two forms your server must remember who has given the right password:
 
 ```ts
-const users = new UserService(store, {
-  deviceTrust: { secret: process.env.DEVICE_TRUST_SECRET },
-});
+// src/sign-in.ts
+import { randomBytes } from "node:crypto";
+import { users } from "./users.ts";
 
-// issue
-const record = users.issueTrustedDevice("user-id-123", {
-  ip: req.ip, // optional — binds the token to this IP
-  ttlMs: 30 * 24 * 60 * 60_000, // 30 days
-  name: "My Laptop",
-});
-await users.addTrustedDevice("alice", record);
-res.cookie("trusted_device", record.token, { httpOnly: true });
+const waiting = new Map<string, string>(); // ticket → user id
 
-// verify on a later request
-const ok = await users.verifyTrustedDevice("alice", req.cookies.trusted_device, req.ip);
-if (ok) skipMfa();
+export async function enterPassword(name: string, password: string) {
+  const { user, mfaRequired } = await users.login(name, password, undefined, {
+    recordLogin: false,
+  });
+  if (!mfaRequired) {
+    await users.recordLogin(user.id);
+    return { userId: user.id };
+  }
+  const ticket = randomBytes(32).toString("base64url");
+  waiting.set(ticket, user.id);
+  setTimeout(() => waiting.delete(ticket), 5 * 60_000).unref();
+  return { ticket }; // send it to the browser, with the form for the code
+}
+
+export async function enterCode(ticket: string, code: string) {
+  const id = waiting.get(ticket);
+  if (!id) return { error: "Please sign in again" };
+  await users.verifyMfa(id, code); // throws MFA_INVALID, LOCKED or INACTIVE
+  waiting.delete(ticket);
+  await users.recordLogin(id);
+  return { userId: id };
+}
 ```
 
-The token is an opaque HMAC-signed string bound to the user (and optionally their IP).
+Make the [session](/auth/credentials#sign-in) only when there is a `userId`.
 
-| Check in `verifyTrustedDevice`          | Behavior                         |
-| --------------------------------------- | -------------------------------- |
-| Signature mismatch                      | `false` (counterfeit / tampered) |
-| `expiresAt < now`                       | `false` (expired)                |
-| Issued with `ip` and request IP differs | `false` (IP binding)             |
-| Token not in `trustedDevices[]`         | `false` (revoked)                |
+- **Do not take the user id from the browser** in the second step. Then a code alone would be enough, without the password.
+- A wrong code counts [together with wrong passwords](./lockout#what-counts). Tell the user "Wrong code" for each of these errors.
+- Each code works once. The same code a second time is `MFA_INVALID`, also when both requests come at the same moment.
+- The `Map` belongs to one process. With several instances, keep the tickets in your database or in Redis.
 
-::: warning Requires `deviceTrust.secret`
-`issueTrustedDevice` throws a plain `Error` if `config.deviceTrust.secret` is unset. Set it in production before exposing trust-this-device UI.
-:::
+`verifyMfa()` knows only `totp`. If you confirm methods of other names, such as `email`, `mfaRequired` is `true` for them too, and [the check is yours](./one-time-codes).
 
-`addTrustedDevice` drops the user's expired records in the same write. `revokeTrustedDevice` removes a specific token. `listTrustedDevices` returns the raw records (token, ip, issuedAt, expiresAt, name) for a "manage your devices" page.
+## Clocks that differ {#window}
 
-Every password change — `changePassword` and `setPassword`, so recovery, change-password, a forced change at sign-in and an admin reset alike — removes all of the user's trusted devices in the same write. Each device then asks for the second factor on its next sign-in. A forced password change at sign-in (an initial or expired password) comes after that sign-in's second factor, which is asked for even on a remembered device; the device can be remembered again at the next sign-in. To drop them without a password change, write the empty list yourself: `users.update(id, { trustedDevices: [] })`.
+A code is good for its own 30 seconds, and for those directly before and after. A larger `window` accepts older codes, and helps when the clocks of the users are wrong: `users.verifyMfa(id, code, { window: 2 })`. It also gives somebody who guesses more codes that are right.
 
-## Masking for UI
+Leave `digits` at 6 and `period` at 30: many apps ignore other values. If you do change them, pass the same values to `generateTotpUri()` and to every check.
 
-When showing the user a "send code to" picker, you want the masked target, not the raw email/phone.
+## Show the methods {#show}
 
 ```ts
-import { maskEmail, maskPhone, maskMfaValue } from "@aooth/user";
-
-maskEmail("alice@acme.dev"); // → "a***e@acme.dev"
-maskPhone("+15551234567"); // → "+1******4567"
-maskMfaValue({ name: "email", confirmed: true, value: "alice@acme.dev" });
-// → "a***e@acme.dev"
+const user = await users.getUser(id);
+users.getAvailableMfaMethods(user.mfa);
+// [{ name: "email", isDefault: false, masked: "a***a@shop.example" }, { name: "totp", … }]
 ```
 
-`UserService.getAvailableMfaMethods(mfa)` runs `maskMfaValue` for each confirmed method and returns `{ name, masked }[]` — safe to send to the client.
+It lists the confirmed methods, and hides most of the address or phone number. For `totp` the text is empty. Never send `user.mfa` itself to a browser: the `value` of `totp` is the secret.
 
-## See also
+`maskEmail()` and `maskPhone()` do the same for other texts. A part of one or two letters becomes `***`.
 
-- [`UserService.verifyMfa`](./service#verifymfa) — the lockout-aware verify path.
-- [Credentials Model — `mfa` sub-object](./credentials#mfa-mfadata).
-- [Moost — Manage MFA workflow](/moost/workflows#add-mfa-auth-add-mfa-flow) — the bundled, ARBAC-gated HTTP flow to **add / change / remove** a factor for a signed-in user, **step-up first** (re-verify an existing factor before any change), TOTP QR on its own step. [`UserService.removeMfaMethod`](./service) is also a direct domain call.
-- `@aooth/auth` — challenge state machine, email/SMS senders.
+When a user has several methods, `setDefaultMfaMethod(id, name)` keeps the one to offer first. It also sets `autoSend` to `false`, the mark that a code goes out without a click. So call `setMfaAutoSend(id, true)` after it.
+
+## Without the service {#functions}
+
+`generateTotpCode(secret)` and `verifyTotpCode(secret, code)` work on their own, for example in a test. The second one returns a number for a right code and `null` for a wrong one. The number can be `0`, so compare with `!== null`. It does not notice that a code is used twice.
+
+## Backup codes {#backup-codes}
+
+A user who loses the phone needs another way in. [Codes by Email and Backup Codes](./one-time-codes#backup-codes) has a recipe.
+
+## Trusted devices {#trusted-devices}
+
+How to skip the code on a device that the user trusts is on [Trusted Devices](./trusted-devices).

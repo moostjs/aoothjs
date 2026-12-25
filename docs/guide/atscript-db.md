@@ -1,303 +1,166 @@
-# Using atscript-db Models
+---
+description: Extend the user model of Aooth with your own columns, sign users in by email or phone, create the tables, and keep password hashes out of your API.
+---
 
-`aoothjs` ships three `.as` models that you extend in your app. This page covers what each model contributes, how to add columns, and how to wire `syncSchema()` to materialise the tables.
+# Your User Table
 
-The patterns below are taken from [`packages/e2e-demo/`](https://github.com/moostjs/aoothjs/blob/main/packages/e2e-demo/).
+Accounts are rows in a table of your database. Aooth brings the columns it needs, and you add yours, in one [Atscript](https://atscript.dev) model:
 
-## The three shipped models
-
-| Model                       | Subpath                                 | Purpose                                                                                                                                                                                                                                                                                                               |
-| --------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AoothUserCredentials`      | `@aooth/user/atscript-db/model.as`      | Base credential record — the surrogate `id` (PK / token subject), the unique `username` handle, `version`, `password`, `account`, `mfa`, `trustedDevices`. Only `@db.table` is left to the app. Secondary login/recovery handles (email, phone) are consumer-declared — see [Credentials Model](../user/credentials). |
-| `AoothArbacUserCredentials` | `@aooth/arbac-moost/atscript/models.as` | Extends `AoothUserCredentials` with `@arbac.role roles: string[]`. The default user shape when ARBAC is in play.                                                                                                                                                                                                      |
-| `AoothAuthCredential`       | `@aooth/auth/atscript-db/model.as`      | Credential row — `token` (PK), `userId`, `issuedAt`, `expiresAt`, `kind`, rotation and session columns. No `metadata` column: extend it to add one (needed for PATs, per-mint TTLs and authorization-server tokens — see below).                                                                                      |
-
-::: info Subpath form
-Every shipped model is exported under two equivalent subpaths: with the `.as` suffix (`'@aooth/user/atscript-db/model.as'`) and without it (`'@aooth/user/atscript-db/model'`). Use the bare form in `.as` files — the atscript language server resolves it, and so does a toolchain without `unplugin-atscript` (resolution through the `exports` map only).
-:::
-
-## What's in `AoothUserCredentials`
-
-```ts:line-numbers
-export interface AoothUserCredentials {
-    @meta.id
-    @db.default.uuid
-    id: string
-
-    @db.index.unique 'username_idx'
-    username: string
-
-    @db.column.version
-    version: number.int
-
-    @db.patch.strategy 'merge'
-    password: { hash, history, lastChanged, isInitial }
-
-    @db.patch.strategy 'merge'
-    account: { active, locked, lockReason, lockEnds,
-               failedLoginAttempts, lastLogin, pendingInvitation?,
-               invitedBy?, inviteContext?, inviteNonce?, verifiedEmail? }
-
-    @db.patch.strategy 'merge'
-    mfa: { methods, defaultMethod, autoSend }
-
-    @db.patch.strategy 'merge'
-    trustedDevices?: { token, ip?, issuedAt, expiresAt, name? }[]
-}
-```
-
-Source: [`user-credentials.as`](https://github.com/moostjs/aoothjs/blob/main/packages/user/src/atscript-db/user-credentials.as).
-
-Two things to notice:
-
-1. **The surrogate `id` is the PK** (`@meta.id` + `@db.default.uuid`) and the **token subject** — what `useAuth().getUserId()` returns and what ARBAC resolves a user by. `username` is the one base **login handle** (`@db.index.unique`), always present. Secondary login/recovery handles (email, phone) are **not** in the base — **you declare your own** email/phone field on your extending model, index it `@db.index.unique`, and tag it `@aooth.user.email` / `@aooth.user.phone`. The only thing left to the app for the base is `@db.table` — **don't redeclare `id`**. See [Credentials Model](../user/credentials) and [Phone, Recovery Channels & Handles](../moost/recovery-and-handles).
-2. **`@db.patch.strategy 'merge'`** on `password`, `account`, `mfa`, `trustedDevices`. This is how the `UsersStoreAtscriptDb` adapter knows that a `set` patch like `{ account: { lastLogin } }` should merge into the existing row, not replace the whole sub-object. **Do not redeclare these sub-objects without the same annotation** — TypeScript shape inheritance does not carry the atscript annotation. See the [`@aooth/user` invariants](../user/#invariants).
-
-## Extending for ARBAC
-
-For ARBAC apps, extend `AoothArbacUserCredentials` instead — it pre-applies `@arbac.role` to `roles: string[]` so you do not have to remember the annotation:
-
-```ts:line-numbers
+```atscript
+// src/user.as
 import { AoothArbacUserCredentials } from '@aooth/arbac-moost/atscript/models'
-import { Tenant } from './tenant'
-import { Department } from './department'
 
 @db.table 'users'
-@db.http.path '/users'
-export interface DemoUser extends AoothArbacUserCredentials {
-    // id (PK / @meta.id), username (unique handle), version — inherited.
+export interface User extends AoothArbacUserCredentials {
     @arbac.attribute
-    @meta.required
-    @db.rel.FK
-    tenantId: Tenant.id
-
-    @arbac.attribute
-    @db.rel.FK
-    departmentId?: Department.id
+    region: string
 
     @expect.maxLength 80
     displayName?: string
 
-    // Secondary login/recovery handles — consumer-declared, not in the base.
-    // Each MUST carry @db.index.unique (the account-takeover guard).
-    @db.index.unique 'email_idx'
-    @aooth.user.email
-    email?: string
-
-    @expect.maxLength 32
-    @db.index.unique 'phone_idx'
-    @aooth.user.phone
-    phone?: string
-
     @db.default.now
     createdAt: number.timestamp
 }
 ```
 
-Source: [`e2e-demo/src/models/user.as`](https://github.com/moostjs/aoothjs/blob/main/packages/e2e-demo/src/models/user.as).
+Only `@db.table` is required. From Aooth come `id`, `username`, `roles`, `password`, `account` (active, locked, last sign-in), `mfa`, and two lists of devices. You cannot declare them again: the compiler refuses it. [The User Record](/user/credentials) explains each field.
 
-The annotations that matter:
+`@arbac.attribute` marks a column that [roles may read](/moost/atscript).
 
-| Annotation                                      | Effect                                                                                                                                                                                                                               |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `@db.table 'users'`                             | Names the SQL/Mongo table. Required on the concrete model — the base ships without it (it's the only thing your extension must add).                                                                                                 |
-| `@meta.id` + `@db.default.uuid`                 | Marks the PK (`id`) — **inherited from the base**, don't redeclare. `UserService.createUser` mints the `id` (`randomUUID`), so the `@db.default.uuid` fires only for direct inserts that bypass the service.                         |
-| `@arbac.attribute`                              | Every field marked here becomes a key in the `UserAttrs` map passed to role scopes — `attrs.tenantId` is available inside `defineRole().use(allowTableRead(..., { scope: (attrs) => ({ filter: { tenantId: attrs.tenantId } }) }))`. |
-| `@arbac.attenuate.role` (credential)            | On a **credential** model — marks the one typed field holding a down-scoped token's assumed-role SUBSET (`string[]`). Intersected with the user's roles, fail-closed. Read via `extractAttenuation` for restrict-only attenuation.   |
-| `@arbac.attenuate.attr "userAttr"` (credential) | On a **credential** model — marks a typed field that narrows the named user attribute (`"userAttr"` = the target `@arbac.attribute` key, boot-validated). Multiple fields may target different attrs.                                |
-| `@db.rel.FK`                                    | Optional — declares a foreign-key relationship. Not required for ARBAC to work; useful when you want `@atscript/moost-db` to validate references.                                                                                    |
-| `@expect.maxLength` / `@expect.pattern`         | Validation constraints surfaced through `@atscript/moost-validator`.                                                                                                                                                                 |
-| `@db.default.now`                               | Adapter sets the value to current epoch ms on insert.                                                                                                                                                                                |
+Without roles, extend the smaller model. It is the same without `roles`:
 
-::: warning One `@arbac.role` field per user
-The `AtscriptArbacUserProvider` fails loud if it sees more than one field with `@arbac.role`. The bundled `AoothArbacUserCredentials` already declares one — do not redeclare in your extending interface.
-:::
-
-## A pure-authn user (no ARBAC)
-
-If you do not use the moost ARBAC layer, extend `AoothUserCredentials` directly:
-
-```ts:line-numbers
+```atscript
 import { AoothUserCredentials } from '@aooth/user/atscript-db/model'
+```
 
-@db.table 'users'
-export interface AppUser extends AoothUserCredentials {
-    // id (PK), username (unique handle), version — inherited.
-    // Declare your own email/phone handle here if you want login/recovery by them
-    // (index it @db.index.unique + tag @aooth.user.email / @aooth.user.phone).
-    @db.default.now
-    createdAt: number.timestamp
+## Create the table and the user service
+
+```ts
+// src/db.ts
+import { AoothAuthCredential } from "@aooth/auth/atscript-db/model.as";
+import { UserService } from "@aooth/user";
+import { UsersStoreAtscriptDb } from "@aooth/user/atscript-db";
+import { syncSchema } from "@atscript/db/sync";
+import { createAdapter } from "@atscript/db-sqlite";
+import { User } from "./user.as";
+
+export const db = createAdapter("./shop.db");
+await syncSchema(db, [User, AoothAuthCredential]);
+
+export const users = new UserService(new UsersStoreAtscriptDb<User>({ table: db.getTable(User) }));
+```
+
+- `syncSchema()` creates the tables and adds columns that are missing. `AoothAuthCredential` is the [table of the sessions](/auth/store-database).
+- For another database, change the `createAdapter()` line. See [Connect to the Database](https://db.atscript.dev/guide/connect).
+
+::: danger A model that is not in the list is a table that sync deletes
+Pass all your models in one call, also those of Aooth. A second `syncSchema()` with a shorter list drops the tables that are missing in it, with their rows.
+
+The command `asc db sync` and the [generated list of models](https://db.atscript.dev/sync/model-manifest) find only the models in your own `src` folder. So they do not know `AoothAuthCredential`, and the sessions would be deleted. If you use one of the two, declare the model yourself, and use `Session` in its place:
+
+```atscript
+// src/session.as
+import { AoothAuthCredential } from '@aooth/auth/atscript-db/model'
+
+@db.table 'aooth_credentials'
+export interface Session extends AoothAuthCredential {
+}
+```
+:::
+
+How sync works, and how to run it in production, is in [Schema Sync](https://db.atscript.dev/sync/).
+
+## Columns that every user must have
+
+`region` has no `?`, so every new account needs a value. Pass it as the third argument:
+
+```ts
+const ana = await users.createUser("ana", "correct horse", { region: "North", roles: ["sales"] });
+await users.activateAccount(ana.id);
+```
+
+Without it, `createUser` throws `region: Expected string, got undefined`. The same goes for `roles`, which may be an empty list.
+
+Accounts that are made by an [invite](/moost/invites), a [sign-up](/moost/signup) or a [provider sign-in](/moost/oauth) get such values from one method, `prepareUser()` in your `AuthWorkflow`:
+
+```ts
+protected override prepareUser() {
+  return { region: "North", roles: [] };
 }
 ```
 
-Everything in `UserService`, `AuthWorkflow`, etc. still works — RBAC just is not enforced.
+When you add a required column to a table that has users already, their rows get an empty text, or the value of `@db.default`. A role that compares the region then finds nothing for these users until you fill it.
 
-## The bundled credential table
+## Sign in by email or phone {#email-and-phone}
 
-For token storage, `AoothAuthCredential` is already complete — `@meta.id`, `@db.table 'aooth_credentials'`, `@db.depth.limit 0`. Import and use as-is:
+People sign in with their `username`. To let them use their email address or phone number too, mark the columns:
 
-```ts:line-numbers
-import { AoothAuthCredential } from '@aooth/auth/atscript-db/model.as'
-import { CredentialStoreAtscriptDb } from '@aooth/auth/atscript-db'
+```atscript
+@aooth.user.email
+@db.index.unique
+email?: string.email
+
+@aooth.user.phone
+@db.index.unique
+phone?: string
 ```
 
-Plain sign-in sessions work with the base model as-is. Extend it with an `@aooth.auth.metadata` `@db.json` column when you want credential metadata (IP, user agent, device label) persisted — and you **must** when you issue credentials whose restrictions live in metadata (PATs, per-mint TTL / rotation overrides, authorization-server tokens): without the column the store refuses them with `AuthError('INVALID_CONFIG')`. The store finds the column on its own — see [Stores — metadata column](/auth/stores#metadata-column-options-and-the-fail-closed-rule). The full schema is in [`auth-credential.as`](https://github.com/moostjs/aoothjs/blob/main/packages/auth/src/atscript-db/auth-credential.as).
+- The store finds these columns by itself. Sign-in and password recovery then accept the address, and sign-up and invites write it to the column.
+- **`@db.index.unique` is required.** Without it two accounts could have the same address, so Aooth does not use the column, and logs `the email handle is DISABLED`. Take the message seriously: a forgotten password then sends no mail.
+- Letters must match exactly. `Ana@shop.example` does not find `ana@shop.example`, so store addresses in lower case.
+- One column for each of the two. A second `@aooth.user.email` stops the start.
 
-## Sync the schema
+What happens when a user name looks like the address of somebody else is explained in [Login Names](/user/find-users). Codes by SMS are in [Phone Numbers as Login](/moost/recovery-and-handles).
 
-`syncSchema()` reads the atscript-derived schema and creates / migrates the tables. Idempotent and safe to call on every boot. It acquires the `__atscript_control` lock so concurrent boots do not race.
+## The user table in your API {#http}
 
-```ts:line-numbers
-import { DbSpace } from '@atscript/db'
-import { syncSchema } from '@atscript/db/sync'
-import { BetterSqlite3Driver, SqliteAdapter } from '@atscript/db-sqlite'
-import { AoothAuthCredential } from '@aooth/auth/atscript-db/model.as'
-import { DemoUser } from './models/user.as'
-import { Tenant } from './models/tenant.as'
-import { Department } from './models/department.as'
+::: danger A read grant without a list of columns gives away password hashes
+The hash of the password, the secret of the authenticator app and the device tokens are ordinary columns. With `allowTableRead("users")` and a controller for the table, `GET /users/query` returns all of them.
+:::
 
-const driver = new BetterSqlite3Driver('./app.db')
-const db = new DbSpace(() => new SqliteAdapter(driver))
+Name the columns that may be read. A list with `1` is safer than one with `0`, because a column that you add later stays hidden:
 
-const tables = {
-  users:       db.getTable(DemoUser),
-  credentials: db.getTable(AoothAuthCredential),
-  tenants:     db.getTable(Tenant),
-  departments: db.getTable(Department),
-}
+```ts
+import { defineRole, defineTableAccess } from "@aooth/arbac";
+import { type ArbacDbScope, ArbacResource, AsArbacDbController } from "@aooth/arbac-moost";
+import { TableController } from "@atscript/moost-db";
+import { User } from "./user.as";
 
-await syncSchema(db, [
-  Tenant,
-  Department,
-  DemoUser,
-  AoothAuthCredential,
-])
+type Attrs = { region: string };
+
+export const sales = defineRole<Attrs, ArbacDbScope>()
+  .id("sales")
+  .use(
+    defineTableAccess<Attrs, ArbacDbScope<typeof User>>("users", {
+      read: {
+        scope: () => ({ projection: { id: 1, username: 1, displayName: 1 } }),
+      },
+      write: {
+        ops: ["update"],
+        scope: (_user, userId) => ({
+          filter: { id: userId }, // only the own row
+          allowedFields: ["displayName"], // only this column
+        }),
+      },
+    }),
+  )
+  .build();
+
+@TableController(User)
+@ArbacResource("users")
+export class UsersController extends AsArbacDbController<typeof User> {}
 ```
 
-Source: [`e2e-demo/src/db.ts`](https://github.com/moostjs/aoothjs/blob/main/packages/e2e-demo/src/db.ts).
+Everybody in sales now sees the names of the colleagues, and can change the own `displayName`. A hidden column cannot be used in a filter or for sorting either. A `PATCH` with `roles`, `region` or `password` in it leaves these columns as they are, and one for another user is a `404`.
 
-::: info Pass every model
-`syncSchema` only touches the models you pass. Forgetting `AoothAuthCredential` is the most common cause of `"no such table: aooth_credentials"` at first login — atscript cannot infer dependent tables from a reference.
-:::
+Never list these in `allowedFields`:
 
-## Wire the stores
-
-The shipped adapters expect typed table handles. `AtscriptDbTable<T>` returns `Record<string, unknown>` from its structural reads, so wiring needs a single cast at the boundary:
-
-```ts:line-numbers
-import { AuthUserTable, UsersStoreAtscriptDb } from '@aooth/user/atscript-db'
-import { CredentialStoreAtscriptDb } from '@aooth/auth/atscript-db'
-import { AuthCredential } from '@aooth/auth'
-
-const userStore = new UsersStoreAtscriptDb<DemoUser>({
-  table: tables.users as unknown as AuthUserTable<DemoUser>,
-})
-
-// `{ table }` is enough: an `@aooth.auth.metadata` column on the model is found automatically.
-const credentialStore = new CredentialStoreAtscriptDb({
-  table: tables.credentials,
-})
-
-// New app: keep only token hashes in the table.
-const authCredential = new AuthCredential({
-  store: credentialStore,
-  refresh: { ttl: 30 * 24 * 3600_000 },
-  tokens: { hashAtRest: true },
-})
-```
-
-Source: [`e2e-demo/src/aooth.ts`](https://github.com/moostjs/aoothjs/blob/main/packages/e2e-demo/src/aooth.ts).
-
-## Register the atscript plugin
-
-`atscript.config.mts` registers the plugins responsible for compiling each namespace of annotations. The `arbacPlugin()` export registers `@arbac.role`, `@arbac.attribute`, `@arbac.userId`, and the credential-side `@arbac.attenuate.role` / `@arbac.attenuate.attr`. Without it, the compiler emits `unknownAnnotation` warnings (or errors, depending on your config) on every `@arbac.*` reference.
-
-```ts:line-numbers
-import arbacPlugin from '@aooth/arbac-moost/plugin'
-import { defineConfig } from '@atscript/core'
-import dbPlugin from '@atscript/db/plugin'
-import wfPlugin from '@atscript/moost-wf/plugin'
-import ts from '@atscript/typescript'
-
-export default defineConfig({
-  rootDir: 'src',
-  plugins: [ts(), dbPlugin(), wfPlugin(), arbacPlugin()],
-  format: 'dts',
-  unknownAnnotation: 'warn',
-})
-```
-
-Source: [`e2e-demo/atscript.config.mts`](https://github.com/moostjs/aoothjs/blob/main/packages/e2e-demo/atscript.config.mts).
-
-::: tip Compile-time only
-`@aooth/arbac-moost/plugin` contributes no runtime code. Importing it from application code by mistake will fail — it only lives in `atscript.config.mts`. The runtime ARBAC machinery is at `@aooth/arbac-moost` (decorators, interceptor) and `@aooth/arbac-moost/atscript` (`AtscriptArbacUserProvider`).
-:::
-
-## Letting the provider read your model
-
-`AtscriptArbacUserProvider` introspects the user `.as` type once (cached in a WeakMap per type) to find:
-
-1. The user-id field — resolved via `@arbac.userId` → field of `@db.table.preferredId.uniqueIndex` group → `@meta.id`. Constructor throws if none resolves.
-2. The single `@arbac.role` field — either an inline `string | string[]` or a `@db.rel.from` nav prop. Multi-role declarations fail loud.
-3. Every `@arbac.attribute` field — each becomes a key in the `UserAttrs` map.
-
-Apps wire the provider by subclassing and overriding `getUserId()`. The auth subject is the stable surrogate **`id`**, which is the base model's `@meta.id` — so the provider's default identifier chain (`@arbac.userId` → `@db.table.preferredId.uniqueIndex` → `@meta.id`) already resolves to `id`. **No `@arbac.userId` annotate is needed** — just pass the table:
-
-```ts:line-numbers [src/arbac.ts]
-import { AtscriptArbacUserProvider, type ArbacUserTable } from '@aooth/arbac-moost/atscript'
-import { useAuth } from '@aooth/auth-moost'
-import { Injectable } from 'moost'
-import { DemoUser } from './models/user.as'
-
-@Injectable()
-class AppArbacUserProvider extends AtscriptArbacUserProvider<DemoUser> {
-  constructor() {
-    // Provider resolves users by `@meta.id` (= `id` = the auth subject) — no shim.
-    super(DemoUser, db.getTable(DemoUser) as unknown as ArbacUserTable<DemoUser>)
-  }
-  override getUserId(): string {
-    return useAuth().getUserId() // the stable `id`
-  }
-}
-```
-
-`@Injectable()` must be **re-applied** on the subclass — moost does not carry class metadata across `extends` without `@Inherit()`, so an undecorated subclass is not injectable.
-
-::: tip The stable `id` is the auth subject
-`useAuth().getUserId()` returns the surrogate **`id`** — what `AuthWorkflow` passes to `auth.issue(subject)` (the token `sub` claim), not the username. Because that id is the model's `@meta.id`, the provider's identifier chain already matches the subject with no annotation. `db.getTable(DemoUser)` is structurally compatible with `ArbacUserTable<DemoUser>` but typed wider — the cast is required at compile time only.
-:::
-
-::: warning Don't point `@arbac.userId` at `username`
-The token subject is the `id`, so ARBAC lookups need no annotation. An `annotate AoothUserCredentials { @arbac.userId username }` block points the provider at `username` while the subject is the `id`, so no user is ever found: nobody has roles and every gated request answers 403.
-:::
-
-## Generated artefacts
-
-Running `asc -f dts` (or `unplugin-atscript` in your bundler) produces three siblings per `.as` file:
-
-| File            | Purpose                                                                                                                  |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `user.as.d.ts`  | TypeScript types — so `import { DemoUser } from './user.as'` type-checks.                                                |
-| `user.as.js`    | Runtime metadata — the class object that `db.getTable(DemoUser)` and `AtscriptArbacUserProvider(DemoUser, ...)` consume. |
-| `atscript.d.ts` | Project-level merged-type declarations.                                                                                  |
-
-::: warning Re-run after every `.as` change
-We recommend gitignoring the compiled artefacts. Add `gen:atscript` to your prebuild / predev hook, or rely on `unplugin-atscript` to run it automatically.
-:::
-
-## Recap
-
-1. Extend `AoothArbacUserCredentials` (or `AoothUserCredentials`) with your own columns — `id` (PK), `username`, and `version` are inherited; add `@db.table` (and your own `@db.index.unique` + `@aooth.user.email`/`@aooth.user.phone` handle fields if you want login/recovery by email/phone).
-2. Mark scope keys with `@arbac.attribute`.
-3. No `@arbac.userId` annotate needed — the auth subject is the base `@meta.id` (`id`), which the provider resolves by default.
-4. Pass the model to `syncSchema()` along with `AoothAuthCredential`.
-5. Wire `UsersStoreAtscriptDb` and `CredentialStoreAtscriptDb` against the resulting tables.
-6. Register `arbacPlugin()` in `atscript.config.mts` so `@arbac.*` annotations type-check.
-7. Subclass `AtscriptArbacUserProvider` and override `getUserId()`. Pass the table directly — no shim, no annotate.
+- `roles`, and each column with `@arbac.attribute`: whoever may write them chooses their own permissions.
+- `username`, and the columns for email and phone: whoever writes an address of somebody else there signs in and recovers with it. [Phone Numbers as Login](/moost/recovery-and-handles) shows how to prove an address first.
+- `password`, `account`, `mfa`, `trustedDevices`, `seenDevices`: only `UserService` writes them. See [Change and Confirm a Password](/user/change-password) and [Lock Accounts](/user/lockout).
 
 ## Next steps
 
-- [Quick Start](./quick-start) — full app wiring end to end.
-- [User / Credentials Model](../user/credentials) — every field of `AoothUserCredentials` explained.
-- [Moost integration](../moost/) — deeper coverage of `AtscriptArbacUserProvider` internals.
-- [ARBAC / Builder API](../arbac/builder) — building roles that read these attributes.
+- [Roles and Attributes of a User](/moost/atscript): how a role reads these columns
+- [Create Users and Check Passwords](/user/service)
+- [Where Users Are Stored](/user/stores): memory for tests, or a store of your own

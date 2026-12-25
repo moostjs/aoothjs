@@ -1,154 +1,134 @@
+---
+description: Set up Google, GitHub, Apple or any OpenID Connect provider - what each needs, what Aooth checks, how far the email address can be trusted, and a fake one for tests.
+---
+
 # Providers
 
-A provider turns an external IdP into a uniform two-method contract: build the authorization URL, then exchange the returned `code` for a **verified, normalized profile**. `@aooth/idp` ships a generic OIDC provider, a Google preset, a GitHub (OAuth2) provider, an Apple (Sign in with Apple) provider, and a deterministic fake for tests.
-
-## The contract
+A provider needs the id and the secret that you get when you register your app there:
 
 ```ts
-interface IdentityProvider {
-  readonly id: string; // 'google', 'oidc:<issuer>', … — also the federated `provider` column
-  authorizationUrl(args): Promise<string>; // the 302 target
-  exchange(args): Promise<NormalizedProfile>; // code → tokens → verify → normalize
-}
-```
+import { GithubProvider, GoogleProvider, OAuthProviderRegistry } from "@aooth/idp";
 
-`exchange()` returns a `NormalizedProfile`:
-
-```ts
-interface NormalizedProfile {
-  provider: string;
-  subject: string; // the IdP's stable `sub` — the durable join key
-  email?: string;
-  emailVerified?: boolean;
-  displayName?: string;
-  avatarUrl?: string;
-  raw: unknown; // transient — never persisted on the federated row
-}
-```
-
-See the [API reference](/api/idp) for the full `authorizationUrl` / `exchange` argument shapes.
-
-## `OidcProvider` — generic OpenID Connect
-
-```ts
-import { OidcProvider } from "@aooth/idp";
-
-const provider = new OidcProvider({
-  issuer: "https://accounts.example.com", // exact issuer — discovered + validated
-  clientId: process.env.OIDC_CLIENT_ID!,
-  clientSecret: process.env.OIDC_CLIENT_SECRET!,
-  // scopes default to ['openid', 'email', 'profile']
+export const providers = new OAuthProviderRegistry({
+  baseUrl: "https://shop.example",
+  stateSecret: process.env.OAUTH_SECRET ?? "",
+  providers: [
+    new GoogleProvider({
+      clientId: process.env.GOOGLE_ID ?? "",
+      clientSecret: process.env.GOOGLE_SECRET ?? "",
+    }),
+    new GithubProvider({
+      clientId: process.env.GITHUB_ID ?? "",
+      clientSecret: process.env.GITHUB_SECRET ?? "",
+    }),
+  ],
 });
+
+providers.redirectUri("google"); // https://shop.example/auth/oauth/google/callback
 ```
 
-On first use it fetches `${issuer}/.well-known/openid-configuration` (cached), then resolves the JWKS via `jose`'s `createRemoteJWKSet`. To skip discovery (tests, or a non-discovery IdP) pass `authorizationEndpoint` + `tokenEndpoint` + `jwksUri` explicitly, or inject a `discovery` document / a `jwks` resolver.
+Enter the `redirectUri()` at the provider exactly as it is. An empty value throws at the start.
 
-### ID-token validation (OIDC Core 3.1.3.7)
+|                                                           | Id                        | Address marked as verified                |
+| --------------------------------------------------------- | ------------------------- | ----------------------------------------- |
+| [Google](#google)                                         | `google`                  | when Google says so                       |
+| [GitHub](#githubprovider-oauth2-no-oidc)                  | `github`                  | only the primary one, when it is verified |
+| [Apple](#appleprovider-sign-in-with-apple-oidc-form-post) | `apple`                   | when Apple says so                        |
+| [any OpenID Connect](#oidc)                               | `oidc:<issuer>`, or yours | when the provider says so                 |
 
-`exchange()` runs the **full** validation list, not just signature + expiry:
+::: danger Never change the id of a provider
+It is stored with each connected account. With another id nobody is recognized any more: users get a second account, or must prove the first one again.
+:::
 
-| Check         | Behavior                                                                                                                                                          |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Signature     | Verified against the provider JWKS.                                                                                                                               |
-| `alg`         | Pinned to the configured asymmetric set (default `['RS256','ES256']`). `none` / HS\* are **rejected** — guards the `alg:none` / RS256→HS256 key-confusion bypass. |
-| `iss`         | Must exactly equal the configured issuer.                                                                                                                         |
-| `aud`         | Must contain `clientId`.                                                                                                                                          |
-| `azp`         | When `aud` has more than one entry, `azp` must equal `clientId`.                                                                                                  |
-| `exp/iat/nbf` | Checked with a bounded `clockToleranceSec` (default `5`).                                                                                                         |
-| `nonce`       | When an `expectedNonce` is passed, `id_token.nonce` must match.                                                                                                   |
-| `at_hash`     | When an access token **and** the `at_hash` claim are both present, the hash is verified.                                                                          |
+## Google {#google}
 
-Failures map to typed `OAuthError`s: claim/signature failures → `ID_TOKEN_INVALID`; JWKS/discovery fetch failures → `JWKS_FAILED` (**fail closed** — never a silent accept); token-endpoint network/5xx/`code`-reuse → `EXCHANGE_FAILED`. See [Errors](./account-resolution#errors).
+There is nothing to add to the example. To let in only one company, see [Only people of your company](/moost/oauth#one-company).
 
-## `GoogleProvider`
+## GitHub {#githubprovider-oauth2-no-oidc}
 
-A thin `OidcProvider` pinned to Google's issuer and `RS256`:
+- The scope `user:email` is asked for by default. Without it Aooth gets only the public address, and does not mark it as verified.
+- `userAgent` is the name that GitHub sees, `aoothjs` by default.
+- For GitHub Enterprise set `authorizationEndpoint`, `tokenEndpoint`, `userEndpoint` and `emailsEndpoint`.
 
-```ts
-import { GoogleProvider } from "@aooth/idp";
-
-const google = new GoogleProvider({
-  clientId: process.env.GOOGLE_CLIENT_ID!,
-  clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-});
-// provider.id === 'google'; everything else (discovery, JWKS, §7 validation) is inherited.
-```
-
-`email_verified` is taken **strictly** from the boolean ID-token claim — a non-boolean value yields `emailVerified: undefined` (no string-truthiness coercion). Whether you trust it for auto-linking is a policy decision — see [Account resolution](./account-resolution).
-
-## `GithubProvider` — OAuth2 (no OIDC)
-
-GitHub is pure OAuth2 — there is **no** ID token, JWKS, or nonce. After the authorization-code + PKCE exchange, the profile is read from GitHub's REST API:
-
-```ts
-import { GithubProvider } from "@aooth/idp";
-
-const github = new GithubProvider({
-  clientId: process.env.GH_CLIENT_ID!,
-  clientSecret: process.env.GH_CLIENT_SECRET!,
-  // scopes default to ['read:user', 'user:email']
-});
-// provider.id === 'github'
-```
-
-`exchange()` redeems the `code` (the token endpoint is asked for JSON), then `GET /user` and `GET /user/emails`. `subject` is `String(user.id)` (the stable numeric id), `displayName` is `name ?? login`, and `avatarUrl` is `avatar_url`.
-
-**`emailVerified` is strict** (the account-takeover-sensitive bit): it is `true` **only** when the user's **primary** `/user/emails` entry is GitHub-verified. A non-primary or unverified address — or a fall-back to the public `/user` email when the `user:email` scope is absent — yields `emailVerified: false`. So a GitHub email is never trusted as proof-of-control unless it is the verified primary. GitHub is deliberately **out** of the recommended `trustEmailVerifiedFrom` default.
-
-> GitHub's REST API rejects requests without a `User-Agent`; the provider sends one (`'aoothjs'` by default, override via `userAgent`). Endpoints are overridable (`tokenEndpoint` / `userEndpoint` / `emailsEndpoint`) for GitHub Enterprise.
-
-## `AppleProvider` — Sign in with Apple (OIDC + `form_post`)
-
-Apple **is** an OpenID Connect provider (issuer `https://appleid.apple.com`), so `AppleProvider` extends `OidcProvider` and inherits the full §7 ID-token validation, JWKS rotation, discovery, and PKCE. It overrides only what Apple does differently:
+## Apple {#appleprovider-sign-in-with-apple-oidc-form-post}
 
 ```ts
 import { AppleProvider } from "@aooth/idp";
 
 const apple = new AppleProvider({
-  clientId: process.env.APPLE_SERVICES_ID!, // the Services ID (OAuth client_id / aud)
-  teamId: process.env.APPLE_TEAM_ID!, // 10-char Developer Team ID
-  keyId: process.env.APPLE_KEY_ID!, // the .p8 key's Key ID
-  privateKey: process.env.APPLE_PRIVATE_KEY!, // the .p8 EC P-256 key, PKCS#8 PEM
-  // scopes default to ['openid', 'email'] (name is deferred — see below)
+  clientId: "example.shop.web", // the Services ID, not the App ID
+  teamId: process.env.APPLE_TEAM ?? "",
+  keyId: process.env.APPLE_KEY_ID ?? "",
+  privateKey: process.env.APPLE_KEY ?? "", // the text of the .p8 file
 });
-// provider.id === 'apple'
 ```
 
-| What Apple does differently   | How `AppleProvider` handles it                                                                                                                                                                                                                                                    |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **No static client secret**   | The `client_secret` is a short-lived **ES256 JWT** signed with the `.p8` key (`iss=teamId`, `sub=clientId`, `aud=https://appleid.apple.com`, header `kid`). Minted on demand and cached until ~1 min before its `exp` (default TTL 1 h, `clientSecretTtlSec`).                    |
-| **`response_mode=form_post`** | Required whenever `email`/`name` scope is requested, so the callback is a cross-site **POST**. `AppleProvider` declares it on the authorize URL; `@aooth/auth-moost`'s `OAuthController` bounces that POST back to the normal GET callback (see [moost — OAuth](../moost/oauth)). |
-| **String `email_verified`**   | Apple violates OIDC by sending `email_verified` as the string `"true"`/`"false"`; `AppleProvider` coerces it after the base's strict boolean-only pass.                                                                                                                           |
+- Apple has no fixed secret. Aooth makes one from the key, valid for one hour. `clientSecretTtlSec` changes that; Apple allows about six months.
+- Apple sends its answer with a `POST`. In a Moost app [a route is ready for it](/moost/oauth-callback#form-post-providers-apple).
+- You never get a name: Apple sends it once, outside of the token, and Aooth does not read it. Ask the user.
+- Users can hide their address. You then get one of Apple that forwards the mail.
 
-> The user's **name** arrives only on the _first_ authorization, in the `form_post` `user` field (never in the ID token). v1 deliberately does **not** capture it, so `displayName` is `undefined` for Apple — collect a display name post-signup if you need one.
-
-## `FakeIdentityProvider` — deterministic, no network
-
-For unit tests (and the integration test harness): `exchange()` resolves a `code` to a pre-registered profile, so a full resolve flow runs offline.
+## Any OpenID Connect provider {#oidc}
 
 ```ts
-import { FakeIdentityProvider } from "@aooth/idp";
+import { OidcProvider } from "@aooth/idp";
 
-const fake = new FakeIdentityProvider({ id: "google" }).setProfile("code-1", {
-  subject: "sub-1",
-  email: "ada@example.com",
-  emailVerified: true,
-  raw: {},
+const partner = new OidcProvider({
+  id: "partner",
+  issuer: "https://login.partner.example",
+  clientId: process.env.PARTNER_ID ?? "",
+  clientSecret: process.env.PARTNER_SECRET ?? "",
 });
-const profile = await fake.exchange({ code: "code-1", redirectUri: "x", codeVerifier: "v" });
-// { provider: 'google', subject: 'sub-1', email: 'ada@example.com', emailVerified: true, raw: {} }
 ```
 
-It is the trusted test double — it does **not** verify the nonce. The real OIDC nonce / JWKS / `at_hash` assertions are exercised against `OidcProvider` with `jose`.
+Aooth reads the rest from `https://login.partner.example/.well-known/openid-configuration`, at the first sign-in.
 
-## DOs / DON'Ts
+- Write `issuer` as it stands in that document, also the slash at the end if there is one. Otherwise each sign-in fails with `INVALID_CONFIG`.
+- Without `id` it is `oidc:https://login.partner.example`. A short one is nicer in the address.
+- For a provider without this document, set `authorizationEndpoint`, `tokenEndpoint` and `jwksUri`.
+- Another app with `@aooth/auth-moost` can be the provider: [Sign In to Your Other Services](/moost/authz-service-sso).
 
-- **DO** keep the `redirect_uri` fixed per provider (`baseUrl` + the callback path) and exact-match-registered at the IdP — `OAuthProviderRegistry.redirectUri(id)` builds it. The `exchange()` `redirectUri` must byte-equal the one used at authorization time.
-- **DON'T** add a generic / custom OIDC issuer to `trustEmailVerifiedFrom` unless it owns and strictly verifies the email and never recycles the `sub`↔email binding.
-- **DON'T** persist `NormalizedProfile.raw` or the provider's access/refresh tokens — they're transient.
+::: danger An address from a provider that does not check addresses
+A directory of a company often marks every address as verified, also one that an administrator only typed in. The user name of a new account is then `ceo@other.example`, and nobody proved it. [Do not trust such a provider](./account-resolution#email-trust).
+:::
 
-## See also
+## What is checked {#checks}
 
-- [Account resolution & linking](./account-resolution) — what happens to a verified profile.
-- [API reference](/api/idp) — full signatures.
-- [Auth — Tokens](../auth/tokens) — the `jose`-backed credential issuance the resolved user flows into.
+For Google, Apple and OpenID Connect, a sign-in counts only if the ID token passes all of these:
+
+| Check               |                                                                                                                                        |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| signature           | with a key of the provider, which is kept for an hour. The algorithms are RS256 and ES256, for Google only RS256, for Apple only ES256 |
+| `iss`, `aud`, `azp` | it is from this provider, and for your app                                                                                             |
+| `exp`               | it is there, and not over. A difference of five seconds between the clocks is allowed                                                  |
+| `nonce`             | it belongs to this very sign-in                                                                                                        |
+| `at_hash`           | if there is one, it fits the access token                                                                                              |
+
+`idTokenSigningAlgs` changes the algorithms. Name only algorithms with a key pair, never `HS256`.
+
+For GitHub there is no such token. Aooth asks GitHub's API with the access token it just got.
+
+The access token of the provider is thrown away after the sign-in, and nothing of it is stored. If you need it, to read a calendar for example, [write your own provider](./own-provider).
+
+## Options for all providers {#shared-options}
+
+`OAuthProviderRegistry` passes these to each provider that does not set its own:
+
+| Option              | Default        | Meaning                                                         |
+| ------------------- | -------------- | --------------------------------------------------------------- |
+| `fetch`             | the global one | for every request to the providers, for example through a proxy |
+| `clockToleranceSec` | `5`            | allowed difference between the clocks                           |
+| `jwks.cacheTtlMs`   | 1 hour         | how long keys are kept                                          |
+| `clock`             | the real one   | for tests                                                       |
+
+`callbackPathTemplate` changes the [path of the callback](/moost/oauth-callback#not-found).
+
+## A provider for tests {#fakeidentityprovider}
+
+`FakeIdentityProvider` gives a profile for a code, without a network. The [overview](./) shows one. Give it the id of the real provider, so that your code under test stays the same. An unknown code fails like a refused one. It checks nothing, so never use it on a server that others can reach.
+
+## Next steps
+
+- [Which Account a Sign-In Gets](./account-resolution)
+- [Sign In with Google, GitHub or Apple](/moost/oauth) in a Moost app
+- [API](/api/idp)

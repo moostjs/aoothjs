@@ -1,209 +1,148 @@
+---
+description: Which Aooth packages to install, how to set up Vite, Atscript and TypeScript for them, and what is different with pnpm and with the Moost Vite plugin.
+---
+
 # Installation
 
-`aoothjs` is shipped as eight independent packages — install only the ones you need. This page maps common use cases to package sets and lists the peer-dependencies for each.
+For a first try, take the [Quick Start](/guide/quick-start). This page is for adding Aooth to a project that you already have.
 
-## Decision table
+## Packages
 
-| Use case                                                                  | aoothjs packages                                                     | Required peer deps                                                                               |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Hash passwords / manage credentials, no HTTP                              | `@aooth/user`                                                        | —                                                                                                |
-| Above + issue/validate JWT tokens, no HTTP                                | `@aooth/user`, `@aooth/auth`                                         | — (`jose` is a regular dep of `@aooth/auth`, auto-installed)                                     |
-| Full HTTP auth stack on moost (sessions, login/recovery/invite workflows) | `@aooth/user`, `@aooth/auth`, `@aooth/auth-moost`                    | `moost`, `@moostjs/event-http`, `@moostjs/event-wf`, `@wooksjs/event-http`, `@atscript/moost-wf` |
-| Above + "Sign in with Google / OIDC" federated login                      | + `@aooth/idp` (on the moost stack)                                  | — (no new peers; `jose` ships with `@aooth/auth`; HTTP wiring via `@aooth/auth-moost`)           |
-| RBAC only — no auth, no HTTP                                              | `@aooth/arbac` (re-exports `arbac-core`)                             | —                                                                                                |
-| RBAC + moost integration                                                  | `@aooth/arbac`, `@aooth/arbac-moost`                                 | `moost`                                                                                          |
-| atscript-first user model + auto-derived ARBAC                            | above + `@aooth/arbac-moost/atscript`                                | `@atscript/db`, `@atscript/typescript`, `unplugin-atscript`                                      |
-| Persist users + tokens + workflow state in a database                     | add `@aooth/user/atscript-db` and `@aooth/auth/atscript-db` subpaths | `@atscript/db` and one driver (`@atscript/db-sqlite`, `@atscript/db-postgres`, ...)              |
-| Persist tokens in Redis                                                   | use `@aooth/auth/redis` subpath                                      | a `RedisLike` client (`ioredis`, `redis`, ...)                                                   |
-| CLI tool that logs in against an aoothjs authorization server             | `@aooth/login-client` (client side only — zero deps)                 | — (Node built-ins + global `fetch`; server side is `@aooth/auth-moost`'s authorize stack)        |
+| You want                                                    | Install                                     |
+| ----------------------------------------------------------- | ------------------------------------------- |
+| sign-in for a Moost app                                     | `@aooth/user @aooth/auth @aooth/auth-moost` |
+| permissions for a Moost app                                 | `@aooth/arbac @aooth/arbac-moost`           |
+| sign-in with Google, GitHub, Apple or another provider      | also `@aooth/idp`                           |
+| only [users and passwords](/user/), without Moost           | `@aooth/user`                               |
+| only [sessions and tokens](/auth/plain-node), without Moost | `@aooth/auth`                               |
+| only the [permission engine](/arbac/core), without Moost    | `@aooth/arbac`                              |
+| to [sign in from a command line tool](/moost/authz-cli)     | `@aooth/login-client`, in the tool          |
 
-## Recommended starting point
-
-A full moost HTTP app with `.as`-modelled users, sqlite-backed credentials/tokens, JWT issuance, and RBAC:
+A Moost app with both also needs these, because your own code imports them:
 
 ```bash
-# Runtime
-pnpm add @aooth/user @aooth/auth @aooth/auth-moost \
-         @aooth/arbac @aooth/arbac-moost \
-         moost @moostjs/event-http @moostjs/event-wf \
-         @wooksjs/event-core @wooksjs/event-http @wooksjs/http-body \
-         @atscript/core @atscript/typescript @atscript/db @atscript/db-sqlite @atscript/moost-db @atscript/moost-wf \
-         @uniqu/core better-sqlite3
-
-# Atscript codegen toolchain (compiled .as models import @atscript/typescript/utils at run time)
-pnpm add -D unplugin-atscript
+npm install moost @moostjs/event-http @moostjs/event-wf
+npm install @atscript/core @atscript/typescript @atscript/db @atscript/moost-db @atscript/moost-wf
+npm install -D vite unplugin-atscript typescript @types/node
 ```
 
-This is the dependency set used by [`packages/e2e-demo`](https://github.com/moostjs/aoothjs/blob/main/packages/e2e-demo/package.json) and is what the [Quick Start](./quick-start) builds.
+Add the package of your database with its driver, for example `@atscript/db-postgres pg`. All of them are in the [Atscript DB docs](https://db.atscript.dev/guide/setup). For [sessions in Redis](/auth/store-redis), add `ioredis`.
 
-Federated login is opt-in — add `@aooth/idp` for OAuth2/OIDC "Sign in with Google". It has no new peer deps and mounts through `@aooth/auth-moost` (`OAuthController` + the federated leg of the `auth/login/flow` workflow):
-
-```bash
-pnpm add @aooth/idp
-```
-
-## Per-package peer dependencies
-
-The list below names the `peerDependencies` each package declares (versions resolve from your `package.json`). Anything labelled `optional` is only required when you use the matching subpath.
-
-Every `@atscript/*`, `@moostjs/*`, `@wooksjs/*` and `moost` peer is pinned to the ecosystem version the aooth release is built and tested against: moost 0.7, wooks 0.8, atscript 0.2. Keep the whole stack on one release line rather than mixing versions across families.
-
-### `@aooth/user`
-
-| Peer                    | Required when                              |
-| ----------------------- | ------------------------------------------ |
-| `@atscript/db ^0.1.217` | optional — using `@aooth/user/atscript-db` |
-
-### `@aooth/auth`
-
-| Peer                    | Required when                              |
-| ----------------------- | ------------------------------------------ |
-| `@atscript/db ^0.1.217` | optional — using `@aooth/auth/atscript-db` |
-
-`jose ^6.2.3` is shipped as a regular dependency (not a peer) since `CredentialStoreJwt` always uses it — no manual install required.
-
-### `@aooth/idp`
-
-No peers — `@aooth/user`, `@aooth/auth` and `jose` are regular dependencies, installed with it.
-
-The framework-agnostic OAuth2/OIDC federated-login core (provider clients, ID-token verification, PKCE/state, `FederatedLoginService.resolveUser`). `jose ^6.2.3` ships as a regular dependency (shared with `@aooth/auth`) — no manual install. It has no HTTP transport of its own: mount it through `@aooth/auth-moost` (`OAuthController` + the federated leg of the `auth/login/flow` workflow). The `(provider, subject) → userId` link store is `FederatedIdentityStoreAtscriptDb` from `@aooth/user/atscript-db`.
-
-### `@aooth/arbac-core`
-
-Zero dependencies. Pure TypeScript.
-
-### `@aooth/arbac`
-
-Single dependency — `@aooth/arbac-core`. Re-exports everything from it; no additional peers.
-
-### `@aooth/auth-moost`
-
-| Peer                           | Required when                                                                  |
-| ------------------------------ | ------------------------------------------------------------------------------ |
-| `moost ^0.7.16`                | always                                                                         |
-| `@moostjs/event-http ^0.7.16`  | always                                                                         |
-| `@moostjs/event-wf ^0.7.16`    | always — workflows are mandatory for the bundled `AuthController`              |
-| `@wooksjs/event-core ^0.8.11`  | always                                                                         |
-| `@wooksjs/event-http ^0.8.11`  | always                                                                         |
-| `@wooksjs/http-body ^0.8.11`   | always                                                                         |
-| `@atscript/moost-wf ^0.1.214`  | always — provides `formInputInterceptor`, `AsWfStore`, the form-input plumbing |
-| `@atscript/core ^0.2.38`       | always — install it where the server runs                                      |
-| `@atscript/db ^0.1.217`        | always                                                                         |
-| `@atscript/moost-db ^0.1.217`  | always                                                                         |
-| `@atscript/typescript ^0.2.38` | always — the compiled forms import its runtime                                 |
-| `@uniqu/core ^0.4.2`           | always — passed through from `@aooth/arbac-moost`                              |
-
-`@aooth/auth`, `@aooth/user`, `@aooth/idp` and `@aooth/arbac-moost` are regular dependencies, installed with it.
-
-### `@aooth/arbac-moost`
-
-| Peer                           | Required when                                               |
-| ------------------------------ | ----------------------------------------------------------- |
-| `moost ^0.7.16`                | always                                                      |
-| `@moostjs/event-http ^0.7.16`  | always                                                      |
-| `@wooksjs/event-core ^0.8.11`  | always                                                      |
-| `@atscript/core ^0.2.38`       | always — install it where the server runs                   |
-| `@atscript/db ^0.1.217`        | always                                                      |
-| `@atscript/moost-db ^0.1.217`  | always                                                      |
-| `@atscript/typescript ^0.2.38` | always — its types are part of the public API               |
-| `@uniqu/core ^0.4.2`           | always — its types are part of the public API (`NavTarget`) |
-
-`@aooth/arbac`, `@aooth/arbac-core` and `@aooth/user` are regular dependencies, installed with it.
-
-::: warning Subpath compile-time deps
-`@aooth/arbac-moost/plugin` is **compile-time only** — it goes in `atscript.config.ts` so the `@arbac.*` annotations type-check. It contributes no runtime code.
+::: warning `@atscript/core` and `@atscript/typescript` are normal dependencies here
+The packages load parts of them while the server runs. As dev dependencies they are missing in production.
 :::
 
-## Atscript codegen
+You need Node.js 22.12 or newer. Keep all `@aooth/*` packages on the same version.
 
-Whenever any `.as` model is used (including the bundled `AoothUserCredentials`, `AoothArbacUserCredentials`, `AoothAuthCredential`), the atscript compiler must run before your app boots. Two options:
+### pnpm {#pnpm}
 
-::: code-group
+With pnpm, install four more packages:
 
-```ts [vite via unplugin-atscript]
-// vite.config.ts
+```bash
+pnpm add @wooksjs/event-core @wooksjs/event-http @wooksjs/http-body @uniqu/core
+```
+
+npm puts them where the build finds them. pnpm does not, unless they are in your own `package.json`. Then the build takes a second copy of them into your server: it starts with the warning `A second copy of @wooksjs/event-core … was loaded`, and answers every request with `500`.
+
+## Vite
+
+The user models of Aooth are `.as` files, also inside the installed packages. Node.js cannot read them, so your server is built with Vite:
+
+```js
+// vite.config.js
 import { defineConfig } from "vite";
 import atscript from "unplugin-atscript/vite";
 
 export default defineConfig({
-  plugins: [atscript({ format: "dts" })],
+  plugins: [atscript()],
+  ssr: { noExternal: [/^@aooth\//] }, // these packages contain .as files
 });
 ```
 
-```bash [explicit CLI]
-pnpm exec asc -f dts
+```bash
+npx vite build --ssr src/main.ts
+node dist/main.js
 ```
 
-:::
+- Without `noExternal` the server stops at the start with `Unknown file extension ".as"`.
+- List only `@aooth` there. With other packages in the list you can get a second copy of the framework, as described for pnpm above.
 
-Both call the same compiler. The CLI form is what [`e2e-demo`](https://github.com/moostjs/aoothjs/blob/main/packages/e2e-demo/package.json) uses (`"gen:atscript": "asc -f dts"`). With `unplugin-atscript` in your bundler, codegen runs automatically on every dev rebuild.
+### Restart on every change
 
-You will also need an `atscript.config.mts` at the project root that registers the plugins for whichever annotations you use:
+The [Vite plugin of Moost](https://moost.org/webapp/vite) gives you a development server. It needs `externals: false`, otherwise its build ignores `noExternal`:
 
-```ts:line-numbers
-import arbacPlugin from '@aooth/arbac-moost/plugin'
-import { defineConfig } from '@atscript/core'
-import dbPlugin from '@atscript/db/plugin'
-import wfPlugin from '@atscript/moost-wf/plugin'
-import ts from '@atscript/typescript'
+```bash
+npm install -D @moostjs/vite
+```
+
+```js
+// vite.config.js
+import { moostVite } from "@moostjs/vite";
+import atscript from "unplugin-atscript/vite";
+import { defineConfig } from "vite";
 
 export default defineConfig({
-  rootDir: 'src',
-  plugins: [ts(), dbPlugin(), wfPlugin(), arbacPlugin()],
-  format: 'dts',
-  unknownAnnotation: 'warn',
-})
+  plugins: [atscript(), moostVite({ entry: "/src/main.ts", externals: false })],
+  ssr: { noExternal: [/^@aooth\//] },
+});
 ```
 
-## Storage backends
+`npx vite` starts the development server, and `npx vite build` writes `dist/main.js`. Vite does not put your `.env` file into `process.env`, so set the variables in the shell.
 
-### atscript-db (recommended for typed apps)
+## Atscript {#atscript-codegen}
+
+`atscript.config.js` stands in the root of your project. `arbacPlugin()` adds the annotations `@arbac.*` and `@aooth.*`, for example for the [roles](/moost/atscript) and the [email address](/guide/atscript-db#email-and-phone) of a user:
+
+```js
+// atscript.config.js
+import arbacPlugin from "@aooth/arbac-moost/plugin";
+import { defineConfig } from "@atscript/core";
+import { dbPlugin } from "@atscript/db/plugin";
+import ts from "@atscript/typescript";
+
+export default defineConfig({
+  rootDir: "src",
+  plugins: [ts(), dbPlugin(), arbacPlugin()],
+});
+```
+
+You need this plugin for these annotations also in an app that uses `@aooth/user` alone. [Your own forms](/moost/forms) need three more plugins.
 
 ```bash
-pnpm add @atscript/db @atscript/db-sqlite       # or db-postgres / db-mysql / db-mongo
+npx asc
 ```
 
-Use the subpath imports:
+The command writes the types: a `.as.d.ts` file next to each model, and `atscript.d.ts`. The code itself comes from the Vite plugin. Run the command after each change of a model, or let the [VS Code extension](https://atscript.dev/packages/vscode/) do it when you save.
 
-```ts
-import { UsersStoreAtscriptDb } from "@aooth/user/atscript-db";
-import { CredentialStoreAtscriptDb } from "@aooth/auth/atscript-db";
-import { AoothAuthCredential } from "@aooth/auth/atscript-db/model.as";
-```
-
-### Redis (for tokens / denylist only)
-
-```bash
-pnpm add ioredis            # or redis@^4
-```
-
-Use the subpath import:
-
-```ts
-import { CredentialStoreRedis, DenylistStoreRedis } from "@aooth/auth/redis";
-```
-
-The package declares a structural `RedisLike` interface (9 methods, plus the conditional `SET … XX` form) — `ioredis` matches as-is; other clients need a small wrapper, see [Stores — `RedisLike`](/auth/stores#redislike-—-structural-typing).
-
-### Memory (testing only)
-
-Ships in the main entry points — no extra install:
-
-```ts
-import { UserStoreMemory } from "@aooth/user";
-import { CredentialStoreMemory, DenylistStoreMemory } from "@aooth/auth";
-```
-
-::: warning Memory stores in production
-`UserStoreMemory` and `CredentialStoreMemory` are for unit tests. Restarting the process drops every credential, and a `CredentialStoreJwt`'s in-memory `epochs` map silently breaks per-user revocation across instances. Use atscript-db or Redis in production.
+::: tip For the build only
+`@aooth/arbac-moost/plugin` belongs in this file only. It loads the compiler, which your server does not need.
 :::
 
-## Node version
+## TypeScript
 
-`aoothjs` requires Node `>= 22.12.0` (LTS). The monorepo pins `pnpm@10.32.1` as the package manager; lower pnpm versions will still install, but `pnpm-workspace.yaml` catalog references require pnpm 10.
+```json
+// tsconfig.json
+{
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "types": ["node"]
+  },
+  "include": ["src"]
+}
+```
+
+- The two decorator options are for Moost. Without the second one it does not know which class a constructor asks for.
+- `skipLibCheck` is needed: the types of the user models extend each other in a way that TypeScript reports as an error.
 
 ## Next steps
 
-- [Quick Start](./quick-start) — wire a full moost app step by step.
-- [Ecosystem & Packages](./ecosystem) — see the dependency graph and per-package responsibilities.
-- [Using atscript-db Models](./atscript-db) — extend the shipped `.as` models.
+- [Your User Table](/guide/atscript-db)
+- [Wire the App](/moost/setup)
+- [Packages](/guide/ecosystem): every package and what you import from where

@@ -1,401 +1,199 @@
-# `@aooth/arbac` API Reference
+---
+description: Every export of @aooth/arbac - role builder, permissions for tables, the functions that combine filters, projections, controls and scopes, and the type generator.
+---
 
-Complete export reference for `@aooth/arbac`. See the [ARBAC Conceptual Guide](/arbac/) for narrative documentation.
+# @aooth/arbac
 
-`@aooth/arbac` re-exports the entire engine from [`@aooth/arbac-core`](./arbac-core) (`export * from '@aooth/arbac-core'`) and adds a fluent builder, privilege factories, scope-merge utilities, and codegen.
+Writes roles, and combines the scopes that they return. It has no framework and no database. It also exports everything of [`@aooth/arbac-core`](./arbac-core). The guides start at [Permissions](/arbac/).
 
-## Re-exports
+In the signatures below, `TUserAttrs` are the attributes of your users and `TScope` is your type for a limit. With Moost tables that is [`ArbacDbScope`](./arbac-moost#arbacdbscope-t).
 
-Everything from [`@aooth/arbac-core`](./arbac-core) — `Arbac`, `arbacPatternToRegex`, `TArbacEvalResult`, `TArbacRole`, `TArbacRule`, `TArbacCompiledRule`, `TArbacRoleForResource`.
+## Roles
 
-## Functions — Builder
+### `defineRole<TUserAttrs, TScope>()` {#definerole}
 
-### `defineRole`
+Returns a `RoleBuilder`. Each method returns the builder again, `build()` returns the finished [`TArbacRole`](./arbac-core#tarbacrole). Guide: [Write a Role](/arbac/builder).
 
-```ts
-function defineRole<
-  TUserAttrs extends object = object,
-  TScope extends object = object,
->(): RoleBuilder<TUserAttrs, TScope>;
-```
+| Method                            | What it does                                                                  |
+| --------------------------------- | ----------------------------------------------------------------------------- |
+| `id(id)`                          | the name that is stored with the user. Without it, `build()` throws           |
+| `name(name)`                      | a name for people                                                             |
+| `describe(text)`                  | a description                                                                 |
+| `allow(resource, action, scope?)` | allows an action. `scope` is `(attrs, userId) => TScope \| null \| undefined` |
+| `deny(resource, action)`          | forbids it, for everything                                                    |
+| `use(...privileges)`              | adds the rules of the functions below, or of your own                         |
+| `build()`                         | the role                                                                      |
 
-Builder entry point. Generics pin once; subsequent chain calls carry them through. `.build()` throws if `.id(...)` was never called. See [Builder API](/arbac/builder).
-
-## Functions — Privileges
-
-### `definePrivilege`
-
-```ts
-function definePrivilege<TUserAttrs extends object, TScope extends object>(): <
-  TArgs extends unknown[],
->(
-  factory: (...args: TArgs) => TArbacRule<TUserAttrs, TScope>[],
-) => (...args: TArgs) => TPrivilegeFunction<TUserAttrs, TScope>;
-```
-
-Double-call factory: the first `()` pins generics, the second wraps a rule-emitting factory. Forgetting the first call defeats generic pinning. See [Privilege Factories](/arbac/privileges).
-
-### `allowTableRead`
+### `definePrivilege<TUserAttrs, TScope>()(factory)` {#defineprivilege}
 
 ```ts
-function allowTableRead<TUserAttrs extends object, TScope extends object>(
-  resource: string,
-  opts?: { scope?: (attrs: TUserAttrs, userId: string) => TScope | null | undefined },
-): TPrivilegeFunction<TUserAttrs, TScope>;
+const readReports = definePrivilege<Attrs, Scope>()((name: string) => [
+  { resource: "reports", action: name },
+]);
+defineRole<Attrs, Scope>().id("finance").use(readReports("monthly"));
 ```
 
-Emits 7 rules covering `AsDbController` read actions: `query`, `pages`, `getOne`, `getOneComposite`, `geo`, `meta`, `metaForm`. See [Privilege Factories](/arbac/privileges).
+Makes a function of your own that returns rules. The two calls are needed, so that TypeScript finds the types of the arguments. Guide: [Reuse Rules](/arbac/reuse).
 
-### `allowTableWrite`
-
-```ts
-function allowTableWrite<TUserAttrs extends object, TScope extends object>(
-  resource: string,
-  opts?: { scope?: (attrs: TUserAttrs, userId: string) => TScope | null | undefined },
-): TPrivilegeFunction<TUserAttrs, TScope>;
-```
-
-Emits 12 rules covering reads + `insert`, `update`, `replace`, `remove`, `removeComposite`. See [Privilege Factories](/arbac/privileges).
-
-### `allowTableAction`
-
-```ts
-function allowTableAction<TUserAttrs extends object, TScope extends object>(
-  resource: string,
-  action: string | string[],
-  opts?: { scope?: (attrs: TUserAttrs, userId: string) => TScope | null | undefined },
-): TPrivilegeFunction<TUserAttrs, TScope>;
-```
-
-Emits one rule per action name. `allowTableAction(r, 'x')` is equivalent to `allowTableAction(r, ['x'])`. See [Privilege Factories](/arbac/privileges).
-
-### `allowTableOps`
-
-```ts
-function allowTableOps<TUserAttrs extends object, TScope extends object>(
-  resource: string,
-  ops: readonly TTableOp[],
-  opts?: { scope?: (attrs: TUserAttrs, userId: string) => TScope | null | undefined },
-): TPrivilegeFunction<TUserAttrs, TScope>;
-```
-
-Emits one rule per handler action of the listed ops (see [`TABLE_OP_ACTIONS`](#table-action-constants)), deduplicated. Throws on an unknown op. See [Privilege Factories](/arbac/privileges#allowtableops).
-
-### `defineTableAccess`
-
-```ts
-function defineTableAccess<
-  TUserAttrs extends object = object,
-  TScope extends TTableAccessScope = TTableAccessScope,
->(
-  resource: string,
-  def: TTableAccessDef<TUserAttrs, TScope>,
-): TPrivilegeFunction<TUserAttrs, TScope>;
-```
-
-One table policy → read / write / action rules with a shared scope; a part scope merges over it (`filter` and the effective `check` conjoined via `conjoinRowPolicies`, other keys from the part). Scope callbacks are not inference sites — pin the generics or call it inside `defineRole<A, S>().use(...)`. See [Privilege Factories](/arbac/privileges#definetableaccess-one-policy-per-table).
-
-### Table action constants
-
-```ts
-const TABLE_READ_ACTIONS: readonly [
-  "query",
-  "pages",
-  "getOne",
-  "getOneComposite",
-  "geo",
-  "meta",
-  "metaForm",
-];
-const TABLE_WRITE_ACTIONS: readonly ["insert", "update", "replace", "remove", "removeComposite"];
-const TABLE_META_ACTIONS: readonly ["meta", "metaForm"];
-const TABLE_OP_ACTIONS: Readonly<Record<TTableOp, readonly string[]>>;
-```
-
-The `AsDbController` handler-action vocabulary the `allowTable*` factories emit — for custom privileges and `deny(...)` loops.
-
-## Functions — Scope merging
-
-### `mergeScopeFilters`
-
-```ts
-function mergeScopeFilters(scopes: TScopeFilter[]): TScopeFilter | undefined;
-```
-
-OR-style merge under additive RBAC. Empty input or any empty `{}` → `undefined` (no constraint). Single-key collapses to `$in`. Fallback → `{ $or: scopes }`. See [Scope Merging](/arbac/scopes).
-
-### `DENY_FILTER`
-
-```ts
-const DENY_FILTER: Readonly<TScopeFilter>; // { $or: [] }
-```
-
-The match-nothing filter: what a denied read filters by, and what `conjoinArbacDbScopes` adds when a credential and its user share no visible field. Shared; never mutate it.
-
-### `conjoinScopeFilters`
-
-```ts
-function conjoinScopeFilters(
-  a: TScopeFilter | undefined,
-  b: TScopeFilter | undefined,
-): TScopeFilter | undefined;
-```
-
-AND-merge of two ALREADY-UNIONED filters (each a `mergeScopeFilters` output for one authority pass) — the credential-attenuation combiner: a row survives only if BOTH sides admit it. Polarity is the **opposite** of `mergeScopeFilters`: empty/`undefined` is the identity (contributes no constraint), never the absorbing "unrestricted wins". Never object-spread the two filters instead — credential keys could overwrite user keys and silently widen. See [Scope Merging](/arbac/scopes).
-
-### `unionProjections`
-
-```ts
-function unionProjections(...projections: TProjection[]): TProjection;
-```
-
-Field-level union under "field is allowed if any input grants it". Mixed include/exclude inputs reconcile to exclude-mode (path-wise intersection of exclude sets minus any include-granted field). See [Scope Merging](/arbac/scopes).
-
-### `restrictProjection`
-
-```ts
-function restrictProjection(
-  desired: TProjection,
-  accessControl: TProjection,
-  childrenOf?: TProjectionChildren,
-): TProjection;
-function intersectProjections(
-  a: TProjection,
-  b: TProjection,
-  childrenOf?: TProjectionChildren,
-): TProjection | null;
-type TProjectionChildren = (path: string) => readonly string[];
-```
-
-Path-wise projection intersection, never wider than either side. `{a:1}` ∩ `{"a.b":1}` → `{"a.b":1}`. An included parent with an excluded child is split via the optional `childrenOf` schema lookup, or dropped without one. `intersectProjections` returns `null` when no field survives. `restrictProjection` (desired vs. the access-control ceiling) then returns `accessControl`, never `{}`. See [Scope Merging](/arbac/scopes).
-
-### `expandExcludeToLeaves`
-
-```ts
-function expandExcludeToLeaves(
-  projection: TProjection,
-  childrenOf: TProjectionChildren | undefined,
-): TProjection;
-```
-
-Rewrites an exclusion projection so each excluded nested-object parent is named by its leaf paths (`{ a: 0 }` → `{ "a.b": 0, "a.c": 0 }`), using the schema lookup. Flattening storage adapters strip excluded leaf columns only, so a parent key alone would strip nothing. Inclusion and empty projections, and calls without `childrenOf`, come back unchanged. See [Scope Merging](/arbac/scopes).
-
-### `getProjectionMode`
-
-```ts
-function getProjectionMode(projection: TProjection): TProjectionMode;
-```
-
-Classifies a single projection. **Throws** if `1` and `0` are mixed in one input (`getProjectionMode` is strict; `unionProjections` is not). See [Scope Merging](/arbac/scopes).
-
-### `isFieldAllowed`
-
-```ts
-function isFieldAllowed(field: string, projection: TProjection): boolean;
-```
-
-Dot-path aware membership check. Walks the projection respecting include/exclude semantics. See [Scope Merging](/arbac/scopes).
-
-### `unionControlsPolicy`
-
-```ts
-function unionControlsPolicy(
-  scopes: ReadonlyArray<{ controls?: Record<string, ControlGate> }>,
-): Record<string, ControlGate>;
-```
-
-Specific to `ArbacDbScope.controls` — gates Uniquery URL controls per role. If any input omits `controls` entirely, returns `{}` (silent = full grant). `string[]` whitelists union additively. See [Scope Merging](/arbac/scopes).
-
-### `intersectControlsPolicy`
-
-```ts
-function intersectControlsPolicy(
-  a: Record<string, ControlGate>,
-  b: Record<string, ControlGate>,
-): Record<string, ControlGate>;
-```
-
-AND-merge of two controls policies (each a `unionControlsPolicy` output) — the restrictive counterpart used by credential attenuation. Per key (absent ≡ allowed): `false` on either side wins; `true` defers to the other side; whitelist ∧ whitelist → set **intersection** (possibly empty = nothing permitted). See [Scope Merging](/arbac/scopes).
-
-## Functions — DB scope algebra
-
-The union / conjunction rules of a DB scope (`ArbacDbScope` in `@aooth/arbac-moost`), each facet defined once. See [Scope Merging](/arbac/scopes).
-
-### `effectiveScope`
-
-```ts
-function effectiveScope<S extends TDbScope>(scopes: readonly S[]): TEffectiveDbScope<S>;
-```
-
-The additive union of a scope list (one scope per allowing rule), memoized per scopes array; facets compute lazily. `filter` / `check` (`check ?? filter`, `{}` = none) union via `mergeScopeFilters`, `projection` via `unionProjections`, `controls` via `unionControlsPolicy`, `allowedFields` / `nestedWrites` as set unions (a relation a scope lists in `nestedWrites` counts as an entry of its `allowedFields`, unless an entry names a part of it), `set` as an overlay (later wins), `checkRefs` as the entries EVERY scope enables, `withScopes(name)` as the declared `with.<name>` list. An empty list is the identity of every union — decide denial first with `normalizeScopes`.
-
-### `conjoinScopes`
-
-```ts
-function conjoinScopes<S extends TDbScope>(
-  a: readonly S[],
-  b: readonly S[],
-  opts?: TConjoinScopesOptions<S>, // { childrenOf?, checkRefs?(a, b), fields? }
-): S;
-```
-
-Restrict-only conjunction of two scope lists into one composite scope (credential attenuation): each side unioned, then conjoined facet by facet — `$and` filters / checks, path-wise projection ∩ (no common field → the first side's projection plus a match-nothing filter), deny-wins controls, intersected `allowedFields` / `nestedWrites` (a relation the common `allowedFields` leaves out is dropped from `nestedWrites`), `set` with the first side winning, `checkRefs` either side enforces, recursive `with`. A custom (non-built-in) key is combined by its `opts.fields` rule at every level; a custom key present with no rule throws `ScopeFieldConfigError` — it is never dropped. See [Custom scope fields](/arbac/scopes#custom-scope-fields).
-
-### `applyScopeFieldFilters`
-
-```ts
-function applyScopeFieldFilters<S extends TDbScope>(
-  scopes: readonly S[],
-  fields: TScopeFieldRules<S> | undefined,
-  opts?: TApplyScopeFieldFiltersOptions, // { onUnknownField?(field) }
-): readonly S[];
-```
-
-Folds each custom field's `rowFilter` into its scope's `filter` (`filter ∧ rowFilter(value, scope)`), recursively into `with` sub-scopes. Apply it to each evaluated scope list before any union or conjunction. An explicit `check` is left as written. Scopes are never mutated: a changed one is a copy, memoized process-wide per scope object, so `rowFilter` must be pure in `(value, scope)`. The fold is idempotent. The input list is returned when nothing changes. `onUnknownField` reports a non-built-in key that has no rule. `MoostArbac.evaluate` applies it to every evaluation. See [Fields that restrict rows](/arbac/scopes#fields-that-restrict-rows-rowfilter).
-
-### `ScopeFieldConfigError`
-
-```ts
-class ScopeFieldConfigError extends Error {
-  readonly field: string;
-}
-```
-
-Thrown by `conjoinScopes` for a custom field without a rule. It is a server configuration error; `@aooth/arbac-moost` maps it to a generic 500.
-
-### `DB_SCOPE_KEYS`
-
-```ts
-const DB_SCOPE_KEYS: readonly string[]; // filter, check, projection, controls, allowedFields, set, nestedWrites, checkRefs, with
-```
-
-The built-in scope keys the algebra combines itself; any other key is a custom field.
-
-### `INHERITED_CONJUNCTION` / `needsInheritedConjunction`
-
-```ts
-const INHERITED_CONJUNCTION: unique symbol;
-function needsInheritedConjunction(scope: object): boolean;
-```
-
-`conjoinScopes` marks a `with.<rel>` sub-scope only ONE side declared: the silent side's policy for those joined rows is its inherited grant on the related table, so a resolver must conjoin the marked sub-scope with the caller's own grant there (unresolved → hidden) — never apply it alone as parent authority. `@aooth/arbac-moost`'s `$with` resolution does this.
-
-### `conjoinRowPolicies`
-
-```ts
-function conjoinRowPolicies(a: TRowPolicy, b: TRowPolicy): TRowPolicy; // { filter?, check? }
-```
-
-`filter = a.filter ∧ b.filter`, WITH CHECK `(a.check ?? a.filter) ∧ (b.check ?? b.filter)`; `check` is emitted only when it differs from the conjoined filter.
-
-### `normalizeScopes` / `unionOutcomes`
-
-```ts
-function normalizeScopes<S extends object>(outcome: {
-  allowed: boolean;
-  scopes?: ReadonlyArray<S | null | undefined>;
-}): S[] | undefined;
-function unionOutcomes<S extends object>(
-  outcomes: ReadonlyArray<{ allowed: boolean; scopes?: ReadonlyArray<S | null | undefined> }>,
-): S[] | undefined;
-```
-
-The empty-scope rule: denied → `undefined`; allowed without a `scopes` list → `[{}]` (unrestricted); a `null` / `undefined` scope (a scope function that returned nothing) is dropped; nothing left → `undefined` (deny). `unionOutcomes` concatenates several normalized outcomes (one surface served by several handlers).
-
-### `intersectEnabled` / `stableKey`
-
-```ts
-function intersectEnabled<K>(inputs: Iterable<true | ReadonlySet<K>>): true | Set<K>;
-function stableKey(value: unknown): string;
-```
-
-`intersectEnabled` — entries every input enables (`true` = all; no input → none). `stableKey` — a bigint-safe JSON key for de-duplicating filters / tuples.
-
-## Functions — Codegen
-
-### `extractResourceActions`
-
-```ts
-function extractResourceActions(
-  roles: TArbacRole<unknown, unknown>[],
-  options?: { includeWildcards?: boolean },
-): TResourceActionMap;
-```
-
-Walks every role's rules and collects unique `(resource, action)` pairs. By default skips entries containing `*`. See [Codegen](/arbac/codegen).
-
-### `generateResourceTypes`
-
-```ts
-function generateResourceTypes(map: TResourceActionMap, options?: TCodegenOptions): string;
-```
-
-Emits TS source — `Resource`, `Action`, and `ResourceActionMap` types. See [Codegen](/arbac/codegen).
-
-## Types
-
-### `RoleBuilder<TUserAttrs, TScope>`
-
-```ts
-interface RoleBuilder<TUserAttrs, TScope> {
-  id(id: string): this;
-  name(name: string): this;
-  describe(description: string): this;
-  allow(
-    resource: string,
-    action: string,
-    scope?: (attrs: TUserAttrs, userId: string) => TScope | null | undefined, // nullish = admits nothing
-  ): this;
-  deny(resource: string, action: string): this;
-  use<TScopes extends readonly unknown[]>(
-    ...privileges: { [K in keyof TScopes]: TPrivilegeFunction<TUserAttrs, TScopes[K]> }
-  ): this;
-  build(): TArbacRole<TUserAttrs, TScope>;
-}
-```
-
-Fluent chain returned by `defineRole`. `.build()` returns a plain `TArbacRole` with a _copy_ of the rules array. Rule order is preserved. See [Builder API](/arbac/builder).
-
-### `TPrivilegeFunction<TUserAttrs, TScope>`
+### `TPrivilegeFunction<TUserAttrs, TScope>` {#tprivilegefunction}
 
 ```ts
 type TPrivilegeFunction<TUserAttrs, TScope> = () => TArbacRule<TUserAttrs, TScope>[];
 ```
 
-Returned by `definePrivilege` / `allowTable*`. Invoked by `RoleBuilder.use()` to splice rules in place. See [Privilege Factories](/arbac/privileges).
+What `use()` accepts.
 
-### `TTableOp` / `TTableWriteOp`
+## Permissions for a table {#table-privileges}
+
+They write one rule for each action of a table controller. `opts` is `{ scope }`, a function as in `allow()`. Guide: [Permissions for a Table](/arbac/privileges).
+
+| Function                                  | Allows or denies                                                       |
+| ----------------------------------------- | ---------------------------------------------------------------------- |
+| `allowTableRead(resource, opts?)`         | all reads                                                              |
+| `allowTableWrite(resource, opts?)`        | all reads **and** all writes                                           |
+| `allowTableOps(resource, ops, opts?)`     | the operations of the list                                             |
+| `denyTableOps(resource, ops)`             | forbids the operations of the list. `"update"` forbids `replace` too   |
+| `allowTableAction(resource, name, opts?)` | one [row action](/moost/db-actions), or several with an array of names |
+| `defineTableAccess(resource, def)`        | reads, writes and actions, each with its own scope                     |
+
+An operation is one of `"read"`, `"meta"`, `"insert"`, `"update"`, `"replace"` and `"remove"` (type `TTableOp`). An unknown one throws.
+
+### `defineTableAccess(resource, def)` {#definetableaccess}
+
+| Field of `def` (`TTableAccessDef`) | Type                                               | Meaning                                                                                         |
+| ---------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `scope`                            | `(attrs, userId) => TScope \| null \| undefined`   | for all parts                                                                                   |
+| `read`                             | `true` or `{ scope }`                              | all reads                                                                                       |
+| `write`                            | `true`, a list of operations, or `{ ops?, scope }` | without `ops` all four writes. An operation is a `TTableWriteOp`: every `TTableOp` but `"read"` |
+| `actions`                          | a list of names, or `{ names, scope? }`            | row actions                                                                                     |
+
+If a part has a scope too, the `filter` and `check` of both must hold. All other keys come from the part. When one of the two functions returns `null`, the part is not allowed. `TScope` must have the type `TTableAccessScope`: `{ filter?, check? }`, with any other keys.
+
+### The names of the actions {#table-action-constants}
+
+| Constant              | Value                                                                    |
+| --------------------- | ------------------------------------------------------------------------ |
+| `TABLE_READ_ACTIONS`  | `query`, `pages`, `getOne`, `getOneComposite`, `geo`, `meta`, `metaForm` |
+| `TABLE_WRITE_ACTIONS` | `insert`, `update`, `replace`, `remove`, `removeComposite`               |
+| `TABLE_META_ACTIONS`  | `meta`, `metaForm`                                                       |
+| `TABLE_OP_ACTIONS`    | an object: for each `TTableOp` the list of its actions                   |
+
+## Filters
+
+A filter is an object as in Atscript DB, such as `{ region: "North" }` (type `TScopeFilter`). `{}` and `undefined` mean: all rows. Guide: [Apply Scopes in Your Own Code](/arbac/scopes).
+
+### `mergeScopeFilters(filters)` {#mergescopefilters}
+
+Rows that **one** of the filters allows.
+
+| Input                                                                             | Result                                    |
+| --------------------------------------------------------------------------------- | ----------------------------------------- |
+| `[]`                                                                              | `undefined`, all rows                     |
+| one of them is `{}`                                                               | `undefined`, all rows                     |
+| one filter                                                                        | the same filter                           |
+| `[{ region: "North" }, { region: "South" }]`, one plain value for the same column | `{ region: { $in: ["North", "South"] } }` |
+| all others                                                                        | `{ $or: [ … ] }`                          |
+
+::: danger An empty list means all rows
+Check first that the action is allowed, with [`normalizeScopes()`](#normalizescopes).
+:::
+
+### `conjoinScopeFilters(a, b)` {#conjoinscopefilters}
+
+Rows that **both** allow: `{ $and: [a, b] }`. If one is empty, the other one. If both are, `undefined`.
+
+### `DENY_FILTER` {#deny-filter}
+
+`{ $or: [] }`, a filter that no row matches.
+
+### `conjoinRowPolicies(a, b)` {#conjoinrowpolicies}
 
 ```ts
-type TTableOp = "read" | "meta" | "insert" | "update" | "replace" | "remove";
-type TTableWriteOp = Exclude<TTableOp, "read">;
+function conjoinRowPolicies(a: TRowPolicy, b: TRowPolicy): TRowPolicy;
+
+interface TRowPolicy {
+  filter?: TScopeFilter; // rows that may be read and changed
+  check?: TScopeFilter; // what a written row must match. Default: the filter
+}
 ```
 
-Operation names for `allowTableOps` and `defineTableAccess`'s `write` part. See [Privilege Factories](/arbac/privileges#allowtableops).
+Both policies must hold. The result has a `check` only when it differs from the `filter`.
 
-### `TTableAccessDef<TUserAttrs, TScope>` / `TTableAccessScope`
+## Projections
 
-```ts
-interface TTableAccessScope {
-  filter?: TScopeFilter;
-  check?: TScopeFilter;
-}
+A projection says which columns are visible: `{ customer: 1 }` only this one, `{ margin: 0 }` all but this one, `{}` all. One object must not mix `1` and `0`, or the functions throw. A path such as `address.city` names a part of a nested object, and the name of the object stands for all of its parts.
 
-interface TTableAccessDef<TUserAttrs, TScope> {
-  scope?: ScopeFn<TUserAttrs, TScope>;
-  read?: boolean | { scope?: ScopeFn<TUserAttrs, TScope> };
-  write?:
-    | boolean
-    | readonly TTableWriteOp[]
-    | { ops?: readonly TTableWriteOp[]; scope?: ScopeFn<TUserAttrs, TScope> };
-  actions?: readonly string[] | { names: readonly string[]; scope?: ScopeFn<TUserAttrs, TScope> };
-}
-// ScopeFn = (attrs: TUserAttrs, userId: string) => TScope | null | undefined
-```
+### `unionProjections(...projections)` {#unionprojections}
 
-Input of `defineTableAccess`. A nullish shared or part scope denies that part's rules. `TTableAccessScope` is the minimum scope shape — the keys it conjoins. See [Privilege Factories](/arbac/privileges#definetableaccess-one-policy-per-table).
+Columns that **one** of them shows.
 
-### `TDbScope` / `TEffectiveDbScope<S>` / `TRowPolicy`
+| Inputs                             | Result                                      |
+| ---------------------------------- | ------------------------------------------- |
+| none, or one of them is `{}`       | `{}`                                        |
+| `{ a: 1 }`, `{ b: 1 }`             | `{ a: 1, b: 1 }`                            |
+| `{ a: 0, b: 0 }`, `{ b: 0, c: 0 }` | `{ b: 0 }`: hidden only if all hide it      |
+| `{ a: 0 }`, `{ b: 0 }`             | `{}`                                        |
+| `{ a: 0, b: 0 }`, `{ a: 1 }`       | `{ b: 0 }`: what a list shows is not hidden |
+
+### `intersectProjections(a, b, childrenOf?)` {#intersectprojections}
+
+Columns that **both** show. The result is `null` when there is none. Do not replace it by `{}`, that would show everything.
+
+| Inputs                                   | Result                                                 |
+| ---------------------------------------- | ------------------------------------------------------ |
+| `{}`, `{ a: 1 }`                         | `{ a: 1 }`                                             |
+| `{ a: 1, b: 1 }`, `{ b: 1, c: 1 }`       | `{ b: 1 }`                                             |
+| `{ a: 0 }`, `{ b: 0 }`                   | `{ a: 0, b: 0 }`                                       |
+| `{ a: 1, b: 1 }`, `{ b: 0 }`             | `{ a: 1 }`                                             |
+| `{ a: 1 }`, `{ b: 1 }`                   | `null`                                                 |
+| `{ address: 1 }`, `{ "address.zip": 0 }` | `null`. With `childrenOf` the other parts of `address` |
+
+`childrenOf` is a function `(path) => string[]` (type `TProjectionChildren`) that names the parts of a nested object.
+
+### `restrictProjection(desired, accessControl, childrenOf?)` {#restrictprojection}
+
+For a request that asks for some columns: what it asked for, limited to what is allowed. If nothing is left, it returns `accessControl`, and not an empty answer.
+
+| `desired`        | `accessControl` | Result     |
+| ---------------- | --------------- | ---------- |
+| `{}`             | `{ a: 1 }`      | `{ a: 1 }` |
+| `{ a: 1, b: 1 }` | `{ b: 0 }`      | `{ a: 1 }` |
+| `{ b: 1 }`       | `{ b: 0 }`      | `{ b: 0 }` |
+
+### More for projections {#projection-helpers}
+
+| Function                                        | What it does                                                                              |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `isFieldAllowed(field, projection)`             | whether the column, or a part of it, is visible                                           |
+| `getProjectionMode(projection)`                 | `"include"`, `"exclude"` or `"empty"` (type `TProjectionMode`)                            |
+| `expandExcludeToLeaves(projection, childrenOf)` | writes a hidden object as its single parts. For databases that cannot hide a whole object |
+
+The type `TProjection` is `Record<string, 0 | 1>`.
+
+## Controls
+
+Controls limit the special keys of a query, such as `$with` or `$search`. A gate (type `ControlGate`) is `true`, `false`, or for `$with` and `$groupBy` a list of names. A key that is missing is allowed. Guide: [`controls`](/moost/db-controls#control-gates).
+
+### `unionControlsPolicy(scopes)` {#unioncontrolspolicy}
+
+Takes the scopes, not the controls. What **one** of them allows is allowed.
+
+| Of the scopes                  | Result for the key              |
+| ------------------------------ | ------------------------------- |
+| one has no `controls` at all   | nothing is limited, for any key |
+| one has no such key, or `true` | allowed, the key is left out    |
+| some lists, others `false`     | all names of the lists          |
+| all `false`                    | `false`                         |
+
+A list for any other key than `$with` and `$groupBy` throws.
+
+### `intersectControlsPolicy(a, b)` {#intersectcontrolspolicy}
+
+Takes two objects of gates. Both must allow it: `false` wins, two lists give their common names, and a list wins over `true`.
+
+## Scopes
+
+These functions work with the whole scope of a table, `TDbScope`:
 
 ```ts
 interface TDbScope {
@@ -411,73 +209,136 @@ interface TDbScope {
 }
 ```
 
-The structural DB scope shape the [scope algebra](#functions-db-scope-algebra) reads (`ArbacDbScope` satisfies it); `TEffectiveDbScope` is what `effectiveScope` returns; `TRowPolicy` is `{ filter?, check? }`.
+The [keys are explained](./arbac-moost#arbacdbscope-t) with `ArbacDbScope`. `DB_SCOPE_KEYS` is the list of their names.
 
-### `TScopeFieldRule<S>` / `TScopeFieldRules<S>`
+### `normalizeScopes(outcome)` {#normalizescopes}
+
+```ts
+function normalizeScopes<S extends object>(outcome: {
+  allowed: boolean;
+  scopes?: (S | null | undefined)[];
+}): S[] | undefined;
+```
+
+The scopes of an answer of `evaluate()`, or `undefined` when the action is not allowed. Call it first, and refuse on `undefined`. An answer that is allowed but has no `scopes` gives `[{}]`, no limit.
+
+### `unionOutcomes(outcomes)` {#unionoutcomes}
+
+The same for several answers: all scopes of those that allow, or `undefined` when none does.
+
+### `effectiveScope(scopes)` {#effectivescope}
+
+```ts
+function effectiveScope<S extends TDbScope>(scopes: readonly S[]): TEffectiveDbScope<S>;
+```
+
+What the scopes of several rules give together. Pass a list that has at least one scope: an empty one means no limit.
+
+| Field              | Type                  | Combined how                                                                                                                   |
+| ------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `filter`           | filter or `undefined` | [`mergeScopeFilters`](#mergescopefilters)                                                                                      |
+| `check`            | filter or `undefined` | the same, with the `filter` of a scope that has no `check`                                                                     |
+| `hasExplicitCheck` | `boolean`             | whether one scope has a `check`                                                                                                |
+| `projection`       | projection            | [`unionProjections`](#unionprojections)                                                                                        |
+| `controls`         | gates                 | [`unionControlsPolicy`](#unioncontrolspolicy)                                                                                  |
+| `allowedFields`    | `Set` or `undefined`  | all lists together. A scope **without** a list does not lift those of the others. A relation in `nestedWrites` counts as named |
+| `set`              | object or `undefined` | all values. For the same column the later scope wins                                                                           |
+| `nestedWrites`     | `Set`                 | all lists together                                                                                                             |
+| `checkRefs`        | `true` or a `Set`     | only what **every** scope asks for                                                                                             |
+| `withNames`        | `Set`                 | the relations that a scope limits                                                                                              |
+| `withScopes(name)` | list of scopes        | the limits for one relation                                                                                                    |
+
+[What happens to each limit](/arbac/several-roles#each-limit) explains what this means for a user with two roles.
+
+### `conjoinScopes(a, b, opts?)` {#conjoinscopes}
+
+```ts
+function conjoinScopes<S extends TDbScope>(
+  a: readonly S[],
+  b: readonly S[],
+  opts?: TConjoinScopesOptions<S>,
+): S;
+```
+
+One scope in which both lists hold, for example the user (`a`) and a token with fewer rights (`b`). It is never wider than either of them.
+
+| Option       | Meaning                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `fields`     | the rules for [your own keys](#tscopefieldrule-s-tscopefieldrules-s). A key without a rule throws `ScopeFieldConfigError` |
+| `childrenOf` | the parts of a nested object, as for [`intersectProjections`](#intersectprojections)                                      |
+| `checkRefs`  | how to combine `checkRefs`. Default: all names of both sides                                                              |
+
+For the same column in `set`, `a` wins. If the two sides have no common column, no row matches.
+
+### `intersectEnabled(inputs)` {#intersectenabled}
+
+The names that every input has. An input is a `Set`, or `true` for all names. It is how `checkRefs` of several roles are combined.
+
+### `needsInheritedConjunction(scope)`, `INHERITED_CONJUNCTION` {#inherited-conjunction}
+
+A scope under `with` that only one of the two sides had is marked with this symbol. The other side said nothing about the relation, so what it may see there is decided by its permission for the related table. If you apply `with` yourself, combine a marked scope with that permission, or hide the relation. The controllers of `@aooth/arbac-moost` do it.
+
+## Your own keys {#custom-fields}
+
+### `TScopeFieldRule<S>`, `TScopeFieldRules<S>` {#tscopefieldrule-s-tscopefieldrules-s}
 
 ```ts
 interface TScopeFieldRule<S extends object = TDbScope> {
-  conjoin(a: readonly S[], b: readonly S[]): unknown; // undefined = unrestricted (key omitted)
-  rowFilter?(value: unknown, scope: S): TScopeFilter | undefined; // undefined / {} = no row restriction
+  conjoin(a: readonly S[], b: readonly S[]): unknown;
+  rowFilter?(value: unknown, scope: S): TScopeFilter | undefined;
 }
 type TScopeFieldRules<S extends object = TDbScope> = Readonly<Record<string, TScopeFieldRule<S>>>;
 ```
 
-The conjunction rule of one custom scope field, passed as `conjoinScopes`' `fields` option (in Moost: [`MoostArbac.registerScopeFields`](/api/arbac-moost#moostarbac-tuserattrs-tscope)). `conjoin` is called only when some scope on either side carries the field; each side is a scope list the app unions with its own rule. `rowFilter` makes the field a row restriction — see `applyScopeFieldFilters`.
+- `conjoin` returns the one value in which both sides hold. `undefined` means no limit.
+- `rowFilter` returns the condition on rows that the value stands for. Its result is remembered, so it may use only its two arguments.
 
-### `ControlGate`
+Guide: [Your Own Scope Fields](/arbac/custom-scope-fields).
 
-```ts
-type ControlGate = boolean | readonly string[];
-```
+### `applyScopeFieldFilters(scopes, fields, opts?)` {#applyscopefieldfilters}
 
-Per-control gate. `true` (or `undefined`) = allowed, `false` = denied (throws 403), `string[]` = whitelist (only legal for `$with` and `$groupBy`). See [Scope Merging](/arbac/scopes).
+Adds the result of each `rowFilter` to the `filter` of its scope, also under `with`. The scopes that you pass are not changed. `opts.onUnknownField(name)` (`TApplyScopeFieldFiltersOptions`) is called for a key without a rule. The controllers call this function for you. In your own code, call it before you combine the scopes.
 
-### `TProjection`
+### `ScopeFieldConfigError` {#scopefieldconfigerror}
 
-```ts
-type TProjection = Record<string, 0 | 1>;
-```
+A scope has a key that is neither known nor registered. `field` is its name. It is a mistake in the set-up, so do not show it to users.
 
-Mongo-style include (`1`) / exclude (`0`) projection. Mixing within one projection is forbidden; `getProjectionMode` throws. Cross-projection mixing is fine in `unionProjections`. See [Scope Merging](/arbac/scopes).
+## Generate types {#codegen}
 
-### `TProjectionMode`
+Guide, with the command `aoothjs-arbac-codegen`: [Generate Types](/arbac/codegen).
 
-```ts
-type TProjectionMode = "include" | "exclude" | "empty";
-```
-
-Output of `getProjectionMode`. `'empty'` means `{}` — universal grant. See [Scope Merging](/arbac/scopes).
-
-### `TScopeFilter`
+### `extractResourceActions(roles, options?)` {#extractresourceactions}
 
 ```ts
-type TScopeFilter = Record<string, unknown>; // @uniqu/core filter shape
+function extractResourceActions(
+  roles: readonly TArbacRole<any, any>[],
+  options?: { includeWildcards?: boolean },
+): TResourceActionMap;
 ```
 
-Per-rule data filter — any `@uniqu/core`-compatible filter expression. Empty `{}` is the universe sentinel; `mergeScopeFilters` short-circuits to `undefined`. See [Scope Merging](/arbac/scopes).
+Collects all names of the roles, also those of denies. Names with `*` are left out, unless `includeWildcards` is `true`.
 
-### `TResourceActionMap`
+### `TResourceActionMap` {#tresourceactionmap}
 
 ```ts
 interface TResourceActionMap {
-  resources: Map<string, Set<string>>; // resource → set of actions
+  resources: Map<string, Set<string>>; // the actions of each resource
   allResources: Set<string>;
   allActions: Set<string>;
 }
 ```
 
-Codegen IR — output of `extractResourceActions`, input of `generateResourceTypes`. See [Codegen](/arbac/codegen).
+### `generateResourceTypes(map, options?)` {#generateresourcetypes}
 
-### `TCodegenOptions`
+Returns the TypeScript source as a string. It writes no file.
 
-```ts
-interface TCodegenOptions {
-  resourceTypeName?: string; // default 'Resource'
-  actionTypeName?: string; // default 'Action'
-  resourceActionMap?: boolean; // default true
-  header?: string; // prepended verbatim
-}
-```
+| Field of `options` (`TCodegenOptions`) {#tcodegenoptions} | Default                                     | Meaning                                                                                                                              |
+| --------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `resourceTypeName`                                        | `"Resource"`                                | name of the type with all resources                                                                                                  |
+| `actionTypeName`                                          | `"Action"`                                  | name of the type with all actions                                                                                                    |
+| `resourceActionMap`                                       | `true`                                      | also write `<resourceTypeName>ActionMap`, the actions of each resource. For a resource that has only actions with `*` it is `string` |
+| `header`                                                  | `// Auto-generated by @aooth/arbac codegen` | the first line. `""` leaves it out                                                                                                   |
 
-Codegen knobs. The CLI `aoothjs-arbac-codegen` exposes `--resource-type` / `--action-type`. See [Codegen](/arbac/codegen).
+## `stableKey(value)` {#stablekey}
+
+A text for a value like JSON, also with a `bigint`, to compare filters or remove doubles. The order of the keys counts: `{ a: 1, b: 2 }` and `{ b: 2, a: 1 }` give two texts.

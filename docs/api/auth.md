@@ -1,401 +1,143 @@
-# `@aooth/auth` API Reference
+---
+description: Every export of @aooth/auth - AuthCredential with all methods and options, the stores, the rate limiter, the browser client, types and errors.
+---
 
-Complete export reference for `@aooth/auth`. See the [Auth Conceptual Guide](/auth/) for narrative documentation. Subpaths: `./redis`, `./atscript-db`, `./atscript-db/model.as`, `./client` (browser-safe), `./authz` (authorization server — see the [Authorization Server guide](/moost/authorization-server)).
+# @aooth/auth
 
-## Classes
+Sessions, tokens, one-time links and rate limits. The guides start at [Sessions and Tokens](/auth/).
 
-### `AuthCredential<TPayload extends object = object>`
+| Path                      | What is in it                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------ |
+| `@aooth/auth`             | everything on this page up to the stores for Redis                             |
+| `@aooth/auth/redis`       | [stores for Redis](#subpath-aooth-auth-redis)                                  |
+| `@aooth/auth/atscript-db` | [stores for a database](#subpath-aooth-auth-atscript-db). Needs `@atscript/db` |
+| `@aooth/auth/client`      | [`createAuthedFetch`](#client) for the browser                                 |
+| `@aooth/auth/authz`       | the sign-in for other apps, on [its own page](./auth-authz)                    |
+
+Times are in milliseconds.
+
+## `AuthCredential<TPayload>` {#authcredential-tpayload-extends-object-object}
 
 ```ts
 class AuthCredential<TPayload extends object = object> {
   constructor(opts: AuthCredentialOptions<TPayload>);
-  issue(userId: string, options?: IssueOptions<TPayload>): Promise<IssueResult>;
-  validate(accessToken: string): Promise<AuthContext<TPayload> | null>;
-  refresh(refreshToken: string, opts?: RefreshCallOptions<TPayload>): Promise<RefreshResult>;
-  revoke(token: string): Promise<void>;
-  revokeAllForUser(userId: string): Promise<number>;
-  listForUser(userId: string): Promise<AuthContext<TPayload>[]>;
-  listSessions(
-    userId: string,
-    opts?: { enrich?: SessionEnricher; kind?: string | string[] },
-  ): Promise<SessionInfo[] | EnrichedSession[]>;
-  revokeSession(userId: string, sessionId: string): Promise<void>;
-  revokeOtherSessions(userId: string, keepSessionId: string): Promise<number>;
-  readonly canEnumerateSessions: boolean; // false on stateless stores (JWT / encapsulated)
-  deriveStateKey(label?: string): Buffer; // HKDF-derived stable secret
 }
 ```
 
-The orchestrator. Store-agnostic — accepts any `CredentialStore` (stateful or stateless). Refresh rotation modes are `'none' | 'always' | 'sliding'` (default `'sliding'`). On reuse-after-grace, calls `onRotationReuse` and revokes the compromised token family (or every session for the user with `refresh.reuseResponse: 'user'`). `listSessions` / `revokeSession` / `revokeOtherSessions` group the user's credentials into token families by `sessionId` (no-op `[]` / `0` on stores that can't enumerate; `canEnumerateSessions` tells which) — see [Sessions](/auth/sessions). `deriveStateKey(label = "wf-state")` HKDF-derives a stable secret from the configured auth secret — used by `@aooth/auth-moost`'s `WfTriggerProvider` as the default encapsulated wf-state token secret so it survives restarts without a separate config. See [Credentials & Sessions](/auth/credentials) and [Refresh & Rotation](/auth/refresh).
+`TPayload` has [your own fields](/auth/credentials#keep-your-own-fields). The errors are [`AuthError`](#autherror). Every method also rejects with the error of the store when the store is down.
 
-`AuthCredentialOptions<TPayload>`:
+| Method                                       | Does                                                                                                                                           | Throws                                                                       |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `issue(userId, options?)`                    | [Makes a session](/auth/credentials#sign-in). Checks nothing about the user. Returns an [`IssueResult`](#issueresult-refreshresult)            | `MAX_CONCURRENT_REACHED`, `INVALID_CONFIG`                                   |
+| `validate(accessToken)`                      | Returns the [`AuthContext`](#authcontext-tpayload), or `null` for every token that is not good                                                 |                                                                              |
+| `refresh(refreshToken, { guard? }?)`         | [A new pair of tokens](/auth/refresh). `guard(state)` runs before anything changes, and stops it by throwing. Returns a `RefreshResult`        | `INVALID_TOKEN`, `REFRESH_REUSE_DETECTED`, `STATELESS_OPERATION_UNSUPPORTED` |
+| `revoke(token)`                              | Ends one token. The rest of the session goes on                                                                                                | `STATELESS_OPERATION_UNSUPPORTED`                                            |
+| `revokeSession(userId, sessionId)`           | Ends one session                                                                                                                               |                                                                              |
+| `revokeOtherSessions(userId, keepSessionId)` | Ends all others. Returns how many sessions                                                                                                     |                                                                              |
+| `revokeAllForUser(userId)`                   | Ends everything, also tokens for programs. Returns how many tokens, as far as the store can tell                                               |                                                                              |
+| `listSessions(userId, { kind?, enrich? }?)`  | [The sessions](/auth/sessions) as `SessionInfo[]`, the last used first. Without `kind` only those of a person. `kind` is one, a list, or `"*"` |                                                                              |
+| `listForUser(userId)`                        | The living access tokens as `AuthContext[]`                                                                                                    |                                                                              |
+| `canEnumerateSessions`                       | `false` for JWT and encrypted tokens. Then the lists are empty, and `revokeSession()` and `revokeOtherSessions()` do nothing                   |                                                                              |
+| `deriveStateKey(label?)`                     | A key of 32 bytes from the secret of the store, a different one for each `label`                                                               | `INVALID_CONFIG` for a store without a secret                                |
 
-```ts
-interface AuthCredentialOptions<TPayload extends object = object> {
-  store: CredentialStore<TPayload>;
-  method?: "session" | "token"; // default 'token'
-  accessTtl?: number; // default 1h; throws INVALID_CONFIG if ≤ 0
-  refresh?: RefreshConfig;
-  /**
-   * Raw-token denylist consulted on every `validate()`. Disjoint from the
-   * store's own `jti`-keyed denylist (used by stateless `revoke`/`update`/
-   * `consume`). Sharing one `DenylistStore` instance across both is safe —
-   * raw tokens and UUID jtis never collide.
-   */
-  denylist?: DenylistStore;
-  maxConcurrent?: number; // sessions per user — see Refresh & Rotation
-  onLimit?: "reject" | "evict-oldest"; // default 'reject'
-  trackLastSeen?: "refresh" | "validate" | false; // default false — see Sessions
-  validateCache?: { ttlMs: number; max?: number }; // opt-in, see Credentials
-  /**
-   * Opt-in. Both fields need a store with `persistAs`
-   * (memory / Redis / atscript-db); stateless stores throw INVALID_CONFIG.
-   */
-  tokens?: {
-    hashAtRest?: boolean | "migrate"; // default false — store SHA-256 of each token
-    generate?: () => string; // default: 32 random bytes, base64url (≥ 128 bits required)
-    isLegacyToken?: (token: string) => boolean; // 'migrate': exact legacy shape; default randomUUID
-  };
-  clock?: Clock;
-}
-```
+### `AuthCredentialOptions<TPayload>` {#authcredentialoptions-tpayload}
 
-`tokens.hashAtRest: true` keys every row by the token's SHA-256 and encrypts the successor pair on rotated refresh rows; `'migrate'` additionally finds rows keyed by the raw token (sessions issued before the switch) — only for a token of the legacy shape (`isLegacyToken`), never a 64-hex value or one containing whitespace. See [Credentials — tokens at rest](/auth/credentials#tokens-at-rest-tokens-hashatrest).
+| Option                 | Type                                           | Default                                                                                                                               |
+| ---------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `store`                | [`CredentialStore`](#credentialstore-tpayload) | required                                                                                                                              |
+| `accessTtl`            | `number`                                       | one hour                                                                                                                              |
+| `refresh`              | [`RefreshConfig`](#refreshconfig)              | none: there are no refresh tokens                                                                                                     |
+| `tokens.hashAtRest`    | `boolean \| "migrate"`                         | `false`. `true` stores [only a hash](/auth/store-security)                                                                            |
+| `tokens.generate`      | `() => string`                                 | 32 random bytes. Yours needs at least 128 random bits                                                                                 |
+| `tokens.isLegacyToken` | `(token: string) => boolean`                   | the form of a UUID. For `"migrate"`: which tokens may still be in the store as they are                                               |
+| `maxConcurrent`        | `number`                                       | none. The [limit of sessions](/auth/session-limit)                                                                                    |
+| `onLimit`              | `"reject" \| "evict-oldest"`                   | `"reject"`                                                                                                                            |
+| `trackLastSeen`        | `"refresh" \| "validate" \| false`             | `false`. Note the [last activity](/auth/sessions#activity-tracking-lastseenat)                                                        |
+| `validateCache`        | `{ ttlMs: number; max?: number }`              | off. Keeps checked tokens for `ttlMs`, `max` is 10,000. A sign-out on another instance is seen after that time                        |
+| `method`               | `"session" \| "token"`                         | `"token"`. A label in the context, it changes nothing                                                                                 |
+| `denylist`             | [`DenylistStore`](#denyliststore)              | none. A list of whole tokens that `validate()` refuses. You fill it yourself. To end JWT sessions, give the denylist to the **store** |
+| `clock`                | [`Clock`](#clock)                              | the time of the computer                                                                                                              |
 
-### `CredentialStoreMemory<TPayload>`
+The two `tokens` options need a store with `persistAs()`, so not JWT or encrypted tokens.
 
-```ts
-new CredentialStoreMemory<TPayload>();
-```
+### `RefreshConfig` {#refreshconfig}
 
-Reference stateful store. Holds `Map<token, state>` + `Map<userId, Set<token>>` for O(1) `revokeAllForUser`. Implements `persistAs`. See [Stores](/auth/).
+| Option               | Type                               | Default                                                                                                                    |
+| -------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `ttl`                | `number`                           | required                                                                                                                   |
+| `rotation`           | `"sliding" \| "always" \| "none"`  | `"sliding"`. See the [modes](/auth/refresh)                                                                                |
+| `rotationGraceMs`    | `number`                           | `30_000`. How long the [old token still gets the same pair](/auth/refresh#the-grace-window-and-concurrency). `0` is strict |
+| `reuseResponse`      | `"session" \| "user"`              | `"session"`. What ends when an old token comes back                                                                        |
+| `onRotationReuse`    | `(state: CredentialState) => void` | none. Called when that happens                                                                                             |
+| `onRotationGraceHit` | `(state: CredentialState) => void` | none. Called when an old token came back in time                                                                           |
 
-### `CredentialStoreJwt<TPayload>`
-
-```ts
-new CredentialStoreJwt<TPayload>(opts: {
-  algorithm?: 'HS256'|'HS384'|'HS512'|'RS256'|'RS384'|'RS512'|'ES256'|'ES384'|'ES512'|'EdDSA'
-  secret?: string | Uint8Array | CryptoKey
-  privateKey?: CryptoKey | Uint8Array
-  publicKey?: CryptoKey | Uint8Array
-  issuer?: string
-  audience?: string
-  denylist?: DenylistStore
-  clock?: Clock
-})
-```
-
-Stateless JWT store using `jose`. Default algorithm `HS256`. JWT verify pins `algorithms: [this.algorithm]` to defend against algorithm-confusion. Custom claim `state` carries `iatMs`/`expMs` at ms precision. Throws `AuthError('INVALID_CONFIG')` if keys missing. See [Tokens (JWT)](/auth/tokens).
-
-### `CredentialStoreEncapsulated<TPayload>`
+### `IssueOptions<TPayload>` {#issueoptions-tpayload}
 
 ```ts
-new CredentialStoreEncapsulated<TPayload>(opts: {
-  secret: string | Buffer | Uint8Array  // string → scrypt KDF; 32-byte Buffer/Uint8Array skips KDF
-  denylist?: DenylistStore
-  clock?: Clock
-})
-```
-
-AES-256-GCM token. Format: `base64url(iv ‖ ciphertext ‖ authTag)` of `JSON.stringify({...state, jti})`. Pass a 32-byte buffer to skip the fixed-salt KDF. See [Tokens (JWT)](/auth/tokens) and [Stores](/auth/).
-
-### `DenylistStoreMemory`
-
-```ts
-new DenylistStoreMemory();
-```
-
-In-memory `Map<jti, expiresAt>` denylist with lazy expiry on `has`, an amortized sweep of expired entries as it grows and an explicit `cleanup()` sweep. Required by stateless stores if `revoke` / `consume` / `update` are used. See [Stores](/auth/).
-
-### `RateLimiter`
-
-```ts
-new RateLimiter(opts?: RateLimiterOptions)
-
-interface RateLimiterOptions {
-  store?: RateLimitStore   // default: new RateLimitStoreMemory (single process only)
-  clock?: Clock
-}
-
-check(
-  scope: string,           // bucket id
-  subject: string,         // caller identity
-  rules: RateLimitRuleInput[],
-  opts?: { defaultMessage?: string },
-): Promise<RateLimitDecision>
-
-// same decision, nothing spent; needs a store with get()
-peek(
-  scope: string,
-  subject: string,
-  rules: RateLimitRuleInput[],
-  opts?: { defaultMessage?: string },
-): Promise<RateLimitDecision>
-```
-
-Fixed-window limiter with window-aligned keys — one atomic store increment per rule decides; correctness never depends on the TTL. `peek` reports the budget `check` would see without spending it (`remaining` = what is left, `allowed` = would a `check` now pass); it throws when the store has no `get()`. See [Rate Limiting (Core)](/auth/rate-limit).
-
-### `RateLimitStoreMemory`
-
-```ts
-new RateLimitStoreMemory(opts?: { clock?: Clock })
-```
-
-In-memory `RateLimitStore` — `get()` for `peek`, lazy eviction on access, an amortized sweep of dead window counters as it grows, `cleanup(): Promise<number>` sweep, `clear()` for test resets. Single process only. See [Rate Limiting (Core)](/auth/rate-limit#ratelimitstorememory).
-
-## Functions
-
-### `generateOpaqueToken` / `generateMagicLinkToken`
-
-```ts
-function generateOpaqueToken(): string;
-function generateMagicLinkToken(): string; // alias mint for magic links
-```
-
-32 bytes CSPRNG → base64url → 43 chars. URL-safe (`[A-Za-z0-9_-]` only). `generateOpaqueToken` is the one shared mint for high-entropy opaque secrets (magic-link tokens, dynamic-client secrets, the authz binding cookie all delegate to it); use it for your own one-shot tokens instead of hand-rolling `randomBytes`. See [Magic Links](/auth/magic-links).
-
-### `defaultClock`
-
-```ts
-const defaultClock: Clock; // { now: () => Date.now() }
-```
-
-The default `Clock` implementation injected into stores when none is supplied. Override for deterministic tests or skew-corrected clocks. See [Credentials & Sessions](/auth/credentials).
-
-### Rate-limit rule helpers
-
-```ts
-function parseRateLimitRule(input: RateLimitRuleInput): RateLimitRule; // throws on bad grammar
-function parseDurationMs(input: string): number; // '5m' | '90s' | '500ms' | '1h' | '2d' → ms
-function formatDurationMs(ms: number): string; // 272_000 → '4 minutes 32 seconds'
-function renderRateLimitMessage(
-  template: string,
-  rule: RateLimitRule,
-  retryAfterMs: number,
-): string;
-const RATE_LIMIT_MESSAGES: Readonly<Record<RateLimitErrorCode, string>>; // { RATE_LIMITED: 'Too many requests. Retry after {retryAfter} s.' }
-const DEFAULT_RATE_LIMIT_MESSAGE: string; // RATE_LIMIT_MESSAGES.RATE_LIMITED
-```
-
-The parsing/formatting layer behind the rule grammar and <code v-pre>{{limit}}</code> / <code v-pre>{{max}}</code> / <code v-pre>{{window}}</code> / <code v-pre>{{delta}}</code> message placeholders. All parsing is eager — invalid rules throw at config time. See [Rate Limiting (Core)](/auth/rate-limit#rules).
-
-## Client
-
-Exported from the browser-safe `@aooth/auth/client` subpath only (no `jose` / Node crypto). See [Client (Browser Silent Refresh)](/auth/client) for narrative.
-
-### `createAuthedFetch`
-
-```ts
-function createAuthedFetch<TFetch extends FetchFn = DefaultFetch>(
-  options?: CreateAuthedFetchOptions<TFetch>,
-): TFetch;
-
-interface CreateAuthedFetchOptions<TFetch extends FetchFn = DefaultFetch> {
-  refreshPath?: string; // default '/auth/refresh'
-  logoutOn?: "auth-failure" | "any-failure"; // default 'auth-failure'
-  onLogout?: (reason: AuthedFetchRefreshFailure) => void; // refresh failure that ends the session
-  onRefreshError?: (reason: AuthedFetchRefreshFailure) => void; // transient failure, session kept
-  fetch?: TFetch; // default: the global fetch, resolved on every call
-  refreshOn?: number[]; // default [401]
-}
-
-interface AuthedFetchRefreshFailure {
-  status?: number; // the refresh endpoint's HTTP status, when it answered
-  error?: unknown; // the thrown value when the request itself failed (offline, abort, CORS)
-}
-```
-
-A `fetch` wrapper for cookie-transport SPAs: forwards `credentials: "include"`, single-flights `POST {refreshPath}` on a matching status (single refresh for N concurrent failures), and retries the original request once on success. A failed refresh returns the original failing response and fires **one** callback per single-flight: `onLogout(reason)` when the refresh endpoint answered 400 / 401 / 403 (or on any failure under `logoutOn: 'any-failure'`), else `onRefreshError(reason)`. Returns a function with the same signature as the wrapped `fetch`. See [Client](/auth/client).
-
-### `FetchFn` / `MinimalResponse` / `MinimalRequestInit` / `DefaultFetch`
-
-```ts
-// method-style, so parameters compare bivariantly — the DOM / Node fetch matches
-type FetchFn = {
-  fetch(input: string | URL, init?: MinimalRequestInit): Promise<MinimalResponse>;
-}["fetch"];
-interface MinimalResponse {
-  readonly ok: boolean;
-  readonly status: number;
-}
-interface MinimalRequestInit {
-  method?: string;
-  headers?: unknown; // Headers instances, records, tuples — passed through untouched
-  body?: unknown;
-  credentials?: "omit" | "same-origin" | "include";
-  signal?: unknown;
-  // …and the other standard RequestInit keys, typed `unknown` and forwarded:
-  // cache, mode, redirect, referrer, referrerPolicy, integrity, keepalive,
-  // priority, window, duplex, dispatcher
-}
-```
-
-Structural types so the subpath needs no DOM lib. The real DOM / Node `fetch` and `RequestInit` satisfy them, so `window.fetch` can be passed as `options.fetch`. `DefaultFetch` resolves to the ambient `fetch` type when the consumer's tsconfig includes the DOM lib, so `createAuthedFetch()` returns a real `Response` (with `.json()`).
-
-## Types — Core
-
-### `AuthContext<TPayload>`
-
-```ts
-type AuthContext<TPayload extends object = object> = {
-  userId: string;
-  method: "session" | "token";
-  kind: string; // what the credential is: "session" (an interactive sign-in), or its IssueOptions.kind ("pat", …)
-  credentialId: string; // sha256(accessToken) — safe to log
-  sessionId?: string; // token-family id; credentialId when the stored state carries none
-  expiresAt: number;
-} & TPayload; // the credential's typed root fields surface FLAT — no `claims` container
-```
-
-The "who is calling" object returned by `validate`. `credentialId` is a fingerprint, not the token — cannot be replayed. `kind` is `"session"` for a credential issued without a kind (a person's own sign-in), the issued `kind` otherwise (`"oauth-client"` for an OAuth client's token whose policy names none) — check it before an action that only the signed-in person may take. `sessionId` identifies the token family ("this device") — see [Sessions](/auth/sessions). The credential's per-token **payload** `TPayload` (the typed root fields a consumer adds to their model — e.g. `@arbac.attenuate.*` fields read by `@aooth/arbac-moost`) is intersected in and read by name (`ctx.tenantId`, not `ctx.claims.tenantId`). See [Credentials & Sessions](/auth/credentials).
-
-### `CredentialMetadata`
-
-```ts
-interface CredentialMetadata {
-  ip?: string;
-  userAgent?: string;
-  fingerprint?: string;
-  label?: string;
-  // Framework-written keys (never set these directly):
-  credentialKind?: string; // from IssueOptions.kind — labels the session family
-  authzClientId?: string; // OAuth client binding, stamped by the authz token endpoint
-  accessTtl?: number; // per-mint access ttl, kept across refresh (mint-time authority)
-  refreshRotation?: "none" | "always" | "sliding"; // per-family rotation, wins over instance config
-  rotationGraceMs?: number; // per-family grace window from a per-mint graceMs, wins over instance config
-}
-```
-
-**Open to declaration merging** — augment via `declare module '@aooth/auth' { interface CredentialMetadata { ... } }`. The framework-written keys are stamped by `issue()` / the authz tier and carried across rotation; when persisting metadata via the atscript-db store, build your column's shape on `AoothCredentialMetadataBase` so they round-trip (see [`@aooth/auth/atscript-db`](#subpath-aooth-auth-atscript-db)). See [Credentials & Sessions](/auth/credentials) and [Refresh & Rotation](/auth/refresh#per-mint-refresh-control-issueoptions-refresh).
-
-### `CredentialState`
-
-```ts
-// The fixed ENVELOPE — no generic, no `claims`. A consumer's per-token payload
-// is NOT a field here; it rides as additional typed root fields intersected
-// via `CredentialState & TPayload` (the orchestrator + stores are generic over
-// that payload).
-interface CredentialState {
-  userId: string;
-  issuedAt: number;
-  expiresAt: number;
-  metadata?: CredentialMetadata;
-  kind?: "access" | "refresh";
-  parentCredentialId?: string;
-  rotatedAt?: number;
-  successor?: CredentialSuccessorRef; // pinned on a rotated refresh row — the pair a grace hit re-delivers
-  sessionId?: string; // token-family id, stable across rotation
-  lastSeenAt?: number; // activity time; only written under trackLastSeen
-}
-
-interface CredentialSuccessorRef {
-  accessToken: string;
-  accessExpiresAt: number;
-  refreshToken: string;
-  refreshExpiresAt: number;
-}
-```
-
-The persisted envelope stores hold. `sessionId` / `lastSeenAt` back the [Sessions](/auth/sessions) APIs; `rotatedAt` + `successor` back the rotation [grace window](/auth/refresh#the-grace-window-and-concurrency) (framework-written — never set them directly). See [Stores](/auth/).
-
-### `IssueOptions<TPayload>`
-
-```ts
-// The typed payload `TPayload` is spread FLAT alongside the framework
-// hints; reserved keys `metadata`/`sessionId`/`ttl`/`expiresAt`/`kind`/`refresh`
-// (and the envelope keys) must not be reused as payload field names.
 type IssueOptions<TPayload extends object = object> = TPayload & {
   metadata?: CredentialMetadata;
-  sessionId?: string; // omit → issue() mints a UUIDv7; bring your own as one too
-  ttl?: number; // per-mint access TTL (ms, > 0) — overrides accessTtl; excl. with expiresAt
-  expiresAt?: number; // absolute access expiry instant (ms) — overrides ttl + accessTtl
-  kind?: string; // semantic credential kind ("cli-session" / "pat") → metadata.credentialKind
-  refresh?: false | { ttl?: number; graceMs?: number }; // per-mint refresh control — see Refresh & Rotation
+  sessionId?: string;
+  ttl?: number;
+  expiresAt?: number;
+  kind?: string;
+  refresh?: false | { ttl?: number; graceMs?: number };
 };
 ```
 
-Options for `issue`. Pass the credential's typed root fields directly (e.g. `issue(userId, { tenantId: "t-1" })`); supply `sessionId` to join an existing session family. `ttl` / `expiresAt` override the access-token lifetime for THIS mint only (refresh keeps `refresh.ttl`); `kind` labels the whole session family and feeds the `listSessions({ kind })` filter. `refresh: false` suppresses the refresh mint for this credential even when the instance config exists; a `refresh` object mints one with a per-mint lifetime (fixed-ceiling rotation, works without an instance config) and an optional per-family grace window (`graceMs`, ≥ 0; `0` = strict single-use; wins over the instance `rotationGraceMs`) — see [Per-mint refresh control](/auth/refresh#per-mint-refresh-control-issueoptions-refresh). See [Sessions](/auth/sessions) and [Credentials](/auth/credentials).
+- Your own fields stand next to these. The [names that are taken](/auth/credentials#keep-your-own-fields) are listed in the guide.
+- `sessionId`: add a token to a session that exists. Without it a new one starts.
+- `ttl` or `expiresAt`: another lifetime for this access token, not both.
+- `kind`: what the token is, such as `"pat"`. See [Personal Access Tokens](/auth/api-tokens#kinds-of-tokens).
+- `refresh`: `false` for no refresh token, or [its own lifetime](/auth/refresh#per-mint-refresh-control-issueoptions-refresh), also when the option `refresh` above is not set.
 
-### `IssueResult` / `RefreshResult`
+`RefreshCallOptions` is the type of the second argument of `refresh()`.
+
+### `IssueResult`, `RefreshResult` {#issueresult-refreshresult}
 
 ```ts
 interface IssueResult {
   accessToken: string;
-  refreshToken?: string;
   accessExpiresAt: number;
+  refreshToken?: string;
   refreshExpiresAt?: number;
 }
 interface RefreshResult extends IssueResult {
-  userId: string; // the subject of the rotated family
+  userId: string;
 }
 ```
 
-`IssueResult` is returned by `issue` — `refreshToken` is present iff a refresh token was minted (instance `refresh: RefreshConfig`, or a per-mint `IssueOptions.refresh` object). `refresh()` returns `RefreshResult`: the caller presented only an opaque token, so this is where it learns the subject (the OAuth `refresh_token` grant relies on it). See [Credentials & Sessions](/auth/credentials).
-
-### `RefreshCallOptions<TPayload>`
+### `AuthContext<TPayload>` {#authcontext-tpayload}
 
 ```ts
-interface RefreshCallOptions<TPayload extends object = object> {
-  guard?: (state: CredentialState & TPayload) => void | Promise<void>;
-}
+type AuthContext<TPayload extends object = object> = {
+  userId: string;
+  sessionId?: string;
+  kind: string;
+  credentialId: string;
+  method: "session" | "token";
+  scope?: string;
+  expiresAt: number;
+} & TPayload;
 ```
 
-Options for `refresh`. The `guard` runs after the token resolved to a live refresh credential but **before any rotation or state change** — throwing aborts with the family untouched. The seam for caller-level binding checks (the authz token endpoint verifies `metadata.authzClientId` here). See [Refresh & Rotation](/auth/refresh#per-mint-refresh-control-issueoptions-refresh).
+The [meaning of each field](/auth/credentials#check-a-request) is in the guide.
 
-### `RefreshConfig`
-
-```ts
-interface RefreshConfig {
-  ttl: number;
-  rotation?: "none" | "always" | "sliding"; // default 'sliding'
-  rotationGraceMs?: number; // default 30_000 — sliding AND always; 0 = strict single-use
-  reuseResponse?: "session" | "user"; // default 'session'
-  onRotationReuse?: (state: CredentialState) => void;
-  onRotationGraceHit?: (state: CredentialState) => void; // audit hook — benign within-grace re-delivery
-}
-```
-
-Rotation policy. Both `'sliding'` (rolling expiry) and `'always'` (fixed session ceiling) rotate every refresh, mark `rotatedAt` + pin the successor pair on the old row, and tolerate a re-presentation within `rotationGraceMs` on stateful stores by **idempotently re-delivering that same pair** — nothing minted, no expiry slide, no `lastSeenAt` (store-backed, so the grace holds across instances). Re-presentation after the grace — or of a superseded token whose successor already rotated/was revoked — fires the theft response. `reuseResponse` selects the blast radius: `'session'` (default — the compromised token family via `revokeSession`) or `'user'` (every session via `revokeAllForUser`). `onRotationGraceHit` is the benign twin of `onRotationReuse` — wire both to your audit sink to tell deploy-clipped clients from token replay. See [Refresh & Rotation](/auth/refresh).
-
-## Types — Stores
-
-### `CredentialStore<TPayload>`
-
-```ts
-interface CredentialStore<TPayload extends object = object> {
-  persist(state: CredentialState & TPayload, ttl?: number): Promise<string>;
-  persistAs?(id: string, state: CredentialState & TPayload, ttl?: number): Promise<void>; // required by tokens.hashAtRest / tokens.generate
-  retrieve(token: string): Promise<(CredentialState & TPayload) | null>;
-  consume(token: string): Promise<(CredentialState & TPayload) | null>; // single-use
-  update(token: string, state: CredentialState & TPayload): Promise<string>; // may return new token
-  markRotated?(token: string, state: CredentialState & TPayload): Promise<boolean>; // atomic "only if not rotated yet"
-  revoke(token: string): Promise<void>;
-  revokeAllForUser(userId: string): Promise<number>;
-  listForUser?(userId: string): Promise<Array<CredentialState & TPayload & { token: string }>>;
-  touch?(token: string, at: number, state?: CredentialState & TPayload): Promise<void>; // backs trackLastSeen: 'validate'; `state` = what retrieve just returned
-  listSessions?(userId: string): Promise<Array<CredentialState & TPayload & { token: string }>>; // optional native grouping
-}
-```
-
-The pluggable storage contract. Stateless stores throw `STATELESS_OPERATION_UNSUPPORTED` on `consume`/`revoke`/`update` unless a `DenylistStore` is configured. `update` MAY return a different token (callers MUST use the returned value). `markRotated` is optional in the type, but a stateful store without it cannot tell two refreshes at the same moment apart — see [Stores](/auth/stores#writing-your-own-store). `touch` / `listSessions` are optional session capabilities — see [Sessions](/auth/sessions). See [Stores](/auth/).
-
-### `SessionInfo`
+### `SessionInfo` {#sessioninfo}
 
 ```ts
 interface SessionInfo {
   sessionId: string;
   userId: string;
-  createdAt: number; // when the session signed in
-  lastSeenAt?: number; // newest activity; falls back to createdAt
-  expiresAt: number; // live refresh token's expiry (or access)
-  current?: boolean; // set by the caller, not the store
+  createdAt: number; // the sign-in
+  lastSeenAt?: number; // only with trackLastSeen
+  expiresAt: number; // of the refresh token, if there is one
   metadata?: CredentialMetadata;
+  kind?: string; // missing for the session of a person
+  current?: boolean; // for you to set
 }
 ```
 
-One row per token family, returned by `listSessions`. See [Sessions](/auth/sessions).
-
-### `EnrichedSession`
+### `EnrichedSession`, `SessionEnricher` {#enrichedsession}
 
 ```ts
 interface EnrichedSession extends SessionInfo {
@@ -405,123 +147,257 @@ interface EnrichedSession extends SessionInfo {
   location?: string;
   geo?: { country?: string; city?: string };
 }
-```
-
-A `SessionInfo` augmented by a `SessionEnricher` at read time. aooth ships no UA/geo derivation. See [Sessions](/auth/sessions).
-
-### `SessionEnricher`
-
-```ts
 type SessionEnricher = (s: SessionInfo) => EnrichedSession | Promise<EnrichedSession>;
 ```
 
-Consumer-supplied read-time mapper passed to `listSessions(userId, { enrich })`. See [Sessions](/auth/sessions).
+Your function for `listSessions({ enrich })`, which [adds names](/auth/sessions) for devices and places.
 
-### `DenylistStore`
+### `CredentialMetadata` {#credentialmetadata}
+
+```ts
+interface CredentialMetadata {
+  ip?: string;
+  userAgent?: string;
+  fingerprint?: string;
+  label?: string;
+  // written by Aooth
+  credentialKind?: string;
+  authzClientId?: string;
+  scope?: string;
+  accessTtl?: number;
+  refreshRotation?: "none" | "always" | "sliding";
+  rotationGraceMs?: number;
+}
+```
+
+[Add your own keys](/auth/credentials#keep-where-the-sign-in-came-from) with `declare module`. Never set the last six yourself.
+
+## Stores
+
+### `CredentialStore<TPayload>` {#credentialstore-tpayload}
+
+```ts
+interface CredentialStore<TPayload extends object = object> {
+  persist(state: CredentialState & TPayload, ttl?: number): Promise<string>;
+  persistAs?(id: string, state: CredentialState & TPayload, ttl?: number): Promise<void>;
+  retrieve(token: string): Promise<(CredentialState & TPayload) | null>;
+  consume(token: string): Promise<(CredentialState & TPayload) | null>;
+  update(token: string, state: CredentialState & TPayload): Promise<string>;
+  markRotated?(token: string, state: CredentialState & TPayload): Promise<boolean>;
+  revoke(token: string): Promise<void>;
+  revokeAllForUser(userId: string): Promise<number>;
+  listForUser?(userId: string): Promise<Array<CredentialState & TPayload & { token: string }>>;
+  touch?(token: string, at: number, state?: CredentialState & TPayload): Promise<void>;
+  deriveSubkey?(label: string): Buffer;
+}
+```
+
+What each method must do is in [Write Your Own Store](/auth/store-custom#the-methods). `deriveSubkey()` is for stores with a secret of their own, and is behind `deriveStateKey()`.
+
+You can also use a store without `AuthCredential`, for [one-time links](/auth/magic-links).
+
+### `CredentialState` {#credentialstate}
+
+```ts
+interface CredentialState {
+  userId: string;
+  issuedAt: number;
+  expiresAt: number;
+  metadata?: CredentialMetadata;
+  kind?: "access" | "refresh" | (string & {});
+  sessionId?: string;
+  lastSeenAt?: number;
+  parentCredentialId?: string; // a hash of the token before
+  rotatedAt?: number;
+  successor?: {
+    accessToken: string;
+    accessExpiresAt: number;
+    refreshToken: string;
+    refreshExpiresAt: number;
+  };
+}
+```
+
+What a store keeps for a token. `kind` here is the kind of the row. `validate()` accepts only `"access"` and rows without a kind, so give a link of your own another one.
+
+### `CredentialStoreMemory<TPayload>` {#credentialstorememory-tpayload}
+
+```ts
+new CredentialStoreMemory<TPayload>(opts?: { clock?: Clock });
+```
+
+One process, empty after a restart. For development and tests.
+
+### `CredentialStoreJwt<TPayload>` {#credentialstorejwt-tpayload}
+
+```ts
+new CredentialStoreJwt<TPayload>(opts: CredentialStoreJwtOptions);
+```
+
+| Option                    | Type                                | Default                                                                           |
+| ------------------------- | ----------------------------------- | --------------------------------------------------------------------------------- |
+| `algorithm`               | `JwtAlgorithm`                      | `"HS256"`. Also `HS384`, `HS512`, `RS256` to `RS512`, `ES256` to `ES512`, `EdDSA` |
+| `secret`                  | `string \| Uint8Array \| CryptoKey` | required for `HS…`                                                                |
+| `privateKey`, `publicKey` | `CryptoKey \| Uint8Array`           | both required for the others                                                      |
+| `issuer`, `audience`      | `string`                            | not set. When set, they are written and checked                                   |
+| `denylist`                | [`DenylistStore`](#denyliststore)   | none. Needed to [end sessions](/auth/tokens#revocation)                           |
+| `clock`                   | `Clock`                             | the time of the computer                                                          |
+
+A token with another algorithm than yours is refused. A missing or empty secret throws `INVALID_CONFIG`. See [JWT and Encrypted Tokens](/auth/tokens).
+
+### `CredentialStoreEncapsulated<TPayload>` {#credentialstoreencapsulated-tpayload}
+
+```ts
+new CredentialStoreEncapsulated<TPayload>(opts: CredentialStoreEncapsulatedOptions);
+interface CredentialStoreEncapsulatedOptions {
+  secret: string | Buffer | Uint8Array;
+  denylist?: DenylistStore;
+  clock?: Clock;
+}
+```
+
+Keeps the state in the token, encrypted with AES-256-GCM. A `secret` of exactly 32 bytes is the key itself, everything else is turned into one with scrypt.
+
+### `DenylistStore` {#denyliststore}
 
 ```ts
 interface DenylistStore {
-  add(jti: string, expiresAt: number): Promise<boolean | void>; // false: listed already
+  add(jti: string, expiresAt: number): Promise<boolean | void>;
   has(jti: string): Promise<boolean>;
   cleanup(): Promise<number>;
 }
 ```
 
-Optional sidecar for stateless stores. See [Stores](/auth/).
+The ended tokens of a JWT or encrypted store. [Rules for your own](/auth/store-custom#denyliststore-—-the-interface).
 
-## Types — Rate Limiting
-
-### `RateLimitRule` / `RateLimitRuleInput`
+### `DenylistStoreMemory` {#denyliststorememory}
 
 ```ts
-interface RateLimitRule {
-  limit: number; // max hits per window
-  window: number; // window length, ms
-  message?: string; // 429 message template for THIS rule
-}
-
-type RateLimitRuleInput =
-  | string // '6/5m', '6 per 5m', '6/5m | wait {{delta}}'
-  | { limit: number; window: number | string; message?: string }; // window: ms or '5m'
+new DenylistStoreMemory(opts?: { clock?: Clock });
 ```
 
-Normalized rule vs. what decorators/options accept. See [Rate Limiting (Core)](/auth/rate-limit#rules).
+One process. After a restart, ended tokens work again until they expire.
 
-### `RateLimitDecision`
+## Rate limits
+
+See [Limit Attempts](/auth/rate-limit).
+
+### `RateLimiter` {#ratelimiter}
+
+```ts
+class RateLimiter {
+  constructor(opts?: RateLimiterOptions); // { store?, clock? }
+  check(
+    scope: string,
+    subject: string,
+    rules: RateLimitRuleInput[],
+    opts?: { defaultMessage?: string },
+  ): Promise<RateLimitDecision>;
+  peek(
+    scope: string,
+    subject: string,
+    rules: RateLimitRuleInput[],
+    opts?: { defaultMessage?: string },
+  ): Promise<RateLimitDecision>;
+}
+```
+
+`check()` counts and decides, `peek()` only reads. Without a `store` it counts in memory, for this process.
+
+### `RateLimitDecision` {#ratelimitdecision}
 
 ```ts
 interface RateLimitDecision {
   allowed: boolean;
-  limit: number; // governing rule = violated rule, else lowest-remaining rule
+  limit: number;
   remaining: number;
-  resetAt: number; // ms epoch
-  resetAfterMs: number; // delta under the limiter's own clock — use for header math
-  retryAfterMs?: number; // present when !allowed
-  message?: string; // present when !allowed — rendered template
-  code?: RateLimitErrorCode; // present when !allowed — "RATE_LIMITED"
-  params?: RateLimitParams; // present when !allowed — the violated rule's values
-  policies: RateLimitRule[]; // all evaluated rules (RateLimit-Policy header)
+  resetAt: number;
+  resetAfterMs: number;
+  policies: RateLimitRule[];
+  // only when it is not allowed
+  retryAfterMs?: number;
+  message?: string;
+  code?: RateLimitErrorCode; // "RATE_LIMITED"
+  params?: RateLimitParams;
 }
-
-type RateLimitErrorCode = "RATE_LIMITED";
-
-type RateLimitParams = {
-  policy: string; // the checked scope (moost: the policy id)
-  limit: number; // max hits per window of the violated rule
-  window: number; // its window, seconds
-  retryAfter: number; // seconds until a retry can pass (= Retry-After)
-};
+type RateLimitParams = { policy: string; limit: number; window: number; retryAfter: number };
 ```
 
-The outcome of one `RateLimiter.check()` — everything a transport needs for headers + 429; `code` + `params` let a client translate the rejection without parsing `message`. See [Rate Limiting (Core)](/auth/rate-limit#check-and-the-decision).
+The [fields one by one](/auth/rate-limit#check-and-the-decision). In `params` the times are in seconds.
 
-### `RateLimitStore`
+### `RateLimitRule`, `RateLimitRuleInput` {#ratelimitrule-ratelimitruleinput}
+
+```ts
+interface RateLimitRule {
+  limit: number;
+  window: number;
+  message?: string;
+}
+type RateLimitRuleInput =
+  | string // "6/5m", "6 per 5m", "6/5m | Wait {{delta}}"
+  | { limit: number; window: number | string; message?: string };
+```
+
+### `RateLimitStore` {#ratelimitstore}
 
 ```ts
 interface RateLimitStore {
-  hit(key: string, ttlMs: number): Promise<number>; // atomic increment-and-get
-  get?(key: string): Promise<number>; // read without incrementing (0 when missing); required by RateLimiter.peek
-  reset?(key: string): Promise<void>; // optional: drop a counter
+  hit(key: string, ttlMs: number): Promise<number>;
+  get?(key: string): Promise<number>;
+  expire?(key: string, ttlMs: number): Promise<void>;
+  reset?(key: string): Promise<void>;
 }
 ```
 
-Storage contract for the fixed-window limiter. Implementations: `RateLimitStoreMemory` (root entry), `RateLimitStoreRedis` (`@aooth/auth/redis`) — both implement `get` and `reset`.
+- `hit()` adds one and returns the new count, in one step. It sets the expiry when it makes the counter.
+- `get()` returns the count, `0` for none. `peek()` needs it.
+- `expire()` starts the time of a counter again, and does nothing for one that is missing.
+- `reset()` deletes a counter.
 
-## Types — Transport
+The [counters of the sign-in flows](/moost/flow-setup#several-instances) need all four.
 
-### `AuthEmailKind`
-
-```ts
-type AuthEmailKind =
-  | "recovery.magicLink"
-  | "invite.magicLink"
-  | "mfa.code"
-  | "login.pincode"
-  | "recovery.pincode"
-  | "invite.pincode"
-  | "notifyNewDevice";
-```
-
-See [Email & SMS Senders](/auth/).
-
-### `AuthEmailEvent`
+### `RateLimitStoreMemory` {#ratelimitstorememory}
 
 ```ts
-interface AuthEmailEvent {
-  kind: AuthEmailKind;
-  recipient: string;
-  url?: string;
-  code?: string;
-  expiresAt: number;
-  username?: string;
-  metadata?: Record<string, unknown>;
-  locale?: string; // the sending request's locale
-}
+new RateLimitStoreMemory(opts?: {
+  clock?: Clock;
+  maxEntries?: number; // default: no limit
+  evictLast?: (key: string) => boolean;
+});
 ```
 
-Payload handed to `EmailSender.send`. See [Email & SMS Senders](/auth/).
+With `maxEntries` the oldest counter goes when it is full, and those that `evictLast` names go last. `clear()` deletes all, `cleanup()` the expired ones.
 
-### `EmailSender`
+### Functions for rules {#rate-limit-rule-helpers}
+
+```ts
+function parseRateLimitRule(input: RateLimitRuleInput): RateLimitRule; // throws for a wrong rule
+function parseDurationMs(input: string): number; // "5m" → 300000
+function formatDurationMs(ms: number): string; // 272000 → "4 minutes 32 seconds"
+function renderRateLimitMessage(template: string, rule: RateLimitRule, retryAfterMs: number): string;
+function ipNetwork(ip: string): string; // "2001:db8:1:2::7" → "2001:db8:1:2::/64"
+function pickGoverning<T extends { resetAt: number; remaining: number }>(
+  items: readonly T[],
+  rejected: (item: T) => boolean,
+): T;
+const RATE_LIMIT_MESSAGES: Readonly<Record<RateLimitErrorCode, string>>;
+const DEFAULT_RATE_LIMIT_MESSAGE: string; // "Too many requests. Retry after {retryAfter} s."
+```
+
+`ipNetwork()` leaves an IPv4 address as it is. `pickGoverning()` picks the decision that matters most among several: the refused one that frees up last, else the one with the least left.
+
+## Links and messages
+
+### `generateMagicLinkToken`, `generateOpaqueToken` {#generateopaquetoken-generatemagiclinktoken}
+
+```ts
+function generateMagicLinkToken(): string;
+function generateOpaqueToken(): string;
+```
+
+Both return 32 random bytes as 43 characters that are safe in a URL. Take them for [links](/auth/magic-links) and other secrets that work once.
+
+### `EmailSender` {#emailsender}
 
 ```ts
 interface EmailSender {
@@ -529,17 +405,49 @@ interface EmailSender {
 }
 ```
 
-Interface only — consumers ship their SES/SendGrid/Twilio implementation. Workflows `await` the call; blocking transports must queue and return. See [Email & SMS Senders](/auth/).
+You write it: [Send Email and SMS](/auth/delivery).
 
-### `AuthSmsKind`
+### `AuthEmailEvent` {#authemailevent}
 
 ```ts
-type AuthSmsKind = "login.pincode" | "recovery.pincode" | "invite.pincode";
+interface AuthEmailEvent {
+  kind: AuthEmailKind;
+  recipient: string;
+  expiresAt: number;
+  url?: string;
+  code?: string;
+  username?: string;
+  metadata?: Record<string, unknown>;
+  locale?: string; // the language of the request
+}
 ```
 
-See [Email & SMS Senders](/auth/).
+### `AuthEmailKind` {#authemailkind}
 
-### `AuthSmsEvent`
+```ts
+type AuthEmailKind =
+  | "recovery.magicLink"
+  | "login.magicLink"
+  | "invite.magicLink"
+  | "mfa.code"
+  | "login.pincode"
+  | "recovery.pincode"
+  | "invite.pincode"
+  | "notifyNewDevice"
+  | "securityAlert";
+```
+
+The Moost flows send only the first three through an `EmailSender`. Codes and notices go to [`deliver()`](/moost/flow-setup#deliver). The other kinds are for messages of your own.
+
+### `SmsSender` {#smssender}
+
+```ts
+interface SmsSender {
+  send(event: AuthSmsEvent): Promise<void>;
+}
+```
+
+### `AuthSmsEvent` {#authsmsevent}
 
 ```ts
 interface AuthSmsEvent {
@@ -548,60 +456,50 @@ interface AuthSmsEvent {
   code: string;
   ttlMs: number;
   userId?: string;
-  locale?: string; // the sending request's locale
+  locale?: string;
 }
 ```
 
-See [Email & SMS Senders](/auth/).
-
-### `SmsSender`
+### `AuthSmsKind` {#authsmskind}
 
 ```ts
-interface SmsSender {
-  send(event: AuthSmsEvent): Promise<void>;
-}
+type AuthSmsKind = "login.pincode" | "recovery.pincode" | "invite.pincode";
 ```
 
-Interface only — provider implementation is the consumer's responsibility. See [Email & SMS Senders](/auth/).
+The Moost flows never call an `SmsSender`. They hand SMS to `deliver()`.
 
-### `BuildMagicLinkUrl`
+### `BuildMagicLinkUrl` {#buildmagiclinkurl}
 
 ```ts
 type BuildMagicLinkUrl = (kind: AuthEmailKind, token: string, ctx?: { userId?: string }) => string;
 ```
 
-Consumer-owned URL builder fed to the magic-link outlet. The optional third `{ userId }` arg is supplied for the `invite.magicLink` kind so the URL can carry the invitee id (read by `AuthController.invitePostRedemption` for the idempotent already-accepted envelope); recovery callers ignore it. See [Magic Links](/auth/magic-links).
+Your function that makes the address of a link, for the [mail outlet](/moost/flow-setup) of the flows. `ctx.userId` is there for invites only.
 
-### `Clock`
+## Time {#time}
+
+### `Clock`, `defaultClock` {#clock}
 
 ```ts
 interface Clock {
   now(): number;
 }
+const defaultClock: Clock; // Date.now()
 ```
 
-Time abstraction injected into stores and `AuthCredential`. Replace for tests or skew-corrected clocks. See [Credentials & Sessions](/auth/credentials).
+For [tests](/auth/credentials#tests). Give `AuthCredential` and the store the same one.
 
 ## Errors
 
-### `AuthError`
+### `AuthError` {#autherror}
 
 ```ts
 class AuthError extends Error {
+  constructor(type: AuthErrorType, message?: string, details?: Record<string, unknown>);
   readonly name: "AuthError";
-  constructor(
-    public type: AuthErrorType,
-    message?: string,
-    public details?: Record<string, unknown>,
-  );
+  readonly type: AuthErrorType;
+  readonly details?: Record<string, unknown>;
 }
-```
-
-Single error class. See [Errors](/auth/).
-
-### `AuthErrorType`
-
-```ts
 type AuthErrorType =
   | "INVALID_TOKEN"
   | "TOKEN_EXPIRED"
@@ -612,48 +510,27 @@ type AuthErrorType =
   | "INVALID_CONFIG";
 ```
 
-`REFRESH_REUSE_DETECTED` fires on `'always'` reuse and `'sliding'` reuse-after-grace; both trigger `revokeAllForUser`. See [Errors](/auth/) and [Refresh & Rotation](/auth/refresh).
+When each one comes, with its `details`, is on [Errors](/auth/errors).
 
-## Subpath: `@aooth/auth/redis`
+## Stores for Redis {#subpath-aooth-auth-redis}
 
-```ts
-import {
-  CredentialStoreRedis,
-  DenylistStoreRedis,
-  RateLimitStoreRedis,
-  RedisLike,
-} from "@aooth/auth/redis";
-```
-
-### `CredentialStoreRedis<TPayload>`
+From `@aooth/auth/redis`. See [Store Sessions in Redis](/auth/store-redis).
 
 ```ts
-new CredentialStoreRedis<TPayload>(opts: {
-  redis: RedisLike
-  prefix?: string                  // default 'aooth:cred'
-  clock?: Clock
-})
+new CredentialStoreRedis<TPayload>(opts: { redis: RedisLike; prefix?: string; clock?: Clock });
+new DenylistStoreRedis(opts: { redis: RedisLike; prefix?: string; clock?: Clock });
+new RateLimitStoreRedis(opts: { redis: RedisLike; prefix?: string });
 ```
 
-Stateful Redis-backed store. Keys: `aooth:cred:t:<token>` (JSON state with `PX` TTL), `aooth:cred:u:<userId>` (token SET). `persist` fails loud on dead credentials. Implements `persistAs`, so it supports `tokens.hashAtRest`. See [Stores](/auth/).
+| Class                                        | For              | `prefix`       |
+| -------------------------------------------- | ---------------- | -------------- |
+| `CredentialStoreRedis`                       | sessions         | `"aooth:cred"` |
+| `DenylistStoreRedis`                         | ended JWT tokens | `"aooth:dl"`   |
+| `RateLimitStoreRedis` {#ratelimitstoreredis} | counters         | `"aooth:rl"`   |
 
-### `DenylistStoreRedis`
+Redis deletes expired keys by its own time, whatever the `clock` says.
 
-```ts
-new DenylistStoreRedis(opts: { redis: RedisLike; prefix?: string })
-```
-
-Backing key `aooth:dl:<jti>` with `PX` TTL. `cleanup()` is a no-op — Redis self-evicts. See [Stores](/auth/).
-
-### `RateLimitStoreRedis`
-
-```ts
-new RateLimitStoreRedis(opts: { redis: RedisLike; prefix?: string }) // default prefix 'aooth:rl'
-```
-
-Redis-backed `RateLimitStore` — `hit` is one `INCR` plus a `PEXPIRE` on a window's first increment; `get` is one `GET`. Correctness never depends on the TTL (the limiter's keys embed the window start). See [Rate Limiting (Core)](/auth/rate-limit#ratelimitstoreredis).
-
-### `RedisLike`
+### `RedisLike` {#redislike}
 
 ```ts
 interface RedisLike {
@@ -664,105 +541,56 @@ interface RedisLike {
     mode: "PX",
     ttlMs: number,
     condition: "XX",
-  ): Promise<string | null>; // required
+  ): Promise<string | null>;
   get(key: string): Promise<string | null>;
   del(...keys: string[]): Promise<number>;
   exists(key: string): Promise<number>;
-  /** `PEXPIRE key ttlMs` — ttl is **milliseconds**, not seconds. */
   pexpire(key: string, ttlMs: number): Promise<number>;
-  /** `INCR key` — atomic increment-and-get; creates the key at 1. */
   incr(key: string): Promise<number>;
   sadd(key: string, ...members: string[]): Promise<number>;
   srem(key: string, ...members: string[]): Promise<number>;
   smembers(key: string): Promise<string[]>;
-  eval?(script: string, numKeys: 1, key: string, ...args: string[]): Promise<unknown>; // needed for safe rotation
+  eval?(script: string, numKeys: 1, key: string, ...args: string[]): Promise<unknown>;
 }
 ```
 
-Structural Redis interface — only the methods the adapters use. Leave `eval` out only if you don't use refresh tokens: without it two refreshes at the same moment can each start a chain of their own. The conditional `SET … PX ms XX` overload is required (resolve `null` when the key is missing); credential rewrites use it so they never re-create a revoked key. All TTLs are milliseconds (hence `pexpire`, not `expire` — a raw seconds-based client would silently set 1000× TTLs). `ioredis` matches by shape; `node-redis` (`redis@4+`) needs a small camelCase wrapper. See [Stores](/auth/stores#redislike-—-structural-typing).
+A client of `ioredis` fits as it is, others need a [small wrapper](/auth/store-redis#other-clients).
 
-## Subpath: `@aooth/auth/atscript-db`
+- `pexpire` and `PX` take milliseconds. A wrapper that passes seconds on keeps sessions a thousand times too long.
+- `set` with `XX` must write only a key that exists, and return `null` otherwise. Without this a sign-out can be undone.
+- Leave out `eval` only when you use no refresh tokens. Without it, two refreshes at the same moment both succeed.
 
-```ts
-import {
-  CredentialStoreAtscriptDb,
-  AuthCredentialRow,
-  AuthCredentialTable,
-  getAoothCredentialMetadataSpec,
-  AoothCredentialMetadataSpec,
-  AUTHORITY_METADATA_KEYS,
-  // Durable authorization-server stores (multi-pod) — see below.
-  PendingAuthorizationStoreAtscriptDb,
-  PendingAuthorizationTable,
-  AuthCodeStoreAtscriptDb,
-  AuthCodeTable,
-} from "@aooth/auth/atscript-db";
-import { AoothAuthCredential, AoothCredentialMetadataBase } from "@aooth/auth/atscript-db/model.as";
-import { AoothPendingAuthorization } from "@aooth/auth/atscript-db/pending-authorization";
-import { AoothAuthCode } from "@aooth/auth/atscript-db/auth-code";
-```
+## Stores for a database {#subpath-aooth-auth-atscript-db}
 
-### `CredentialStoreAtscriptDb<TPayload>`
+From `@aooth/auth/atscript-db`. The stores of the [sign-in for other apps](./auth-authz#stores-for-a-database) are in the same path.
+
+### `CredentialStoreAtscriptDb<TPayload>` {#credentialstoreatscriptdb-tpayload}
 
 ```ts
 new CredentialStoreAtscriptDb<TPayload>(opts: {
-  table: AuthCredentialTable<TPayload>
-  metadataField?: string | false // default: resolved from table.type; false = no metadata column
-  onWarning?: (message: string) => void // default console.warn
-})
-```
-
-There is no `clock` option — time-sensitive bookkeeping (TTL checks, opportunistic GC) reads `Date.now()` directly. Implements `persistAs`, so it supports `tokens.hashAtRest`.
-
-The metadata column is the consumer-declared `@aooth.auth.metadata` + `@db.json` field on your `extends AoothAuthCredential` model, shaped `AoothCredentialMetadataBase & { ...your keys }`. The store resolves it from `table.type` automatically — `{ table }` is enough; pass `metadataField: 'name'` to skip the lookup or `false` to opt out explicitly. Without a column the store **fails closed**: persisting a credential whose metadata carries any of `AUTHORITY_METADATA_KEYS` throws `AuthError('INVALID_CONFIG')`; other metadata is dropped with one warning (silent under `metadataField: false`). A `metadataField` naming one of the row's own columns throws `AuthError('INVALID_CONFIG')` in the constructor. See [Stores — metadata column](/auth/stores#metadata-column-options-and-the-fail-closed-rule).
-
-Single-table stateful store. `revokeAllForUser` uses `deleteMany({ userId })` — one round trip. `retrieve` GCs expired rows opportunistically. See [Stores](/auth/).
-
-### `PendingAuthorizationStoreAtscriptDb` / `AuthCodeStoreAtscriptDb`
-
-```ts
-new PendingAuthorizationStoreAtscriptDb(opts: {
-  table: PendingAuthorizationTable; // db.getTable(AoothPendingAuthorization)
-  clock?: Clock; ttlMs?: number;    // default 15 min
-})
-new AuthCodeStoreAtscriptDb(opts: {
-  table: AuthCodeTable;             // db.getTable(AoothAuthCode)
-  clock?: Clock; ttlMs?: number;    // default 60 s
-})
-```
-
-Durable (multi-pod) implementations of the two authorization-server stores from [`@aooth/auth/authz`](#authz-subpath) — drop-in under the same `PENDING_AUTHORIZATION_STORE_TOKEN` / `AUTH_CODE_STORE_TOKEN`. Back them with the raw `.as` models (`@aooth/auth/atscript-db/pending-authorization` + `…/auth-code`). The grant's `tokenPolicy` persists as a JSON string (its `payload` is an open record a closed `@db.json` would reject). `AuthCodeStoreAtscriptDb.consume` is an atomic check-and-delete — it reads the row, then `deleteOne(code)`, and only the caller whose delete reports `deletedCount === 1` wins the row (single-use under a concurrent double-redeem / back-button replay), so no version column is needed. Both models carry nullable `resource` (RFC 8707; connector clients always send it) — and pending also `clientName` (consent display). See [Authorization Server](/moost/authorization-server).
-
-### `DynamicClientStoreAtscriptDb`
-
-```ts
-new DynamicClientStoreAtscriptDb(opts: {
-  table: DynamicClientTable; // db.getTable(AoothDynamicClient)
+  table: AuthCredentialTable<TPayload>;
+  metadataField?: string | false;
+  onWarning?: (message: string) => void;
   clock?: Clock;
-})
+});
 ```
 
-Durable `DynamicClientStore` (RFC 7591 registrations) over the `@aooth/auth/atscript-db/dynamic-client` model (`AoothDynamicClient`, table `aooth_dynamic_clients`) — long-lived rows, since a connector caches its `client_id` across grants. `redirectUris`/`grantTypes`/`responseTypes` persist as JSON-string columns (the `tokenPolicy` precedent — engine-portable; matching happens in `DynamicClientPolicy` after parse). `deleteUnusedBefore` is one mass delete over `createdAt < cutoff && lastUsedAt unset` (never-used GC); `touch` is a portable `findOne` + `replaceOne`. See [Wiring — MCP connectors](/moost/authorization-server#wiring-mcp-connectors).
+| Option          | Default                                                                                                                                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `table`         | required, `db.getTable(Session)`                                                                                                                                                                                 |
+| `metadataField` | the column with `@aooth.auth.metadata`. A name takes that column. `false` keeps no metadata, without a warning. See [the metadata column](/auth/store-database#metadata-column-options-and-the-fail-closed-rule) |
+| `onWarning`     | `console.warn`. Gets what is wrong with the set-up                                                                                                                                                               |
+| `clock`         | the time of the computer                                                                                                                                                                                         |
 
-### `AuthCredentialRow<TPayload>`
+### `AuthCredentialRow<TPayload>` {#authcredentialrow-tpayload}
 
-```ts
-type AuthCredentialRow<TPayload extends object = object> = {
-  token: string;
-  userId: string;
-  issuedAt: number;
-  expiresAt: number;
-  kind?: string;
-  parentCredentialId?: string;
-  rotatedAt?: number;
-  sessionId?: string;
-  lastSeenAt?: number;
-} & TPayload; // consumer's typed columns persist flat
-```
+The type of a row: the fields of [`CredentialState`](#credentialstate) without `metadata`, the `token`, and your own columns.
 
-Plain TS mirror of `AoothAuthCredential.as` (envelope columns) intersected with the consumer's typed payload columns. There is **no `metadata` envelope column** — credential metadata is consumer-declared (a fully-typed `@db.json` field on the extending model, marked `@aooth.auth.metadata`) and mapped through the column the store resolves. `kind` is a free-form `string` (the `.as` model intentionally does not narrow it) so the row can carry magic-link discriminators like `'magic.recovery'` alongside the orchestrator's `'access'` / `'refresh'`. See [Stores](/auth/).
+### `AuthCredentialTable<TPayload>` {#authcredentialtable-tpayload}
 
-### `getAoothCredentialMetadataSpec` / `AUTHORITY_METADATA_KEYS`
+The part of a table that the store needs. `db.getTable(Session)` fits without a cast.
+
+### `getAoothCredentialMetadataSpec`, `AUTHORITY_METADATA_KEYS` {#getaoothcredentialmetadataspec}
 
 ```ts
 function getAoothCredentialMetadataSpec(credentialType: unknown): AoothCredentialMetadataSpec;
@@ -770,199 +598,46 @@ interface AoothCredentialMetadataSpec {
   metadataField: string | undefined;
   warnings: string[];
 }
-const AUTHORITY_METADATA_KEYS: readonly [
-  "accessTtl",
-  "refreshRotation",
-  "rotationGraceMs",
-  "credentialKind",
-  "authzClientId",
-];
 ```
 
-`getAoothCredentialMetadataSpec` finds the `@aooth.auth.metadata` + `@db.json` field of a credential model (cached per model; an annotated field without `@db.json` → `undefined` + a warning; two annotated fields throw). `CredentialStoreAtscriptDb` calls it for you — use it directly only for diagnostics. Structural, so it needs no `@aooth/arbac-moost` import. `AUTHORITY_METADATA_KEYS` lists the metadata keys a store without a metadata column refuses to drop.
+Finds the metadata column of a model. The store does that by itself, so you need it only to look. `AUTHORITY_METADATA_KEYS` is the list of metadata that a store without such a column refuses to lose: `accessTtl`, `refreshRotation`, `rotationGraceMs`, `credentialKind`, `authzClientId`.
 
-### `AuthCredentialTable<TPayload>`
+### Models {#models}
+
+| Model                         | From                            | Is                                                                                   |
+| ----------------------------- | ------------------------------- | ------------------------------------------------------------------------------------ |
+| `AoothAuthCredential`         | `@aooth/auth/atscript-db/model` | the table `aooth_credentials`. Use it as it is, or [extend it](/auth/store-database) |
+| `AoothCredentialMetadataBase` | the same                        | the type of a metadata column: `AoothCredentialMetadataBase & { … }`                 |
+
+In TypeScript, write the path with `.as` at the end.
+
+## The browser client {#client}
+
+From `@aooth/auth/client`. It imports nothing from Node.js. See [Refresh in the Browser](/auth/client).
+
+### `createAuthedFetch` {#createauthedfetch}
 
 ```ts
-interface AuthCredentialTable<TPayload extends object = object> {
-  insertOne(row: AuthCredentialRow<TPayload>): Promise<{ insertedId: unknown }>;
-  findOne(query: { filter: Record<string, unknown> }): Promise<AuthCredentialRow<TPayload> | null>;
-  findMany(query: {
-    filter?: Record<string, unknown>;
-    controls?: Record<string, unknown>;
-  }): Promise<AuthCredentialRow<TPayload>[]>;
-  /** Replaces by PK on the row itself — no wrapper. */
-  replaceOne(
-    row: AuthCredentialRow<TPayload>,
-  ): Promise<{ matchedCount: number; modifiedCount: number }>;
-  /** Deletes by PK value (the token string). */
-  deleteOne(idOrPk: unknown): Promise<{ deletedCount: number }>;
-  deleteMany(filter: Record<string, unknown>): Promise<{ deletedCount: number }>;
-  /** Conditional patch in one statement — marks a refresh token rotated. */
-  updateMany?(
-    filter: Record<string, unknown>,
-    patch: { rotatedAt?: number; successor?: CredentialSuccessorRef },
-  ): Promise<{ matchedCount: number }>;
-  /** atscript-db's `table.type` — read once to find the metadata column. */
-  readonly type?: unknown;
-}
+function createAuthedFetch<TFetch extends FetchFn = DefaultFetch>(
+  options?: CreateAuthedFetchOptions<TFetch>,
+): TFetch;
 ```
 
-Structural interface — the subset of `AtscriptDbTable` the adapter uses. Apps cast their `db.getTable(AoothAuthCredential)` to this type. See [Stores](/auth/).
+| Option           | Default                                                                                                        |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| `refreshPath`    | `"/auth/refresh"`                                                                                              |
+| `refreshOn`      | `[401]`. The answers that cause a refresh and one more try                                                     |
+| `onLogout`       | none. Called when the session is over, with `{ status?, error? }`                                              |
+| `onRefreshError` | none. Called when the refresh failed for another reason. The user is still signed in                           |
+| `logoutOn`       | `"auth-failure"`: a `400`, `401` or `403` of the refresh ends the session. `"any-failure"`: every failure does |
+| `fetch`          | the global one                                                                                                 |
 
-## Subpath: `@aooth/auth/authz`
+The argument of the two callbacks has the type `AuthedFetchRefreshFailure`: the `status` of the refresh, or the `error` when there was no answer.
 
-The framework-agnostic authorization-server layer (aoothjs AS an OAuth/OIDC provider for its own clients). Narrative + wiring: [Authorization Server](/moost/authorization-server). The moost HTTP endpoints live in [`@aooth/auth-moost`](/api/auth-moost#authorization-server).
+### `FetchFn`, `DefaultFetch`, `MinimalResponse`, `MinimalRequestInit` {#fetchfn-minimalresponse-minimalrequestinit-defaultfetch}
 
-### `IdTokenSigner`
+Types of a `fetch`, for a project without the types of the browser. `window.fetch` fits. With those types, `createAuthedFetch()` returns a normal `fetch` with a normal `Response`.
 
-```ts
-class IdTokenSigner {
-  constructor(opts: IdTokenSignerOptions);
-  readonly issuer: string; // canonical (trailing slash stripped)
-  readonly alg: IdTokenAlg; // 'RS256' | 'ES256'
-  readonly kid: string;
-  sign(claims: IdTokenClaims): Promise<string>; // a signed id_token JWS
-  jwks(): Promise<{ keys: JWK[] }>; // public half, for GET /auth/jwks
-}
-```
+## The authorization server {#authz-subpath}
 
-Signs OIDC `id_token`s (RS256/ES256) and publishes the matching JWKS. Holds one asymmetric keypair (`privateKey` PKCS8 PEM, `publicKey` SPKI PEM); keys are imported lazily + cached, so construction is cheap and synchronous. `issuer` is canonicalised once so `iss` / discovery `issuer` / derived endpoint URLs are byte-identical (a relying party compares for exact equality). Never used for the access token. `IdTokenSignerOptions`: `{ issuer, kid, privateKey, publicKey, alg?='RS256', ttlSec?=300, clock? }`.
-
-### `LoopbackClientPolicy`
-
-```ts
-class LoopbackClientPolicy implements ClientRedirectPolicy {
-  resolveClient(args: { clientId?; redirectUri; scope? }): ResolvedClient;
-}
-```
-
-Tier-1 policy: accepts any `redirect_uri` whose host is a loopback literal (`127.0.0.1` / `[::1]` / `localhost`) on any port (RFC 8252), rejects everything else. Public client (no `client_id`/secret); PKCE is the binding.
-
-### `RegisteredClientPolicy`
-
-```ts
-class RegisteredClientPolicy implements ClientRedirectPolicy {
-  constructor(opts: { clients: RegisteredClient[] });
-  resolveClient(args: { clientId?; redirectUri; scope? }): ResolvedClient;
-  authenticateClient(args: { clientId?; clientSecret? }): void; // confidential → constant-time secret check
-}
-```
-
-Tier-2 policy: a static registry of first-party clients. Authorizes the client + `redirect_uri` against the registered allowlist, resolves granted scope (`requested ∩ allowed`) and what the grant delivers (`id_token`/`access_token`, `aud = client_id`). An unregistered client or unlisted redirect throws `AuthorizeError`.
-
-### `CompositeClientPolicy`
-
-```ts
-class CompositeClientPolicy implements ClientRedirectPolicy {
-  constructor(opts: {
-    loopback: ClientRedirectPolicy;
-    registered?: ClientRedirectPolicy;
-    dynamic?: ClientRedirectPolicy;
-  });
-}
-```
-
-Runs the tiers side by side, dispatching on the **presence and ownership of `client_id`**: absent → `loopback`; present → `registered` when its `hasClient()` knows the id (static-first — a dynamic registration can never shadow a static client), else `dynamic`. `authenticateClient` routes through the same picker. At least one of `registered`/`dynamic` is required; with both, `registered` must implement `hasClient` (validated at construction). Each sub-policy still owns its own redirect validation.
-
-### `DynamicClientPolicy`
-
-```ts
-class DynamicClientPolicy implements ClientRedirectPolicy {
-  constructor(opts: {
-    store: DynamicClientStore;
-    tokenPolicy?: TokenPolicy; // default { kind: 'dynamic-session', ttl: 30d }
-    allowedScopes?: string[]; // server-side bound: granted = requested ∩ this ∩ registration scope
-    clock?: Clock;
-  });
-  resolveClient(args: { clientId?; redirectUri; scope? }): Promise<ResolvedClient>;
-  authenticateClient(args: { clientId?; clientSecret? }): Promise<void>; // existence + secret (confidential)
-  hasClient(clientId: string): Promise<boolean>;
-}
-```
-
-Policy for RFC 7591 dynamically-registered clients (MCP connectors) — the `dynamic` slot of `CompositeClientPolicy`. `https` redirects are exact-matched; loopback entries are port-agnostic (RFC 8252). Mints an access token only — **no `id_token`** — plus a rotating refresh token when `tokenPolicy.refresh` is set. `authenticateClient` re-checks existence (a registration deleted/GC'd between authorize and redemption fails closed at `/token`) and, for a `client_secret_post` registration, constant-time-verifies the presented secret against the stored digest; public (`"none"`) clients keep PKCE-only. See [Wiring — MCP connectors](/moost/authorization-server#wiring-mcp-connectors).
-
-### `DynamicClientRegistration`
-
-```ts
-class DynamicClientRegistration {
-  constructor(opts: {
-    store: DynamicClientStore;
-    maxClients?: number; // default 1000 — reject-when-full, never evicts
-    unusedClientTtlMs?: number; // lazy GC of never-used registrations; omit = off
-    guard?: (args: { metadata: NewDynamicClient }) => void | Promise<void>;
-    validation?: ClientRegistrationValidationOptions;
-    clock?: Clock;
-  });
-  register(body: unknown): Promise<RegisteredDynamicClient>; // validate → guard → GC → cap → mint secret → persist
-}
-```
-
-The RFC 7591 registration operation behind `POST {issuer}/register` — `@aooth/auth-moost`'s endpoint is a thin HTTP adapter over `register()`, and non-moost servers call it directly. For a `client_secret_post` registration the returned `RegisteredDynamicClient` additionally carries the plaintext `clientSecret` + `clientSecretExpiresAt: 0` — the ONE disclosure; only the SHA-256 digest is persisted. Throws `ClientRegistrationError` on invalid metadata; the guard throws one to reject with a custom reason (any other throw is a server fault). `validateClientRegistration(body, opts?)` is also exported standalone.
-
-### Discovery / challenge builders
-
-```ts
-function buildAuthorizationServerMetadata(
-  opts: BuildAuthorizationServerMetadataOptions,
-): AuthorizationServerMetadata;
-function buildProtectedResourceMetadata(
-  opts: BuildProtectedResourceMetadataOptions,
-): ProtectedResourceMetadata;
-function buildWwwAuthenticateBearerChallenge(opts?: WwwAuthenticateBearerChallengeOptions): string;
-function canonicalizeIssuer(issuer: string): string; // trailing-slash strip (RFC 8414 exactness)
-```
-
-Pure, framework-free builders for the RFC 8414 AS-metadata document, the RFC 9728 protected-resource document, and the RFC 6750 `WWW-Authenticate: Bearer …` header **value** (every value sanitized — control characters stripped, quotes escaped). Re-exported by `@aooth/auth-moost`; consumers use them to mount the root-level discovery forms a prefix-mounted controller can't serve. See [Root-mounted discovery](/moost/authorization-server#wiring-mcp-connectors).
-
-### `OidcClaimsResolver` / `NoopOidcClaimsResolver`
-
-```ts
-abstract class OidcClaimsResolver {
-  abstract resolveClaims(
-    userId: string,
-    scope: string | undefined,
-  ): Record<string, unknown> | Promise<Record<string, unknown>>;
-}
-class NoopOidcClaimsResolver extends OidcClaimsResolver {} // emits {} → sub-only id_token
-```
-
-Supplies the **profile** claims (`email`/`email_verified`/`name`/…) for an `id_token` — the part that depends on the consumer's user shape. The registered claims (`iss`/`aud`/`sub`/`iat`/`exp`/`nonce`) are owned by the controller. Honour the granted `scope` with `scopeGrants`.
-
-### `PendingAuthorizationStoreMemory` / `AuthCodeStoreMemory` / `DynamicClientStoreMemory`
-
-```ts
-class PendingAuthorizationStoreMemory extends PendingAuthorizationStore {}
-class AuthCodeStoreMemory extends AuthCodeStore {}
-class DynamicClientStoreMemory extends DynamicClientStore {}
-```
-
-In-memory implementations of the server-side stores (for tests / single-process). `AuthCodeStore.consume()` is single-use + atomic. `DynamicClientStore` is the long-lived RFC 7591 registration store (`create`/`get`/`delete`/`count`/`touch`/`deleteUnusedBefore` — GC targets **never-used** rows only). A multi-pod deployment swaps the durable `…AtscriptDb` adapters (see the [`@aooth/auth/atscript-db` subpath](#subpath-aooth-auth-atscript-db)) under the same DI tokens.
-
-### Functions
-
-- `scopeGrants(scope: string | undefined, claim: string): boolean` — `true` when the space-joined `scope` grants `claim` (`"email"` / `"profile"` / …).
-- `isLoopbackRedirectUri(uri: string): boolean` — the host check `LoopbackClientPolicy` uses.
-- `tokenPolicyToIssueOptions(policy: TokenPolicy, clientId: string | undefined): IssueOptions` — flattens a grant's policy into `AuthCredential.issue()` options, stamping the kind (`"oauth-client"` unless the policy names one) and the client binding on every mint, and applying the refresh-dimension rules (loopback ignores `refresh`, the 30-day default). The mapping every token endpoint should use — `@aooth/auth-moost`'s does.
-- `mintClientSecret(): string` / `hashClientSecret(secret): string` / `verifyClientSecret(secret, hash): boolean` — the confidential-client secret lifecycle: CSPRNG mint, SHA-256 hex digest (no KDF — the secret is high-entropy server-minted material), constant-time verify. Used by `DynamicClientRegistration` / `DynamicClientPolicy`; exported for custom stores and probes.
-
-### Types
-
-- `TokenPolicy` — `{ kind?, ttl?, payload?, refresh? }`. What the grant mints, decided by the policy (never the client request) and recorded at `/authorize` time. `payload` carries `@arbac.attenuate.*` fields for a scoped token; omit for full authority. `refresh?: { ttl?, graceMs? }` opts the grant into the OAuth 2.1 `refresh_token` grant (default lifetime `DEFAULT_AUTHZ_REFRESH_TTL_MS` = 30 days); `graceMs` fixes the family's rotation grace window (lost-response tolerance for connectors; `0` = strict; wins over the credential instance's `rotationGraceMs`). Honored only for client-bound grants — see [the refresh grant](/moost/authorization-server#refresh-token-grant).
-- `ResolvedClient` — the policy's verdict: `{ clientId?, clientName?, redirectUri, tokenPolicy, scope?, idToken?, accessToken?, audience? }`. `clientName` is untrusted display text for the consent prompt (rendered as text, paired with the validated redirect host).
-- `RegisteredClient` — `{ clientId, clientName?, redirectUris?, redirectPrefixes?, type?='public', clientSecret?, idToken?=true, accessToken?=false, scopes?, tokenPolicy? }`.
-- `DynamicClient` / `NewDynamicClient` — a stored RFC 7591 registration: `{ clientId, clientName?, redirectUris, tokenEndpointAuthMethod, clientSecretHash?, grantTypes, responseTypes, scope?, createdAt, lastUsedAt? }` (`lastUsedAt` unset = never used, the GC target). `clientSecretHash` is set iff the auth method is `"client_secret_post"` — the plaintext is never stored.
-- `DynamicClientAuthMethod` — `'none' | 'client_secret_post'`.
-- `RegisteredDynamicClient` — `DynamicClient & { clientSecret?, clientSecretExpiresAt? }`: `register()`'s return shape; the plaintext secret appears HERE and only here (`clientSecretExpiresAt: 0` ⇒ never expires).
-- `ClientRegistrationValidationOptions` — registration caps: `{ maxRedirectUris?=5, maxRedirectUriLength?=512, maxClientNameLength?=128, maxScopeLength?=256, allowedScopes?, allowedTokenEndpointAuthMethods? }`. The last narrows which auth methods registrations may use (default both; `["none"]` = public-only deployment — an explicit disallowed ask is rejected, never downgraded).
-- `IdTokenClaims` — `{ sub, aud, nonce?, ttlSec?, extra? }` (the `extra` map is the resolver's profile claims).
-- `IdTokenAlg` — `'RS256' | 'ES256'`.
-- `ClientRedirectPolicy` — the policy interface (`resolveClient` + optional `authenticateClient` + optional `hasClient` — the known-ness probe `CompositeClientPolicy` dispatches by).
-- `PendingAuthorizationStore` / `AuthCodeStore` / `DynamicClientStore` — the abstract store contracts. A pending-authorization record carries a `binding` secret (the value of the `aooth_authz` browser-binding cookie), plus `clientName?` (consent display, snapshot at authorize) and `resource?` (RFC 8707, consistency-checked at `/token`); the auth-code record carries `resource?` too. A custom durable store **must** round-trip `binding`, or the consent gate's binding check fails closed. See [Consent gate & browser binding](/moost/authorization-server#consent-gate-browser-binding).
-- `AuthorizationServerMetadata` / `ProtectedResourceMetadata` (+ the `Build…Options` inputs) and `WwwAuthenticateBearerChallengeOptions` — the builders' wire-document / option shapes.
-
-### Errors
-
-- `AuthorizeError` (`code: AuthorizeErrorCode`) — `'invalid_request' | 'invalid_client' | 'invalid_grant' | 'invalid_redirect' | 'access_denied' | 'unauthorized_client' | 'invalid_target' | 'server_error'`. Thrown by the policies; mapped to the OAuth error responses by the controller. `invalid_target` is RFC 8707's code (repeated/oversized `resource`, or a `/token`-leg mismatch).
-- `ClientRegistrationError` (`code: ClientRegistrationErrorCode`) — `'invalid_redirect_uri' | 'invalid_client_metadata'`, the RFC 7591 §3.2.2 vocabulary; `message` becomes the response's `error_description`. Thrown by `validateClientRegistration` / `DynamicClientRegistration.register` (and by a `guard` to reject a registration).
+Everything of `@aooth/auth/authz` is on [its own page](./auth-authz).

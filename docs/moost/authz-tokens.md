@@ -1,0 +1,160 @@
+---
+description: The tables behind the sign-in for other apps, what /auth/token answers, refresh tokens for connectors, and the errors of both routes.
+---
+
+# Stores and Refresh Tokens
+
+This page is about `GET /auth/authorize` and `POST /auth/token`: where they keep their data, what they answer, and how long it is valid.
+
+## Keep the data in your database {#stores}
+
+With several instances, or when a restart must not break a sign-in under way, use tables:
+
+| Model, from `@aooth/auth/atscript-db/…`                 | Table                          | Holds                                                 | For        |
+| ------------------------------------------------------- | ------------------------------ | ----------------------------------------------------- | ---------- |
+| `AoothPendingAuthorization`, `pending-authorization.as` | `aooth_pending_authorizations` | sign-ins under way                                    | 15 minutes |
+| `AoothAuthCode`, `auth-code.as`                         | `aooth_auth_codes`             | codes                                                 | 60 seconds |
+| `AoothDynamicClient`, `dynamic-client.as`               | `aooth_dynamic_clients`        | [apps that registered themselves](./authz-connectors) | for good   |
+
+```ts
+// src/db.ts
+import { AoothAuthCode } from "@aooth/auth/atscript-db/auth-code.as";
+import { AoothDynamicClient } from "@aooth/auth/atscript-db/dynamic-client.as";
+import { AoothPendingAuthorization } from "@aooth/auth/atscript-db/pending-authorization.as";
+import { syncSchema } from "@atscript/db/sync";
+import { createAdapter } from "@atscript/db-sqlite";
+import { Session } from "./session.as";
+import { Order, User } from "./shop.as";
+
+export const db = createAdapter("./shop.db");
+
+// All your models, in one call
+await syncSchema(db, [
+  User,
+  Order,
+  Session,
+  AoothPendingAuthorization,
+  AoothAuthCode,
+  AoothDynamicClient,
+]);
+```
+
+::: danger Never call `syncSchema()` with these three alone
+It deletes every table that it made before and that is missing in the list, with all rows: your users, for example.
+:::
+
+Then replace the two memory stores of the [common set-up](./authorization-server#set-up):
+
+```ts
+import {
+  AuthCodeStoreAtscriptDb,
+  PendingAuthorizationStoreAtscriptDb,
+} from "@aooth/auth/atscript-db";
+import { AoothAuthCode } from "@aooth/auth/atscript-db/auth-code.as";
+import { AoothPendingAuthorization } from "@aooth/auth/atscript-db/pending-authorization.as";
+import { db } from "./db";
+
+const pending = new PendingAuthorizationStoreAtscriptDb({
+  table: db.getTable(AoothPendingAuthorization),
+});
+const codes = new AuthCodeStoreAtscriptDb({ table: db.getTable(AoothAuthCode) });
+```
+
+- `ttlMs` changes the lifetime of each: `{ table, ttlMs: 5 * 60_000 }`.
+- Both delete expired rows by themselves, a few with every hundredth write. You need no job for them. Expired tokens stay in the table of the [sessions](/auth/store-database#delete-expired-rows).
+- In a store of your own, `consume(code)` must give the code to one caller only, also when two ask at the same moment.
+
+## Get the tokens {#token}
+
+The app sends the code with its PKCE secret, as a form or as JSON:
+
+```http
+POST /auth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=authorization_code&code=050777bf-…&code_verifier=dBjftJeZ…&client_id=d20c8870-…
+```
+
+```json
+{
+  "token_type": "Bearer",
+  "access_token": "95025b25-…",
+  "expires_in": 3599,
+  "refresh_token": "a4b3a3d7-…",
+  "scope": "orders:read",
+  "userId": "1bec256d-…"
+}
+```
+
+| Field                                  | When it is there                                                                            |
+| -------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `access_token`, `expires_in` (seconds) | always, but for a [service](./authz-service-sso) only with `accessToken: true`              |
+| `refresh_token`                        | when the policy has `refresh`, and the app has a `client_id`                                |
+| `id_token`                             | for a service that asked for `openid`                                                       |
+| `scope`                                | what was granted, `""` for nothing. [It limits nothing by itself](./authz-connector-access) |
+| `userId`                               | always                                                                                      |
+
+- **What an app gets was fixed at `/auth/authorize`.** Nothing that it sends here can change it. A new policy counts for the next sign-in.
+- **A code is used up at the first try,** also when the secret or the `code_verifier` was wrong.
+- **PKCE with `S256` is required** for every app.
+- The account is checked: a user who was deactivated or deleted since the click gets `invalid_grant`. In a subclass of `AuthorizeController` with a constructor of its own, pass `users` on to `super()`, or this check is gone. Better have no constructor.
+
+## Refresh tokens for apps {#refresh-token-grant}
+
+Turn them on in the `tokenPolicy` of a [connector](./authz-connectors#policy) or a service:
+
+```ts
+tokenPolicy: {
+  kind: "mcp-session",
+  ttl: 60 * 60_000, // access token: an hour
+  refresh: { ttl: 60 * 24 * 60 * 60_000, graceMs: 60_000 }, // the whole connection: 60 days
+}
+```
+
+| Option            | Default                                        | Meaning                                                                                                                                      |
+| ----------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `refresh.ttl`     | 30 days                                        | after that the user has to agree again. A refresh never moves this end                                                                       |
+| `refresh.graceMs` | that of your `AuthCredential`, else 30 seconds | how long the last refresh token gets the same pair once more. An app whose answer got lost during a restart then goes on. `0`: strictly once |
+
+The app sends `grant_type=refresh_token`, `refresh_token`, `client_id`, and its secret if it has one. It gets a new access token **and** a new refresh token.
+
+- **An old refresh token that comes back after the grace time ends the connection.** Somebody may have copied it. Both tokens stop working, and the user has to sign in again.
+- **It works only for the app that got it.** `/auth/refresh`, the route of your own app, refuses it, and `/auth/token` refuses the refresh token of a browser session.
+- **The rights never grow:** kind, scope, your own fields and the lifetime stay as they were.
+- **A deactivated user** gets no new tokens. A locked one does, because a stranger can cause a lock with wrong passwords.
+- A command line tool has no `client_id`, so it never gets a refresh token.
+
+With refresh tokens, keep the `ttl` of the access token short: it is the time that a stolen one works.
+
+## Errors {#errors}
+
+Until the policy has accepted the app and its address, `/auth/authorize` answers `400` with a short text, and does not say what was wrong. After that, errors go back to the app, in the address:
+
+| `error`           | When                                              |
+| ----------------- | ------------------------------------------------- |
+| `invalid_request` | no `response_type=code`, or no PKCE with `S256`   |
+| `invalid_target`  | `resource` twice, or longer than 2,000 characters |
+| `access_denied`   | the user clicked "Deny"                           |
+
+`/auth/token` answers `{ "error": "…" }`, as OAuth wants it, without the [codes](./error-codes) of your other routes:
+
+| Status | `error`                  | When                                                                                                                          |
+| ------ | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_grant`          | the code or the refresh token is unknown, used, expired or of another app; a wrong `code_verifier`; the account is not active |
+| `401`  | `invalid_client`         | unknown app, wrong secret, another app's code, or a `client_id` for the code of a command line tool                           |
+| `400`  | `invalid_request`        | a field is missing or is no text, or there is nothing to give                                                                 |
+| `400`  | `unsupported_grant_type` | another `grant_type`                                                                                                          |
+| `400`  | `invalid_target`         | `resource` is not the one from `/auth/authorize`                                                                              |
+| `500`  | `server_error`           | an ID token is due, and there is no signer                                                                                    |
+
+An app throws its tokens away on `invalid_grant` and `invalid_client`. So a database that is down is never one of them, but a `500`: the app can try again. The [rate limit](./rate-limit-bundled) answers `429 RATE_LIMITED`.
+
+## The parameter `resource` {#resource}
+
+Connectors name the MCP server that they want a token for. Aooth keeps the value, and refuses `/auth/token` when it differs there. It does not limit the token to this server. If several servers share one table of sessions, a token works on all of them: check its [kind and scope](./authz-connector-access).
+
+## Next steps
+
+- [MCP Connectors](./authz-connectors)
+- [Protect Stored Tokens](/auth/store-security)
+- [Limits of the Auth Routes](./rate-limit-bundled)
