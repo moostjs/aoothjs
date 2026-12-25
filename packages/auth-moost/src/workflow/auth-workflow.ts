@@ -76,6 +76,7 @@ import {
   Intercept,
   Optional,
   Param,
+  Resolve,
   useControllerContext,
   useLogger,
 } from "moost";
@@ -825,7 +826,9 @@ export class AuthWorkflow {
   }
 
   constructor(
-    opts: Partial<AuthWorkflowOpts>,
+    // The container has no options to give: a directly registered `AuthWorkflow`
+    // runs on the defaults, a subclass passes its own.
+    @Resolve(() => ({}), "opts") opts: Partial<AuthWorkflowOpts>,
     users: UserService,
     auth: AuthCredential,
     consentStore: ConsentStore,
