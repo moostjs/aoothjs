@@ -1812,6 +1812,7 @@ export class AuthWorkflow {
    * Resolve the recovery post-reset policy. Reached from recovery.flow.
    * `freshLoginRequired` REMOVED — the auto-login choice is the static
    * `AuthWorkflowOpts.autoLoginOnRecover` boolean (per §2 decision).
+   * The user's sessions end unless `revokeAllSessions` is `false`.
    */
   protected resolvePostReset(
     _ctx: AuthWfCtx,
@@ -8773,7 +8774,7 @@ export class AuthWorkflow {
     // Post-reset tail (recovery-specific) — sequential after the password
     // subflow above; cursor advancement past the `{ break: !!ctx.aborted }`
     // gate already guarantees the password form completed.
-    { id: "revoke-sessions", condition: (ctx) => !!ctx.postReset?.revokeAllSessions },
+    { id: "revoke-sessions", condition: (ctx) => ctx.postReset?.revokeAllSessions !== false },
     { id: "unlock-account", condition: (ctx) => ctx.lockout?.mode === "self-service" },
     ...consentsPersistTailSchema,
     // The password WAS reset by here (past the password subflow break), so fire

@@ -466,6 +466,7 @@ export interface AuthWfAcceptState {
  * the static `AuthWorkflowOpts.autoLoginOnRecover`.
  */
 export interface AuthWfPostResetState {
+  /** End all sessions of the user after the reset. Default: `true`, also when left out. */
   revokeAllSessions?: boolean;
   loginUrl?: string;
 }
