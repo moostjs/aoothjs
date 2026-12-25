@@ -19,32 +19,35 @@ function domainOfAddress(email: string): string | undefined {
   return domain === undefined ? undefined : normalizeDomain(domain);
 }
 
-/**
- * The settings in a provider's options, checked, with `emailDomains` in their
- * one written form; `undefined` when there are none.
- */
-export function readAccountPolicy(opts: ProviderAccountPolicy): ProviderAccountPolicy | undefined {
-  const { emailDomains, allowSignup, emailMatch } = opts;
-  if (!emailDomains && allowSignup === undefined && !emailMatch) return undefined;
-  if (emailDomains?.length === 0) {
+/** `emailDomains` in their one written form. Anything but a list of domains is an error. */
+export function normalizeDomains(emailDomains: unknown): string[] {
+  if (!Array.isArray(emailDomains) || emailDomains.length === 0) {
     throw new OAuthError(
       "INVALID_CONFIG",
-      "'emailDomains' is empty: name a domain or leave it out",
+      "'emailDomains' is no list of domains: name one, or leave the key out",
     );
   }
+  return emailDomains.map((domain: unknown) => {
+    const normalized = typeof domain === "string" ? normalizeDomain(domain) : undefined;
+    if (normalized) return normalized;
+    throw new OAuthError(
+      "INVALID_CONFIG",
+      `'${String(domain)}' in 'emailDomains' is no domain: write it like 'acme.example'`,
+    );
+  });
+}
+
+/** The settings in a provider's options, checked; `undefined` when there are none. */
+export function readAccountPolicy(opts: ProviderAccountPolicy): ProviderAccountPolicy | undefined {
+  const { allowSignup, emailMatch } = opts;
+  // The key counts, not the value: a list from an environment variable that is
+  // not set must not mean "every domain".
+  const limited = "emailDomains" in opts;
+  if (!limited && allowSignup === undefined && !emailMatch) return undefined;
   return {
     ...(allowSignup !== undefined && { allowSignup }),
     ...(emailMatch && { emailMatch }),
-    ...(emailDomains && {
-      emailDomains: emailDomains.map((domain) => {
-        const normalized = normalizeDomain(domain);
-        if (normalized) return normalized;
-        throw new OAuthError(
-          "INVALID_CONFIG",
-          `'${domain}' in 'emailDomains' is no domain: write it like 'acme.example'`,
-        );
-      }),
-    }),
+    ...(limited && { emailDomains: normalizeDomains(opts.emailDomains) }),
   };
 }
 

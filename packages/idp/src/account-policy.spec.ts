@@ -1,5 +1,5 @@
 import { FederatedIdentityStoreMemory, UserService, UserStoreMemory } from "@aooth/user";
-import { beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { FederatedLoginService } from "./federated-login-service";
 import { FakeIdentityProvider, type FakeIdentityProviderOptions } from "./providers/fake";
 import { GithubProvider } from "./providers/github";
@@ -14,7 +14,7 @@ import {
   tokenFetch,
 } from "./providers/oidc-test-utils";
 import { OAuthProviderRegistry } from "./registry";
-import type { FederatedPolicy, NormalizedProfile } from "./types";
+import type { FederatedPolicy, IdentityProvider, NormalizedProfile } from "./types";
 
 // WHY: the administrator of a company can write any address into its directory
 // and call it verified. Without a limit, its sign-in could claim the account or
@@ -34,10 +34,11 @@ async function signIn(
   profile: Partial<NormalizedProfile>,
   opts: FakeIdentityProviderOptions = {},
   policy?: FederatedPolicy,
+  limited = true,
 ) {
   const acme = new FakeIdentityProvider({
     id: "acme",
-    emailDomains: ["acme.example"],
+    ...(limited && { emailDomains: ["acme.example"] }),
     defaultProfile: { subject: "s1", raw: {}, ...profile },
     ...opts,
   });
@@ -161,7 +162,7 @@ describe("who gets an account", () => {
 
   it("works without `emailDomains` too", async () => {
     const profile = { email: "x@any.example", emailVerified: true };
-    expect(await signIn(profile, { emailDomains: undefined, allowSignup: false })).toEqual({
+    expect(await signIn(profile, { allowSignup: false }, undefined, false)).toEqual({
       kind: "denied",
       reason: "signup-disabled",
     });
@@ -204,6 +205,7 @@ describe("what the ID token says", () => {
     claims: Partial<IdTokenInput>,
     opts: Partial<OidcProviderOptions> = {},
     Provider: typeof OidcProvider = OidcProvider,
+    limited = true,
   ) {
     const iss = opts.issuer ?? issuer;
     const token = { iss, aud: "app", sub: "s1", email: "ann@acme.example", ...claims };
@@ -215,7 +217,7 @@ describe("what the ID token says", () => {
       jwks: signer.jwks,
       clock: { now: () => 0 },
       fetch: tokenFetch({ id_token: await signIdToken(signer, token) }),
-      emailDomains: ["acme.example"],
+      ...(limited && { emailDomains: ["acme.example"] }),
       ...opts,
     });
     return provider.exchange(EXCHANGE);
@@ -226,7 +228,7 @@ describe("what the ID token says", () => {
   it("no `email_verified` counts as a yes, inside of the domains only", async () => {
     expect(await verified({})).toBe(true);
     expect(await verified({ email: "boss@globex.example" })).toBe(false);
-    expect(await verified({}, { emailDomains: undefined })).toBeUndefined();
+    expect(await verified({}, {}, OidcProvider, false)).toBeUndefined();
   });
 
   it.each([false, "false", "true", 1, null])("`email_verified: %j` is a no", async (value) => {
@@ -268,12 +270,14 @@ describe("what the ID token says", () => {
     );
 
     it("never signs anybody in without them", async () => {
-      const opts = { issuer: entra("common"), emailDomains: undefined };
+      const opts = { issuer: entra("common") };
+      const unlimited = (over: Partial<OidcProviderOptions> = {}) =>
+        exchange(token, { ...opts, ...over }, OidcProvider, false);
       const token = { iss: entra("11111111-2222-3333-4444-555555555555") };
-      await expect(exchange(token, opts)).rejects.toMatchObject({ type: "ID_TOKEN_INVALID" });
+      await expect(unlimited()).rejects.toMatchObject({ type: "ID_TOKEN_INVALID" });
       // The document of `common` names the issuer `…/{tenantid}/v2.0`.
       const discovery = discoveryDoc(entra("{tenantid}"));
-      await expect(exchange(token, { ...opts, discovery })).rejects.toMatchObject({
+      await expect(unlimited({ discovery })).rejects.toMatchObject({
         type: "INVALID_CONFIG",
       });
     });
@@ -288,6 +292,83 @@ describe("what the ID token says", () => {
     });
   });
 });
+
+// WHY: the way to connect an account can be started from any page (a `GET` with
+// a `Lax` cookie), and the administrator of Acme controls all that follows.
+describe("linkIdentity() of a provider with `emailDomains`", () => {
+  const link = async (userId: string, profile: Partial<NormalizedProfile>) => {
+    const acme = new FakeIdentityProvider({
+      id: "acme",
+      emailDomains: ["acme.example"],
+      defaultProfile: { subject: "s1", raw: {}, ...profile },
+    });
+    const { provider, subject, ...rest } = await acme.exchange(EXCHANGE);
+    const service = new FederatedLoginService({ users, federated: accounts });
+    return service.linkIdentity({ provider, subject, userId, profile: rest });
+  };
+  const refused = { type: "EMAIL_NOT_TRUSTED" };
+
+  it("connects the user who has the address, as name or in a column", async () => {
+    const byName = await users.createUser("ann@acme.example");
+    expect((await link(byName.id, { email: "ann@acme.example" })).userId).toBe(byName.id);
+    const byColumn = await users.createUser("bob", undefined, {
+      email: "bob@acme.example",
+    });
+    const bob = await link(byColumn.id, { subject: "s2", email: "bob@acme.example" });
+    expect(bob.userId).toBe(byColumn.id);
+  });
+
+  it("refuses everybody else", async () => {
+    const boss = await users.createUser("boss@globex.example");
+    await users.createUser("ann@acme.example");
+    for (const email of ["m@acme.example", "ann@acme.example", "boss@globex.example", undefined]) {
+      await expect(link(boss.id, { email }), String(email)).rejects.toMatchObject(refused);
+    }
+    const ann = (await users.findByHandle("ann@acme.example"))!;
+    const unverified = { email: "ann@acme.example", emailVerified: false };
+    await expect(link(ann.id, unverified)).rejects.toMatchObject(refused);
+    expect(await accounts.listForUser(boss.id)).toEqual([]);
+  });
+
+  it("leaves alone what is connected already", async () => {
+    const ann = await users.createUser("ann@acme.example");
+    await link(ann.id, { email: "ann@acme.example" });
+    expect((await link(ann.id, { email: "ann@new.example" })).userId).toBe(ann.id);
+  });
+});
+
+it("a column of the app that somebody has already is a refusal, not an error", async () => {
+  await users.createUser("ann", undefined, { email: "x@acme.example" });
+  const acme = new FakeIdentityProvider({
+    id: "acme",
+    emailMatch: "create-separate",
+    defaultProfile: { subject: "s1", email: "x@acme.example", emailVerified: true, raw: {} },
+  });
+  const service = new FederatedLoginService({ users, federated: accounts });
+  const prepare = () => ({ email: "x@acme.example" }) as object;
+  expect(await service.resolveUser(await acme.exchange(EXCHANGE), { prepare })).toEqual({
+    kind: "denied",
+    reason: "account-exists",
+  });
+});
+
+it("a provider that hangs is given up after 10 seconds", async () => {
+  const real = AbortSignal.timeout.bind(AbortSignal);
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => real(10));
+  const provider = new OidcProvider({
+    issuer: "https://login.acme.example",
+    clientId: "app",
+    clientSecret: "secret",
+    fetch: (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      }),
+  });
+  const args = { redirectUri: "x", state: "s", codeChallenge: "c" };
+  await expect(provider.authorizationUrl(args)).rejects.toMatchObject({ type: "JWKS_FAILED" });
+  expect(timeout).toHaveBeenCalledWith(10_000);
+  timeout.mockRestore();
+}, 2000);
 
 it("GitHub has the settings too", async () => {
   const answers: Record<string, unknown> = {
@@ -334,7 +415,48 @@ describe("the registry", () => {
     },
   );
 
-  it("refuses an empty list", () => {
-    expect(() => new FakeIdentityProvider({ emailDomains: [] })).toThrow(/emailDomains/);
+  // WHY: `process.env.DOMAINS?.split(",")` without the variable must not let in everybody.
+  it.each([[[]], [undefined], [null], ["acme.example"], [[undefined]]])(
+    "refuses `emailDomains: %j`",
+    (value) => {
+      const opts = { emailDomains: value as never };
+      const error = { type: "INVALID_CONFIG", message: expect.stringContaining("emailDomains") };
+      expect(() => new FakeIdentityProvider(opts)).toThrow(expect.objectContaining(error));
+      const app = { clientId: "app", clientSecret: "secret" };
+      expect(() => new GoogleProvider({ ...app, ...opts })).toThrow(expect.objectContaining(error));
+    },
+  );
+
+  it("finds a hand-written provider, whatever the case of its domains", () => {
+    const own: IdentityProvider = {
+      id: "own",
+      accountPolicy: { emailDomains: ["ACME.example"] },
+      authorizationUrl: () => Promise.resolve(""),
+      exchange: () => Promise.reject(new Error("not used")),
+    };
+    const registry = new OAuthProviderRegistry({ ...base, providers: [own] });
+    expect(registry.forEmailDomain("acme.example")).toBe(own);
+  });
+
+  it("two Google Workspace customers are two providers", () => {
+    const customer = (id: string) =>
+      new OidcProvider({
+        id,
+        issuer: "https://accounts.google.com",
+        clientId: "app",
+        clientSecret: "secret",
+        emailDomains: [`${id}.example`],
+      });
+    const providers = [customer("acme"), customer("globex")];
+    const registry = new OAuthProviderRegistry({ ...base, providers });
+    expect(registry.forEmailDomain("globex.example")?.id).toBe("globex");
+  });
+
+  it("refuses one callback address for several providers when one has `emailDomains`", () => {
+    const make = (...providers: FakeIdentityProvider[]) =>
+      new OAuthProviderRegistry({ ...base, providers, callbackPathTemplate: "/back" });
+    expect(() => make(provider("google"), provider("acme", "acme.example"))).toThrow(/:provider/);
+    expect(make(provider("google"), provider("github")).ids()).toHaveLength(2);
+    expect(make(provider("acme", "acme.example")).ids()).toHaveLength(1);
   });
 });

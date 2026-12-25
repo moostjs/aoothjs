@@ -86,6 +86,11 @@ export interface ExchangeArgs {
 export interface IdentityProvider {
   /** Stable id used in `:provider` routes, the federated `provider` column, and state binding. */
   readonly id: string;
+  /**
+   * The settings of the provider: the registry reads `emailDomains` for
+   * `forEmailDomain`. They take effect by the `accountPolicy` of the profile.
+   */
+  readonly accountPolicy?: ProviderAccountPolicy;
   /** Build the `302`-target authorization URL. Async because OIDC discovers its endpoints. */
   authorizationUrl(args: AuthorizationUrlArgs): Promise<string>;
   /**
@@ -103,7 +108,7 @@ export interface IdentityProvider {
  */
 export type FetchLike = (
   url: string,
-  init?: { method?: string; headers?: Record<string, string>; body?: string },
+  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
 ) => Promise<FetchResponseLike>;
 
 export interface FetchResponseLike {
@@ -210,6 +215,10 @@ export type ResolveOutcome =
   | { kind: "needs-link"; candidateUserId: string }
   /**
    * Refused: signup disabled with no match, or a provider with `emailDomains`
-   * named no address, or one it may not vouch for or calls unverified.
+   * named no address, or one it may not vouch for or calls unverified, or a
+   * unique column of the new account (from `prepare`) is taken.
    */
-  | { kind: "denied"; reason: "signup-disabled" | "email-unavailable" | "email-not-trusted" };
+  | {
+      kind: "denied";
+      reason: "signup-disabled" | "email-unavailable" | "email-not-trusted" | "account-exists";
+    };

@@ -1,5 +1,5 @@
 import type { Clock } from "@aooth/auth";
-import { normalizeDomain } from "./account-policy";
+import { normalizeDomain, normalizeDomains } from "./account-policy";
 import { OAuthError } from "./errors";
 import { type SeededPkce, deriveSeededPkce } from "./pkce";
 import {
@@ -13,7 +13,6 @@ import {
   type FederatedPolicy,
   type FetchLike,
   type IdentityProvider,
-  type ProviderAccountPolicy,
   type ResolvedFederatedPolicy,
   type SharedProviderConfig,
   isConfigurableProvider,
@@ -82,8 +81,8 @@ export class OAuthProviderRegistry {
       }
       if (isConfigurableProvider(p)) p.applyDefaults(shared);
       this.providers.set(p.id, p);
-      const { accountPolicy } = p as { accountPolicy?: ProviderAccountPolicy };
-      for (const domain of new Set(accountPolicy?.emailDomains)) {
+      const emailDomains = p.accountPolicy?.emailDomains;
+      for (const domain of new Set(emailDomains && normalizeDomains(emailDomains))) {
         const other = this.byEmailDomain.get(domain);
         if (other) {
           throw new OAuthError(
@@ -93,6 +92,17 @@ export class OAuthProviderRegistry {
         }
         this.byEmailDomain.set(domain, p);
       }
+    }
+    if (
+      this.byEmailDomain.size > 0 &&
+      this.providers.size > 1 &&
+      !this.callbackPathTemplate.includes(":provider")
+    ) {
+      // One address for all: nobody could tell whose code arrives there (RFC 9700, 4.4).
+      throw new OAuthError(
+        "INVALID_CONFIG",
+        "'callbackPathTemplate' needs ':provider' with several providers and 'emailDomains'",
+      );
     }
   }
 

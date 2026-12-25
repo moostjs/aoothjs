@@ -7,9 +7,11 @@ import {
   type UserService,
   pickDefinedProfile,
 } from "@aooth/user";
+import { OAuthError } from "./errors";
 import {
   type FederatedPolicy,
   type NormalizedProfile,
+  type ProviderAccountPolicy,
   type ResolveOutcome,
   type ResolvedFederatedPolicy,
   resolveFederatedPolicy,
@@ -28,6 +30,9 @@ export interface ResolveUserOptions<T extends object = object> {
   /** Fields of the app for the account that is about to be created. */
   prepare?: () => Partial<T> | undefined | Promise<Partial<T> | undefined>;
 }
+
+const isTaken = (err: unknown): boolean =>
+  err instanceof UserAuthError && err.type === "ALREADY_EXISTS";
 
 /**
  * The core federated-login logic (RFC §3.5): map a verified provider profile to
@@ -92,11 +97,8 @@ export class FederatedLoginService<T extends object = object> {
 
     // 2. Email match — only meaningful with a fresh email and not create-separate.
     if (profile.email && emailMatch !== "create-separate") {
-      const candidate = await this.users.findByHandle(profile.email);
-      // The lookup may match loosely (a database collation): only an account
-      // whose stored handle IS this email is a match — a look-alike address,
-      // verified or not, is someone else's.
-      if (candidate && this.users.storedHandle(candidate, profile.email) !== undefined) {
+      const candidate = await this.ownerOf(profile.email);
+      if (candidate) {
         if (emailMatch === "auto-link-if-verified" && this.canAutoLink(profile)) {
           await this.federated.link(this.newIdentity(profile, candidate.id));
           await this.touch(profile);
@@ -111,7 +113,15 @@ export class FederatedLoginService<T extends object = object> {
     // 3. New account.
     if (!(accountPolicy?.allowSignup ?? this.policy.allowSignup))
       return { kind: "denied", reason: "signup-disabled" };
-    const userId = await this.createFederatedUser(profile, await opts.prepare?.());
+    const extras = await opts.prepare?.();
+    let userId: string;
+    try {
+      userId = await this.createFederatedUser(profile, extras);
+    } catch (err) {
+      // The name is free by now: somebody has a unique column of `extras`.
+      if (!isTaken(err)) throw err;
+      return { kind: "denied", reason: "account-exists" };
+    }
     // A federated signup IS the activation — the IdP vouched for the identity,
     // so the phase-3 active/locked gate would otherwise reject the fresh
     // (inactive-by-default) account.
@@ -119,7 +129,7 @@ export class FederatedLoginService<T extends object = object> {
     try {
       await this.federated.link(this.newIdentity(profile, userId));
     } catch (err) {
-      if (!(err instanceof UserAuthError) || err.type !== "ALREADY_EXISTS") throw err;
+      if (!isTaken(err)) throw err;
       // Another first sign-in of this person was faster: go on in its account,
       // without the one made here.
       const winner = await this.federated.find(profile.provider, profile.subject);
@@ -139,6 +149,11 @@ export class FederatedLoginService<T extends object = object> {
    * when the identity is already linked to a DIFFERENT user — the
    * confused-deputy / account-injection guard (RFC §4).
    *
+   * Pass the whole profile of `exchange()`: when its provider has
+   * `emailDomains`, it must vouch for the address, and the address must be a
+   * handle of `userId`, else `OAuthError('EMAIL_NOT_TRUSTED')`. The way there
+   * can be started from any page, and who runs the provider controls the rest.
+   *
    * The CSRF / state↔session-userId binding that proves the request truly
    * speaks for `userId` is the phase-3 controller's responsibility.
    */
@@ -146,7 +161,7 @@ export class FederatedLoginService<T extends object = object> {
     provider: string;
     subject: string;
     userId: string;
-    profile?: FederatedProfileSnapshot;
+    profile?: FederatedProfileSnapshot & { accountPolicy?: ProviderAccountPolicy };
   }): Promise<FederatedIdentity> {
     const existing = await this.federated.find(params.provider, params.subject);
     if (existing) {
@@ -163,6 +178,11 @@ export class FederatedLoginService<T extends object = object> {
         "This provider account is linked to a different user",
       );
     }
+    if (params.profile?.accountPolicy?.emailDomains) {
+      const { email, emailVerified } = params.profile;
+      const owner = email && emailVerified === true ? await this.ownerOf(email) : undefined;
+      if (owner?.id !== params.userId) throw new OAuthError("EMAIL_NOT_TRUSTED");
+    }
     const rec: NewFederatedIdentity = {
       provider: params.provider,
       subject: params.subject,
@@ -173,6 +193,16 @@ export class FederatedLoginService<T extends object = object> {
   }
 
   // --- internals -------------------------------------------------------
+
+  /**
+   * The user with `email` as a stored handle. The lookup may match loosely (a
+   * database collation): only an account whose stored handle IS this email is a
+   * match — a look-alike address, verified or not, is someone else's.
+   */
+  private async ownerOf(email: string) {
+    const user = await this.users.findByHandle(email);
+    return user && this.users.storedHandle(user, email) !== undefined ? user : undefined;
+  }
 
   /** Email-verified AND the provider is explicitly trusted (RFC §4), here or in its own options. */
   private canAutoLink(profile: NormalizedProfile): boolean {
@@ -203,7 +233,7 @@ export class FederatedLoginService<T extends object = object> {
       return (await this.users.createUser(username, undefined, extras)).id;
     } catch (err) {
       // Another one took the name in the meantime.
-      if (err instanceof UserAuthError && err.type === "ALREADY_EXISTS" && username !== fallback) {
+      if (isTaken(err) && username !== fallback) {
         return (await this.users.createUser(fallback, undefined, extras)).id;
       }
       throw err;
