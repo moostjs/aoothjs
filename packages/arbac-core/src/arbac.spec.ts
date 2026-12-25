@@ -3,6 +3,32 @@ import { describe, expect, it } from "vite-plus/test";
 import { Arbac } from "./arbac";
 
 describe("arbac", () => {
+  // Names every object has: found on the prototype, they made evaluate() throw.
+  it.each(["constructor", "toString", "__proto__"])(
+    "must ignore an unknown role %s",
+    async (name) => {
+      const arbac = newArbac();
+      const res = { action: "read", resource: "com.resource.db.user" };
+      const user = getUser("user1");
+      expect(await arbac.evaluate(res, { ...user, roles: [name] })).toStrictEqual({
+        allowed: false,
+      });
+      expect(await arbac.evaluate(res, { ...user, roles: [name, ...user.roles] })).toStrictEqual({
+        allowed: true,
+        scopes: [{}],
+      });
+    },
+  );
+  it("must take a resource or a role with such a name like any other", async () => {
+    const arbac = new Arbac<object, object>();
+    arbac.registerRole({ id: "toString", rules: [{ action: "read", resource: "constructor" }] });
+    expect(
+      await arbac.evaluate(
+        { action: "read", resource: "constructor" },
+        { id: "u", roles: ["toString"], attrs: {} },
+      ),
+    ).toStrictEqual({ allowed: true, scopes: [{}] });
+  });
   // A promise has no `filter`, so taken as a scope it would mean "no restriction".
   it.each([
     ["resolves", async () => ({ entities: ["1"] })],

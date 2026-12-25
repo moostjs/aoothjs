@@ -38,12 +38,13 @@ const MAX_MEMOIZED_ACTIONS = 512;
  * @template TScope The type of scope that access rules can define.
  */
 export class Arbac<TUserAttrs extends object, TScope extends object> {
-  protected roles: Record<string, TArbacRole<TUserAttrs, TScope> | undefined> = {};
+  // No prototype, here and per resource: a name like `constructor` is unknown until registered.
+  protected roles: Record<string, TArbacRole<TUserAttrs, TScope> | undefined> = Object.create(null);
 
   protected resources: Record<
     string,
     Record<string, TArbacRoleForResource<TUserAttrs, TScope> | undefined> | undefined
-  > = {};
+  > = Object.create(null);
 
   private warnedRoles = new Set<string>();
 
@@ -72,7 +73,7 @@ export class Arbac<TUserAttrs extends object, TScope extends object> {
    */
   registerResource(resource: string): Arbac<TUserAttrs, TScope> {
     if (!this.resources[resource]) {
-      this.resources[resource] = {};
+      this.resources[resource] = Object.create(null) as Record<string, undefined>;
       for (const key of Object.keys(this.roles)) {
         this.evalRoleForResource(key, resource);
       }
