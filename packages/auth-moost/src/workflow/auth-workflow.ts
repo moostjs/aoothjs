@@ -1096,10 +1096,10 @@ export class AuthWorkflow {
 
   /**
    * Build the extras dict merged into the freshly-created user row. Runs for
-   * EVERY new-account path: password-signup and invite-accept merge it at
-   * `createUser` time (the `create-user` step), and a first-time federated
-   * login applies it from `sso-callback` (post-create `users.update`). Default:
-   * `{}`. Override to populate e.g. a required `tenantId` from request context.
+   * EVERY new-account path, before the account is written: password-signup,
+   * invite and a first-time federated login. Default: `{}`. Override to
+   * populate e.g. a required `tenantId` from request context, and `roles` when
+   * the user table requires them. An error it throws leaves no account.
    * Signup and invite write the email to the `emailField` column of the
    * `UserService` config themselves, unless the result has that key; `null`
    * keeps it empty.
@@ -8076,7 +8076,19 @@ export class AuthWorkflow {
     }
 
     // ── login mode — resolve the verified profile to a user ──
-    const outcome = await federated.resolveUser(profile);
+    // A new account gets the columns of the app when it is created, the SAME way
+    // password-signup / invite-accept do. A federated profile may carry no
+    // email; `prepareUser.email` is optional.
+    const outcome = await federated.resolveUser(profile, {
+      prepare: async () =>
+        this.prepareUser({
+          email: profile.email,
+          roles: [],
+          ...(profile.email !== undefined && {
+            emailVerified: await this.resolveFederatedEmailTrust(ctx, profile),
+          }),
+        }),
+    });
     // `denied` is a genuine terminal — no account to proceed into / signup refused.
     if (outcome.kind === "denied") return this.finishOAuth(ctx, "denied");
     // `needs-link` — a verified profile whose email matches an EXISTING local
@@ -8112,24 +8124,6 @@ export class AuthWorkflow {
     // A freshly federated account is a first login (drives `extra-step`).
     if (outcome.kind === "created") {
       ctx.isFirstLogin = true;
-      // Provision it the SAME way password-signup / invite-accept do: run the
-      // shared `prepareUser` hook and write its result onto the new row, so a
-      // first-time SSO user lands with the app-required columns (roles, tenant
-      // defaults, …) instead of a bare account. `resolveUser` already created +
-      // activated + linked the row, so this is the post-create extras pass —
-      // mirroring the invite `create-user` step's follow-up `users.update`. A
-      // federated profile may carry no email; `prepareUser.email` is optional.
-      const extras =
-        (await this.prepareUser({
-          email: profile.email,
-          roles: [],
-          ...(profile.email !== undefined && {
-            emailVerified: await this.resolveFederatedEmailTrust(ctx, profile),
-          }),
-        })) ?? {};
-      if (Object.keys(extras).length > 0) {
-        await this.users.update(outcome.userId, extras);
-      }
     }
 
     // Seed channel state from the resolved user so the shared enrolment / MFA /
