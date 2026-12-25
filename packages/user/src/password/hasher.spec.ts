@@ -153,12 +153,14 @@ describe("PasswordHasher — the configured cost", () => {
   });
 
   it("spends what a weaker hash saved, so its wrong password takes as long", async () => {
+    // The work of the processor, not the clock: other programs change the clock.
     const ms = async (run: () => Promise<unknown>) => {
       let best = Infinity;
       for (let i = 0; i < 4; i++) {
-        const at = performance.now();
+        const at = process.cpuUsage();
         await run();
-        best = Math.min(best, performance.now() - at);
+        const { user, system } = process.cpuUsage(at);
+        best = Math.min(best, (user + system) / 1000);
       }
       return best;
     };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { UserStoreMemory } from "../store/memory";
-import type { PolicyCheckResult } from "../types";
+import type { PasswordPolicyDef, PolicyCheckResult } from "../types";
 import { UserService } from "../user-service";
 import {
   PASSWORD_POLICY_MESSAGES,
@@ -12,6 +12,7 @@ import {
   ppHasUpperCase,
   ppMaxRepeatedChars,
 } from "./policies";
+import { PasswordPolicy } from "./policy";
 
 const fill = (template: string, params: Readonly<Record<string, string | number>> = {}) =>
   template.replace(/\{(\w+)\}/g, (m, name: string) => (name in params ? String(params[name]) : m));
@@ -81,5 +82,26 @@ describe("built-in password policies: PP_* codes", () => {
       params: { min: 12 },
       description: "Minimum length 12",
     });
+  });
+});
+
+// WHY: a password in Cyrillic was told to add an upper case letter, and its letters counted as
+// special characters.
+describe("letters of every alphabet", () => {
+  const passes = (policy: PasswordPolicyDef, password: string) =>
+    new PasswordPolicy(policy).evaluate(password);
+  it.each([
+    ["МояАптечка2026", true, true, false],
+    ["Größe", true, true, false],
+    ["ÉCOLE", true, false, false],
+    ["моя!", false, true, true],
+    ["пароль 1", false, true, true],
+    ["e\u0301cole", false, true, false],
+  ])("%s", async (password, upper, lower, special) => {
+    expect([
+      await passes(ppHasUpperCase(), password),
+      await passes(ppHasLowerCase(), password),
+      await passes(ppHasSpecialChar(), password),
+    ]).toEqual([upper, lower, special]);
   });
 });

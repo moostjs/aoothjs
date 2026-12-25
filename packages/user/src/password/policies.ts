@@ -40,9 +40,10 @@ export const ppHasMinLength = (min = 8): PasswordPolicyDef =>
     params: { min },
   });
 
+/** Capital letters of any alphabet. */
 export const ppHasUpperCase = (n = 1): PasswordPolicyDef =>
   definePasswordPolicy({
-    rule: (v: string, n: number) => (v.match(/[A-Z]/g) || []).length >= n,
+    rule: (v: string, n: number) => (v.match(/\p{Lu}/gu) || []).length >= n,
     args: [n] as const,
     description: `At least ${n} uppercase character${plural(n)}`,
     errorMessage: `Password must include at least ${n} uppercase character${plural(n)}`,
@@ -50,9 +51,10 @@ export const ppHasUpperCase = (n = 1): PasswordPolicyDef =>
     params: { count: n },
   });
 
+/** Small letters of any alphabet. */
 export const ppHasLowerCase = (n = 1): PasswordPolicyDef =>
   definePasswordPolicy({
-    rule: (v: string, n: number) => (v.match(/[a-z]/g) || []).length >= n,
+    rule: (v: string, n: number) => (v.match(/\p{Ll}/gu) || []).length >= n,
     args: [n] as const,
     description: `At least ${n} lowercase character${plural(n)}`,
     errorMessage: `Password must include at least ${n} lowercase character${plural(n)}`,
@@ -70,9 +72,10 @@ export const ppHasNumber = (n = 1): PasswordPolicyDef =>
     params: { count: n },
   });
 
+/** Anything but a letter or a digit, of any alphabet; a space counts. */
 export const ppHasSpecialChar = (n = 1): PasswordPolicyDef =>
   definePasswordPolicy({
-    rule: (v: string, n: number) => (v.match(/[^A-Za-z0-9]/g) || []).length >= n,
+    rule: (v: string, n: number) => (v.match(/[^\p{L}\p{M}\p{N}]/gu) || []).length >= n,
     args: [n] as const,
     description: `At least ${n} special character${plural(n)}`,
     errorMessage: `Password must include at least ${n} special character${plural(n)}`,
