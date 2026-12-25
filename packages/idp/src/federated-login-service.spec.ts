@@ -43,6 +43,27 @@ describe("resolveUser — new account (branch 3)", () => {
     expect(row?.lastLoginAt).toBe(1000);
   });
 
+  it("two first sign-ins at once end in one account, the later one as `linked`", async () => {
+    const created: string[] = [];
+    const createUser = users.createUser.bind(users);
+    users.createUser = async (...args) => {
+      const user = await createUser(...args);
+      created.push(user.id);
+      return user;
+    };
+    const p = profile({ email: "new@x.com", emailVerified: true });
+    const outcomes = await Promise.all([svc().resolveUser(p), svc().resolveUser(p)]);
+
+    const owner = (await fed.find("google", "sub-1"))!.userId;
+    expect(outcomes).toEqual([
+      { kind: "created", userId: owner, isNew: true },
+      { kind: "linked", userId: owner, isNew: false },
+    ]);
+    const [other] = created.filter((id) => id !== owner);
+    expect(created).toHaveLength(2);
+    await expect(users.getUser(other)).rejects.toMatchObject({ type: "NOT_FOUND" });
+  });
+
   it("does not promote the provider email to the account login handle", async () => {
     const out = await svc().resolveUser(profile({ email: "new@x.com" }));
     if (out.kind !== "created") throw new Error("expected created");
