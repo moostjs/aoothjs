@@ -181,6 +181,7 @@ beforeEach(async () => {
   clearGlobalWooks();
   arbac = new MoostArbac<Attrs, ArbacDbScope>();
   for (const r of ROLES) arbac.registerRole(r);
+  arbac.registerScopeFields({ tag: { conjoin: () => () => "x" } });
   for (const k of Object.keys(attrs)) delete attrs[k as keyof Attrs];
   user = new FakeUserProvider<Attrs>("u1", ["admin"], attrs);
   http = await bootArbacHttp({

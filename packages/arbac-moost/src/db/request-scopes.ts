@@ -25,6 +25,8 @@ import { useArbac } from "../arbac.composables";
 import {
   evaluateArbacCached,
   insufficientPrivileges,
+  isDbController,
+  refuseUnknownScopeKeys,
   requireControllerContext,
   scopesOwnedBy,
 } from "../arbac.evaluate";
@@ -160,6 +162,9 @@ export async function resolveRequestScopes(): Promise<ArbacDbScope[]> {
         }),
   );
   if (!scopes) throw insufficientPrivileges(arbac.resource, arbac.action);
+  if (isDbController(requireControllerContext(ctx).instance)) {
+    await refuseUnknownScopeKeys(scopes, arbac.resource, arbac.action);
+  }
   if (fromInterceptor === undefined) arbac.setScopes(scopes);
   storeResolved(ctx, arbac, fromInterceptor ?? scopes, scopes);
   return scopes;

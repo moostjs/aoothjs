@@ -8,6 +8,8 @@ import {
   evaluateArbac,
   handlerArbacIds,
   insufficientPrivileges,
+  isDbController,
+  refuseUnknownScopeKeys,
   requireControllerContext,
   setArbacScopes,
   startArbacHandlerChain,
@@ -59,6 +61,9 @@ async function authorize(ctx: EventContext, resource: string, action: string): P
     `[${userId}] ${allowed ? "Authorized" : "Blocked"} "${resource}" : "${action}"`,
   );
   if (!allowed) throw insufficientPrivileges(resource, action);
+  if (isDbController(requireControllerContext(ctx).instance)) {
+    await refuseUnknownScopeKeys(scopes, resource, action);
+  }
   setArbacScopes(ctx, scopes, resource, action);
 }
 

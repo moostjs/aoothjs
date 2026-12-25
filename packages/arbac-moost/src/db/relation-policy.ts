@@ -19,6 +19,8 @@ import {
   currentScopeFields,
   evaluateArbacCached,
   handlerArbacIds,
+  markDbController,
+  refuseUnknownScopeKeys,
 } from "../arbac.evaluate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { filterFieldPaths, getOrCreate, hasSelfOrAncestor } from "./helpers";
@@ -78,6 +80,7 @@ function register(into: Registry, app: object, target: object, controller: objec
  * @returns `true` (so it can initialize a field)
  */
 export function registerArbacDbTarget(controller: object): true {
+  markDbController(controller);
   const c = controller as { readable?: { type?: object; isWritable?: boolean }; app?: object };
   const target = valueHelpTargets.get(controller)?.source.type ?? c.readable?.type ?? c.readable;
   if (!target) return true;
@@ -161,18 +164,19 @@ export async function evaluateHandlers(
   return unionOutcomes(await evaluateHandlerOutcomes(ids));
 }
 
-/** The raw per-handler outcomes behind {@link evaluateHandlers} (memoized per event). */
+/**
+ * The raw per-handler outcomes behind {@link evaluateHandlers} (memoized per
+ * event). A grant with an unknown scope key is refused ({@link refuseUnknownScopeKeys}).
+ */
 export function evaluateHandlerOutcomes(
   ids: ReadonlyArray<ArbacHandlerIds>,
 ): Promise<Array<{ allowed: boolean; scopes?: ArbacDbScope[] }>> {
   return Promise.all(
-    ids.map(
-      (id) =>
-        evaluateArbacCached(id.resource, id.action, id.table) as Promise<{
-          allowed: boolean;
-          scopes?: ArbacDbScope[];
-        }>,
-    ),
+    ids.map(async (id) => {
+      const outcome = await evaluateArbacCached(id.resource, id.action, id.table);
+      await refuseUnknownScopeKeys(outcome.scopes, id.resource, id.action);
+      return outcome;
+    }),
   );
 }
 

@@ -1,4 +1,4 @@
-import { ScopeFieldConfigError } from "@aooth/arbac";
+import { DB_SCOPE_KEYS, ScopeFieldConfigError } from "@aooth/arbac";
 import type { TScopeFieldRules } from "@aooth/arbac";
 import { UserAuthError } from "@aooth/user";
 import { HttpError } from "@moostjs/event-http";
@@ -442,6 +442,57 @@ export async function currentMoostArbac(): Promise<MoostArbac<object, object>> {
 /** The current app's custom scope field rules — resolved once per event. */
 export function currentScopeFields(): Promise<TScopeFieldRules<ArbacDbScope>> {
   return current().get(scopeFieldsSlot);
+}
+
+/** The ARBAC DB / value-help controllers: their scopes are DB scopes. */
+const dbControllers = new WeakSet<object>();
+
+/** Record `controller` as one whose scopes {@link refuseUnknownScopeKeys} checks. */
+export function markDbController(controller: object): void {
+  dbControllers.add(controller);
+}
+
+/** Whether `controller` is an ARBAC DB / value-help controller. */
+export function isDbController(controller: object): boolean {
+  return dbControllers.has(controller);
+}
+
+/**
+ * Refuse a grant on a DB controller whose scope (or a `with` sub-scope) has a
+ * key that is neither built in nor registered: such a key restricts nothing,
+ * so `{ dept }` or a misspelled `{ filtr }` would open the whole table. A
+ * neutral 500 ({@link asServerError}), like the conjunction's.
+ */
+export async function refuseUnknownScopeKeys(
+  scopes: readonly object[] | undefined,
+  resource: string,
+  action: string,
+): Promise<void> {
+  const custom = new Set<string>();
+  for (const scope of scopes ?? []) collectCustomKeys(scope, custom);
+  if (custom.size === 0) return;
+  const fields = await currentScopeFields();
+  const key = [...custom].find((k) => !Object.hasOwn(fields, k));
+  if (key === undefined) return;
+  asServerError(() => {
+    throw new ScopeFieldConfigError(
+      key,
+      `The scope for resource "${resource}", action "${action}" has the key "${key}", which a DB ` +
+        "controller does not know: ignoring it would open the table. Restrict rows with `filter`, " +
+        "or register a key of your own with MoostArbac.registerScopeFields(" +
+        `{ ${key}: { conjoin: (a, b) => ..., rowFilter: (value) => ... } }).`,
+    );
+  });
+}
+
+/** The keys of `scope` and its `with` sub-scopes that are not built in; one holding `undefined` does not count. */
+function collectCustomKeys(scope: object, into: Set<string>): void {
+  for (const [name, value] of Object.entries(scope)) {
+    if (value !== undefined && !DB_SCOPE_KEYS.includes(name)) into.add(name);
+  }
+  for (const sub of Object.values((scope as ArbacDbScope).with ?? {})) {
+    if (sub && typeof sub === "object") collectCustomKeys(sub, into);
+  }
 }
 
 /**

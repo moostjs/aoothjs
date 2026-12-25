@@ -26,8 +26,11 @@ export class MoostArbac<TUserAttrs extends object, TScope extends object> extend
   private scopeFieldRules: Record<string, TScopeFieldRule<TScope>> = {};
 
   /**
-   * Register the conjunction rule of custom (declaration-merged) scope
-   * fields — used wherever two scope lists are conjoined into one composite
+   * Register the custom (declaration-merged) fields of the scopes. An ARBAC DB
+   * controller refuses a scope with a key that is neither built in nor
+   * registered (a generic 500, the details logged).
+   *
+   * `conjoin` is used wherever two scope lists are conjoined into one composite
    * scope (credential attenuation, and the `with` sub-scopes it builds). A
    * custom field present in a conjunction without a rule fails the request
    * with a generic 500 (never dropped: a dropped field would read as
@@ -106,7 +109,8 @@ export class MoostArbac<TUserAttrs extends object, TScope extends object> extend
     this.warnedFields.add(field);
     console.warn(
       `[arbac] Scope field "${field}" has no rule registered with registerScopeFields: ` +
-        "it reaches only your own code, and an attenuated request carrying it fails with 500.",
+        "it reaches only your own code, and a DB controller or an attenuated request that " +
+        "gets it fails with 500.",
     );
   };
 
