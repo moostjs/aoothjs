@@ -5470,7 +5470,10 @@ export class AuthWorkflow {
     }
     const input = wf.resolveInput() as { password: string };
     try {
-      await this.users.reauthenticate(username, input.password, await this.reentryLockout(ctx));
+      const lockout = await this.reentryLockout(ctx);
+      await this.users.reauthenticate(username, input.password, lockout);
+      // The steps after it ask for the lock again.
+      if (lockout?.countedElsewhere) (ctx.trust ??= {}).passesLockout = true;
     } catch (err) {
       if (!(err instanceof UserAuthError)) throw err;
       if (err.type === "INVALID_CREDENTIALS") {

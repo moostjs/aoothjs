@@ -529,6 +529,25 @@ describe("the password again, of a signed-in user", { timeout: 30_000 }, () => {
       expect(await account()).toEqual(before);
     });
 
+    it.runIf(name === "manage MFA")("the whole set-up of a factor works then", async () => {
+      const { app, id, cookie } = await boot();
+      knobs.policy = { mode: "optional", availableTransports: ["passkey"] };
+      const { accessToken } = await app.auth.issue(id, { ttl: 600_000 });
+      await strangersLock(app);
+      const headers = { authorization: `Bearer ${accessToken}`, cookie };
+      const post = (body: object) => app.post(screen.path, body, headers);
+      let at = await post({ wfid: screen.wfid });
+      at = await post({ wfs: at.body.wfs, input: screen.input(PASSWORD) });
+      at = await post({
+        wfs: at.body.wfs,
+        input: { formData: { operation: "add:passkey" } },
+      });
+      expect(formOf(at), JSON.stringify(at.body).slice(0, 300)).toBe("EnrollPasskeyForm");
+      at = await post({ wfs: at.body.wfs, input: answer(new Authenticator(), at) });
+      expect(at.body.data, JSON.stringify(at.body).slice(0, 300)).toMatchObject({ added: true });
+      expect(await app.users.listPasskeys(id)).toHaveLength(1);
+    });
+
     it("a stolen session in another browser meets the lock", async () => {
       const { app, bobs, enter } = await signedIn();
       await strangersLock(app);
