@@ -347,6 +347,7 @@ export class AuthorizeController {
       return await this.refreshTokenGrant(body);
     }
     const res = useResponse(current());
+    res.setHeader("Cache-Control", "no-store"); // RFC 6749 5.1
     if (body?.grant_type !== "authorization_code") {
       res.status = 400;
       return { error: "unsupported_grant_type" };

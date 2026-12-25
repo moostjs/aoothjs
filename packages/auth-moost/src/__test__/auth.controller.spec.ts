@@ -1,5 +1,5 @@
 import type { TArbacRole } from "@aooth/arbac-moost";
-import { type AuthContext, AuthCredential, CredentialStoreMemory } from "@aooth/auth";
+import { type AuthContext, AuthCredential, AuthError, CredentialStoreMemory } from "@aooth/auth";
 import { UserService } from "@aooth/user";
 import { HttpError } from "@moostjs/event-http";
 import { useRequest } from "@wooksjs/event-http";
@@ -146,6 +146,25 @@ describe("AuthController", () => {
       expect(bye.setCookies.some((c) => /aooth_refresh=;.*Max-Age=0/i.test(c))).toBe(true);
       expect((await refresh(byCookie.refreshToken)).status).toBe(401);
     });
+
+    it.each(["current", "replaced"])(
+      "a %s refresh token alone ends its whole session, and no other",
+      async (which) => {
+        // WHY: only that one token died, so the access token went on until it
+        // expired, and after a refresh the newest pair went on for ever.
+        const app = await prepareControllerApp();
+        const first = await seedAndIssue(app, "alice", "Password123");
+        const { userId } = (await app.auth.validate(first.accessToken))!;
+        const other = await app.auth.issue(userId);
+        const live = await app.auth.refresh(first.refreshToken);
+        const { refreshToken } = which === "current" ? live : first;
+        const out = await app.request("/auth/logout", { method: "POST", json: { refreshToken } });
+        expect([out.status, out.body]).toEqual([201, { ok: true }]);
+        expect(await app.auth.validate(live.accessToken)).toBeNull();
+        await expect(app.auth.refresh(live.refreshToken!)).rejects.toBeInstanceOf(AuthError);
+        expect(await app.auth.validate(other.accessToken)).not.toBeNull();
+      },
+    );
 
     it("ends THIS device's whole session family even with no refresh token in the body", async () => {
       // The real SPA footgun: the httpOnly refresh cookie sits on a narrow path

@@ -212,9 +212,9 @@ export class AuthController {
         /* best-effort — cookies still cleared below */
       }
     }
-    // Token-level fallback: covers stateless stores (where revokeSession no-ops)
-    // and an explicit refresh token in the body. Harmless no-ops once the
-    // family is already gone.
+    // Token-level fallback for stateless stores (where revokeSession no-ops), and
+    // the session of an explicit refresh token. Harmless no-ops once the family
+    // is already gone.
     const accessToken = auth.extractToken();
     if (accessToken) {
       try {
@@ -225,7 +225,7 @@ export class AuthController {
     }
     if (refreshToken) {
       try {
-        await this.auth.revoke(refreshToken);
+        await this.auth.revokeSessionOf(refreshToken);
       } catch {
         /* swallow — see comment */
       }

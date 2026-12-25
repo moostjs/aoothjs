@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { AuthCredential, CredentialStoreMemory } from "@aooth/auth";
 import { LoopbackClientPolicy } from "@aooth/auth/authz";
 import { Controller, Inherit, Injectable } from "moost";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
 import type { AuthWorkflowOpts } from "../workflow/auth-workflow.opts";
@@ -115,12 +115,10 @@ describe("a form that only asks to go on needs the click", () => {
     expect((await app.auth.listSessions(id)).map((s) => s.sessionId)).not.toContain("other");
   });
 
-  it("a form of the app that cannot tell a click is an error, with the reason in the log", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { res } = await atConsent(await boot({ authzConsent: OwnConsentForm }));
-    const logged = log.mock.calls.flat().map(String).join("\n");
-    log.mockRestore();
-    expect(res.status).toBe(500);
-    expect(logged).toContain("forms.authzConsent needs the hidden field of ConfirmForm");
+  // WHY: found only when a user is on it, the error used up the link.
+  it("an app whose own form cannot tell a click does not start", async () => {
+    await expect(boot({ magicLinkConfirm: OwnConsentForm })).rejects.toThrow(
+      "forms.magicLinkConfirm needs the hidden field of ConfirmForm",
+    );
   });
 });

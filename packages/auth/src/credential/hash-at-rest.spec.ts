@@ -171,6 +171,20 @@ describe("tokens.hashAtRest", () => {
     },
   );
 
+  it("revokeSessionOf ends the session of an access token or of a replaced refresh token", async () => {
+    const { auth } = setup();
+    for (const pick of ["accessToken", "refreshToken"] as const) {
+      const first = await auth.issue("u1");
+      const other = await auth.issue("u1");
+      const live = await auth.refresh(first.refreshToken!);
+      await auth.revokeSessionOf("unknown");
+      await auth.revokeSessionOf(pick === "accessToken" ? live.accessToken : first.refreshToken!);
+      expect(await auth.validate(live.accessToken)).toBeNull();
+      await expect(auth.refresh(live.refreshToken!)).rejects.toBeInstanceOf(AuthError);
+      expect((await auth.validate(other.accessToken))?.userId).toBe("u1");
+    }
+  });
+
   it("uses tokens.generate and refuses stores that cannot key rows", async () => {
     const { auth } = setup();
     const custom = new AuthCredential({
