@@ -1,5 +1,8 @@
+import { getProjectionMode, ScopeFieldConfigError } from "@aooth/arbac";
+import { findAncestorInSet } from "@atscript/db";
 import { useLogger } from "moost";
 
+import { asServerError } from "../arbac.evaluate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { getOrCreate, navFieldsOf } from "./helpers";
 import { identifierSet } from "./visibility";
@@ -9,18 +12,29 @@ import type { VisibilityTableSource } from "./visibility";
 const warned = new WeakMap<VisibilityTableSource, Set<string>>();
 
 /**
- * Warn, once per table and field, about a name in the `projection` of a scope
- * (or of a `with` sub-scope, over the related table) that the table does not
- * have: a misspelled `{ secrt: 0 }` hides nothing. Not refused — a rule for
- * several tables may name a field only some of them have.
+ * Check the names in the `projection` of the scopes of a grant (and of their
+ * `with` sub-scopes, over the related tables):
+ *
+ * - an exclusion below a relation (`{ "author.salary": 0 }`) is refused with a
+ *   neutral 500: it reads as a rule, but joined rows follow `with` or the grant
+ *   on their own table, so it would hide nothing;
+ * - a name the table does not have is warned about, once per table and field: a
+ *   misspelled `{ secrt: 0 }` hides nothing. Not refused — a rule for several
+ *   tables may name a field only some of them have.
  */
-export function warnUnknownProjectionFields(
+export function checkProjectionFields(
   scopes: readonly ArbacDbScope[] | undefined,
   table: VisibilityTableSource | undefined,
+  resource: string,
+  action: string,
 ): void {
   if (!table) return;
   for (const scope of scopes ?? []) {
-    for (const field of Object.keys(scope.projection ?? {})) {
+    const projection = scope.projection ?? {};
+    const excludes = getProjectionMode(projection) === "exclude";
+    for (const field of Object.keys(projection)) {
+      const relation = excludes ? findAncestorInSet(field, navFieldsOf(table)) : undefined;
+      if (relation !== undefined) refuseExclusion(field, relation, table, resource, action);
       if (hasFieldPath(table, field)) continue;
       const names = getOrCreate(warned, table, () => new Set());
       if (names.has(field)) continue;
@@ -32,9 +46,34 @@ export function warnUnknownProjectionFields(
       );
     }
     for (const [relation, sub] of Object.entries(scope.with ?? {})) {
-      warnUnknownProjectionFields([sub], table.relatedTable?.(relation));
+      checkProjectionFields([sub], table.relatedTable?.(relation), resource, action);
     }
   }
+}
+
+function refuseExclusion(
+  field: string,
+  relation: string,
+  table: VisibilityTableSource,
+  resource: string,
+  action: string,
+): never {
+  return asServerError(() => {
+    throw new ScopeFieldConfigError(
+      field,
+      `The scope for resource "${resource}", action "${action}" excludes "${field}" in a projection, ` +
+        `but "${relation}" is a relation: this hides nothing in its rows. Write ` +
+        `\`${exclusionAsWith(table, field)}\`, or exclude the field in the grant on the related table.`,
+    );
+  });
+}
+
+/** How to write the exclusion of `path`: a `with` per relation on the way. */
+function exclusionAsWith(table: VisibilityTableSource | undefined, path: string): string {
+  const relation = table && findAncestorInSet(path, navFieldsOf(table));
+  if (!relation) return `projection: { ${path.includes(".") ? `"${path}"` : path}: 0 }`;
+  const rest = path.slice(relation.length + 1);
+  return `with: { ${relation}: { ${exclusionAsWith(table.relatedTable?.(relation), rest)} } }`;
 }
 
 /** Whether `path` may name a field of `table`; `true` as well where its schema cannot tell. */

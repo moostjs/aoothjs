@@ -33,7 +33,7 @@ import {
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { getOrCreate, isClassMethod, isKeyObject } from "./helpers";
 import { actionArbacIds, grantedActions, readHandlerIds, WRITE_CRUD_OPS } from "./meta-projection";
-import { warnUnknownProjectionFields } from "./projection-fields";
+import { checkProjectionFields } from "./projection-fields";
 import { enforceRelationGates } from "./shared-read-helpers";
 import {
   evaluateHandlerOutcomes,
@@ -167,7 +167,7 @@ export async function resolveRequestScopes(): Promise<ArbacDbScope[]> {
   const { instance } = requireControllerContext(ctx);
   if (isDbController(instance)) {
     await refuseUnknownScopeKeys(scopes, arbac.resource, arbac.action);
-    warnUnknownProjectionFields(scopes, readableOf(instance));
+    checkProjectionFields(scopes, readableOf(instance), arbac.resource, arbac.action);
   }
   if (fromInterceptor === undefined) arbac.setScopes(scopes);
   storeResolved(ctx, arbac, fromInterceptor ?? scopes, scopes);

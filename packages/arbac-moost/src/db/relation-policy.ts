@@ -25,7 +25,7 @@ import {
 } from "../arbac.evaluate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { filterFieldPaths, getOrCreate, hasSelfOrAncestor } from "./helpers";
-import { warnUnknownProjectionFields } from "./projection-fields";
+import { checkProjectionFields } from "./projection-fields";
 import {
   buildScopeVisibility,
   identifierProjection,
@@ -177,7 +177,7 @@ export async function evaluateHandlers(
 /**
  * The raw per-handler outcomes behind {@link evaluateHandlers} (memoized per
  * event). A grant with an unknown scope key is refused ({@link refuseUnknownScopeKeys}),
- * an unknown field in its projection warned about ({@link warnUnknownProjectionFields}).
+ * the names in its projection are checked ({@link checkProjectionFields}).
  */
 export function evaluateHandlerOutcomes(
   ids: ReadonlyArray<ArbacHandlerIds>,
@@ -187,7 +187,7 @@ export function evaluateHandlerOutcomes(
     ids.map(async (id) => {
       const outcome = await evaluateArbacCached(id.resource, id.action, id.table);
       await refuseUnknownScopeKeys(outcome.scopes, id.resource, id.action);
-      warnUnknownProjectionFields(outcome.scopes, id.table ?? own);
+      checkProjectionFields(outcome.scopes, id.table ?? own, id.resource, id.action);
       return outcome;
     }),
   );

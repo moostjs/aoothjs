@@ -93,10 +93,9 @@ describe("a projection field the table does not have", () => {
     expect(warnings().map((w) => /"(rp_\w+)"/.exec(w)?.[1])).toEqual(["rp_tasks", "rp_tags"]);
   });
 
-  it("below a relation, by a `with` sub-scope and by a path", async () => {
+  it("below a relation, by a `with` sub-scope", async () => {
     const http = await bootAs(
       reader("tasks", {
-        projection: { "owner.salry": 0 },
         with: {
           owner: { projection: { pasword: 0 }, with: { org: { projection: { bugdet: 0 } } } },
         },
@@ -106,7 +105,6 @@ describe("a projection field the table does not have", () => {
     expect(
       warnings().map((w) => /names "([\w.]+)", which is no field of "(\w+)"/.exec(w)?.slice(1)),
     ).toEqual([
-      ["owner.salry", "rp_tasks"],
       ["pasword", "rp_users"],
       ["bugdet", "rp_orgs"],
     ]);
@@ -140,11 +138,72 @@ describe("a projection field the table does not have", () => {
   it("no warning for the fields, parts and relations a table has", async () => {
     const http = await bootAs(
       reader("tasks", {
-        projection: { tenant: 0, profile: 0, "profile.name": 0, tags: 0, "owner.org.budget": 0 },
+        projection: { tenant: 0, profile: 0, "profile.name": 0, tags: 0 },
         with: { owner: { projection: { password: 0, salary: 0 } } },
       }),
     );
     expect((await send(http, "GET", "/tasks/query?$with=owner")).status).toBe(200);
     expect(warnings()).toEqual([]);
+  });
+});
+
+// `{ "owner.salary": 0 }` reads as "hide the owner's salary", but the rows of a
+// relation follow `with` or the grant on their own table: it hid nothing.
+describe("an exclusion below a relation", () => {
+  const refused: Array<[string, ArbacDbScope, string]> = [
+    [
+      "one relation deep",
+      { projection: { "owner.salary": 0 } },
+      "with: { owner: { projection: { salary: 0 } } }",
+    ],
+    [
+      "two relations deep",
+      { projection: { "owner.org.budget": 0 } },
+      "with: { owner: { with: { org: { projection: { budget: 0 } } } } }",
+    ],
+    [
+      "in a sub-scope",
+      { with: { owner: { projection: { "org.name": 0 } } } },
+      "with: { org: { projection: { name: 0 } } }",
+    ],
+  ];
+  it.each(refused)("%s is a neutral 500, the log says how to write it", async (_, scope, hint) => {
+    const http = await bootAs(reader("tasks", scope));
+    for (const path of ["query", "query?$with=owner", "one/1", "meta"]) {
+      const res = await send(http, "GET", `/tasks/${path}`);
+      expect(res.status, path).toBe(500);
+      expect(res.body).toMatchObject({ message: "Internal Server Error" });
+    }
+    const log = logs.join("\n");
+    expect(log).toContain('The scope for resource "tasks", action "query"');
+    expect(log).toContain(hint);
+  });
+
+  it("on the grant of a related table: only what reads it", async () => {
+    const http = await bootAs(
+      defineRole<object, ArbacDbScope>()
+        .id("r")
+        .use(
+          allowTableRead("tasks"),
+          allowTableRead<object, ArbacDbScope>("users", {
+            scope: () => ({ projection: { "org.name": 0 } }),
+          }),
+        )
+        .build(),
+    );
+    expect((await send(http, "GET", "/tasks/query")).status).toBe(200);
+    expect((await send(http, "GET", "/tasks/query?$with=owner")).status).toBe(500);
+  });
+
+  it("the relation itself may be excluded, and an allowed path below it lets it load", async () => {
+    const scopes: ArbacDbScope[] = [
+      { projection: { owner: 0 } },
+      { projection: { id: 1, "owner.name": 1 } },
+    ];
+    for (const scope of scopes) {
+      const http = await bootAs(reader("tasks", scope));
+      expect((await send(http, "GET", "/tasks/query")).status).toBe(200);
+      expect(warnings()).toEqual([]);
+    }
   });
 });
