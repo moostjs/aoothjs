@@ -374,8 +374,9 @@ export const passwordPhaseSchema: TWorkflowSchema<AuthWfCtx> = [
 
 /**
  * login.flow: the consents still to be asked for, the offer to add a passkey,
- * and what there is to say about recovery codes. ONE item, where the consents alone were: a run paused on them is
- * stored at this index, and goes on in the group.
+ * and what there is to say about recovery codes. ONE item, where the consents
+ * alone were: a run paused on them is stored at this index, and goes on in the
+ * group.
  */
 export const consentsAndOfferSchema: TWorkflowSchema<AuthWfCtx> = [
   {
