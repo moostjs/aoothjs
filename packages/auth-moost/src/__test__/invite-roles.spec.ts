@@ -48,6 +48,27 @@ class NoList extends FlowWorkflow {
   }
 }
 
+/** The server gives the roles by who invites. */
+@Inherit()
+@Injectable()
+@Controller()
+class RolesByIssuer extends FlowWorkflow {
+  static boss = "";
+  static others: string[] = [];
+  protected override prepareUser(input: { invitedBy?: string }): Record<string, unknown> {
+    return { roles: input.invitedBy === RolesByIssuer.boss ? ["admin"] : RolesByIssuer.others };
+  }
+}
+
+@Inherit()
+@Injectable()
+@Controller()
+class RolesByIssuerNoForm extends RolesByIssuer {
+  protected override resolveAdminForm() {
+    return { collectRoles: false };
+  }
+}
+
 beforeEach(() => {
   ownRoles = undefined;
 });
@@ -127,5 +148,68 @@ describe("roles at an invite", () => {
     const app = await prepareFlowApp({ workflowClass: NoList });
     const refused = await issueInvite(app, "a@x.test", { roles: ["admin"] });
     expect(refused.body).toMatchObject(INVALID);
+  });
+});
+
+// WHY: a server that gives the roles by who invites said nothing about who resends: anybody who
+// may invite got a fresh link to the account of a future administrator.
+describe("roles that the server gave, when somebody else invites again", () => {
+  const PENDING = { inputRequired: { context: { errors: { email: expect.any(String) } } } };
+  const boot = async (workflowClass: typeof RolesByIssuer, workflowOpts = {}) => {
+    const app = await prepareFlowApp({ workflowClass, workflowOpts });
+    const signIn = async (name: string) => {
+      const id = await app.seedUser(name, "Password123!");
+      return { id, authorization: `Bearer ${(await app.auth.issue(id)).accessToken}` };
+    };
+    const { id, ...boss } = await signIn("boss");
+    RolesByIssuer.boss = id;
+    RolesByIssuer.others = ["member"];
+    const { id: _, ...clerk } = await signIn("clerk");
+    const send = async (headers: Record<string, string>, email: string, action?: string) => {
+      const { body } = await app.start("auth/invite/start", headers);
+      const input = { ...(action && { action }), formData: { email } };
+      return (await app.submit(body.wfs, input, headers)).body;
+    };
+    return { app, boss, clerk, send };
+  };
+
+  it.each([
+    ["no picker", RolesByIssuer, {}],
+    ["collectRoles: false", RolesByIssuerNoForm, {}],
+    [
+      "collectRoles: false with allowAnyInviteRole",
+      RolesByIssuerNoForm,
+      { allowAnyInviteRole: true },
+    ],
+  ])("%s: a resend by one who would not give them is refused", async (_, workflowClass, opts) => {
+    const { app, boss, clerk, send } = await boot(workflowClass, opts);
+    expect(await send(boss, "new@x.test")).toEqual({ sent: true });
+    expect(await send(clerk, "new@x.test", "resend")).toMatchObject(PENDING);
+    expect(app.emails).toHaveLength(1);
+    expect(await send(boss, "new@x.test", "resend")).toEqual({ sent: true });
+    // one invited by a clerk is resent by every clerk
+    expect(await send(clerk, "other@x.test")).toEqual({ sent: true });
+    const second = await app.seedUser("clerk2", "Password123!");
+    const headers = { authorization: `Bearer ${(await app.auth.issue(second)).accessToken}` };
+    expect(await send(headers, "other@x.test", "resend")).toEqual({ sent: true });
+  });
+
+  it("invited again: the roles given now replace the old ones; with none given it is refused", async () => {
+    const { app, boss, clerk, send } = await boot(RolesByIssuer);
+    await send(boss, "new@x.test");
+    expect(await send(clerk, "new@x.test")).toEqual({ sent: true });
+    expect(await app.users.findByHandle("new@x.test")).toMatchObject({ roles: ["member"] });
+    await send(boss, "second@x.test");
+    RolesByIssuer.others = [];
+    expect(await send(clerk, "second@x.test")).toMatchObject(PENDING);
+    expect(await app.users.findByHandle("second@x.test")).toMatchObject({ roles: ["admin"] });
+  });
+
+  it("the list of roles counts too, when the form has no picker", async () => {
+    const { boss, clerk, send } = await boot(RolesByIssuerNoForm, {
+      invitableRoles: ["admin", "member"],
+    });
+    await send(clerk, "new@x.test");
+    expect(await send(boss, "new@x.test", "resend")).toEqual({ sent: true });
   });
 });

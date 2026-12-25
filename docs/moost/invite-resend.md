@@ -32,7 +32,9 @@ POST /auth/trigger
 
 Before that you start the flow, as for a new invite. The form `InviteForm` knows the action but shows no button, because the button belongs next to the name in your list of invites. If the invite does not exist any more, the answer is `410 INVITE_CANCELLED`; if it was accepted a moment ago, `409 AOOTH_USER_ALREADY_EXISTS`. Roles in the request are ignored.
 
-The person who resends must be allowed to give [all the roles](./invites#roles) that the invite has. Otherwise the form says "Invalid role", and nothing is sent. The same counts when somebody invites again and picks none. If your app lets nobody pick a role, there is no such check: then your server gave the roles.
+The person who resends must be allowed to give [all the roles](./invites#roles) that the invite has. Otherwise the form says "Invalid role", and nothing is sent. The same counts when somebody invites again and picks none.
+
+If nobody can pick a role, your server gave them, in `prepareUser()` or `inferAdminRoles()`. The person who sent the invite may always resend it. Somebody else may, if your server would give the same roles to an invite of theirs, or if `invitableRoles` lets them give these roles. Otherwise the form says "Invite already pending".
 
 ## What a used link leaves behind {#kept}
 
