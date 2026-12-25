@@ -46,6 +46,7 @@ A route without a mark is closed. New here? Start with the [Quick Start](/guide/
 - [Two-Factor Sign-In](./mfa-policy): who needs a second factor
 - [Invites](./invites): let administrators invite people
 - [Sign In with Google, GitHub or Apple](./oauth)
+- [Company Sign-In (SSO, SAML)](./company-sign-in)
 - [Be the Sign-In for Other Apps](./authorization-server): your command line tool, your services, MCP connectors
 
 ## Guard the routes

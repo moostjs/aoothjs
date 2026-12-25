@@ -83,7 +83,7 @@ The **`id` of the user** is the subject everywhere: sessions, permissions, flows
 | [messages.md](references/messages.md)                         | translations, all error codes                                            |
 | [rate-limit.md](references/rate-limit.md)                     | `@RateLimit`, bundled limits, client IP                                  |
 | **Providers and other apps**                                  |                                                                          |
-| [oauth.md](references/oauth.md)                               | "Continue with Google" in a Moost app, connected accounts                |
+| [oauth.md](references/oauth.md)                               | "Continue with Google" in a Moost app, connected accounts, company SSO   |
 | [idp.md](references/idp.md)                                   | providers, account policy, own provider, without Moost                   |
 | [authorization-server.md](references/authorization-server.md) | sign-in for other services, MCP connectors, CLIs                         |
 | [login-client.md](references/login-client.md)                 | the CLI side                                                             |
