@@ -268,6 +268,8 @@ export class OidcProvider implements ConfigurableProvider {
         issuer: this.issuer,
         audience: this.clientId,
         algorithms: this.signingAlgs,
+        // Checked only when present, unless required: without it a token never expires.
+        requiredClaims: ["exp"],
         clockTolerance: this.clockToleranceSec ?? DEFAULT_CLOCK_TOLERANCE_SEC,
         currentDate: new Date(this.clock.now()),
       });

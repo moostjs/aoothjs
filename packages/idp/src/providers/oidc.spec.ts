@@ -160,6 +160,11 @@ describe("OidcProvider.exchange — §7 ID-token validation", () => {
     });
   });
 
+  it("rejects a token without exp, which would never expire", async () => {
+    const idToken = await signIdToken(signer, { iss: ISS, aud: CLIENT, sub: "u", exp: null });
+    await expect(exchange(idToken)).rejects.toMatchObject({ type: "ID_TOKEN_INVALID" });
+  });
+
   it("rejects alg confusion (HS256 instead of the pinned asymmetric set)", async () => {
     const idToken = await signIdToken(
       signer,
