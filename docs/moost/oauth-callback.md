@@ -10,20 +10,27 @@ After the sign-in at Google, the browser opens a page of your front end:
 https://shop.example/auth/oauth/google/callback?code=4%2F0Ab…&state=eyJhbGci…
 ```
 
-The page hands `code` and `state` to the sign-in flow. Then it shows what the flow still asks for, a second factor for example. The form component does both:
+The page hands `code` and `state`, and the `provider` from its own address, to the sign-in flow. Then it shows what the flow still asks for, a second factor for example. The form component does both:
 
 ::: code-group
 
 ```vue [Vue]
 <script setup lang="ts">
-import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atscript/vue-aooth";
+import {
+  AsConsentArray,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+} from "@atscript/vue-aooth";
 import { createDefaultTypes } from "@atscript/vue-form";
 import { AsWfForm } from "@atscript/vue-wf";
 import { api } from "./api";
 
 const { code, state, error } = Object.fromEntries(new URLSearchParams(location.search));
+const provider = decodeURIComponent(location.pathname.split("/").at(-2) ?? ""); // …/google/callback
 const types = createDefaultTypes();
-const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
+const components = { AsConsentArray, AsPasskey, AsPasswordRules, AsQrCode, AsSsoProviders };
 </script>
 
 <template>
@@ -31,7 +38,7 @@ const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders }
   <AsWfForm
     path="/auth/trigger"
     name="auth/login/flow"
-    :input="{ code, state, error }"
+    :input="{ provider, code, state, error }"
     :fetch="api"
     :types="types"
     :components="components"
@@ -40,19 +47,26 @@ const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders }
 ```
 
 ```tsx [React]
-import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atscript/react-aooth";
+import {
+  AsConsentArray,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+} from "@atscript/react-aooth";
 import { createDefaultTypes } from "@atscript/react-form";
 import { AsWfForm } from "@atscript/react-wf";
 import { useState } from "react";
 import { api } from "./api";
 
 const types = createDefaultTypes();
-const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
+const components = { AsConsentArray, AsPasskey, AsPasswordRules, AsQrCode, AsSsoProviders };
 
 export function OAuthCallback() {
   const [input] = useState(() => {
     const { code, state, error } = Object.fromEntries(new URLSearchParams(location.search));
-    return { code, state, error };
+    const provider = decodeURIComponent(location.pathname.split("/").at(-2) ?? ""); // …/google/callback
+    return { provider, code, state, error };
   });
   return (
     <>
@@ -84,8 +98,10 @@ If you write it without the component, it has four tasks:
 
    ```http
    POST /auth/trigger
-   { "wfid": "auth/login/flow", "input": { "formData": { "code": "…", "state": "…" } } }
+   { "wfid": "auth/login/flow", "input": { "formData": { "provider": "google", "code": "…", "state": "…" } } }
    ```
+
+   `provider` is the one in the address of this page, never the one from somewhere else. With it the server refuses a code of one provider that arrives with the `state` of another. Without that check, the administrator of one company could get a code of another company, and sign in with it. For a provider with [`emailDomains`](./company-sign-in#set-up), a sign-in without `provider` is refused.
 
    If the user said no, there is an `error` in place of `code`. Send it in the same way.
 
@@ -157,7 +173,11 @@ Or choose another address for the page, in the options of `OAuthProviderRegistry
 callbackPathTemplate: "/sign-in/:provider/callback",
 ```
 
-This does not work for Apple, whose `POST` arrives at the route of the controller. If you register `OAuthController` with a prefix, such as `["api/auth/oauth", OAuthController]`, the template for Apple is `/api/auth/oauth/:provider/callback`, and your page must be there.
+The page takes `provider` from the second-last part of its address, `at(-2)`. If `:provider` stands somewhere else in your template, change that line: for `/sign-in/:provider` it is `at(-1)`.
+
+Keep `:provider` in the template: without it the page cannot tell which provider somebody comes from. With several providers, one of them with `emailDomains`, such a template stops the server at the start with `INVALID_CONFIG`. With a single provider, let the page send its id.
+
+Another path does not work for Apple, whose `POST` arrives at the route of the controller. If you register `OAuthController` with a prefix, such as `["api/auth/oauth", OAuthController]`, the template for Apple is `/api/auth/oauth/:provider/callback`, and your page must be there.
 
 ## Next steps
 

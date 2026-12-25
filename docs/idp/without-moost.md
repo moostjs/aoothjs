@@ -123,6 +123,7 @@ The button is a link to `/auth/google`.
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `verifyState()`     | anybody can make up a callback                                                                                                                                       |
 | the cookie `oauth`  | an attacker sends Ana a link with **their** code. She is then signed in to their account, and enters her data there                                                  |
+| `provider !== …`    | a provider under the control of somebody else gets the code of another one. Each callback address accepts the state of its own provider only                         |
 | `expectedNonce`     | a stolen ID token from another sign-in is accepted                                                                                                                   |
 | `assertCanSignIn()` | locked and deactivated users get in with Google                                                                                                                      |
 | `hasFactor`         | Google is a way around the second factor. Ask for it here, with [`users.verifyMfa()`](/user/mfa) or a [passkey](/user/passkeys#second-factor), before `auth.issue()` |
@@ -150,6 +151,8 @@ if (userId) {
   return void res.writeHead(302, { Location: redirect }).end();
 }
 ```
+
+Pass the whole `profile`: the settings of the provider are in it. With [`emailDomains`](./providers#account-settings), `linkIdentity()` throws `EMAIL_NOT_TRUSTED` unless the address belongs to this very user.
 
 ## Before you publish it {#production}
 

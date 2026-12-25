@@ -2,9 +2,9 @@ import { AuthCredential } from "@aooth/auth";
 import { OAuthError, OAuthProviderRegistry } from "@aooth/idp";
 import { FederatedIdentityStore, UserService, type FederatedIdentity } from "@aooth/user";
 import { Body, Delete, Get, Post, Query } from "@moostjs/event-http";
-import { current } from "@wooksjs/event-core";
+import { current, useLogger } from "@wooksjs/event-core";
 import { useResponse } from "@wooksjs/event-http";
-import { Controller, Inject, Param } from "moost";
+import { Controller, Inject, Param, useControllerContext } from "moost";
 
 import { requireSessionUserId, useAuth } from "../auth.composables";
 import { Public } from "../auth.decorator";
@@ -16,7 +16,8 @@ import { aoothHttpError } from "../http-messages";
 
 /**
  * REST surface for federated-login ACCOUNT MANAGEMENT (OAuth2 / OIDC), RFC
- * IDP.md §3.7. Two routes — anonymous LOGIN is NOT here: it lives in the login
+ * IDP.md §3.7, and the start of a COMPANY sign-in by mail domain. The rest of
+ * anonymous LOGIN is NOT here: it lives in the login
  * workflow (the login form offers a "Continue with <provider>" button that ends
  * the wf with a redirect to the provider; see `AuthWorkflow.beginSso`). The
  * provider's `redirect_uri` lands on the SPA, which bridges `{ provider, code,
@@ -28,6 +29,8 @@ import { aoothHttpError } from "../http-messages";
  * seed double-submitted in the CSRF cookie) and re-derived at the callback (see
  * {@link OAuthProviderRegistry.deriveSeededPkce}). Nothing secret rides in the URL.
  *
+ * - `GET  /auth/oauth/start?domain=` — public: 302s to the provider whose
+ *   `emailDomains` has the domain.
  * - `GET  /auth/oauth/identities` — list the current user's CONNECTED ACCOUNTS
  *   (linked provider identities). Self-scoped read projection over
  *   `FederatedIdentityStore.listForUser(userId)`; `(provider, subject)` is the
@@ -69,6 +72,57 @@ export class OAuthController {
     return "/";
   }
 
+  /** The sign-in page, for a start that leads nowhere. Override for a custom path. */
+  protected loginPath(): string {
+    return "/login";
+  }
+
+  /**
+   * Start the sign-in of a company: the provider with `domain` in its
+   * `emailDomains`. For a link of that company, or behind a field for the
+   * company address (send only the part after the `@`: it is in access logs).
+   * `authz` carries a pending sign-in for another app through.
+   *
+   * A provider without `emailDomains` is not started here: which of those an
+   * anonymous user may use is up to `resolveAlternateCredentials`. An unknown
+   * domain and a provider that cannot be reached get the same answer. Whoever
+   * tries a domain still learns whether it is known: override this method to
+   * close the route.
+   *
+   * Whoever is signed in goes straight to `redirect`: any page can lead a
+   * browser here, and must not replace the session by one of its own choice.
+   */
+  @Get("start")
+  @Public()
+  async start(
+    @Query("domain") domain: string | undefined,
+    @Query("redirect") redirect: string | undefined,
+    @Query("authz") authz: string | undefined,
+  ): Promise<string> {
+    const provider = this.registry.forEmailDomain(domain ?? "");
+    let target = `${this.loginPath()}?error=oauth`;
+    if (provider && !authz && useAuth().isAuthenticated()) {
+      // A header takes ASCII only. Not by `URL`: it makes `//evil.example` of `/..//evil.example`.
+      target = this.screenRedirect(redirect).replace(/[^\x21-\x7e]+/gu, encodeURIComponent);
+    } else if (provider) {
+      try {
+        return await this.begin(provider.id, redirect, undefined, authz);
+      } catch (err) {
+        useLogger("aooth:auth", current()).error(`Sign-in with "${provider.id}" cannot start`, err);
+      }
+    }
+    const res = useResponse(current());
+    res.status = 302;
+    res.setHeader("Location", target);
+    return "";
+  }
+
+  /** `redirect` when it is a path of this app, and no route of this controller. */
+  private screenRedirect(redirect: string | undefined): string {
+    const prefix = useControllerContext().getPrefix();
+    return resolveOAuthRedirect(redirect, this.defaultRedirect(), prefix || undefined);
+  }
+
   /**
    * List the CURRENT user's connected accounts — every provider identity linked
    * to them, the "connected accounts" view. Self-scoped (`getUserId()` 401s an
@@ -102,7 +156,7 @@ export class OAuthController {
   }
 
   /**
-   * Start machinery for an account-LINK: STATELESS — mint a fresh non-secret
+   * Start machinery for an account-LINK, or without `userId` for a sign-in: STATELESS — mint a fresh non-secret
    * `seed`, DERIVE the PKCE verifier + OIDC nonce from it
    * (`registry.deriveSeededPkce`), sign `{ random: seed, provider, redirect,
    * userId }` into `state` (the `userId` makes the callback link to THIS user;
@@ -115,14 +169,16 @@ export class OAuthController {
     providerId: string,
     redirect: string | undefined,
     userId: string | undefined,
+    handle?: string,
   ): Promise<string> {
     const provider = this.requireProvider(providerId);
-    const safeRedirect = resolveOAuthRedirect(redirect, this.defaultRedirect());
+    const safeRedirect = this.screenRedirect(redirect);
     const sessionId = useAuth().getSessionId();
     const { seed, authUrl } = await buildOAuthAuthorizeRequest(this.registry, provider, {
       redirect: safeRedirect,
       ...(userId !== undefined && { userId }),
       ...(userId !== undefined && sessionId && { session: linkSessionMark(sessionId) }),
+      ...(handle && { handle }),
     });
 
     const res = useResponse(current());

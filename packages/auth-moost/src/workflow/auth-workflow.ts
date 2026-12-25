@@ -27,7 +27,7 @@ import {
   type RateLimitStore,
   RateLimitStoreMemory,
 } from "@aooth/auth";
-import type { NormalizedProfile } from "@aooth/idp";
+import { type NormalizedProfile, OAuthError } from "@aooth/idp";
 import {
   type DeepPartial,
   type FederatedProfileSnapshot,
@@ -3053,8 +3053,10 @@ export class AuthWorkflow {
     if (state) {
       const code = getInputField("code");
       const error = getInputField("error");
+      const provider = getInputField("provider");
       ctx.idpInbound = {
         state,
+        ...(provider !== undefined && { provider }),
         ...(code !== undefined && { code }),
         ...(error !== undefined && { error }),
       };
@@ -8818,6 +8820,16 @@ export class AuthWorkflow {
     let profile: NormalizedProfile;
     try {
       const provider = registry.require(payload.provider);
+      // Mix-up (RFC 9700, 4.4): a code must come back at the address of the provider
+      // that the state was made for. Else the exchange would hand the code of one
+      // provider to another one. A page that does not name its provider passes only
+      // where that was always so.
+      const arrivedAt = ctx.idpInbound?.provider;
+      const mixedUp =
+        arrivedAt === undefined
+          ? provider.accountPolicy?.emailDomains !== undefined
+          : arrivedAt !== provider.id;
+      if (mixedUp) return this.finishOAuth(ctx, "provider-mismatch");
       profile = await provider.exchange({
         code,
         redirectUri: registry.redirectUri(payload.provider),
@@ -8855,6 +8867,9 @@ export class AuthWorkflow {
         if (err instanceof UserAuthError && err.type === "ALREADY_EXISTS") {
           return this.finishOAuth(ctx, "already-linked");
         }
+        if (err instanceof OAuthError && err.type === "EMAIL_NOT_TRUSTED") {
+          return this.finishOAuth(ctx, "email-not-trusted");
+        }
         throw err;
       }
       await this.alertAccountLinked(ctx, payload.userId, profile);
@@ -8886,7 +8901,12 @@ export class AuthWorkflow {
       },
     });
     // `denied` is a genuine terminal — no account to proceed into / signup refused.
-    if (outcome.kind === "denied") return this.finishOAuth(ctx, "denied");
+    if (outcome.kind === "denied") {
+      return this.finishOAuth(
+        ctx,
+        outcome.reason === "signup-disabled" ? "denied" : outcome.reason,
+      );
+    }
     // `needs-link` — a verified profile whose email matches an EXISTING local
     // account (default `require-interactive-link` policy). Don't silently merge:
     // stash the candidate + verified profile and divert to the `prove-control`

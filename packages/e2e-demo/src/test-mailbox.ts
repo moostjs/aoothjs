@@ -269,6 +269,7 @@ export function createTestMailboxController(
         methods: Array<{ name: string; confirmed: boolean; value: string }>;
         defaultMethod: string;
       };
+      passkeys: { id: string; name: string }[];
       account: {
         active: boolean;
         locked: boolean;
@@ -304,6 +305,7 @@ export function createTestMailboxController(
           })),
           defaultMethod: user.mfa.defaultMethod,
         },
+        passkeys: (user.passkeys ?? []).map(({ id, name }) => ({ id, name })),
         account: {
           active: user.account.active,
           locked: user.account.locked,

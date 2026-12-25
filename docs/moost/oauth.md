@@ -129,27 +129,20 @@ protected override prepareUser({ roles }: { roles: string[] }) {
 
 ## Only people of your company {#one-company}
 
-Google names the organization in the claim `hd`. The end of the email address is no proof: Google says so itself in its [documentation](https://developers.google.com/identity/openid-connect/openid-connect). Check it in a subclass, for every sign-in:
+Name the domains of your company, for every sign-in:
 
 ```ts
-// src/company-login.ts
-import { FederatedLoginService, type NormalizedProfile, type ResolveUserOptions } from "@aooth/idp";
-import type { User } from "./shop.as";
-
-export class CompanyLogin extends FederatedLoginService<User> {
-  override async resolveUser(profile: NormalizedProfile, options?: ResolveUserOptions<User>) {
-    const { hd } = profile.raw as { hd?: string };
-    if (profile.provider !== "google" || hd !== "shop.example") {
-      return { kind: "denied" as const, reason: "signup-disabled" as const };
-    }
-    return super.resolveUser(profile, options); // options has your prepareUser()
-  }
-}
+new GoogleProvider({
+  clientId: process.env.GOOGLE_ID ?? "",
+  clientSecret: process.env.GOOGLE_SECRET ?? "",
+  emailDomains: ["shop.example"],
+  allowSignup: true, // for the people of your company only
+}),
 ```
 
-Use `CompanyLogin` in place of `FederatedLoginService` in `src/providers.ts`, with `allowSignup: true`.
+Everybody else is refused, unless their Google account is connected with a user already. For Google, the end of the address alone is no proof: a private Google account can have it too, and Google itself [says so](https://developers.google.com/identity/openid-connect/openid-connect). Aooth therefore also checks the claim `hd`, which names the organization: enter its main domain, and each further domain of your addresses.
 
-The rule counts only for a sign-in with the button. Somebody who leaves the company keeps the open session, and a password if they [set one](./recovery). So deactivate the account too, and end its sessions.
+The setting counts only for a sign-in with Google. Somebody who leaves the company keeps the open session, and a password if they [set one](./recovery). So deactivate the account too, and end its sessions.
 
 ## When it fails {#errors}
 
@@ -164,7 +157,7 @@ protected override resolveOAuthErrorRedirect(ctx: AuthWfCtx, reason: string) {
 }
 ```
 
-The reasons are `provider-denied`, `state`, `csrf`, `exchange`, `denied`, `needs-link`, `already-linked` and `account-state`.
+The reasons are `provider-denied`, `state`, `csrf`, `exchange`, `denied`, `needs-link`, `already-linked`, `account-state`, `provider-mismatch` (the code came back at the page of another provider) and `account-exists` (somebody has a value that must be unique, from [`prepareUser()`](#signup)), and for a provider with [`emailDomains`](./company-sign-in#errors) also `email-unavailable` and `email-not-trusted`.
 
 ## Without cookies {#without-cookies}
 

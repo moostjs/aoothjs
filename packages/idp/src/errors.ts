@@ -25,7 +25,9 @@ export type OAuthErrorType =
   /** OIDC ID-token failed the OIDC Core 3.1.3.7 validation list (§7). */
   | "ID_TOKEN_INVALID"
   /** Policy needed a verified email but the provider returned none. */
-  | "EMAIL_UNAVAILABLE";
+  | "EMAIL_UNAVAILABLE"
+  /** `linkIdentity`: a provider with `emailDomains` named no address of this user it may vouch for. */
+  | "EMAIL_NOT_TRUSTED";
 
 const defaultMessages: Record<OAuthErrorType, string> = {
   UNKNOWN_PROVIDER: "Unknown identity provider",
@@ -37,6 +39,7 @@ const defaultMessages: Record<OAuthErrorType, string> = {
   JWKS_FAILED: "Could not verify the provider's signing keys",
   ID_TOKEN_INVALID: "The provider's identity token could not be validated",
   EMAIL_UNAVAILABLE: "The provider did not supply a usable email address",
+  EMAIL_NOT_TRUSTED: "The provider account has no confirmed address of this user",
 };
 
 export class OAuthError extends Error {

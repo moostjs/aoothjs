@@ -54,6 +54,7 @@ export interface IdTokenInput {
   sub: string;
   email?: string;
   email_verified?: boolean | string;
+  hd?: string;
   name?: string;
   picture?: string;
   nonce?: string;
@@ -67,6 +68,7 @@ export interface IdTokenInput {
 const CUSTOM_CLAIMS = [
   "email",
   "email_verified",
+  "hd",
   "name",
   "picture",
   "nonce",

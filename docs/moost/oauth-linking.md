@@ -78,6 +78,12 @@ Google sends the browser to the [callback page](./oauth-callback), the same one 
 - If the Google account belongs to another user already, the browser ends at `/login?error=oauth`.
 - An app that keeps its tokens itself and sends them in a header cannot use this route: a navigation has no header.
 
+A provider with [`emailDomains`](./company-sign-in#accounts) can be connected only by a user whose account has the address that it names, as user name or in the column of the address. For everybody else the browser ends at `/login?error=oauth`.
+
+::: danger Any page can start this route
+It is a `GET`, and the browser sends the cookie along. Whoever controls a provider can use that to connect an identity of their own to the account of a user who opens a link. Google, GitHub and Apple do not do that. For a provider that belongs to somebody else, always set `emailDomains`.
+:::
+
 ### The notice {#notice}
 
 After each new connection from this page, [`deliver()`](./flow-setup#deliver) gets a message of the kind `security-alert`, with the `reason` `account-linked`, and `provider` and `email` of the new account in `context`. It goes to the [proven address](./devices#security-notices) of the user. A user without one gets nothing. If sending fails, the connection stays, and the log has the error.

@@ -111,6 +111,7 @@ Register the controllers that you need. All paths begin with `/auth`, unless you
 | `GET /auth/sessions/of/:userId`                    | `SessionsController`  | `auth.sessions`, action `readAny`     |
 | `DELETE /auth/sessions/:sessionId`                 | `SessionsController`  | `auth.sessions`, action `revoke`      |
 | `DELETE /auth/sessions?others=true`                | `SessionsController`  | `auth.sessions`, action `revoke`      |
+| `GET /auth/oauth/start?domain=`                    | `OAuthController`     | everybody                             |
 | `GET /auth/oauth/identities`                       | `OAuthController`     | a signed-in user                      |
 | `GET /auth/oauth/:provider/link`                   | `OAuthController`     | a signed-in person                    |
 | `POST /auth/oauth/:provider/callback`              | `OAuthController`     | everybody                             |
@@ -151,7 +152,7 @@ Guide: [Active Sessions Page](/moost/sessions). The routes are the methods `list
 
 ### `OAuthController` {#oauthcontroller}
 
-Connects provider accounts, and takes the `POST` of Apple. Guide: [Connect Provider Accounts](/moost/oauth-linking). The routes are the methods `identities()`, `link()`, `formPostCallback()` and `unlink()`. `begin(provider, redirect, userId)` sends the browser to the provider. The list consists of `ConnectedAccount`:
+Connects provider accounts, starts the sign-in of a company, and takes the `POST` of Apple. Guides: [Connect Provider Accounts](/moost/oauth-linking), [Find the right provider](/moost/company-sign-in#find). The routes are the methods `identities()`, `link()`, `start()`, `formPostCallback()` and `unlink()`. `begin(provider, redirect, userId, authz?)` sends the browser to the provider; `userId` is `undefined` for a sign-in. The list consists of `ConnectedAccount`:
 
 ```ts
 interface ConnectedAccount {
@@ -166,7 +167,9 @@ interface ConnectedAccount {
 }
 ```
 
-Override `defaultRedirect()` for the page after connecting, `"/"` by default.
+`GET /auth/oauth/start` takes `domain`, `redirect` and `authz`. It answers with a `302` to the provider that has the domain in its [`emailDomains`](./idp#provideraccountpolicy), else to `/login?error=oauth`. Somebody who is signed in goes to `redirect` instead, unless there is an `authz`.
+
+Override `defaultRedirect()` for the page afterwards, `"/"` by default, and `loginPath()` for the sign-in page, `"/login"`.
 
 ### Types of the answers {#dtos}
 

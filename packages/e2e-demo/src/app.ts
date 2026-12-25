@@ -850,6 +850,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<AppHandle> {
       return { require: true, reason: "impossible-travel" };
     }
 
+    protected override resolvePasskeyOffer(_ctx: AuthWfCtx): boolean {
+      return pickVariant(LOGIN_VARIANTS, readVariantHeader())?.policy?.passkeyOffer ?? false;
+    }
+
     protected override resolveEnrollment(
       ctx: AuthWfCtx,
     ): NonNullable<AuthWfCtx["enrollment"]> | Promise<NonNullable<AuthWfCtx["enrollment"]>> {

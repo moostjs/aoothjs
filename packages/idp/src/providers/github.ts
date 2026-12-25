@@ -1,3 +1,4 @@
+import { applyAccountPolicy, readAccountPolicy } from "../account-policy";
 import { OAuthError } from "../errors";
 import type {
   AuthorizationUrlArgs,
@@ -5,11 +6,12 @@ import type {
   ExchangeArgs,
   FetchLike,
   NormalizedProfile,
+  ProviderAccountPolicy,
   SharedProviderConfig,
 } from "../types";
 import { buildAuthorizeUrl, fetchJson, resolveFetch } from "./oauth2-shared";
 
-export interface GithubProviderOptions {
+export interface GithubProviderOptions extends ProviderAccountPolicy {
   /** Provider id. Default `'github'`. */
   id?: string;
   clientId: string;
@@ -69,6 +71,7 @@ interface GithubEmail {
  */
 export class GithubProvider implements ConfigurableProvider {
   readonly id: string;
+  readonly accountPolicy?: ProviderAccountPolicy;
   private readonly clientId: string;
   private readonly clientSecret: string;
   private readonly scopes: string[];
@@ -89,6 +92,7 @@ export class GithubProvider implements ConfigurableProvider {
       );
     }
     this.id = opts.id ?? "github";
+    this.accountPolicy = readAccountPolicy(opts);
     this.clientId = opts.clientId;
     this.clientSecret = opts.clientSecret;
     this.scopes = opts.scopes ?? DEFAULT_SCOPES;
@@ -144,7 +148,7 @@ export class GithubProvider implements ConfigurableProvider {
     const displayName = user.name ?? user.login;
     if (displayName) profile.displayName = displayName;
     if (user.avatar_url) profile.avatarUrl = user.avatar_url;
-    return profile;
+    return applyAccountPolicy(profile, this.accountPolicy);
   }
 
   // --- internals -------------------------------------------------------

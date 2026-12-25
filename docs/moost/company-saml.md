@@ -14,7 +14,7 @@ Run it at an address of its own, such as `https://login.shop.example`, as its [g
 
 1. **Manage realms → Create realm.** Make one realm per customer, here `globex`. The issuer then says for sure from which customer somebody comes.
 2. **Identity providers → SAML v2.0.** Set the alias to `company`. Enter the address of the customer's metadata at **SAML entity descriptor**. If you got a file, turn **Use entity descriptor** off and choose it at **Import config from file**. Then **Add**.
-3. On the page that follows, set **Sync mode** to **Force**, and save. With **Import**, Keycloak keeps the groups and the address of the first sign-in for ever.
+3. On the page that follows, set **Sync mode** to **Force**, turn on **Trust Email**, and save. Without **Trust Email**, Keycloak says that no address is verified, and your app refuses everybody. With **Import**, Keycloak keeps the groups and the address of the first sign-in for ever.
 4. Send the customer the link **SAML 2.0 Service Provider Metadata** from the same page. Their IT department enters it as a new SAML app.
 5. **Mappers → Add mapper**, type **Attribute Importer**, once for each of `email`, `firstName`, `lastName` and `groups`. **Attribute Name** is the name in the customer's assertion, **User Attribute Name** is one of these four.
 6. **Clients → Create client**, with the client id `shop`. Turn on **Client authentication** and **Require PKCE**. **Valid redirect URIs** is `https://shop.example/auth/oauth/globex/callback`. The secret is on the tab **Credentials**.
@@ -26,17 +26,17 @@ Run it at an address of its own, such as `https://login.shop.example`, as its [g
 Otherwise users can type an address themselves: on the account page of Keycloak, and at the first sign-in, if the assertion has none. With `ceo@globex.example` they are inside the domain of the customer, and your app takes it as proven.
 :::
 
-In your app the customer is one more entry in `companies`, the list from [Company Sign-In](./company-sign-in#set-up). The issuer is the address of the realm:
+In your app the customer is one more provider, as in [Company Sign-In](./company-sign-in#set-up). The issuer is the address of the realm:
 
 ```ts
-{
+new OidcProvider({
   id: "globex",
-  domains: ["globex.example"],
-  roles: { "shop-sales": "sales" },
   issuer: "https://login.shop.example/realms/globex",
   clientId: "shop",
   clientSecret: process.env.GLOBEX_SECRET ?? "",
-},
+  emailDomains: ["globex.example"],
+  allowSignup: true,
+}),
 ```
 
 ## Check the assertion {#assertion}
@@ -50,7 +50,7 @@ In your app the customer is one more entry in `companies`, the list from [Compan
 
 ## Ory Polis, the smaller bridge {#polis}
 
-[Ory Polis](https://www.ory.com/docs/polis) does only this job, and has no users of its own. Each connection to a customer has a client id and a secret, which go into `companies`. The issuer is the same for all: the address of Polis. It needs [keys for the ID token](https://www.ory.com/docs/polis/deploy/env-variables) (`OPENID_PRIVATE_KEY` and `OPENID_PUBLIC_KEY`), and the ID token has [`email`, `firstName` and `lastName`](https://www.ory.com/docs/polis/sso-flow). Look at `profile.raw` for the place where the groups arrive.
+[Ory Polis](https://www.ory.com/docs/polis) does only this job, and has no users of its own. Each connection to a customer has a client id and a secret, which go into an `OidcProvider`. The issuer is the same for all: the address of Polis. It needs [keys for the ID token](https://www.ory.com/docs/polis/deploy/env-variables) (`OPENID_PRIVATE_KEY` and `OPENID_PUBLIC_KEY`), and the ID token has [`email`, `firstName` and `lastName`](https://www.ory.com/docs/polis/sso-flow). Look at `profile.raw` for the place where the groups arrive.
 
 ## Next steps
 

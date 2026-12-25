@@ -5,6 +5,7 @@ export type { OAuthErrorType } from "./errors";
 // Core types
 export type {
   NormalizedProfile,
+  ProviderAccountPolicy,
   IdentityProvider,
   ConfigurableProvider,
   AuthorizationUrlArgs,

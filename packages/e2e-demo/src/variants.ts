@@ -74,6 +74,8 @@ export interface LoginPolicyOverrides {
   lockout?: NonNullable<AuthWfCtx["lockout"]>;
   sessionPolicy?: NonNullable<AuthWfCtx["sessionPolicy"]>;
   mfaPolicy?: NonNullable<AuthWfCtx["mfaPolicy"]>;
+  /** Offer a passkey at the end of the sign-in (`resolvePasskeyOffer`). */
+  passkeyOffer?: boolean;
   /**
    * Demo-only geo-anomaly policy read by `DemoAuthWorkflow.resolveRiskStepUp`
    * — when `enabled`, the override compares the request's CloudFront viewer
@@ -377,6 +379,18 @@ export const LOGIN_VARIANTS: Record<string, LoginVariant> = {
   "mfa-enroll-optional-fast-resend": {
     authOpts: { mfa: { pincodeResendTimeoutMs: 1000 } },
     mfaCtx: { mfaMode: "optional", availableMfaTransports: ["sms", "email", "totp"] },
+  },
+  // ── Passkeys (PK-*) ──
+  // The passkey button is on every login form whose variant does not set its own
+  // `alternateCredentials`; Manage MFA offers a passkey without a variant.
+  // Here: a passkey as the second factor after the password.
+  "passkey-mfa": {
+    mfaCtx: { mfaMode: "optional", availableMfaTransports: ["passkey", "totp"] },
+  },
+  // The offer to add one at the end of a password sign-in.
+  "passkey-offer": {
+    policy: { passkeyOffer: true },
+    mfaCtx: { mfaMode: "disabled" },
   },
   // ── Lockout posture (resolveLockout) — WF-LOGIN-LOCKOUT-* ──
   // MFA disabled so the bad-login path is pure credentials → lock trip, and a

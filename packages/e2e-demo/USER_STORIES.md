@@ -106,6 +106,8 @@ Login variants:
 | `mfa-enroll-required-totp`        | Required MFA enrolment with single TOTP transport          |
 | `mfa-enroll-optional-full`        | Optional enrolment skip and method-switch coverage         |
 | `mfa-enroll-optional-fast-resend` | Enrol-confirm resend cooldown coverage                     |
+| `passkey-mfa`                     | A passkey as the second factor after the password          |
+| `passkey-offer`                   | The offer to add a passkey after a sign-in                 |
 
 Recovery variants:
 
@@ -270,6 +272,26 @@ Variants: `recovery-magic-link` / `recovery-choice` (`resolveRecoveryDeliveryMod
 | ML-RECOVERY-04 | P1   | `recovery-magic-link` | The emailed link opens the password form in the SPA | Reset completes                                                                |
 
 ---
+
+### Passkeys
+
+The button is on every login form whose variant has no `alternateCredentials` of its own, and Manage MFA offers a passkey without a variant. The relying party is the host of `PUBLIC_URL` (`localhost`). Spec: `test-e2e/passkeys.spec.ts`, with the virtual authenticator of Chromium.
+
+| ID    | Tier | Variant         | Story                                               | Assertions                                                                   |
+| ----- | ---- | --------------- | --------------------------------------------------- | ---------------------------------------------------------------------------- |
+| PK-01 | P0   | default         | Add one under Manage MFA, sign in with the button   | Row on the account; `passkey-added` alert with the name; session of the user |
+| PK-02 | P1   | default         | The form to add one has no submit button            | Enter in the name sends nothing                                              |
+| PK-03 | P0   | default         | Sign in by the autofill of the user name            | Session without a press                                                      |
+| PK-04 | P0   | `passkey-mfa`   | Second factor after the password                    | `PasskeyCheckForm`, then a session                                           |
+| PK-05 | P0   | `mfa-totp`      | The only factor is a passkey, the policy has it not | Asked all the same                                                           |
+| PK-06 | P0   | `passkey-offer` | The offer adds one                                  | Not made again                                                               |
+| PK-07 | P1   | `passkey-offer` | "Not now"                                           | Session; this browser is not asked again                                     |
+| PK-08 | P0   | default         | A removed passkey                                   | One text, a new challenge each time, the password still works                |
+| PK-09 | P1   | default         | A refused passkey from the autofill                 | One text; the autofill waits again; the password still works                 |
+| PK-10 | P0   | default         | The user cancels the dialog                         | No error, nothing sent, typed name kept; the next press signs in             |
+| PK-11 | P0   | default         | A recorded answer is sent again                     | No session, in its own run and in another                                    |
+| PK-12 | P0   | default         | An answer without user verification                 | Refused with the one text                                                    |
+| PK-13 | P1   | default         | Two passkeys on one account, one device holds one   | "This device already has a passkey"; each signs in                           |
 
 ## 6. Invite Flow Stories
 

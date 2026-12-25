@@ -145,6 +145,17 @@ export const AUTHORITY_METADATA_KEYS = [
   "authzClientId",
 ] as const satisfies readonly (keyof CredentialMetadata)[];
 
+/**
+ * What an OAuth grant adds to the metadata without need: a column typed by hand
+ * may have no field for it, and would refuse the whole row.
+ */
+const GRANT_METADATA_KEYS = [
+  "scope",
+  "authzClientName",
+  "authzClientHost",
+] as const satisfies readonly (keyof CredentialMetadata)[];
+type GrantMetadataKey = (typeof GRANT_METADATA_KEYS)[number];
+
 /** Resolved credential-metadata column of a credential model (see {@link getAoothCredentialMetadataSpec}). */
 export interface AoothCredentialMetadataSpec {
   /** The `@aooth.auth.metadata` + `@db.json` field, or `undefined`. */
@@ -241,9 +252,9 @@ export class CredentialStoreAtscriptDb<
   private readonly warn: (message: string) => void;
   private readonly clock: Clock;
   private warnedDroppedMetadata = false;
-  /** `false`: the metadata column is typed without `scope`, and would refuse it. */
-  private readonly keepsScope: boolean;
-  private warnedDroppedScope = false;
+  /** The metadata column is typed without these, and would refuse them. */
+  private readonly unkeptKeys: readonly GrantMetadataKey[];
+  private warnedUnkeptKeys = false;
 
   constructor(opts: CredentialStoreAtscriptDbOptions<TPayload>) {
     this.table = opts.table;
@@ -267,22 +278,28 @@ export class CredentialStoreAtscriptDb<
       );
     }
     const props = (opts.table.type as StructuralAnnotatedType | undefined)?.type?.props;
-    this.keepsScope =
-      this.metadataField === undefined || mayHoldKey(props?.get(this.metadataField), "scope");
+    const column = this.metadataField === undefined ? undefined : props?.get(this.metadataField);
+    this.unkeptKeys = GRANT_METADATA_KEYS.filter((key) => !mayHoldKey(column, key));
   }
 
   /**
    * No metadata column: refuse a state whose metadata carries per-token
    * authority (fail closed); drop the rest with a one-time warning. A column
-   * typed without `scope` keeps the rest: that one is dropped, with a warning.
+   * typed without one of {@link GRANT_METADATA_KEYS} keeps the rest: that one is
+   * dropped, with a warning.
    */
   private checkMetadata(state: CredentialState): void {
     if (state.metadata === undefined) return;
     if (this.metadataField !== undefined) {
-      if (this.keepsScope || state.metadata.scope === undefined || this.warnedDroppedScope) return;
-      this.warnedDroppedScope = true;
+      const { metadata } = state;
+      if (this.warnedUnkeptKeys || !this.unkeptKeys.some((k) => metadata[k] !== undefined)) return;
+      this.warnedUnkeptKeys = true;
       this.warn(
-        `The metadata column "${this.metadataField}" of the credential model has no field "scope", so the scope of an OAuth grant is not kept: useAuth().getAuthContext()?.scope is undefined for such a token. Build the column's type on AoothCredentialMetadataBase, or add \`scope?: string\` to it.`,
+        `The metadata column "${this.metadataField}" of the credential model has no field ${this.unkeptKeys
+          .map((k) => `"${k}"`)
+          .join(
+            ", ",
+          )}, so what an OAuth grant writes there is not kept: useAuth().getAuthContext()?.scope and the client's name in the list of sessions need these fields. Build the column's type on AoothCredentialMetadataBase, or add them to it, each as an optional string.`,
       );
       return;
     }
@@ -314,7 +331,7 @@ export class CredentialStoreAtscriptDb<
     this.checkMetadata(state);
     const expiresAt = typeof ttl === "number" ? this.clock.now() + ttl : state.expiresAt;
     await this.table.insertOne(
-      stateToRow(state, id, expiresAt, this.metadataField, this.keepsScope),
+      stateToRow(state, id, expiresAt, this.metadataField, this.unkeptKeys),
     );
   }
 
@@ -351,7 +368,7 @@ export class CredentialStoreAtscriptDb<
     // unknown (or concurrently revoked) token stays absent — the memory/Redis
     // stores' no-op, without reading the row first.
     await this.table.replaceOne(
-      stateToRow(state, token, state.expiresAt, this.metadataField, this.keepsScope),
+      stateToRow(state, token, state.expiresAt, this.metadataField, this.unkeptKeys),
     );
     return token;
   }
@@ -435,7 +452,7 @@ function stateToRow<TPayload extends object>(
   token: string,
   expiresAt: number,
   metadataField: string | undefined,
-  keepsScope: boolean,
+  unkeptKeys: readonly GrantMetadataKey[],
 ): AuthCredentialRow<TPayload> {
   const row = {
     ...credentialPayloadOf<TPayload>(state),
@@ -451,9 +468,9 @@ function stateToRow<TPayload extends object>(
     lastSeenAt: state.lastSeenAt,
   } as AuthCredentialRow<TPayload>;
   if (metadataField !== undefined && state.metadata !== undefined) {
-    const { scope, ...rest } = state.metadata;
-    (row as Record<string, unknown>)[metadataField] =
-      keepsScope || scope === undefined ? state.metadata : rest;
+    const metadata = { ...state.metadata };
+    for (const key of unkeptKeys) delete metadata[key];
+    (row as Record<string, unknown>)[metadataField] = metadata;
   }
   return row;
 }

@@ -103,10 +103,36 @@ describe("resolveUser — new account (branch 3)", () => {
   });
 });
 
+// WHY: a user name wins over the email column in `findByHandle`. A new account
+// named like the address of another one takes over its sign-in and its "forgot
+// password": the owner sets a password on the stranger's account.
+describe("resolveUser — a name by which somebody else can be found", () => {
+  const stranger = profile({ email: "ana@x.com", emailVerified: true });
+
+  it.each([
+    ["the default name", { emailMatch: "create-separate" }, stranger],
+    [
+      "a `usernameStrategy`",
+      { usernameStrategy: () => "ana@x.com" },
+      profile({ email: "other@x.com" }),
+    ],
+  ] satisfies [string, FederatedPolicy, NormalizedProfile][])(
+    "is not given to the new account (%s)",
+    async (_name, policy, from) => {
+      const ana = await users.createUser("ana", "Password123!", { email: "ana@x.com" });
+      const out = await svc(policy).resolveUser(from);
+      if (out.kind !== "created") throw new Error(`expected created, got ${out.kind}`);
+      expect((await users.getUser(out.userId)).username).toBe("google:sub-1");
+      expect((await users.findByHandle("ana@x.com"))?.id).toBe(ana.id);
+    },
+  );
+});
+
 describe("resolveUser — the app's fields of a new account", () => {
   // WHY: written afterwards, a table with a required column refused the account.
   it("are written with the account, also under the fallback username", async () => {
     await users.createUser("taken");
+    vi.spyOn(users, "findByHandle").mockResolvedValue(null); // taken after the look-up
     const create = vi.spyOn(users, "createUser");
     const prepare = vi.fn(() => ({ tenantId: "t1" }));
     const out = await svc({ usernameStrategy: () => "taken" }).resolveUser(profile(), { prepare });

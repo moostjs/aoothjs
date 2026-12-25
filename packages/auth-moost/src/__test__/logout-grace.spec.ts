@@ -1,4 +1,9 @@
-import { CredentialStoreJwt, CredentialStoreMemory, DenylistStoreMemory } from "@aooth/auth";
+import {
+  CredentialStoreJwt,
+  CredentialStoreMemory,
+  DenylistStoreMemory,
+  type SessionsEnded,
+} from "@aooth/auth";
 import { expect, it } from "vite-plus/test";
 
 import { prepareControllerApp } from "./controller-utils";
@@ -40,3 +45,26 @@ it.each(stores)(
     expect(late.setCookies.filter((c) => !/Max-Age=0/i.test(c))).toEqual([]);
   },
 );
+
+it.each(stores)("a logout tells onSessionsEnded which session ended — %s", async (_, store) => {
+  const ended: SessionsEnded[] = [];
+  const app = await prepareControllerApp({
+    cookie: { secure: false },
+    authOptions: {
+      store: store() as never,
+      refresh: { ttl: 600_000 },
+      onSessionsEnded: (event) => void ended.push(event),
+    },
+  });
+  const user = await app.users.createUser("alice", "Password123!");
+  await app.users.activateAccount(user.id);
+  const { accessToken } = await app.auth.issue(user.id, { sessionId: "here" });
+  await app.auth.issue(user.id, { sessionId: "elsewhere" });
+  const out = await app.request("/auth/logout", {
+    method: "POST",
+    json: {},
+    headers: { authorization: `Bearer ${accessToken}` },
+  });
+  expect(out.status).toBe(201);
+  expect(ended).toEqual([{ userId: user.id, sessionId: "here" }]);
+});

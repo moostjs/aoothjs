@@ -1,5 +1,5 @@
 ---
-description: Render the sign-in, sign-up, invite and recovery forms in Vue or React - the set-up, the four special fields, links from mails, and a page per flow.
+description: Render the sign-in, sign-up, invite and recovery forms in Vue or React - the set-up, the special fields, links from mails, and a page per flow.
 ---
 
 # Render the Forms
@@ -42,7 +42,14 @@ Everything that a form computes is then missing: "Code sent to a…@shop.example
 ```vue [Vue]
 <!-- src/ui/FlowPage.vue -->
 <script setup lang="ts">
-import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atscript/vue-aooth";
+import {
+  AsConsentArray,
+  AsCopy,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+} from "@atscript/vue-aooth";
 import { createDefaultTypes } from "@atscript/vue-form";
 import { AsWfForm, type WfFinished } from "@atscript/vue-wf";
 import { computed } from "vue";
@@ -50,7 +57,14 @@ import { useRoute, useRouter } from "vue-router";
 
 const { path = "/auth/trigger" } = defineProps<{ flow: string; path?: string }>();
 const types = createDefaultTypes();
-const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
+const components = {
+  AsConsentArray,
+  AsCopy,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+};
 
 const route = useRoute();
 const router = useRouter();
@@ -85,13 +99,27 @@ function finished(end: unknown) {
 
 ```tsx [React]
 // src/ui/flow-page.tsx
-import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atscript/react-aooth";
+import {
+  AsConsentArray,
+  AsCopy,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+} from "@atscript/react-aooth";
 import { createDefaultTypes } from "@atscript/react-form";
 import { AsWfForm, type WfFinished } from "@atscript/react-wf";
 import { useNavigate, useSearchParams } from "react-router";
 
 const types = createDefaultTypes();
-const components = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
+const components = {
+  AsConsentArray,
+  AsCopy,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+};
 
 export function FlowPage({ flow, path = "/auth/trigger" }: { flow: string; path?: string }) {
   const navigate = useNavigate();
@@ -132,7 +160,7 @@ export function FlowPage({ flow, path = "/auth/trigger" }: { flow: string; path?
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `flow`         | the id of the [flow](./workflows): `auth/login/flow`, `auth/recovery/flow`, `auth/signup/flow` or `auth/invite/start`                              |
 | `path`         | `/auth/trigger`. The two flows for signed-in users have [routes of their own](./workflows)                                                         |
-| `components`   | the four special fields, see below                                                                                                                 |
+| `components`   | the special fields, see below                                                                                                                      |
 | `navigate`     | your router, for the pages of your app. Addresses of other sites are opened by the browser                                                         |
 | `input`        | what the flow gets at the start. `authz` is needed for [signing in other apps](./authorization-server#set-up)                                      |
 | `initialToken` | the token `wfs` from a [link in a mail](#links)                                                                                                    |
@@ -149,14 +177,14 @@ If your app has [no cookies](./cookies#tokens-in-the-body), `finished` gets the 
 
 A form names the component of such a field as a text. The **key** in `components` must be exactly this text:
 
-| Key               | Shows                                                                                   | In                                                                                  |
-| ----------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `AsPasswordRules` | the [rules for a password](/user/policy), ticked off while the user types               | `SetPasswordForm`, `ChangePasswordForm`                                             |
-| `AsConsentArray`  | a box for each open [consent](./consents). Hidden when there is none                    | `SetPasswordForm`, `AskEmailForm`, `AskPhoneForm`, `TermsBumpForm`                  |
-| `AsQrCode`        | the QR code of the authenticator app, and the secret to type                            | `EnrollTotpQrForm`                                                                  |
-| `AsSsoProviders`  | the buttons ["Continue with Google"](./oauth). Hidden when there is none                | `LoginCredentialsForm`                                                              |
-| `AsPasskey`       | the button for a [passkey](./passkeys), if you use them                                 | `LoginCredentialsForm`, `PasskeyCheckForm`, `EnrollPasskeyForm`, `OfferPasskeyForm` |
-| `AsCopy`          | the list of new [recovery codes](./recovery-codes), if you use them, with a copy button | `SaveRecoveryCodesForm`                                                             |
+| Key               | Shows                                                                                                           | In                                                                                  |
+| ----------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `AsPasswordRules` | the [rules for a password](/user/policy), ticked off while the user types                                       | `SetPasswordForm`, `ChangePasswordForm`                                             |
+| `AsConsentArray`  | a box for each open [consent](./consents). Hidden when there is none                                            | `SetPasswordForm`, `AskEmailForm`, `AskPhoneForm`, `TermsBumpForm`                  |
+| `AsQrCode`        | the QR code of the authenticator app, and the secret to type                                                    | `EnrollTotpQrForm`                                                                  |
+| `AsPasskey`       | the button for a [passkey](./passkeys). Hidden on the login form when passkeys are off, or the browser has none | `LoginCredentialsForm`, `PasskeyCheckForm`, `EnrollPasskeyForm`, `OfferPasskeyForm` |
+| `AsSsoProviders`  | the buttons ["Continue with Google"](./oauth). Hidden when there is none                                        | `LoginCredentialsForm`                                                              |
+| `AsCopy`          | the list of new [recovery codes](./recovery-codes), with a copy button                                          | `SaveRecoveryCodesForm`                                                             |
 
 If a key is missing, the user gets an ordinary field instead, which is of no use here. Each of these forms can appear during a sign-in, so use the same list on every page, also on the [callback page](./oauth-callback).
 

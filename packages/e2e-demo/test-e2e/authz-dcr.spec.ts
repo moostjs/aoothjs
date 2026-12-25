@@ -232,6 +232,22 @@ test("AUTHZ-DCR-01: full connector flow — discovery → register → consent n
     headers: { authorization: `Bearer ${rotated.access_token}` },
   });
   expect(mcpAfterRefresh.status()).toBe(200);
+
+  // 10. The list of sessions names the connector and the host that got the code.
+  const list = await request.get(`${origin}/auth/sessions?kind=mcp-session`, {
+    headers: { authorization: `Bearer ${rotated.access_token}` },
+  });
+  expect(list.status()).toBe(200);
+  expect(((await list.json()) as Array<{ current: boolean }>).find((s) => s.current)).toMatchObject(
+    {
+      kind: "mcp-session",
+      metadata: {
+        authzClientId: clientId,
+        authzClientName: CONNECTOR_NAME,
+        authzClientHost: new URL(redirectUri).host,
+      },
+    },
+  );
 });
 
 test("AUTHZ-DCR-02: symmetry + resource negatives — missing client_id is 401; mismatched resource is invalid_target", async ({

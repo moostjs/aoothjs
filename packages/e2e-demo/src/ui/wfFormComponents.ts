@@ -1,4 +1,10 @@
-import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atscript/vue-aooth";
+import {
+  AsConsentArray,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+} from "@atscript/vue-aooth";
 
 // The custom carrier-form renderers the bundled `AuthWorkflow` forms reference
 // via `@ui.form.component '<Name>'`, registered on every `<AsWfForm :components>`
@@ -8,7 +14,14 @@ import { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders } from "@atsc
 // the OAuth-callback bridge must register the identical set — hence one source.
 //
 // - AsConsentArray   → WithInlineConsentForm.consents   (self-hides when none pending)
+// - AsPasskey        → LoginCredentialsForm, PasskeyCheckForm, EnrollPasskeyForm, OfferPasskeyForm
 // - AsPasswordRules  → SetPasswordForm.passwordRules    (live policy fulfillment)
 // - AsQrCode         → EnrollConfirmForm.qrCode          (TOTP otpauth:// QR)
 // - AsSsoProviders   → LoginCredentialsForm.ssoProvider  (one-click SSO picker)
-export const wfFormComponents = { AsConsentArray, AsPasswordRules, AsQrCode, AsSsoProviders };
+export const wfFormComponents = {
+  AsConsentArray,
+  AsPasskey,
+  AsPasswordRules,
+  AsQrCode,
+  AsSsoProviders,
+};

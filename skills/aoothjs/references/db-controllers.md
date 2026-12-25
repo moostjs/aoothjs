@@ -83,7 +83,7 @@ No scope or `{}`: everything. `null`: nothing. Own keys must be registered ([sco
 - **`$with` and `checkRefs` add up the rights on all ARBAC controllers of the related table.** Next to a second, wider controller use `with`.
 - Nested writes are a `403` until the relation is in `nestedWrites` (by path, `"lines.product"`); the model needs `@db.depth.limit`.
 - **With `nestedWrites` the rules of the related table do not count.** Through a to-one or many-to-many relation the caller can overwrite any row there. List these only for roles that may edit all of them.
-- `filter` and `check` do not look at foreign keys: use `checkRefs: ["customerId"]` or `true`. Every writing role of the user must have it. Without a controller or a right to `query` on the target every value is refused.
+- `filter` and `check` do not look at foreign keys: use `checkRefs: ["customerId"]` or `true`. Every writing role of the user must have it. Without a controller or a right to `query` on the target every value is refused. An update that sends the stored value again passes, if the user can read that field of the row.
 - A scope `filter` may use related rows: `{ customer: { $some: { region: "North" } } }`; for writes only with transactions.
 
 ## Controls

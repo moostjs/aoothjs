@@ -1,4 +1,10 @@
-import { allowTableAction, allowTableRead, allowTableWrite, defineRole } from "@aooth/arbac";
+import {
+  allowTableAction,
+  allowTableOps,
+  allowTableRead,
+  allowTableWrite,
+  defineRole,
+} from "@aooth/arbac";
 import type { TArbacRole } from "@aooth/arbac-core";
 import { DbSpace } from "@atscript/db";
 import { BetterSqlite3Driver, SqliteAdapter } from "@atscript/db-sqlite";
@@ -52,6 +58,27 @@ const ROLES = [
         allowTableAction("wr-docs", "customInsert", {
           scope: () => ({ ...TENANT_A, ...(extra as ArbacDbScope) }),
         }),
+        allowTableRead("wr-users", { scope: () => TENANT_A }),
+      )
+      .build(),
+  ),
+  // `checkRefs` and a read grant on the docs: everything, one hidden field, fewer rows, none.
+  ...(
+    [
+      ["reads", {}],
+      ["reads-no-owner", { projection: { ownerId: 0 } }],
+      ["reads-drafts", { filter: { ...TENANT_A.filter, status: "draft" } }],
+      ["reads-nothing", undefined],
+    ] as const
+  ).map(([id, read]) =>
+    defineRole<object, ArbacDbScope>()
+      .id(id)
+      .use(
+        // (`allowTableWrite` would grant an unlimited read, too)
+        allowTableOps("wr-docs", ["insert", "update", "replace"], {
+          scope: () => ({ ...TENANT_A, checkRefs: ["ownerId"] }),
+        }),
+        ...(read ? [allowTableRead("wr-docs", { scope: () => ({ ...TENANT_A, ...read }) })] : []),
         allowTableRead("wr-users", { scope: () => TENANT_A }),
       )
       .build(),
@@ -221,11 +248,76 @@ describe("checkRefs — update", () => {
 
   it("bulk PATCH: one out-of-scope reference rejects the batch", async () => {
     const res = await send("PATCH", "/wr-docs", [
-      { id: 1, title: "t1" },
-      { id: 3, ownerId: 2 },
+      { id: 3, title: "t1" },
+      { id: 1, ownerId: 2 },
     ]);
     expect(res.status).toBe(403);
-    expect(await doc(1)).toMatchObject({ title: "a1" });
+    expect(await doc(3)).toMatchObject({ title: "a2" });
+  });
+});
+
+describe("checkRefs — a reference that stays as it is stored", () => {
+  // Doc 3 is in the caller's scope and points to a user the caller cannot read.
+  const same = { id: 3, title: "renamed", tenant: "a", ownerId: 2 };
+
+  beforeEach(() => boot(["reads"]));
+
+  it("PATCH and PUT that repeat it pass", async () => {
+    for (const method of ["PATCH", "PUT"]) {
+      await reseed();
+      expect((await send(method, "/wr-docs", same)).status, method).toBeLessThan(300);
+      expect(await doc(3), method).toMatchObject({ title: "renamed", ownerId: 2 });
+    }
+  });
+
+  it("another unreadable or missing one is refused, a readable one passes", async () => {
+    for (const method of ["PATCH", "PUT"]) {
+      const res = await send(method, "/wr-docs", { ...same, ownerId: 99 });
+      expect(res.status, method).toBe(403);
+      expect(res.body.message, method).toBe(OUT);
+    }
+    expect((await send("PATCH", "/wr-docs", { ...same, ownerId: 1 })).status).toBeLessThan(300);
+  });
+
+  it("the stored value of another row does not count", async () => {
+    // 2 is stored on doc 3, not on doc 1.
+    const res = await send("PATCH", "/wr-docs", [
+      { id: 3, ownerId: 2 },
+      { id: 1, ownerId: 2 },
+    ]);
+    expect(res.status).toBe(403);
+    expect(await doc(1)).toMatchObject({ ownerId: 1 });
+  });
+
+  it("a batch passes when every row keeps its own or names a readable one", async () => {
+    const res = await send("PATCH", "/wr-docs", [
+      { id: 3, ownerId: 2 },
+      { id: 1, ownerId: 3 },
+    ]);
+    expect(res.status).toBeLessThan(300);
+    expect(await doc(1)).toMatchObject({ ownerId: 3 });
+  });
+
+  it("an insert has nothing stored", async () => {
+    expect((await send("POST", "/wr-docs", { ...same, id: 10 })).status).toBe(403);
+  });
+
+  it("a caller without a read grant on users may repeat it, too", async () => {
+    await boot(["no-users-grant"]);
+    expect((await send("PATCH", "/wr-docs", same)).status).toBeLessThan(300);
+    expect((await send("PATCH", "/wr-docs", { ...same, ownerId: 1 })).status).toBe(403);
+  });
+
+  it("a hidden value answers a right guess like a wrong one", async () => {
+    // Hidden by the field, by the row, and without any read grant on the docs.
+    for (const role of ["reads-no-owner", "reads-drafts", "reads-nothing"]) {
+      await boot([role]);
+      for (const ownerId of [2, 99]) {
+        const res = await send("PATCH", "/wr-docs", { id: 3, ownerId });
+        expect(res.status, `${role} ${ownerId}`).toBe(403);
+        expect(res.body.message, `${role} ${ownerId}`).toBe(OUT);
+      }
+    }
   });
 });
 
@@ -254,7 +346,7 @@ describe("checkRefs — configuration and union", () => {
 
   it("no ARBAC controller registered for the target → 403", async () => {
     await boot(["by-field"], [OrphanDocsController]);
-    const res = await send("PATCH", "/wr-docs-orphan", { id: 1, ownerId: 1 });
+    const res = await send("PATCH", "/wr-docs-orphan", { id: 1, ownerId: 3 });
     expect(res.status).toBe(403);
     expect(res.body.message).toBe(OUT);
   });

@@ -78,6 +78,16 @@ export interface CredentialMetadata {
    */
   authzClientId?: string;
   /**
+   * Name of that client as the user read it on the consent screen; absent when
+   * it has none. UNTRUSTED for a client that registered itself: any text of its
+   * own choice. Show it as text, marked as an app and next to
+   * {@link authzClientHost}, never in the place of a device. A client renamed or
+   * deleted later keeps it here.
+   */
+  authzClientName?: string;
+  /** Host of the `redirect_uri` the grant was delivered to: the identity the name cannot fake. */
+  authzClientHost?: string;
+  /**
    * The scope the authorization server granted ({@link AuthContextBase.scope}).
    * Written by its token endpoint, carried across rotation like all metadata.
    */
@@ -228,6 +238,20 @@ export interface EnrichedSession extends SessionInfo {
  * `metadata.ip`). Plugged in via `listSessions(userId, { enrich })`.
  */
 export type SessionEnricher = (s: SessionInfo) => EnrichedSession | Promise<EnrichedSession>;
+
+/**
+ * What `AuthCredentialOptions.onSessionsEnded` is told: which sessions of
+ * `userId` ended. Plain data, so an app of several instances can pass it on.
+ *
+ * - `sessionId`: this one.
+ * - `keptSessionId`: all but this one.
+ * - neither: all.
+ */
+export interface SessionsEnded {
+  userId: string;
+  sessionId?: string;
+  keptSessionId?: string;
+}
 
 /**
  * Result of issuing a credential or refreshing it.

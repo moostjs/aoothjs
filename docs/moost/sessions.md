@@ -118,6 +118,27 @@ A repeated `?kind=a&kind=b` counts only the first one.
 It ends the tokens of **every** kind, also those that the page does not show, so scripts and connected apps of the user stop working. [How to keep them](/auth/api-tokens#list-and-end-them).
 :::
 
+A token of [another app](./authorization-server) says in `metadata` whose it is:
+
+```json
+{
+  "sessionId": "01a2ab91-…",
+  "kind": "mcp-session",
+  "metadata": {
+    "authzClientId": "5d0c…",
+    "authzClientName": "My Assistant",
+    "authzClientHost": "assistant.example",
+    "scope": "orders:read"
+  }
+}
+```
+
+The name and the host are those of the moment when the user agreed. A later change, or a deleted registration, does not change them. An app without a `client_id`, such as your [command line tool](./authz-cli), has neither.
+
+::: warning The name can be any text
+An app that registers itself chooses its name, and `Chrome on macOS` is a name too. Mark such an entry as a connected app, by its `kind` or `authzClientId`, and show the host next to the name. The host cannot be faked: the user's code was sent there.
+:::
+
 ## Names for device and place {#device-names}
 
 Turn the raw text into names with a class of your own, and [put it in place of](https://moost.org/moost/di/provide-inject#replace-a-class) `SessionEnricherProvider`:
@@ -143,6 +164,10 @@ app.setReplaceRegistry(createReplaceRegistry([SessionEnricherProvider, DeviceNam
 Do this before `app.init()`; a further call adds to the pairs that are [there already](./setup). `humanizeUserAgent()` gives a text such as `Chrome on macOS`. The fields are `device`, `browser`, `os`, `location` and `geo`. The method may be `async`.
 
 The sign-in records what `resolveIssueMetadata()` of your [sign-in class](./flow-setup) returns. Override it to store less, or a `label`.
+
+## Close live pages {#live-pages}
+
+A page with an event stream or a WebSocket stays connected when its session ends. The option [`onSessionsEnded`](/auth/sessions#sessions-ended) of `AuthCredential` tells you when to close it: after a sign-out, a `DELETE` of this page, a changed or reset password, a disconnected provider account, or a sign-in that ends other sessions. Changing or removing the second factor ends no session.
 
 ## Your own routes {#your-own-routes}
 
