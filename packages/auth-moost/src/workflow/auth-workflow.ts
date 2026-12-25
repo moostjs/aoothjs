@@ -8181,7 +8181,12 @@ export class AuthWorkflow {
       },
     });
     // `denied` is a genuine terminal — no account to proceed into / signup refused.
-    if (outcome.kind === "denied") return this.finishOAuth(ctx, "denied");
+    if (outcome.kind === "denied") {
+      return this.finishOAuth(
+        ctx,
+        outcome.reason === "signup-disabled" ? "denied" : outcome.reason,
+      );
+    }
     // `needs-link` — a verified profile whose email matches an EXISTING local
     // account (default `require-interactive-link` policy). Don't silently merge:
     // stash the candidate + verified profile and divert to the `prove-control`
