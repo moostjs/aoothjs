@@ -702,8 +702,12 @@ export class AuthCredential<TPayload extends object = object> {
 
   // ── Token ↔ store key (`tokens.hashAtRest`) ──
 
-  /** The store key a token's row lives under: its SHA-256 when hashing, else the token. */
+  /**
+   * The store key a token's row lives under: its SHA-256 when hashing, else the
+   * token. What is no text (a JSON body can hold anything) is no token: `""`.
+   */
   private keyOf(token: string): string {
+    if (typeof token !== "string") return "";
     return this.hashAtRest ? fingerprint(token) : token;
   }
 
@@ -740,6 +744,7 @@ export class AuthCredential<TPayload extends object = object> {
   private mayBeLegacyKey(token: string): boolean {
     return (
       this.hashAtRest === "migrate" &&
+      typeof token === "string" &&
       !HASHED_KEY.test(token) &&
       !/\s/.test(token) &&
       this.isLegacyToken(token)

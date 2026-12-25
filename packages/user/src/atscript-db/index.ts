@@ -1,7 +1,7 @@
 import { UserAuthError } from "../errors";
 import { UserStore, type WithCasOptions } from "../store/user-store";
 import type { UserCredentials, UserStoreUpdate } from "../types";
-import { dropNullFields, setAtPath } from "../utils";
+import { areTexts, dropNullFields, setAtPath } from "../utils";
 import { getAoothUserHandleSpec } from "./handle-spec";
 
 export { type AoothUserHandleSpec, getAoothUserHandleSpec } from "./handle-spec";
@@ -120,6 +120,7 @@ export class UsersStoreAtscriptDb<
   }
 
   async exists(handle: string): Promise<boolean> {
+    if (!areTexts(handle)) return false;
     const count = await this.table.count({ filter: { username: handle } });
     return count > 0;
   }
@@ -128,6 +129,7 @@ export class UsersStoreAtscriptDb<
   private async findRow(
     filter: Record<string, unknown>,
   ): Promise<(UserCredentials & TUserCustom) | null> {
+    if (!areTexts(...Object.values(filter))) return null;
     const row = await this.table.findOne({ filter });
     return row && fromRow(row);
   }
@@ -162,6 +164,7 @@ export class UsersStoreAtscriptDb<
   }
 
   async update(id: string, update: UserStoreUpdate): Promise<boolean> {
+    if (!areTexts(id)) return false;
     const patch: Record<string, unknown> = { id };
 
     if (update.set) {
@@ -198,6 +201,7 @@ export class UsersStoreAtscriptDb<
   }
 
   async delete(id: string, opts?: { expectedVersion?: number }): Promise<boolean> {
+    if (!areTexts(id)) return false;
     const filter: Record<string, unknown> = { id };
     if (opts?.expectedVersion !== undefined) filter.version = opts.expectedVersion;
     const result = await this.table.deleteMany(filter);

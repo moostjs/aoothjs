@@ -136,9 +136,14 @@ export function pruneMetaByVisibility(
           : fieldMeta;
     } else if (isPathWritable(path, vis)) {
       // Writable-but-unreadable: keep the descriptor as write-only. Reads
-      // still never surface it (the read projection stands); filter/sort are
-      // off so it can't be probed.
-      fields[path] = { ...fieldMeta, writeOnly: true, filterable: false, sortable: false };
+      // still never surface it (the read projection stands); everything that
+      // reads the value is off, so it can't be probed.
+      const entry = { ...fieldMeta, writeOnly: true as const, filterable: false, sortable: false };
+      delete entry.groupable;
+      delete entry.bucketable;
+      delete entry.numeric;
+      delete entry.geo;
+      fields[path] = entry;
     }
   }
 

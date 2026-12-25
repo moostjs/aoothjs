@@ -28,8 +28,8 @@ export interface AuthWorkflowOpts {
    * they may actually delegate. If ARBAC is unreachable the list is used
    * verbatim (still a CLOSED whitelist, never fail-open).
    *
-   * Leave unset to keep the legacy behaviour (NO whitelist — any role can be
-   * assigned). When unset, `getAvailableRoles` is not overridden, and
+   * An empty list lets nobody assign a role. Left unset there is NO whitelist:
+   * any role can be assigned. When unset, `getAvailableRoles` is not overridden, and
    * `allowAnyInviteRole` is not set, a one-time warning fires the first time
    * the admin invite flow runs.
    */
@@ -263,7 +263,7 @@ export interface AuthWorkflowOpts {
 export interface ResolvedAuthWorkflowOpts {
   autoLoginOnInvite: boolean;
   autoLoginOnRecover: boolean;
-  invitableRoles: string[];
+  invitableRoles: string[] | undefined;
   allowAnyInviteRole: boolean;
   inviteDelivery: "outlet-email" | "deliver" | "return-link";
   inviteLinkUrl?: (token: string, info: { userId?: string }) => string;

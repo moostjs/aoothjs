@@ -41,6 +41,20 @@ describe("FederatedIdentityStoreAtscriptDb — integration against real SQLite",
     driver.close();
   });
 
+  // WHY: in a filter an object is a condition, and would match the rows of other users.
+  it("a key that is no text finds nothing", async () => {
+    await store.link({ provider: "google", subject: "s1", userId: "ana" });
+    for (const key of [{ $ne: "zz" }, ["ana"], undefined] as unknown as string[]) {
+      expect(await store.find("google", key)).toBeNull();
+      expect(await store.listForUser(key)).toEqual([]);
+      expect(await store.unlink("google", key)).toBe(false);
+      await store.touchLogin("google", key);
+      expect(await store.deleteAllForUser(key)).toBe(0);
+    }
+    expect(await store.listForUser("ana")).toMatchObject([{ subject: "s1" }]);
+    expect((await store.find("google", "s1"))?.lastLoginAt).toBeUndefined();
+  });
+
   it("link + find round-trips through SQLite (id minted, linkedAt from clock, snapshot persisted)", async () => {
     now = 7_000;
     const linked = await store.link({

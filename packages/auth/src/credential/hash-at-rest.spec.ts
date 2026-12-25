@@ -156,6 +156,21 @@ describe("tokens.hashAtRest", () => {
     expect(ctx?.sessionId).toBeTruthy();
   });
 
+  // WHY: a token from a JSON body can be anything; hashing it threw a plain TypeError (a 500).
+  it.each([true, "migrate", false] as const)(
+    "a token that is no text is no token (hashAtRest: %s)",
+    async (hashAtRest) => {
+      const { auth } = setup(hashAtRest);
+      const { accessToken } = await auth.issue("u1");
+      for (const token of [{ $ne: "" }, [accessToken], undefined, 5] as unknown as string[]) {
+        expect(await auth.validate(token)).toBeNull();
+        await expect(auth.refresh(token)).rejects.toBeInstanceOf(AuthError);
+        await auth.revoke(token);
+      }
+      expect((await auth.validate(accessToken))?.userId).toBe("u1");
+    },
+  );
+
   it("uses tokens.generate and refuses stores that cannot key rows", async () => {
     const { auth } = setup();
     const custom = new AuthCredential({

@@ -79,6 +79,13 @@ describe("generateSecureRandom", () => {
 });
 
 describe("deepMerge", () => {
+  it("a `__proto__` key of a JSON body does not reach Object.prototype", () => {
+    const target = { address: { city: "x" } };
+    deepMerge(target, JSON.parse('{"address":{"__proto__":{"isAdmin":true},"city":"y"}}'));
+    expect(({} as { isAdmin?: boolean }).isAdmin).toBeUndefined();
+    expect(target).toEqual({ address: { city: "y" } });
+  });
+
   it("should merge flat objects", () => {
     const target = { a: 1, b: 2 };
     deepMerge(target, { b: 3, c: 4 });

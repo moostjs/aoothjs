@@ -327,7 +327,15 @@ describe("pruneMetaByVisibility — writeOnly stamping", () => {
   }
 
   it("keeps a writable-but-unreadable field as writeOnly instead of pruning it", () => {
-    const out = pruneMetaByVisibility(usersMeta(), visW(new Set(["password"])));
+    const meta = usersMeta();
+    // WHY: a UI offers what the flags say, and each of these reads the hidden value.
+    Object.assign(meta.fields["password.hash"], {
+      groupable: true,
+      bucketable: true,
+      numeric: true,
+      geo: true,
+    });
+    const out = pruneMetaByVisibility(meta, visW(new Set(["password"])));
     expect(out.fields["password.hash"]).toEqual({
       sortable: false,
       filterable: false,

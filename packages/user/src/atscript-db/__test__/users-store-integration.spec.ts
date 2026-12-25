@@ -38,6 +38,24 @@ describe("UsersStoreAtscriptDb — integration against real SQLite", () => {
     return created.id;
   }
 
+  // WHY: a JSON body can hold `{ "$ne": "" }` where a name or an id is expected. In a
+  // filter it is a condition: it signed in a user nobody named and deleted all accounts.
+  it.each([{ $ne: "zz" }, { $regex: "." }, ["ana"], null, undefined, 0] as unknown as string[])(
+    "a key that is no text finds no account: %j",
+    async (key) => {
+      const { id } = await users.createUser("ana", "Password1");
+      await users.activateAccount(id);
+      expect(await store.exists(key)).toBe(false);
+      expect(await store.findById(key)).toBeNull();
+      expect(await store.findByHandle(key)).toBeNull();
+      expect(await store.findByIdentifier(key)).toBeNull();
+      await expect(users.login(key, "Password1")).rejects.toMatchObject({ type: "NOT_FOUND" });
+      expect(await store.update(key, { set: { username: "eve" } })).toBe(false);
+      expect(await store.delete(key)).toBe(false);
+      expect((await store.findById(id))?.username).toBe("ana");
+    },
+  );
+
   it("reads unset optional paths back as absent, not null", async () => {
     const id = await legacyInvite("legacy@x.test");
     for (const user of [
