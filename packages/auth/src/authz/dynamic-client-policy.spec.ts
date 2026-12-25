@@ -164,6 +164,22 @@ describe("DynamicClientPolicy", () => {
     expect(r2.tokenPolicy.payload!.a).toBe(1);
   });
 
+  it("grants a refresh token only to a client registered for it", async () => {
+    // WHY: RFC 7591 — the registered grant types are what the client may use.
+    const tokenPolicy = { ttl: 1_000, refresh: { ttl: 9_000 } };
+    for (const [grantTypes, refresh] of [
+      [["authorization_code"], undefined],
+      [["authorization_code", "refresh_token"], { ttl: 9_000 }],
+    ] as const) {
+      const { client, policy } = await setup({ grantTypes: [...grantTypes] }, { tokenPolicy });
+      const r = await policy.resolveClient({
+        clientId: client.clientId,
+        redirectUri: BASE.redirectUris[0],
+      });
+      expect(r.tokenPolicy).toEqual({ ttl: 1_000, ...(refresh && { refresh }) });
+    }
+  });
+
   it("a redeemed code stamps lastUsedAt; opening /auth/authorize does not", async () => {
     // WHY: anybody may open the page. Counted as a use, a script kept its
     // registrations for ever and filled the cap.

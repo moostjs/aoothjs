@@ -14,7 +14,9 @@ export interface DynamicClientPolicyOptions {
   /**
    * What a dynamic-client grant mints. Default: a `dynamic-session` access
    * token with a 30-day TTL. Override to re-label or scope connector tokens
-   * (e.g. `{ kind: "mcp-session", ttl: 30 * 24 * 60 * 60_000 }`).
+   * (e.g. `{ kind: "mcp-session", ttl: 30 * 24 * 60 * 60_000 }`). Its `refresh`
+   * counts only for a client registered with the grant type `refresh_token`
+   * (one that names no grant types is).
    */
   tokenPolicy?: TokenPolicy;
   /**
@@ -79,11 +81,13 @@ export class DynamicClientPolicy implements ClientRedirectPolicy {
       );
     }
     const scope = this.grantScope(client, args.scope);
+    const tokenPolicy = structuredClone(this.tokenPolicy);
+    if (!client.grantTypes.includes("refresh_token")) delete tokenPolicy.refresh;
     return {
       clientId: client.clientId,
       redirectUri: args.redirectUri,
       accessToken: true,
-      tokenPolicy: structuredClone(this.tokenPolicy),
+      tokenPolicy,
       ...(client.clientName !== undefined && { clientName: client.clientName }),
       ...(scope !== undefined && { scope }),
     };
