@@ -913,7 +913,7 @@ export class UserService<T extends object = object> {
     const totp = attempt.user.mfa.methods.find((m) => m.name === "totp" && m.confirmed);
     if (!totp) return this.failAttempt(id, attempt, "MFA_INVALID");
 
-    const matchedCounter = verifyTotpCode(totp.value, code, config);
+    const matchedCounter = this.matchTotp(totp.value, code, config);
     // Replay guard: a code whose HOTP counter is `<= lastUsedWindow` was already
     // consumed in this or an earlier window. Fall through to the same wrong-code
     // path so we don't leak "replay" vs "wrong" to an attacker.
@@ -973,7 +973,7 @@ export class UserService<T extends object = object> {
     await this.store.withCas(id, (user) => {
       const totp = user.mfa.methods.find((m) => m.name === "totp" && !m.confirmed);
       if (!totp) throw new UserAuthError("MFA_NOT_CONFIGURED");
-      if (verifyTotpCode(totp.value, code, config) === null) throw new UserAuthError("MFA_INVALID");
+      if (this.matchTotp(totp.value, code, config) === null) throw new UserAuthError("MFA_INVALID");
       const methods = user.mfa.methods.map((m) => (m === totp ? { ...m, confirmed: true } : m));
       return { set: { mfa: { methods }, ...droppedByFirstFactor(user, methods) } };
     });
@@ -1261,6 +1261,11 @@ export class UserService<T extends object = object> {
   }
 
   // ---- private helpers ----
+
+  /** `verifyTotpCode` at the time of the service's clock, unless `config` brings its own. */
+  private matchTotp(secret: string, code: string, config?: TotpConfig): number | null {
+    return verifyTotpCode(secret, code, { ...config, clock: config?.clock ?? this.config.clock });
+  }
 
   /**
    * Whether `password` is the one of `user`. An empty one never is, also when

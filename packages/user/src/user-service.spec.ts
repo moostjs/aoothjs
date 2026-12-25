@@ -1703,6 +1703,21 @@ describe("UserService", () => {
     });
   });
 
+  // WHY: the clock of the service (1970 here) is every "now" it reads; a test
+  // of an app moves that one, and the codes of its users have to follow.
+  it("checks TOTP codes at the time of its clock; one given per call wins", async () => {
+    const secret = generateTotpSecret();
+    const { id } = await createActiveUser(svc, "alice", "Password1");
+    await svc.addMfaMethod(id, { name: "totp", confirmed: false, value: secret });
+    const at = (time: number) => generateTotpCode(secret, { clock: () => time });
+    await svc.verifyTotpSetupCode(id, at(now));
+    await svc.verifyMfa(id, at(now));
+    now += 60_000;
+    await svc.verifyMfa(id, at(now), { window: 0 });
+    const later = now + 600_000;
+    await svc.verifyMfa(id, at(later), { clock: () => later });
+  });
+
   describe("getPasswordHasher", () => {
     it("should return the hasher instance", () => {
       expect(svc.getPasswordHasher()).toBeDefined();

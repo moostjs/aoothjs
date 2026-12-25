@@ -354,6 +354,6 @@ export interface TotpConfig {
   digits?: number;
   /** Verification window — number of steps to check on each side (default 1) */
   window?: number;
-  /** Injectable clock for testability */
+  /** Injectable clock for testability. Default: `Date.now`; in `UserService`, its own `clock`. */
   clock?: () => number;
 }
