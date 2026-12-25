@@ -34,6 +34,43 @@ import { type Clock, defaultClock } from "../utils/clock";
  * `@db.json` schema would reject — and (de)serialized at this boundary.
  */
 
+/** One write in so many also deletes expired rows, the first of a process among them. */
+const SWEEP_EVERY = 100;
+/** At most so many rows per sweep (more than are written between two): no long lock. */
+const SWEEP_LIMIT = 500;
+
+interface SweepableTable {
+  findMany?(query: { filter: object; controls?: object }): Promise<object[]>;
+  deleteMany?(filter: Record<string, unknown>): Promise<unknown>;
+}
+
+/** Deletes the rows nobody came back for, a few with every {@link SWEEP_EVERY}th write. */
+class ExpiredRowSweeper {
+  private writes = 0;
+
+  constructor(
+    private readonly table: SweepableTable,
+    private readonly pk: string,
+  ) {}
+
+  /** Call after a write. Never throws: the write is done. */
+  async afterWrite(now: number): Promise<void> {
+    if (this.writes++ % SWEEP_EVERY !== 0) return;
+    if (!this.table.findMany || !this.table.deleteMany) return;
+    try {
+      const expired = await this.table.findMany({
+        filter: { expiresAt: { $lte: now } },
+        controls: { $select: [this.pk], $limit: SWEEP_LIMIT },
+      });
+      if (expired.length === 0) return;
+      const ids = expired.map((row) => (row as Record<string, unknown>)[this.pk]);
+      await this.table.deleteMany({ [this.pk]: { $in: ids } });
+    } catch {
+      /* the next sweep tries again */
+    }
+  }
+}
+
 // ── PendingAuthorizationStore ───────────────────────────────────────────────
 
 /** Persisted row — mirrors `AoothPendingAuthorization` (`pending-authorization.as`). */
@@ -68,6 +105,12 @@ export interface PendingAuthorizationTable {
   insertOne(row: PendingAuthorizationRow): Promise<{ insertedId: unknown }>;
   findOne(query: { filter: Record<string, unknown> }): Promise<PendingAuthorizationRow | null>;
   deleteOne(idOrPk: unknown): Promise<{ deletedCount: number }>;
+  /** With `deleteMany`: expired rows are deleted along the way. Without them, by the app. */
+  findMany?(query: {
+    filter: Record<string, unknown>;
+    controls?: Record<string, unknown>;
+  }): Promise<PendingAuthorizationRow[]>;
+  deleteMany?(filter: Record<string, unknown>): Promise<unknown>;
 }
 
 export interface PendingAuthorizationStoreAtscriptDbOptions {
@@ -82,9 +125,12 @@ export interface PendingAuthorizationStoreAtscriptDbOptions {
  * Durable {@link PendingAuthorizationStore}. `create` inserts a row keyed by a
  * fresh opaque `handle`; `get` rejects (and lazily evicts) a past-expiry row;
  * `delete` drops it once consumed. PK is `handle`, so reads/deletes are O(1).
+ * Rows nobody comes back for are deleted along the way, up to 500 with every
+ * 100th `create`.
  */
 export class PendingAuthorizationStoreAtscriptDb extends PendingAuthorizationStore {
   private readonly table: PendingAuthorizationTable;
+  private readonly sweeper: ExpiredRowSweeper;
   private readonly clock: Clock;
   private readonly ttlMs: number;
 
@@ -93,6 +139,7 @@ export class PendingAuthorizationStoreAtscriptDb extends PendingAuthorizationSto
     this.table = opts.table;
     this.clock = opts.clock ?? defaultClock;
     this.ttlMs = opts.ttlMs ?? DEFAULT_PENDING_TTL_MS;
+    this.sweeper = new ExpiredRowSweeper(opts.table, "handle");
   }
 
   async create(rec: NewPendingAuthorization): Promise<{ handle: string; expiresAt: number }> {
@@ -117,6 +164,7 @@ export class PendingAuthorizationStoreAtscriptDb extends PendingAuthorizationSto
       ...(rec.accessToken !== undefined && { accessToken: rec.accessToken }),
       ...(rec.audience !== undefined && { audience: rec.audience }),
     });
+    await this.sweeper.afterWrite(now);
     return { handle, expiresAt };
   }
 
@@ -186,6 +234,12 @@ export interface AuthCodeTable {
   insertOne(row: AuthCodeRow): Promise<{ insertedId: unknown }>;
   findOne(query: { filter: Record<string, unknown> }): Promise<AuthCodeRow | null>;
   deleteOne(idOrPk: unknown): Promise<{ deletedCount: number }>;
+  /** With `deleteMany`: expired rows are deleted along the way. Without them, by the app. */
+  findMany?(query: {
+    filter: Record<string, unknown>;
+    controls?: Record<string, unknown>;
+  }): Promise<AuthCodeRow[]>;
+  deleteMany?(filter: Record<string, unknown>): Promise<unknown>;
 }
 
 export interface AuthCodeStoreAtscriptDbOptions {
@@ -204,9 +258,11 @@ export interface AuthCodeStoreAtscriptDbOptions {
  * delete is exactly what the winner returns; a concurrent double-redeem or a
  * back-button replay loses the race and gets `null`. (The delete is the claim,
  * so no version column is needed — `deleteOne(PK)` is atomic per the DB engine.)
+ * Codes nobody redeemed are deleted along the way, up to 500 with every 100th `mint`.
  */
 export class AuthCodeStoreAtscriptDb extends AuthCodeStore {
   private readonly table: AuthCodeTable;
+  private readonly sweeper: ExpiredRowSweeper;
   private readonly clock: Clock;
   private readonly ttlMs: number;
 
@@ -215,17 +271,19 @@ export class AuthCodeStoreAtscriptDb extends AuthCodeStore {
     this.table = opts.table;
     this.clock = opts.clock ?? defaultClock;
     this.ttlMs = opts.ttlMs ?? DEFAULT_CODE_TTL_MS;
+    this.sweeper = new ExpiredRowSweeper(opts.table, "code");
   }
 
   async mint(rec: NewAuthCode): Promise<{ code: string }> {
     const code = randomUUID();
+    const now = this.clock.now();
     await this.table.insertOne({
       code,
       userId: rec.userId,
       codeChallenge: rec.codeChallenge,
       redirectUri: rec.redirectUri,
       tokenPolicy: JSON.stringify(rec.tokenPolicy),
-      expiresAt: this.clock.now() + this.ttlMs,
+      expiresAt: now + this.ttlMs,
       ...(rec.clientId !== undefined && { clientId: rec.clientId }),
       ...(rec.scope !== undefined && { scope: rec.scope }),
       ...(rec.resource !== undefined && { resource: rec.resource }),
@@ -234,6 +292,7 @@ export class AuthCodeStoreAtscriptDb extends AuthCodeStore {
       ...(rec.accessToken !== undefined && { accessToken: rec.accessToken }),
       ...(rec.audience !== undefined && { audience: rec.audience }),
     });
+    await this.sweeper.afterWrite(now);
     return { code };
   }
 
