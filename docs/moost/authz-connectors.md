@@ -66,6 +66,7 @@ export class ShopAuthorizeController extends AuthorizeController {
 1. In the common set-up, use `connectorPolicy` as the policy, and register `ShopAuthorizeController` instead of `AuthorizeController`.
 2. Add `AoothDynamicClient` to the list of `syncSchema()`, [with all your models in one call](./authz-tokens#stores).
 3. Add the [discovery documents](./authz-discovery). Without them no connector finds your server.
+4. Is your MCP server on another origin than `getIssuer()`? Add its address in [`ownResources()`](./authz-tokens#own-resources). Connectors get a token only for your own servers.
 
 ::: warning Set `PUBLIC_ORIGIN`, never read it from the request
 The documents are cached. If the address came from the `Host` header, a stranger could put their own server into them.

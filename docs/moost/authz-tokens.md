@@ -131,11 +131,11 @@ With refresh tokens, keep the `ttl` of the access token short: it is the time th
 
 Until the policy has accepted the app and its address, `/auth/authorize` answers `400` with a short text, and does not say what was wrong. After that, errors go back to the app, in the address:
 
-| `error`           | When                                              |
-| ----------------- | ------------------------------------------------- |
-| `invalid_request` | no `response_type=code`, or no PKCE with `S256`   |
-| `invalid_target`  | `resource` twice, or longer than 2,000 characters |
-| `access_denied`   | the user clicked "Deny"                           |
+| `error`           | When                                                |
+| ----------------- | --------------------------------------------------- |
+| `invalid_request` | no `response_type=code`, or no PKCE with `S256`     |
+| `invalid_target`  | `resource` is [not yours](#resource), or came twice |
+| `access_denied`   | the user clicked "Deny"                             |
 
 `/auth/token` answers `{ "error": "…" }`, as OAuth wants it, without the [codes](./error-codes) of your other routes:
 
@@ -145,14 +145,42 @@ Until the policy has accepted the app and its address, `/auth/authorize` answers
 | `401`  | `invalid_client`         | unknown app, wrong secret, another app's code, no `client_id`, or one for the code of a command line tool                            |
 | `400`  | `invalid_request`        | a field is missing or is no text, or there is nothing to give                                                                        |
 | `400`  | `unsupported_grant_type` | another `grant_type`                                                                                                                 |
-| `400`  | `invalid_target`         | `resource` is not the one from `/auth/authorize`                                                                                     |
+| `400`  | `invalid_target`         | `resource` is [not yours](#resource), or not the one from `/auth/authorize`                                                          |
 | `500`  | `server_error`           | an ID token is due, and there is no signer; or your store of codes lost `reservation`                                                |
 
 An app throws its tokens away on `invalid_grant` and `invalid_client`. So a database that is down is never one of them, but a `500`: the app can try again. The [rate limit](./rate-limit-bundled) answers `429 RATE_LIMITED`.
 
 ## The parameter `resource` {#resource}
 
-Connectors name the MCP server that they want a token for. Aooth keeps the value, and refuses `/auth/token` when it differs there. It does not limit the token to this server. If several servers share one table of sessions, a token works on all of them: check its [kind and scope](./authz-connector-access).
+Connectors name the MCP server that they want a token for. **Aooth gives a token only for a server of yours.** Else a stranger could set up an MCP server that names your app as its sign-in: the user sees your real consent screen, and the connector then hands your token to the stranger.
+
+| `resource`                                                                 | Answer                                   |
+| -------------------------------------------------------------------------- | ---------------------------------------- |
+| missing or empty                                                           | a token: older connectors do not send it |
+| the origin of your `getIssuer()`, with any path                            | a token                                  |
+| an address from `ownResources()`, or below it                              | a token                                  |
+| any other server, another port, `http` instead of `https`                  | `invalid_target`                         |
+| no address, longer than 2,000 characters, twice, with a user name or a `#` | `invalid_target`                         |
+| at `/auth/token`, for a code: not the text from `/auth/authorize`          | `invalid_target`                         |
+| any, while the server knows neither `getIssuer()` nor `ownResources()`     | `invalid_target`                         |
+
+The rule is the same at `/auth/authorize` and for both grants of `/auth/token`. A refused refresh does not use up the refresh token. Your server logs each refused address, with the method to override.
+
+### Your API has another address {#own-resources}
+
+Your sign-in is at `https://auth.shop.example`, and the MCP server at `https://api.shop.example/mcp`? Then say so in your [controller](./authz-connectors#set-it-up):
+
+```ts
+protected override ownResources() {
+  return [...super.ownResources(), "https://api.shop.example"];
+}
+```
+
+An address covers itself and all that is below it. `https://apps.example/shop` covers `/shop/mcp`, and not `/shop-two`. The list replaces the default. So if other people's apps run on the same origin as yours, leave `super` out, and return only your own path.
+
+### What it does not do
+
+The token is not limited to the server in `resource`. If several of your servers share one table of sessions, a token works on all of them: check its [kind and scope](./authz-connector-access).
 
 ## Next steps
 

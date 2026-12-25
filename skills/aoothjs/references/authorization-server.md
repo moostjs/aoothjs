@@ -113,6 +113,7 @@ export class ShopAuthorizeController extends AuthorizeController {
 }
 ```
 
+- **`resource` must be yours** (the MCP server that the connector wants a token for): the origin of `getIssuer()` with any path, else `invalid_target`. MCP server on another origin: `protected override ownResources() { return [...super.ownResources(), "https://api.shop.example"]; }`; each address covers all below it. Without this check a stranger's MCP server gets tokens of your app.
 - `POST /auth/register` is open to everybody. A registration alone opens nothing. `maxClients` is 1000: when it is full, new apps are refused.
 - An app can register: 5 addresses of 512 characters (`https`, or loopback with any port), name of 128, scope of 256, methods `none` or `client_secret_post`. Its name is text of a stranger; the host is what counts. Show **all** hosts.
 - Refresh tokens are opt-in: `refresh.ttl` (30 d) is a fixed end, a refresh does not move it. The last token gets the same pair again for `graceMs` (30 s); after that a second use ends the connection. `/auth/refresh` refuses these tokens.
@@ -285,8 +286,8 @@ export class ShopAuthorizeController extends AuthorizeController {
 
 ## Errors of `/auth/token`
 
-`{ "error": "…" }`: `invalid_grant` (`400`: code or refresh token unknown, used, expired, ended, of another app; account not active; for a code also: account locked with `lockAccount()`), `invalid_client` (`401`: wrong secret, or a `client_id` for the code of a command line tool), `invalid_request`, `unsupported_grant_type`, `invalid_target` (another `resource`), `server_error` (`500`: no signer, or a store of codes without `reservation`). A code is used up at the first try. `/auth/authorize` answers `400` without a reason until the policy has accepted the app.
+`{ "error": "…" }`: `invalid_grant` (`400`: code or refresh token unknown, used, expired, ended, of another app; account not active; for a code also: account locked with `lockAccount()`), `invalid_client` (`401`: wrong secret, or a `client_id` for the code of a command line tool), `invalid_request`, `unsupported_grant_type`, `invalid_target` (`resource` is not yours, or another one than at `/auth/authorize`), `server_error` (`500`: no signer, or a store of codes without `reservation`). A code is used up at the first try. `/auth/authorize` answers `400` without a reason until the policy has accepted the app.
 
-`resource` is kept and compared, but does not limit the token to that server: check `kind` and scope.
+A token is not limited to the server in `resource`: it works on all that share the sessions. Check `kind` and scope.
 
 Docs: https://aooth.moost.org/moost/authorization-server · https://aooth.moost.org/moost/authz-connectors · https://aooth.moost.org/moost/authz-tokens · https://aooth.moost.org/api/auth-authz

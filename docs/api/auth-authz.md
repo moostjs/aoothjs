@@ -401,9 +401,12 @@ function tokenPolicyToIssueOptions(
   clientId: string | undefined,
   scope?: string,
 ): IssueOptions;
+function isResourceBelow(resource: unknown, addresses: readonly string[]): boolean;
 ```
 
 `tokenPolicyToIssueOptions()` turns a policy into the options of [`auth.issue()`](./auth#issueoptions-tpayload), for a `/token` route of your own. It writes the client into the token as `metadata.authzClientId`, `authzClientName` and `authzClientHost`, and the granted scope. Pass `sessionId: await auth.reservedSession(policy.reservation)` too, and refuse the code when that is `undefined`, before and after `issue()`: then the user has signed out everywhere meanwhile. In a refresh, compare the client in the `guard` of [`auth.refresh()`](./auth#authcredential-tpayload-extends-object-object), or one app can use the refresh token of another.
+
+`isResourceBelow()` tells whether the parameter `resource` names [one of your servers](/moost/authz-tokens#resource): one of `addresses`, or an address below it. In a route of your own, refuse any other with `invalid_target`. Else a foreign server can get tokens of your app.
 
 ## Errors
 
@@ -423,7 +426,7 @@ class AuthorizeError extends Error {
 | `invalid_client`      | the client is unknown, or its secret is wrong                                     |
 | `unauthorized_client` | the client may not do this                                                        |
 | `invalid_grant`       | the code or refresh token is unknown, used, expired, or belongs to another client |
-| `invalid_target`      | `resource` differs from the first request, or came twice                          |
+| `invalid_target`      | `resource` is not yours, differs from the first request, or came twice            |
 | `access_denied`       | the user has refused                                                              |
 | `server_error`        | something else failed                                                             |
 

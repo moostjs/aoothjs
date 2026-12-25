@@ -83,6 +83,9 @@ export {
   type WwwAuthenticateBearerChallengeOptions,
 } from "./resource-metadata";
 
+// RFC 8707: is the server that a client wants a token for one of ours?
+export { isResourceBelow } from "./resource-indicator";
+
 // In-flight authorization store (abstract + in-memory reference impl).
 export {
   DEFAULT_PENDING_TTL_MS,

@@ -10,6 +10,7 @@ import {
   type ClientRedirectPolicy,
   type DynamicClientRegistration,
   type IdTokenSigner,
+  isResourceBelow,
   NoopOidcClaimsResolver,
   type OidcClaimsResolver,
   type PendingAuthorizationStore,
@@ -228,6 +229,20 @@ export class AuthorizeController {
     return undefined;
   }
 
+  /**
+   * The addresses that a client may name as `resource` (RFC 8707): the servers
+   * that take the tokens of this app. Each covers itself and all below it
+   * (`isResourceBelow`). Any other `resource` is refused with
+   * `invalid_target`: a foreign server that names this app as its sign-in would
+   * get a token that works here. Default: the origin of {@link getIssuer}.
+   * **Override** when your API has another address, or when other apps share the
+   * origin.
+   */
+  protected ownResources(): string[] {
+    const issuer = this.getIssuer();
+    return issuer ? [new URL(issuer).origin] : [];
+  }
+
   @Get("authorize")
   @Public()
   async authorize(
@@ -271,17 +286,13 @@ export class AuthorizeController {
     if (responseType !== "code" || !codeChallenge || codeChallengeMethod !== "S256") {
       return this.redirectError(resolved.redirectUri, "invalid_request", state);
     }
-    // RFC 8707: presence alone never errors — the single value is RECORDED on
-    // the grant (consistency-checked at /token, no audience enforcement in v1,
-    // OAUTH.md R4). Multiple values and oversized values are rejected rather
-    // than silently truncated — `@Query` resolves only the FIRST occurrence of
-    // a repeated param, so multiplicity is probed on the raw search params; a
-    // future audience-enforcement pass must never enforce a partial record.
-    if (resource !== undefined) {
-      const repeated = useUrlParams(current()).params().getAll("resource").length > 1;
-      if (repeated || resource.length > 2000) {
-        return this.redirectError(resolved.redirectUri, "invalid_target", state);
-      }
+    // RFC 8707: one `resource`, and one of ours. `@Query` gives the FIRST of
+    // several, so they are counted on the raw params.
+    if (
+      useUrlParams(current()).params().getAll("resource").length > 1 ||
+      this.refusesResource(resource)
+    ) {
+      return this.redirectError(resolved.redirectUri, "invalid_target", state);
     }
 
     // 3. Mint the browser-binding secret (AUTH-SERVER.md §6). It is recorded on
@@ -300,7 +311,7 @@ export class AuthorizeController {
       redirectUri: resolved.redirectUri,
       codeChallenge,
       ...(state !== undefined && { clientState: state }),
-      ...(resource !== undefined && { resource }),
+      ...(resource && { resource }),
       ...(resolved.scope !== undefined && { scope: resolved.scope }),
       ...(nonce !== undefined && { nonce }),
       ...(resolved.idToken !== undefined && { idToken: resolved.idToken }),
@@ -405,18 +416,11 @@ export class AuthorizeController {
       return { error: "invalid_client" };
     }
 
-    // RFC 8707 consistency (OAUTH.md R4): when BOTH legs carry `resource`, they
-    // must match; one-sided presence is accepted (the recorded value stays on
-    // the grant for a future audience-enforcement pass). Multi-valued is
-    // rejected like at /authorize.
-    if (Array.isArray(body.resource)) {
-      res.status = 400;
-      return { error: "invalid_target" };
-    }
+    // RFC 8707: one of ours, as at /authorize, and the same when both name one.
+    const { resource } = body;
     if (
-      row.resource !== undefined &&
-      body.resource !== undefined &&
-      row.resource !== body.resource
+      this.refusesResource(resource) ||
+      (resource && row.resource !== undefined && resource !== row.resource)
     ) {
       res.status = 400;
       return { error: "invalid_target" };
@@ -537,6 +541,10 @@ export class AuthorizeController {
       res.status = 401;
       return { error: "invalid_client" };
     }
+    if (this.refusesResource(body.resource)) {
+      res.status = 400;
+      return { error: "invalid_target" };
+    }
 
     let issued: RefreshResult;
     let scope: string | undefined;
@@ -563,6 +571,24 @@ export class AuthorizeController {
       ...(scope !== undefined && { scope }),
       userId: issued.userId,
     };
+  }
+
+  /**
+   * Whether `resource` names a server that is not ours ({@link ownResources}).
+   * An empty parameter counts as missing (RFC 6749 3.1), and names nobody.
+   */
+  private refusesResource(resource: unknown): boolean {
+    if (!resource) return false;
+    const own = this.ownResources();
+    if (isResourceBelow(resource, own)) return false;
+    const refused = `Refused a token for the resource ${JSON.stringify(resource).slice(0, 200)}: `;
+    useLogger("aooth:auth", current()).warn(
+      refused +
+        (own.length > 0
+          ? `it is not below ${own.join(", ")}. If it is yours, add it in \`ownResources()\` of the AuthorizeController.`
+          : "no address is known to be yours. Override `getIssuer()` of the AuthorizeController, or `ownResources()`."),
+    );
+    return true;
   }
 
   /**

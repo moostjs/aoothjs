@@ -31,6 +31,7 @@ import {
   Inherit,
   Inject,
   Moost,
+  type TConsoleBase,
 } from "moost";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Wooks } from "wooks";
@@ -90,11 +91,22 @@ function makeRequester(http: MoostHttp): Harness["request"] {
   };
 }
 
-async function buildApp(): Promise<Harness> {
+@Inherit()
+@Controller("auth")
+class IssuerController extends AuthorizeController {
+  protected override getIssuer(): string | undefined {
+    return "https://shop.example/auth";
+  }
+}
+
+async function buildApp(
+  controller: typeof AuthorizeController = IssuerController,
+  logger?: TConsoleBase,
+): Promise<Harness> {
   (getMoostInfact() as unknown as { _cleanup?: () => void })._cleanup?.();
 
   const moost = new Moost();
-  const http = moost.adapter(new MoostHttp(createHttpApp(undefined, new Wooks())));
+  const http = moost.adapter(new MoostHttp(createHttpApp(undefined, new Wooks({ logger }))));
 
   const auth = new AuthCredential({
     store: new CredentialStoreMemory(),
@@ -115,7 +127,7 @@ async function buildApp(): Promise<Harness> {
   );
   moost.applyGlobalInterceptors(authGuardInterceptor({ cookie: { secure: false } }));
   // biome-ignore lint/suspicious/noExplicitAny: registerControllers' prefixed-tuple shape.
-  moost.registerControllers(AuthorizeController);
+  moost.registerControllers(controller);
   await moost.init();
 
   return { request: makeRequester(http), auth, pending, codes };
@@ -207,20 +219,17 @@ describe("AuthorizeController GET /auth/authorize", () => {
     expect(new URL(res.location!).searchParams.get("error")).toBe("invalid_request");
   });
 
-  it("records a single RFC 8707 resource on the pending authorization (presence never errors)", async () => {
-    const res = await h.request(
-      `/auth/authorize?response_type=code&redirect_uri=${encodeURIComponent(LOOPBACK)}` +
-        `&code_challenge=chal&code_challenge_method=S256&resource=${encodeURIComponent("https://api.example/mcp")}`,
-    );
+  it("records a single RFC 8707 resource on the pending authorization", async () => {
+    const res = await authorizeFor(h, "https://shop.example/mcp");
     expect(res.status).toBe(302);
     const handle = new URLSearchParams(res.location!.split("?")[1]).get("authz")!;
-    expect((await h.pending.get(handle))?.resource).toBe("https://api.example/mcp");
+    expect((await h.pending.get(handle))?.resource).toBe("https://shop.example/mcp");
   });
 
   it("fails soft with invalid_target on a REPEATED resource param (never silently truncated)", async () => {
     const res = await h.request(
       `/auth/authorize?response_type=code&redirect_uri=${encodeURIComponent(LOOPBACK)}` +
-        `&code_challenge=chal&code_challenge_method=S256&resource=a&resource=b`,
+        `&code_challenge=chal&code_challenge_method=S256&resource=&resource=${encodeURIComponent("https://shop.example/mcp")}`,
     );
     expect(res.status).toBe(302);
     expect(new URL(res.location!).searchParams.get("error")).toBe("invalid_target");
@@ -234,6 +243,107 @@ describe("AuthorizeController GET /auth/authorize", () => {
     );
     expect(badRedirect.status).toBe(400);
     expect(badRedirect.body).toBe("invalid request");
+  });
+});
+
+const authorizeFor = (h: Harness, resource: string) =>
+  h.request(
+    `/auth/authorize?${new URLSearchParams({
+      response_type: "code",
+      redirect_uri: LOOPBACK,
+      code_challenge: "chal",
+      code_challenge_method: "S256",
+      resource,
+    }).toString()}`,
+  );
+
+const EVIL = "https://evil.example/mcp";
+const errorOf = (location: string | null) => new URL(location!).searchParams.get("error");
+const REFUSED = { status: 400, body: { error: "invalid_target" } };
+
+async function redeem(h: Harness, resource?: string, recorded?: string) {
+  const { code } = await mintApproved(h, {
+    userId: "u-1",
+    codeChallenge: pkce("v"),
+    redirectUri: LOOPBACK,
+    tokenPolicy: { kind: "cli-session", ttl: 60_000 },
+    ...(recorded && { resource: recorded }),
+  });
+  return h.request(
+    "/auth/token",
+    form({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: "v",
+      ...(resource !== undefined && { resource }),
+    }),
+  );
+}
+
+/** What the server logs when it refuses {@link EVIL}. */
+async function logged(controller: typeof AuthorizeController): Promise<string> {
+  const warn = vi.fn();
+  const logger = { ...console, info() {}, log() {}, debug() {}, warn } as TConsoleBase;
+  const h = await buildApp(controller, logger);
+  expect(errorOf((await authorizeFor(h, EVIL)).location)).toBe("invalid_target");
+  expect(warn).toHaveBeenCalledTimes(1);
+  return String(warn.mock.calls[0]);
+}
+
+// WHY: a foreign server can name us as its sign-in. The user sees our genuine
+// consent, and the client then hands OUR token to that server, which uses it here.
+describe("AuthorizeController: a token for another server (RFC 8707)", () => {
+  it("is refused at /authorize, before the user is asked", async () => {
+    const h = await buildApp();
+    const create = vi.spyOn(h.pending, "create");
+    for (const resource of [EVIL, "https://shop.example/mcp#x", "nonsense"]) {
+      expect(errorOf((await authorizeFor(h, resource)).location), resource).toBe("invalid_target");
+    }
+    expect(create).not.toHaveBeenCalled();
+    expect((await authorizeFor(h, "https://shop.example/any")).location).toMatch(/^\/login\?/);
+  });
+
+  it("is refused at /token too, when only that request names it", async () => {
+    const h = await buildApp();
+    expect(await redeem(h, EVIL)).toMatchObject(REFUSED);
+    expect(await h.auth.listSessions("u-1", { kind: "*" })).toEqual([]);
+    expect((await redeem(h, "https://shop.example/mcp")).status).toBe(200);
+  });
+
+  it("no resource, or an empty one, names nobody", async () => {
+    const h = await buildApp();
+    expect((await redeem(h)).status).toBe(200);
+    expect((await redeem(h, "")).status).toBe(200);
+    expect((await redeem(h, "", "https://shop.example/mcp")).status).toBe(200);
+    const res = await authorizeFor(h, "");
+    const handle = new URLSearchParams(res.location!.split("?")[1]).get("authz")!;
+    expect(await h.pending.get(handle)).not.toHaveProperty("resource");
+  });
+
+  it("ownResources() says what is ours", async () => {
+    @Inherit()
+    @Controller("auth")
+    class ApiElsewhere extends IssuerController {
+      protected override ownResources(): string[] {
+        return [...super.ownResources(), "https://api.example/shop"];
+      }
+    }
+    const h = await buildApp(ApiElsewhere);
+    for (const own of ["https://shop.example/mcp", "https://api.example/shop/mcp"]) {
+      expect((await authorizeFor(h, own)).location, own).toMatch(/^\/login\?/);
+    }
+    expect(errorOf((await authorizeFor(h, "https://api.example/two")).location)).toBe(
+      "invalid_target",
+    );
+  });
+
+  it("the server log says what was refused, and which method to override", async () => {
+    const foreign = await logged(IssuerController);
+    for (const part of [EVIL, "https://shop.example", "ownResources()"]) {
+      expect(foreign).toContain(part);
+    }
+    // Without an issuer nothing is known to be ours.
+    expect(await logged(AuthorizeController)).toContain("getIssuer()");
   });
 });
 
@@ -366,7 +476,7 @@ describe("AuthorizeController POST /auth/token", () => {
           userId: "u-1",
           codeChallenge: pkce(verifier),
           redirectUri: LOOPBACK,
-          resource: "https://api.example/mcp",
+          resource: "https://shop.example/mcp",
           tokenPolicy: { kind: "cli-session", ttl: 60_000 },
         })
       ).code;
@@ -378,7 +488,7 @@ describe("AuthorizeController POST /auth/token", () => {
         grant_type: "authorization_code",
         code: await mintWithResource("v1"),
         code_verifier: "v1",
-        resource: "https://other.example/mcp",
+        resource: "https://shop.example/other",
       }),
     );
     expect(mismatch.status).toBe(400);
@@ -391,7 +501,7 @@ describe("AuthorizeController POST /auth/token", () => {
         grant_type: "authorization_code",
         code: await mintWithResource("v2"),
         code_verifier: "v2",
-        resource: "https://api.example/mcp",
+        resource: "https://shop.example/mcp",
       }),
     );
     expect(match.status).toBe(200);
@@ -403,13 +513,14 @@ describe("AuthorizeController POST /auth/token", () => {
         grant_type: "authorization_code",
         code: await mintCode("v3"),
         code_verifier: "v3",
-        resource: "https://api.example/mcp",
+        resource: "https://shop.example/mcp",
       }),
     );
     expect(oneSided.status).toBe(200);
   });
 
   it("404s the RFC 8414 metadata + /register when neither an issuer nor DCR is wired", async () => {
+    h = await buildApp(AuthorizeController);
     const meta = await h.request("/auth/.well-known/oauth-authorization-server");
     expect(meta.status).toBe(404);
     const reg = await h.request("/auth/register", {
@@ -1004,7 +1115,7 @@ describe("AuthorizeController — MCP connectors (RFC 8414 + RFC 7591 + dynamic 
       `/auth/authorize?response_type=code&client_id=${client.clientId}` +
         `&redirect_uri=${encodeURIComponent(DYN_REDIRECT)}&state=cs` +
         `&code_challenge=chal&code_challenge_method=S256&scope=${encodeURIComponent("read admin")}` +
-        `&resource=${encodeURIComponent("https://api.example/mcp")}`,
+        `&resource=${encodeURIComponent("http://localhost/mcp")}`,
     );
     expect(res.status).toBe(302);
     expect(res.location).toMatch(/^\/login\?authz=/);
@@ -1012,7 +1123,7 @@ describe("AuthorizeController — MCP connectors (RFC 8414 + RFC 7591 + dynamic 
     const row = await h.pending.get(handle);
     expect(row?.clientId).toBe(client.clientId);
     expect(row?.clientName).toBe("Test Connector"); // consent display, snapshot here
-    expect(row?.resource).toBe("https://api.example/mcp");
+    expect(row?.resource).toBe("http://localhost/mcp");
     expect(row?.scope).toBe("read"); // requested ∩ allowedScopes ∩ registration
     expect(row?.tokenPolicy.kind).toBe("mcp-session");
   });
@@ -1049,7 +1160,7 @@ describe("AuthorizeController — MCP connectors (RFC 8414 + RFC 7591 + dynamic 
   it("redeems a dynamic code with client_id + verifier (+ matching resource) for a working mcp-session token", async () => {
     const client = await registerClient();
     const code = await mintDynamicCode(client, "ver-dyn", {
-      resource: "https://api.example/mcp",
+      resource: "http://localhost/mcp",
     });
     const res = await h.request(
       "/auth/token",
@@ -1058,7 +1169,7 @@ describe("AuthorizeController — MCP connectors (RFC 8414 + RFC 7591 + dynamic 
         code,
         code_verifier: "ver-dyn",
         client_id: client.clientId,
-        resource: "https://api.example/mcp",
+        resource: "http://localhost/mcp",
       }),
     );
     expect(res.status).toBe(200);
@@ -1426,6 +1537,26 @@ describe("AuthorizeController — refresh_token grant", () => {
     const replay = await refreshCall(strict.refresh_token!);
     expect(replay.status).toBe(400);
     expect((replay.body as { error: string }).error).toBe("invalid_grant");
+  });
+
+  it("a refresh for another server is refused, and the refresh token still works after it", async () => {
+    const client = await registerClient();
+    const { refresh_token } = await redeemCode(client, "v", await mintCode(client, "v"));
+    const refresh = (extra: Record<string, string>) =>
+      h.request(
+        "/auth/token",
+        form({
+          grant_type: "refresh_token",
+          refresh_token: refresh_token!,
+          client_id: client.clientId,
+          ...extra,
+        }),
+      );
+    expect(await refresh({ resource: "https://evil.example/mcp" })).toMatchObject({
+      status: 400,
+      body: { error: "invalid_target" },
+    });
+    expect((await refresh({ resource: "http://localhost/mcp" })).status).toBe(200);
   });
 
   it("client binding: another client's id ⇒ invalid_grant; unknown client ⇒ invalid_client; missing params rejected", async () => {
