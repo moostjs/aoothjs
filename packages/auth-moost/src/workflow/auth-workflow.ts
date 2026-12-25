@@ -953,9 +953,9 @@ export class AuthWorkflow {
    * login, federated (SSO) login, OR invite/signup/recovery auto-login. Fired
    * from the single `record-login` funnel, BEFORE `account.lastLogin` is stamped
    * and the session/code is delivered: a throw aborts the login, no session is
-   * issued, and the next sign-in is again the first one if this one was. `ctx.subject` is set; read
-   * `ctx.isFirstLogin` to distinguish the very first sign-in, `ctx.oauth` for
-   * federated context. Does NOT fire for the no-session "fresh-login" finalize
+   * issued, and the next sign-in is again the first one if this one was.
+   * `ctx.subject` is set; read `ctx.isFirstLogin` to distinguish the very first
+   * sign-in, `ctx.oauth` for federated context. Does NOT fire for the no-session "fresh-login" finalize
    * (where the user is redirected to sign in separately).
    */
   protected afterLogin(_ctx: AuthWfCtx): void | Promise<void> {
@@ -8612,7 +8612,7 @@ export class AuthWorkflow {
     },
     { break: (ctx) => !!ctx.aborted },
 
-    // Login funnel — stamp `account.lastLogin` + fire `afterLogin`, ONCE, for
+    // Login funnel — fire `afterLogin` + stamp `account.lastLogin`, ONCE, for
     // BOTH delivery modalities below (browser-session AND authz-code), since the
     // user has authenticated and cleared every guard by here. Stamp-at-
     // authenticated: an authz login that the user later DENIES at `authz-consent`
@@ -9038,7 +9038,7 @@ export class AuthWorkflow {
     { id: "signup-extra-step" }, // customer extension point
     { id: "after-signup" }, // afterSignup hook (account created + activated)
     { id: "auto-login-check" }, // still active, and no required factor to enrol first
-    { id: "record-login", condition: (ctx) => !!ctx.autoLogin }, // stamp lastLogin + afterLogin
+    { id: "record-login", condition: (ctx) => !!ctx.autoLogin }, // afterLogin + stamp lastLogin
     { id: "finalize-auto-login", condition: (ctx) => !!ctx.autoLogin },
   ])
   signupFlow(): void {}
