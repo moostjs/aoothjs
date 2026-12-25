@@ -56,6 +56,7 @@ export type {
   RateLimitRule,
   RateLimitRuleInput,
 } from "./rate-limit/rules";
+export { ipNetwork } from "./rate-limit/ip-network";
 export { RateLimitStoreMemory } from "./rate-limit/store";
 export type { RateLimitStore } from "./rate-limit/store";
 export { pickGoverning, RateLimiter } from "./rate-limit/rate-limiter";

@@ -59,7 +59,7 @@ export {
   type RateLimitKeyStrategy,
   type TRateLimitMeta,
 } from "./rate-limit/mate";
-export { RateLimiter, RateLimitStoreMemory } from "@aooth/auth";
+export { ipNetwork, RateLimiter, RateLimitStoreMemory } from "@aooth/auth";
 export type {
   RateLimitDecision,
   RateLimiterOptions,

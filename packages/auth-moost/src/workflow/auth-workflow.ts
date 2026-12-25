@@ -128,7 +128,7 @@ import {
 import { INVITE_OUTLET, setPendingInviteLink } from "./invite-outlet";
 import { MAGIC_LINK_OUTLET, MAGIC_LINK_STRATEGY } from "./magic-link-outlet";
 import { defaultPincodeKey, pincodeKeySlot } from "./pincode-key";
-import { enforceRateLimit, requestClientIp } from "../rate-limit/interceptor";
+import { enforceRateLimit, requestClientIp, requestClientNetwork } from "../rate-limit/interceptor";
 import { SEND_RATE_LIMIT, SEND_USER_RATE_LIMIT } from "../rate-limit/registry";
 import {
   AskEmailForm,
@@ -2429,7 +2429,7 @@ export class AuthWorkflow {
    */
   private counterKeys(prefix: string, target: string): { client: string; global: string } {
     return {
-      client: `${prefix}${target}:${sha256url(requestClientIp())}`,
+      client: `${prefix}${target}:${sha256url(requestClientNetwork())}`,
       global: `${prefix}${target}`,
     };
   }

@@ -1,4 +1,5 @@
 import {
+  ipNetwork,
   parseRateLimitRule,
   pickGoverning,
   RATE_LIMIT_MESSAGES,
@@ -64,8 +65,8 @@ export interface RateLimitInterceptorOptions {
    * Default key strategy for routes whose `@RateLimit` doesn't set one (the
    * bundled route policies included). Default: `'ip'`. Route policies only:
    * `aooth.send` and the one-time-code counters always key on the client IP
-   * the HTTP app resolves (`useRequest().getIp()`) — keep a custom key in
-   * agreement with it.
+   * the HTTP app resolves (`useRequest().getIp()`), the /64 of an IPv6 one
+   * (`ipNetwork`) — keep a custom key in agreement with it.
    */
   key?: RateLimitKeyStrategy;
   /**
@@ -356,7 +357,7 @@ async function resolveSubject(
     // misconfigured custom kind) — fall back to the per-IP budget rather
     // than lumping everyone into one bucket.
   }
-  return `ip:${requestClientIp(ctx)}`;
+  return `ip:${requestClientNetwork(ctx)}`;
 }
 
 let warnedTrustProxy = false;
@@ -373,8 +374,8 @@ function warnTrustProxyDeprecated(): void {
 
 /**
  * Internal: the client IP of the current HTTP event — the single source of
- * every client IP aooth keys on (rate limits, one-time-code failure buckets,
- * session metadata, device binding). The IP the HTTP app resolves
+ * every client IP aooth uses (session metadata, device binding, and by way of
+ * {@link requestClientNetwork} the rate limits and one-time-code counters). The IP the HTTP app resolves
  * (`useRequest().getIp()`, governed by the app's `trustProxy` /
  * `proxyHeaders`); with the deprecated `rateLimitInterceptors({ trustProxy:
  * true })` installed, wooks' one-hop resolution (`getIp({ trustProxy: true })`,
@@ -389,6 +390,11 @@ export function requestClientIp(ctx: EventContext | undefined = tryGetCurrent())
   } catch {
     return "";
   }
+}
+
+/** Internal: what per-IP limits and counters key on — the {@link ipNetwork} of {@link requestClientIp}. */
+export function requestClientNetwork(ctx?: EventContext): string {
+  return ipNetwork(requestClientIp(ctx));
 }
 
 /**
@@ -441,7 +447,7 @@ export async function enforceRateLimit(
   // A rule's own message, else the app-wide one (these policies declare no `message` option).
   const decision = await runtime.limiter.check(
     policy.id,
-    key ?? `ip:${requestClientIp(ctx)}`,
+    key ?? `ip:${requestClientNetwork(ctx)}`,
     rules,
     { defaultMessage: runtime.message },
   );
