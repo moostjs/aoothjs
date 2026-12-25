@@ -355,6 +355,24 @@ export interface AuthWfPasskeyState {
   offered?: "added" | "declined";
 }
 
+/** Recovery codes: one-time codes for a user who lost the second factor (`UserServiceConfig.recoveryCodes`). */
+export interface AuthWfRecoveryCodesState {
+  /** The account has unused codes, so the challenge can be answered with one. */
+  available?: boolean;
+  /** The user answers the challenge with a code, in place of `ctx.mfa.method`. */
+  use?: boolean;
+  /** Set once the run was proven with a code: how many are left. Read it in `afterLogin`. */
+  left?: number;
+  /** The user has been told that few are left. */
+  told?: boolean;
+  /** The new list on the form. Its hashes are written when the user has saved it; until then no code of it works. */
+  list?: string[];
+  /** The codes of the account when `list` was made: only these are replaced. */
+  replaces?: string;
+  /** This run has shown its list, or the account needs none. */
+  done?: boolean;
+}
+
 /** Device-trust policy (login). */
 export interface AuthWfDeviceTrustPolicy {
   enabled: boolean;
@@ -746,11 +764,15 @@ export interface AuthWfAddMfaState {
    */
   stepUpConfirmed?: boolean;
   /** The management action the user picked on the menu. */
-  action?: "add" | "replace" | "remove";
+  action?: "add" | "replace" | "remove" | "recovery-codes";
   /** The transport the chosen `action` applies to. */
   target?: MfaTransport;
   /** Set by `confirm-remove-mfa` so `finish-add-mfa` can report which factor was removed. */
   removed?: MfaTransport;
+  /** How many unused recovery codes the account has, for the menu; absent when they are off. */
+  recoveryCodes?: number;
+  /** The user has a new list of recovery codes (`action: "recovery-codes"`). */
+  recoveryCodesMade?: boolean;
   /**
    * The account's passkeys, for the menu: one Remove each. `manage-menu` reads
    * them anew each time.
@@ -880,7 +902,14 @@ export interface AuthWfPublicState {
     passkeys?: { id: string; name: string }[];
     /** The name of the passkey that `RemoveMfaConfirmForm` asks about. */
     removingPasskey?: string;
+    /** How many unused recovery codes the account has; absent when they are off. */
+    recoveryCodes?: number;
   };
+  /**
+   * Recovery codes: `available` on the forms of the challenge that offer them,
+   * `list` on the one that shows a new list, `left` after a sign-in with one.
+   */
+  recoveryCodes?: { available?: boolean; list?: string[]; left?: number };
   /**
    * The open passkey request, for the `AsPasskey` component: `add` →
    * `navigator.credentials.create()`, `login` → `navigator.credentials.get()`,
@@ -1036,6 +1065,7 @@ export interface AuthWfCtx {
   addMfa?: AuthWfAddMfaState; // [add-mfa] — also the flow discriminator
   oauth?: AuthWfOAuthState; // [oauth] — also the flow discriminator
   passkey?: AuthWfPasskeyState; // [login + add-mfa + invite]
+  recoveryCodes?: AuthWfRecoveryCodesState; // [login + add-mfa + invite]
   pendingLink?: AuthWfPendingLinkState; // [login — federated needs-link, gates the prove-control step]
   mfaPolicy?: AuthWfMfaPolicy; // [login + invite]
   adminForm?: AuthWfAdminFormPolicy; // [invite admin]

@@ -80,4 +80,7 @@ export interface AoothUserCredentials {
         createdAt: number.timestamp
         lastUsedAt?: number.timestamp
     }[]
+
+    // Hashes of the unused recovery codes: one-time codes for a user who lost the second factor
+    recoveryCodes?: string[]
 }

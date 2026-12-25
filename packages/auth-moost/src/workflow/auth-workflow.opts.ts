@@ -198,6 +198,14 @@ export interface AuthWorkflowOpts {
     /** The offer to add a passkey after a sign-in (`resolvePasskeyOffer`). */
     offerPasskey?: TAtscriptAnnotatedType;
 
+    // Recovery codes
+    /** A recovery code in place of the second factor. */
+    recoveryCode?: TAtscriptAnnotatedType;
+    /** The new codes, shown once. */
+    saveRecoveryCodes?: TAtscriptAnnotatedType;
+    /** Said at a sign-in with a code when few are left. */
+    recoveryCodesLeft?: TAtscriptAnnotatedType;
+
     // Manage-MFA (standalone authenticated flow)
     /** Manage-MFA menu (Add / Change / Remove) shown after step-up. */
     manageMfa?: TAtscriptAnnotatedType;
@@ -313,6 +321,9 @@ export interface ResolvedAuthWorkflowOpts {
     enrollConfirm: TAtscriptAnnotatedType;
     enrollPasskey: TAtscriptAnnotatedType;
     offerPasskey: TAtscriptAnnotatedType;
+    recoveryCode: TAtscriptAnnotatedType;
+    saveRecoveryCodes: TAtscriptAnnotatedType;
+    recoveryCodesLeft: TAtscriptAnnotatedType;
     manageMfa: TAtscriptAnnotatedType;
     removeMfaConfirm: TAtscriptAnnotatedType;
     passwordReauth: TAtscriptAnnotatedType;

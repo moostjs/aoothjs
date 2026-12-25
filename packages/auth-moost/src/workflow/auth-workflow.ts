@@ -32,8 +32,10 @@ import {
   type DeepPartial,
   type FederatedProfileSnapshot,
   generateMfaCode,
+  generateRecoveryCodes,
   generateTotpSecret,
   generateTotpUri,
+  hashRecoveryCode,
   maskEmail,
   maskPhone,
   MAX_PASSKEYS,
@@ -162,8 +164,11 @@ import {
   PincodeForm,
   ProveControlForm,
   ProveControlOtpForm,
+  RecoveryCodeForm,
+  RecoveryCodesLeftForm,
   RecoveryModeSelectForm,
   RemoveMfaConfirmForm,
+  SaveRecoveryCodesForm,
   Select2faForm,
   SetPasswordForm,
   SignupForm,
@@ -283,10 +288,11 @@ type AuthDeliveryPayloadOf =
    * `resolveRiskStepUp` override) — routed through the same `deliver()` as
    * every other notice. `reason` is the machine-readable trigger
    * (e.g. `"impossible-travel"`); `context` is free-form template data
-   * (distances, cities). The base class sends two itself: `"account-linked"`,
+   * (distances, cities). The base class sends three itself: `"account-linked"`,
    * when a signed-in user linked a provider account (`context`: `provider` and,
-   * if known, its `email`), and `"passkey-added"` (`context`: its `name`,
-   * free text of whoever added it: show it in quotes, as a name).
+   * if known, its `email`), `"passkey-added"` (`context`: its `name`, free text
+   * of whoever added it: show it in quotes, as a name), and
+   * `"recovery-code-used"` (`context`: how many are `left`).
    */
   | {
       kind: "security-alert";
@@ -318,6 +324,9 @@ const DEFAULT_FORMS: ResolvedAuthWorkflowOpts["forms"] = {
   enrollConfirm: EnrollConfirmForm,
   enrollPasskey: EnrollPasskeyForm,
   offerPasskey: OfferPasskeyForm,
+  recoveryCode: RecoveryCodeForm,
+  saveRecoveryCodes: SaveRecoveryCodesForm,
+  recoveryCodesLeft: RecoveryCodesLeftForm,
   manageMfa: ManageMfaForm,
   removeMfaConfirm: RemoveMfaConfirmForm,
   passwordReauth: PasswordReauthForm,
@@ -525,6 +534,7 @@ export const RESERVED_USER_KEYS: ReadonlySet<string> = new Set<string>([
   "trustedDevices",
   "seenDevices",
   "passkeys",
+  "recoveryCodes",
   "pendingInvitation",
 ]);
 
@@ -793,6 +803,16 @@ function readUsernameQueryParam(): string | undefined {
   }
 }
 
+/** Up to this many unused recovery codes, the user is told at the sign-in. */
+const FEW_RECOVERY_CODES = 3;
+
+/** Tells one state of an account's recovery codes from another. */
+function codesStamp(user: UserCredentials): string {
+  return createHash("sha256")
+    .update((user.recoveryCodes ?? []).join())
+    .digest("base64url");
+}
+
 /** The message code of each MFA method's label. */
 const MFA_METHOD_LABEL_CODES = {
   totp: "MFA_METHOD_TOTP",
@@ -979,7 +999,8 @@ export class AuthWorkflow {
    * `seedChannelState` and refreshed by `verify/email`. No recipient →
    * SILENT no-op (a user with no provable inbox simply can't be alerted —
    * mirrors `notifyNewDevice`'s posture). The base class calls it after an
-   * account link (`"account-linked"`) and for a new passkey (`"passkey-added"`).
+   * account link (`"account-linked"`), for a new passkey (`"passkey-added"`) and
+   * for a used recovery code (`"recovery-code-used"`).
    */
   protected async sendSecurityAlert(
     ctx: AuthWfCtx,
@@ -2256,9 +2277,22 @@ export class AuthWorkflow {
       const { passkeyId, passkeys } = ctx.addMfa;
       const sub = pickDefined(
         { ...ctx.addMfa, removingPasskey: passkeys?.find((p) => p.id === passkeyId)?.name },
-        ["candidates", "locked", "removeBlocked", "passkeys", "removingPasskey"] as const,
+        [
+          "candidates",
+          "locked",
+          "removeBlocked",
+          "passkeys",
+          "removingPasskey",
+          "recoveryCodes",
+        ] as const,
       );
       if (sub) pub.manage = sub;
+    }
+    if (ctx.recoveryCodes) {
+      const sub = challengePassed
+        ? pickDefined(ctx.recoveryCodes, ["list", "left"] as const)
+        : pickDefined(ctx.recoveryCodes, ["available"] as const);
+      if (sub) pub.recoveryCodes = sub;
     }
     if (ctx.passkey?.request) {
       const { challenge, options } = ctx.passkey.request;
@@ -3521,25 +3555,27 @@ export class AuthWorkflow {
     }
     this.acceptProof(ctx);
     delete ctx.passkey?.request;
-    await this.alertPasskeyAdded(ctx, added.name);
+    await this.alertOwner(ctx, "passkey-added", { name: added.name });
   }
 
   /**
-   * Tell the owner of a new way to sign in: at the proven address, else at the
-   * one every security alert goes to (`UserService.getCorrespondenceEmail`). The
-   * passkey stays: a failed send is logged.
+   * Tell the owner of a change of the ways into the account: at the proven
+   * address, else at the one every security alert goes to
+   * (`UserService.getCorrespondenceEmail`). It has happened: a failed send is
+   * logged.
    */
-  private async alertPasskeyAdded(
+  private async alertOwner(
     ctx: AuthWfCtx & { subject: string },
-    name: string,
+    reason: "passkey-added" | "recovery-code-used",
+    context: Record<string, unknown>,
   ): Promise<void> {
     try {
       if (!ctx.notice?.email) {
         await this.seedCorrespondenceEmail(ctx, await this.users.getUser(ctx.subject));
       }
-      await this.sendSecurityAlert(ctx, "passkey-added", { name });
+      await this.sendSecurityAlert(ctx, reason, context);
     } catch (err) {
-      useLogger("aooth:auth", current()).error("security-alert (passkey-added) failed", err);
+      useLogger("aooth:auth", current()).error(`security-alert (${reason}) failed`, err);
     }
   }
 
@@ -5165,7 +5201,7 @@ export class AuthWorkflow {
   finishAddMfa(@WorkflowParam("context") ctx: AuthWfCtx): undefined | Promise<undefined> {
     useWfFinished().set({ type: "data", value: this.buildAddMfaFinishEnvelope(ctx) });
     // Single firing point for the mfa-changed lifecycle hook — only on a real
-    // mutation (removed / added / changed), never on blocked / nothing-available
+    // mutation (removed / added / changed / new recovery codes), never on blocked / nothing-available
     // / cancelled (those leave both flags unset, see `buildAddMfaFinishEnvelope`).
     // The user keeps their session, so `afterLogin` does NOT fire. In-terminal
     // (not an `after-*` step) because this terminal is exclusive to add-mfa.
@@ -5173,7 +5209,10 @@ export class AuthWorkflow {
     // removed, or a confirmed enrol (done + method). `done && !method` can't
     // happen today, but gating on both keeps the hook firing iff the envelope
     // reports a mutation.
-    if (!ctx.addMfa?.removed && !(ctx.mfaEnroll?.done && ctx.mfaEnroll?.method)) return undefined;
+    const { removed, recoveryCodesMade } = ctx.addMfa ?? {};
+    if (!removed && !recoveryCodesMade && !(ctx.mfaEnroll?.done && ctx.mfaEnroll?.method)) {
+      return undefined;
+    }
     const hook = this.afterMfaChanged(ctx);
     return hook instanceof Promise ? hook.then(() => undefined) : undefined;
   }
@@ -5198,6 +5237,12 @@ export class AuthWorkflow {
           level: "success",
           text: this.msg("MFA_METHOD_REMOVED", { method: label(addMfa.removed) }),
         },
+      };
+    } else if (addMfa?.recoveryCodesMade) {
+      envelope = {
+        finished: true,
+        data: { recoveryCodes: true },
+        message: { level: "success", text: this.msg("RECOVERY_CODES_MADE") },
       };
     } else if (m?.done && method && addMfa?.action === "replace") {
       envelope = {
@@ -5332,6 +5377,7 @@ export class AuthWorkflow {
       delete mfa.method;
       return undefined;
     }
+    if (this.switchedToRecoveryCode(ctx, wf, action)) return undefined;
     // Pauses on first arrival; the 'Continue' submit resumes here.
     this.requireClick(ctx, wf);
     addMfa.stepUpConfirmed = true;
@@ -5384,8 +5430,8 @@ export class AuthWorkflow {
    * single source for the predicate `manage-menu` mirrors into
    * `addMfa.removeBlocked` (to drop the Remove option) AND `confirm-remove-mfa`
    * checks before its pause and again in the write that removes — so a policy
-   * change (e.g. "keep at least two", or a backup-codes exception) lands in one
-   * place, not in copies that can drift.
+   * change (e.g. "keep at least two") lands in one place, not in copies that can
+   * drift. Recovery codes do not count: they are no factor.
    */
   private isLastRequiredFactor(ctx: AuthWfCtx, user: UserCredentials): boolean {
     if (ctx.mfaPolicy?.mode !== "required") return false;
@@ -5421,7 +5467,7 @@ export class AuthWorkflow {
 
   /**
    * Manage-MFA menu — pauses on `ManageMfaForm` and routes the chosen
-   * `operation` (`add:<t>` / `replace:<t>` / `remove:<t>`). Only reached when
+   * `operation` (`add:<t>` / `replace:<t>` / `remove:<t>` / `recovery-codes`). Only reached when
    * the user has ≥1 confirmed factor (a zero-MFA user goes from the step-up to the
    * enrol picker). Offers, and checks the choice against, the factors the account has
    * now, not those of the step-up. Re-checks the locked set + candidate
@@ -5442,10 +5488,13 @@ export class AuthWorkflow {
     const candidates = this.unenrolledTransports(ctx.mfaPolicy?.availableTransports ?? [], user);
     addMfa.candidates = candidates;
     addMfa.passkeys = (user.passkeys ?? []).map(({ id, name }) => ({ id, name }));
+    const codes = this.users.getConfig().recoveryCodes;
+    if (codes) addMfa.recoveryCodes = user.recoveryCodes?.length ?? 0;
+    else delete addMfa.recoveryCodes;
     const changeable = enrolled.filter((e) => !locked.has(e.kind));
     // Nothing to add and nothing changeable → benign finish (avoids a radio
     // form with zero options that could never be submitted).
-    if (candidates.length === 0 && changeable.length === 0) {
+    if (candidates.length === 0 && changeable.length === 0 && !codes) {
       ctx.aborted = true;
       return undefined;
     }
@@ -5464,6 +5513,10 @@ export class AuthWorkflow {
       return undefined;
     }
     const input = wf.resolveInput() as { operation: string };
+    if (codes && input.operation === "recovery-codes") {
+      addMfa.action = "recovery-codes";
+      return undefined;
+    }
     const sep = input.operation.indexOf(":");
     const action = (sep >= 0 ? input.operation.slice(0, sep) : "") as "add" | "replace" | "remove";
     // `remove:passkey:<id>`: an account can have several.
@@ -5899,12 +5952,7 @@ export class AuthWorkflow {
       if (err instanceof UserAuthError && err.type === "NOT_FOUND") return;
       throw err;
     }
-    if (ctx.passwordStamp !== undefined && ctx.passwordStamp !== (user.password.lastChanged ?? 0)) {
-      throw this.httpError(410, "PASSWORD_CHANGED_SIGN_IN_AGAIN");
-    }
-    if ((await this.isAccountBlocked(user)) || (await this.signInRevoked(ctx, user))) {
-      throw this.httpError(410, "SIGN_IN_AGAIN");
-    }
+    await this.requireRunStands(ctx, user);
     // A manage run that stepped up without a factor adds the FIRST one only.
     if (ctx.addMfa?.firstFactor && this.hasCheckableFactor(user)) {
       throw this.httpError(410, "SIGN_IN_AGAIN");
@@ -5921,6 +5969,16 @@ export class AuthWorkflow {
     const policy = policyResult instanceof Promise ? await policyResult : policyResult;
     if (policy.mode === "disabled") return;
     if (this.hasUnprovenFactor(ctx, user)) throw this.httpError(410, "SIGN_IN_AGAIN");
+  }
+
+  /** 410 for a run left open whose password was changed, whose account is blocked, or that was {@link signInRevoked}. */
+  private async requireRunStands(ctx: AuthWfCtx, user: UserCredentials): Promise<void> {
+    if (ctx.passwordStamp !== undefined && ctx.passwordStamp !== (user.password.lastChanged ?? 0)) {
+      throw this.httpError(410, "PASSWORD_CHANGED_SIGN_IN_AGAIN");
+    }
+    if ((await this.isAccountBlocked(user)) || (await this.signInRevoked(ctx, user))) {
+      throw this.httpError(410, "SIGN_IN_AGAIN");
+    }
   }
 
   /** Whether the account has a factor other than a channel this run confirmed itself. */
@@ -6122,6 +6180,10 @@ export class AuthWorkflow {
     if (ctx.addMfa && summary.length === 0) throw this.httpError(410, "SIGN_IN_AGAIN");
     mfa.enrolledMethods = summary;
     mfa.methodCount = summary.length;
+    if (this.users.getConfig().recoveryCodes) {
+      (ctx.recoveryCodes ??= {}).available =
+        !!user.recoveryCodes?.length && this.hasCheckableFactor(user);
+    }
     const trustOptIn = !!(
       ctx.deviceTrust?.enabled &&
       ctx.deviceTrust?.optIn &&
@@ -6153,6 +6215,7 @@ export class AuthWorkflow {
   @Step("select-mfa-method")
   @Public()
   selectMfaMethod(@WorkflowParam("context") ctx: AuthWfCtx): undefined | Promise<undefined> {
+    if (ctx.recoveryCodes?.use) return undefined;
     const mfa = (ctx.mfa ??= {});
     const summary = mfa.enrolledMethods ?? [];
     if (!mfa.ignoreDefault && mfa.current && summary.some((m) => m.kind === mfa.current)) {
@@ -6176,6 +6239,7 @@ export class AuthWorkflow {
   @Public()
   async select2fa(@WorkflowParam("context") ctx: AuthWfCtx): Promise<unknown> {
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.select2fa);
+    if (this.switchedToRecoveryCode(ctx, wf, wf.resolveAction())) return undefined;
     const input = wf.resolveInput() as { methodName: string; saveAsDefault?: boolean };
     const mfa = (ctx.mfa ??= {});
     const picked = (mfa.enrolledMethods ?? []).find((m) => m.methodName === input.methodName);
@@ -6339,6 +6403,7 @@ export class AuthWorkflow {
   async pincodeCheck(@WorkflowParam("context") ctx: AuthWfCtx): Promise<unknown> {
     const wf = this.useAtscriptWfPublic(ctx, this.resolvePincodeForm(ctx));
     const action = wf.resolveAction();
+    if (this.switchedToRecoveryCode(ctx, wf, action)) return undefined;
     if (action) {
       const outcome = this.resolvePincodeAltAction(ctx, action);
       if (outcome === "resend") {
@@ -6441,6 +6506,7 @@ export class AuthWorkflow {
   async totpCheck(@WorkflowParam("context") ctx: AuthWfCtx): Promise<unknown> {
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.mfaCode);
     const action = wf.resolveAction();
+    if (this.switchedToRecoveryCode(ctx, wf, action)) return undefined;
     if (action === "useDifferentMethod") {
       const mfa = (ctx.mfa ??= {});
       mfa.ignoreDefault = true;
@@ -6460,30 +6526,136 @@ export class AuthWorkflow {
         (ctx.trust ??= {}).rememberDevice = Boolean(input.rememberDevice);
       }
     } catch (err) {
-      if (err instanceof UserAuthError) {
-        if (err.type === "LOCKED") {
-          throw this.throwPublic(ctx, wf, {
-            formMessage: this.msg("AOOTH_ACCOUNT_LOCKED"),
-          });
-        }
-        if (err.type === "INACTIVE") {
-          throw this.throwPublic(ctx, wf, { errors: { code: this.msg("AOOTH_INVALID_CODE") } });
-        }
-        if (err.type === "MFA_NOT_CONFIGURED") {
-          throw this.httpError(400, "TOTP_NOT_CONFIGURED");
-        }
-        if (err.type === "MFA_INVALID") {
-          if (err.details?.lockEnds !== undefined) {
-            throw this.throwPublic(ctx, wf, {
-              formMessage: this.msg("AOOTH_ACCOUNT_LOCKED"),
-            });
-          }
-          throw this.throwPublic(ctx, wf, { errors: { code: this.msg("AOOTH_INVALID_CODE") } });
-        }
+      if (err instanceof UserAuthError && err.type === "MFA_NOT_CONFIGURED") {
+        throw this.httpError(400, "TOTP_NOT_CONFIGURED");
       }
-      throw err;
+      throw this.codeRefused(ctx, wf, err);
     }
     await this.saveProvenDefault(ctx);
+    return undefined;
+  }
+
+  /** What to throw for a code that `UserService` refused: the form again; any other error as it is. */
+  private codeRefused(ctx: AuthWfCtx, wf: AuthWfForm, err: unknown): unknown {
+    if (!(err instanceof UserAuthError)) return err;
+    if (err.type === "LOCKED" || err.details?.lockEnds !== undefined) {
+      return this.throwPublic(ctx, wf, { formMessage: this.msg("AOOTH_ACCOUNT_LOCKED") });
+    }
+    if (!["INACTIVE", "MFA_INVALID", "MFA_NOT_CONFIGURED"].includes(err.type)) return err;
+    return this.throwPublic(ctx, wf, { errors: { code: this.msg("AOOTH_INVALID_CODE") } });
+  }
+
+  /** "Use a recovery code", on every form of the challenge: `recovery-code-check` comes next. */
+  private switchedToRecoveryCode(
+    ctx: AuthWfCtx,
+    wf: AuthWfForm,
+    action: string | undefined,
+  ): boolean {
+    if (action !== "useRecoveryCode") return false;
+    if (!ctx.recoveryCodes?.available) throw this.throwPublic(ctx, wf);
+    ctx.recoveryCodes.use = true;
+    delete ctx.mfa?.method;
+    delete ctx.passkey?.request;
+    this.clearPin(ctx);
+    if (ctx.pincode) delete ctx.pincode.resendAllowedAt;
+    return true;
+  }
+
+  /**
+   * The challenge answered with a recovery code: at a sign-in, and as the
+   * step-up of the manage flow, where a user replaces the lost factor. It counts
+   * as the factor, but the device does not become a trusted one. A wrong code
+   * counts like a wrong one of the authenticator app. The owner is told.
+   */
+  @Step("recovery-code-check")
+  @Public()
+  async recoveryCodeCheck(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
+    this.requireSubject(ctx);
+    const state = (ctx.recoveryCodes ??= {});
+    const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.recoveryCode);
+    if (wf.resolveAction() === "useDifferentMethod") {
+      delete state.use;
+      (ctx.mfa ??= {}).ignoreDefault = true;
+      return undefined;
+    }
+    const { code } = wf.resolveInput() as { code: string };
+    try {
+      state.left = await this.withStoreErrorTranslation(() =>
+        this.users.verifyRecoveryCode(ctx.subject, code, this.lockoutOverride(ctx)),
+      );
+    } catch (err) {
+      throw this.codeRefused(ctx, wf, err);
+    }
+    delete state.use;
+    this.acceptProof(ctx);
+    (ctx.otp ??= {}).verified = true;
+    delete ctx.trust?.newDevice;
+    this.rearmRiskStepUp(ctx);
+    await this.alertOwner(ctx, "recovery-code-used", { left: state.left });
+    return undefined;
+  }
+
+  /**
+   * Show a list of recovery codes: after a factor was set up, when the account
+   * has no codes (left), and for "Make new recovery codes" of the manage flow. The
+   * list replaces the old one when the user has saved it, so a page that was
+   * closed changes nothing. Only the codes that were there when it was made are
+   * replaced: a list of another window, or a code used meanwhile, answers 410.
+   */
+  @Step("save-recovery-codes")
+  @Public()
+  async saveRecoveryCodes(@WorkflowParam("context") ctx: AuthWfCtx): Promise<undefined> {
+    this.requireSubject(ctx);
+    const state = (ctx.recoveryCodes ??= {});
+    const renew = ctx.addMfa?.action === "recovery-codes";
+    const user = await this.users.getUser(ctx.subject);
+    if (!this.users.getConfig().recoveryCodes || (!renew && user.recoveryCodes?.length)) {
+      delete state.list;
+      state.done = true;
+      return undefined;
+    }
+    // An invite's link is its proof; the write below checks it.
+    if (!ctx.accept) await this.requireRunStands(ctx, user);
+    if (!state.list) {
+      state.list = generateRecoveryCodes();
+      state.replaces = codesStamp(user);
+    }
+    const { list, replaces } = state;
+    const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.saveRecoveryCodes);
+    const cancelled = wf.resolveAction() === "cancel";
+    if (!cancelled) {
+      this.requireClick(ctx, wf);
+      const check = (now: UserCredentials) => {
+        if (codesStamp(now) !== replaces) throw this.httpError(410, "SIGN_IN_AGAIN");
+      };
+      if (ctx.accept) {
+        await this.writeForInvitee(ctx, (now) => {
+          check(now);
+          return { recoveryCodes: list.map((code) => hashRecoveryCode(now.id, code)) };
+        });
+      } else {
+        await this.withStoreErrorTranslation(() =>
+          this.users.createRecoveryCodes(ctx.subject, { codes: list, check }),
+        );
+      }
+      state.told = true; // of new ones: few are not left any more
+      if (renew) ctx.addMfa!.recoveryCodesMade = true;
+    } else if (renew) ctx.aborted = true;
+    delete state.list;
+    delete state.replaces;
+    state.done = true;
+    return undefined;
+  }
+
+  /** After a sign-in with a recovery code: say so when few are left. */
+  @Step("recovery-codes-left")
+  @Public()
+  recoveryCodesLeft(@WorkflowParam("context") ctx: AuthWfCtx): undefined {
+    const state = (ctx.recoveryCodes ??= {});
+    if ((state.left ?? 0) <= FEW_RECOVERY_CODES) {
+      this.requireClick(ctx, this.useAtscriptWfPublic(ctx, this.opts.forms.recoveryCodesLeft));
+    }
+    state.told = true;
     return undefined;
   }
 
@@ -6499,7 +6671,9 @@ export class AuthWorkflow {
     const userId = ctx.subject;
     const asked = await this.askForPasskey(ctx, "login", userId);
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.passkeyCheck);
-    if (wf.resolveAction() === "useDifferentMethod") {
+    const action = wf.resolveAction();
+    if (this.switchedToRecoveryCode(ctx, wf, action)) return undefined;
+    if (action === "useDifferentMethod") {
       const mfa = (ctx.mfa ??= {});
       mfa.ignoreDefault = true;
       delete mfa.method;
@@ -9550,19 +9724,29 @@ export class AuthWorkflow {
         !ctx.addMfa.firstFactor &&
         !ctx.addMfa.action,
     },
-    // Remove route.
+    // Remove route, and the one of the recovery codes. ONE item, where the first
+    // alone was: a run paused on it is stored at this index.
     {
-      id: "confirm-remove-mfa",
-      condition: (ctx) => !ctx.aborted && ctx.addMfa?.action === "remove",
+      steps: [
+        {
+          id: "confirm-remove-mfa",
+          condition: (ctx) => !ctx.aborted && ctx.addMfa?.action === "remove",
+        },
+        {
+          id: "save-recovery-codes",
+          condition: (ctx) => !ctx.aborted && ctx.addMfa?.action === "recovery-codes",
+        },
+      ],
     },
     // Add / change route — REUSES the login/invite trio verbatim (+ QR step).
     // Gated so a zero-MFA user (no menu) still enrolls over `candidates`, and a
     // menu pick of add/change runs with `mfaEnroll.method` pre-seeded. NOT for
-    // remove, and NOT once aborted (cancel must not fall through into enrolment).
+    // remove or recovery codes, and NOT once aborted (cancel must not fall through into enrolment).
     {
       condition: (ctx) =>
         !ctx.aborted &&
         ctx.addMfa?.action !== "remove" &&
+        ctx.addMfa?.action !== "recovery-codes" &&
         (ctx.addMfa?.action === "replace" || (ctx.addMfa?.candidates?.length ?? 0) > 0),
       steps: enrollTrioSteps,
     },
