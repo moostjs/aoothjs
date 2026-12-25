@@ -84,7 +84,11 @@ import { requireSessionUserId, useAuth } from "../auth.composables";
 import { aoothHttpError, codedHttpError } from "../http-messages";
 import { ConsentStore } from "../consent.store";
 import { Public } from "../auth.decorator";
-import { buildOAuthAuthorizeRequest, OAUTH_TTL_SEC } from "../oauth/oauth-authorize";
+import {
+  buildOAuthAuthorizeRequest,
+  linkSessionMark,
+  OAUTH_TTL_SEC,
+} from "../oauth/oauth-authorize";
 import { AUTHZ_BINDING_COOKIE, authzBindingCookieAttrs } from "../authz/authz-binding";
 import { authzRedirectUrl } from "../authz/authz-redirect";
 import { OAUTH_CSRF_COOKIE, oauthCsrfCookieAttrs, safeEqual } from "../oauth/oauth-csrf";
@@ -268,8 +272,9 @@ type AuthDeliveryPayloadOf =
    * `resolveRiskStepUp` override) — routed through the same `deliver()` as
    * every other notice. `reason` is the machine-readable trigger
    * (e.g. `"impossible-travel"`); `context` is free-form template data
-   * (distances, cities). NEVER auto-sent by the base class — only a consumer
-   * call to `sendSecurityAlert` emits it.
+   * (distances, cities). The base class sends one itself: `"account-linked"`,
+   * when a signed-in user linked a provider account (`context`: `provider` and,
+   * if known, its `email`).
    */
   | {
       kind: "security-alert";
@@ -914,7 +919,8 @@ export class AuthWorkflow {
    * the proven-first correspondence chain seeded by `credentials` /
    * `seedChannelState` and refreshed by `verify/email`. No recipient →
    * SILENT no-op (a user with no provable inbox simply can't be alerted —
-   * mirrors `notifyNewDevice`'s posture). Never called by the base class.
+   * mirrors `notifyNewDevice`'s posture). The base class calls it after an
+   * account link (`"account-linked"`).
    */
   protected async sendSecurityAlert(
     ctx: AuthWfCtx,
@@ -7956,6 +7962,9 @@ export class AuthWorkflow {
     const cookieSeed = useCookies(current()).getCookie(OAUTH_CSRF_COOKIE) ?? undefined;
     if (!safeEqual(cookieSeed, payload.random)) return this.finishOAuth(ctx, "csrf");
 
+    // Before the exchange: after a silent refresh the client may send the callback again.
+    if (payload.userId) this.requireLinkSession(payload.userId, payload.session);
+
     // Re-derive the PKCE verifier + OIDC nonce from the signed-state seed — the
     // SAME pair `beginSso` built the authorize request from (no flow store). The
     // provider is bound by the signed `state`, so it needs no separate re-check.
@@ -8003,6 +8012,7 @@ export class AuthWorkflow {
         }
         throw err;
       }
+      await this.alertAccountLinked(ctx, payload.userId, profile);
       finishWf({
         message: { level: "success", text: this.msg("AOOTH_ACCOUNT_LINKED") },
         next: {
@@ -8078,6 +8088,32 @@ export class AuthWorkflow {
     // Real subject resolved → durable store for any MFA / consent pause to come.
     swapStrategy("store");
     return undefined;
+  }
+
+  /**
+   * A link is finished only in the live interactive session that started it, else
+   * refused as `GET /auth/oauth/:provider/link` is: 401 without a session, 403 in another.
+   */
+  private requireLinkSession(userId: string, session: string | undefined): void {
+    const current = requireSessionUserId();
+    const sessionId = useAuth().getSessionId();
+    if (current !== userId || !sessionId || !safeEqual(linkSessionMark(sessionId), session)) {
+      throw aoothHttpError(403, "AOOTH_SESSION_REQUIRED");
+    }
+  }
+
+  /** Tell the owner of a new way to sign in. The link stands: a failed send is logged. */
+  private async alertAccountLinked(
+    ctx: AuthWfCtx,
+    userId: string,
+    { provider, email }: NormalizedProfile,
+  ): Promise<void> {
+    try {
+      await this.seedCorrespondenceEmail(ctx, await this.users.getUser(userId));
+      await this.sendSecurityAlert(ctx, "account-linked", { provider, ...(email && { email }) });
+    } catch (err) {
+      useLogger("aooth:auth", current()).error("security-alert (account-linked) failed", err);
+    }
   }
 
   /**

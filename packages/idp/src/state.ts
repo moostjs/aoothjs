@@ -24,6 +24,8 @@ export interface OAuthStatePayload {
   handle?: string;
   /** Initiating user id — bound for `/link` to defeat the confused deputy (§4). */
   userId?: string;
+  /** Mark (a hash) of the session that started a `/link`: only that session may finish it. */
+  session?: string;
 }
 
 export interface SignStateOptions {
@@ -62,6 +64,7 @@ export async function signState(
   if (payload.nonce !== undefined) claims.non = payload.nonce;
   if (payload.handle !== undefined) claims.hdl = payload.handle;
   if (payload.userId !== undefined) claims.uid = payload.userId;
+  if (payload.session !== undefined) claims.ses = payload.session;
 
   return new SignJWT(claims)
     .setProtectedHeader({ alg: "HS256" })
@@ -105,5 +108,6 @@ export async function verifyState(
   if (typeof payload.non === "string") out.nonce = payload.non;
   if (typeof payload.hdl === "string") out.handle = payload.hdl;
   if (typeof payload.uid === "string") out.userId = payload.uid;
+  if (typeof payload.ses === "string") out.session = payload.ses;
   return out;
 }

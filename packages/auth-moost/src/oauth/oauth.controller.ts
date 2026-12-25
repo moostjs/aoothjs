@@ -8,7 +8,7 @@ import { Controller, Inject, Param } from "moost";
 
 import { requireSessionUserId, useAuth } from "../auth.composables";
 import { Public } from "../auth.decorator";
-import { buildOAuthAuthorizeRequest, OAUTH_TTL_SEC } from "./oauth-authorize";
+import { buildOAuthAuthorizeRequest, linkSessionMark, OAUTH_TTL_SEC } from "./oauth-authorize";
 import { OAUTH_CSRF_COOKIE, oauthCsrfCookieAttrs } from "./oauth-csrf";
 import { resolveOAuthRedirect } from "./oauth-redirect";
 import { FEDERATED_IDENTITY_STORE_TOKEN } from "./oauth-tokens";
@@ -37,7 +37,8 @@ import { aoothHttpError } from "../http-messages";
  *   fresh seed and signing `{ random, provider, redirect, userId }` into `state`
  *   (the `userId` is HS256-signed → tamper-proof, server-minted). Self-scoped:
  *   `getUserId()` 401s an anonymous caller. `sso-callback` links the verified
- *   identity to that `userId`.
+ *   identity to that `userId`, only in the same live session (else 401 / 403),
+ *   and sends the user a `security-alert` (`reason: "account-linked"`).
  * - `DELETE /auth/oauth/:provider/:subject` — disconnect a linked identity.
  *   Self-scoped; guards against removing the user's only sign-in method, then
  *   revokes the user's sessions.
@@ -117,9 +118,11 @@ export class OAuthController {
   ): Promise<string> {
     const provider = this.requireProvider(providerId);
     const safeRedirect = resolveOAuthRedirect(redirect, this.defaultRedirect());
+    const sessionId = useAuth().getSessionId();
     const { seed, authUrl } = await buildOAuthAuthorizeRequest(this.registry, provider, {
       redirect: safeRedirect,
       ...(userId !== undefined && { userId }),
+      ...(userId !== undefined && sessionId && { session: linkSessionMark(sessionId) }),
     });
 
     const res = useResponse(current());

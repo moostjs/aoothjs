@@ -249,6 +249,8 @@ export interface PrepareFlowOpts extends AuthOptions {
   wfOptions?: Exclude<ConstructorParameters<typeof MoostWf>[0], { start: unknown }>;
   /** Extra controllers registered BEFORE the auth ones (extra workflows, first match wins). */
   extraControllers?: object[];
+  /** More entries of the provide registry, made with the app's user service. */
+  provide?: (users: UserService) => Parameters<typeof createProvideRegistry>;
 }
 
 export type FlowResponse = HarnessResponse;
@@ -318,6 +320,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
     rateLimit,
     wfOptions,
     extraControllers,
+    provide,
     ...authOptions
   } = opts;
   FlowWorkflow.arbac = arbacOpts !== undefined;
@@ -351,6 +354,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
       [CLIENT_REDIRECT_POLICY_TOKEN, () => clientPolicy],
       [PENDING_AUTHORIZATION_STORE_TOKEN, () => pending],
       [AUTH_CODE_STORE_TOKEN, () => codes],
+      ...(provide?.(users) ?? []),
     ),
   );
   moost.setReplaceRegistry(
