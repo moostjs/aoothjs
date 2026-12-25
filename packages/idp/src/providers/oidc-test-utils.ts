@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   type CryptoKey,
+  type JWK,
   type JWTVerifyGetKey,
   SignJWT,
   createLocalJWKSet,
@@ -17,6 +18,8 @@ import type { OidcDiscoveryDocument } from "./oidc";
 export interface TestSigner {
   privateKey: CryptoKey;
   kid: string;
+  /** The public key, as a provider publishes it. */
+  jwk: JWK;
   /** JWKS resolver that CONTAINS this signer's public key. */
   jwks: JWTVerifyGetKey;
   /** JWKS resolver that does NOT contain this signer's kid (→ no matching key). */
@@ -26,15 +29,15 @@ export interface TestSigner {
 /** Build a signer for an arbitrary asymmetric alg (RS256 for OIDC, ES256 for Apple). */
 export async function makeSigner(alg = "RS256", kid = "test-kid-1"): Promise<TestSigner> {
   const { publicKey, privateKey } = await generateKeyPair(alg, { extractable: true });
-  const jwk = await exportJWK(publicKey);
-  const jwks = createLocalJWKSet({ keys: [{ ...jwk, kid, alg, use: "sig" }] });
+  const jwk = { ...(await exportJWK(publicKey)), kid, alg, use: "sig" };
+  const jwks = createLocalJWKSet({ keys: [jwk] });
 
   const other = await generateKeyPair(alg, { extractable: true });
   const otherJwk = await exportJWK(other.publicKey);
   const jwksMismatched = createLocalJWKSet({
     keys: [{ ...otherJwk, kid: "other-kid", alg, use: "sig" }],
   });
-  return { privateKey, kid, jwks, jwksMismatched };
+  return { privateKey, kid, jwk, jwks, jwksMismatched };
 }
 
 export function makeRs256Signer(kid = "test-kid-1"): Promise<TestSigner> {
@@ -57,7 +60,8 @@ export interface IdTokenInput {
   azp?: string;
   at_hash?: string;
   iat?: number;
-  exp?: number;
+  /** `null`: no such claim. */
+  exp?: number | null;
 }
 
 const CUSTOM_CLAIMS = [
@@ -80,14 +84,14 @@ export async function signIdToken(
   for (const k of CUSTOM_CLAIMS) {
     if (claims[k] !== undefined) payload[k] = claims[k];
   }
-  return new SignJWT(payload)
+  const token = new SignJWT(payload)
     .setProtectedHeader({ alg: opts.alg ?? "RS256", kid: signer.kid })
     .setIssuer(claims.iss)
     .setAudience(claims.aud)
     .setSubject(claims.sub)
-    .setIssuedAt(claims.iat ?? now)
-    .setExpirationTime(claims.exp ?? now + 300)
-    .sign(opts.key ?? signer.privateKey);
+    .setIssuedAt(claims.iat ?? now);
+  if (claims.exp !== null) token.setExpirationTime(claims.exp ?? now + 300);
+  return token.sign(opts.key ?? signer.privateKey);
 }
 
 /** Compute a valid OIDC at_hash for an access token under the given alg. */
