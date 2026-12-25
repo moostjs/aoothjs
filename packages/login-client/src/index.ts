@@ -69,7 +69,7 @@ export interface AuthorizeOptions {
   statusUrl?: string;
   /** How long to wait for the browser callback before failing. Default 300_000 (5 min). */
   timeoutMs?: number;
-  /** Abort the wait early (e.g. on SIGINT). */
+  /** Abort the wait early (e.g. on SIGINT); already aborted, nothing is started. */
   signal?: AbortSignal;
 }
 
@@ -144,6 +144,8 @@ function openInBrowser(url: string): void {
   }
 }
 
+const loginAborted = () => new AuthorizeError("timeout", "Login aborted");
+
 const DONE_HTML =
   "<!doctype html><meta charset=utf-8><title>Signed in</title>" +
   '<body style="font:16px system-ui;margin:3rem;text-align:center">' +
@@ -198,7 +200,7 @@ function awaitLoopbackCallback(
       signal?.removeEventListener("abort", onAbort);
       server.close();
     };
-    const onAbort = (): void => fail?.(new AuthorizeError("timeout", "Login aborted"));
+    const onAbort = (): void => fail?.(loginAborted());
     const timer = setTimeout(
       () => fail?.(new AuthorizeError("timeout", `No callback within ${timeoutMs}ms`)),
       timeoutMs,
@@ -210,6 +212,8 @@ function awaitLoopbackCallback(
     // already surfaced to the caller via `await ready`; observing it a second
     // time with `.finally` would leak an unhandled rejection.
     void ready.then(cleanup, cleanup);
+    // Aborted before the server listens: closed by then, it never calls back.
+    ready.catch(rejectSetup);
 
     server.on("error", rejectSetup);
     server.listen(0, "127.0.0.1", () => {
@@ -299,6 +303,7 @@ async function confirmStatus(
  * service's job via an OIDC client, not a CLI's.)
  */
 export async function authorize(opts: AuthorizeOptions): Promise<AuthorizeResult> {
+  if (opts.signal?.aborted) throw loginAborted();
   const pkce = newPkceAndState();
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const { redirectUri, ready } = await awaitLoopbackCallback(pkce.state, timeoutMs, opts.signal);

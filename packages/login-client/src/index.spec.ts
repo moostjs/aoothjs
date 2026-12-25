@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { authorize, AuthorizeError } from "./index";
 
 // ── A tiny real HTTP server standing in for the authorization server's
@@ -193,6 +193,44 @@ describe("authorize (loopback login)", () => {
       }),
     ).rejects.toMatchObject({ code: "timeout" });
   });
+
+  // WHY: Ctrl+C before the login started must end it, not leave a tab open and
+  // the CLI waiting for five minutes.
+  it("an already aborted signal ends it at once: no listener, no browser", async () => {
+    const onUrl = vi.fn();
+    await expect(
+      authorize({
+        authorizeUrl: "https://main.example.com/auth/authorize",
+        tokenUrl: "http://127.0.0.1:1/token",
+        openBrowser: false,
+        timeoutMs: 2000,
+        signal: AbortSignal.abort(),
+        onUrl,
+      }),
+    ).rejects.toMatchObject({
+      name: "AuthorizeError",
+      code: "timeout",
+      message: "Login aborted",
+    });
+    expect(onUrl).not.toHaveBeenCalled();
+  });
+
+  it.each(["while the listener starts", "while it waits"])(
+    "a signal aborted %s ends it",
+    async (when) => {
+      const abort = new AbortController();
+      const login = authorize({
+        authorizeUrl: "https://main.example.com/auth/authorize",
+        tokenUrl: "http://127.0.0.1:1/token",
+        openBrowser: false,
+        timeoutMs: 2000,
+        signal: abort.signal,
+        onUrl: () => abort.abort(),
+      });
+      if (when === "while the listener starts") abort.abort();
+      await expect(login).rejects.toMatchObject({ code: "timeout", message: "Login aborted" });
+    },
+  );
 
   it("exposes AuthorizeError as the thrown type", async () => {
     const fake = await fakeServer({ token: () => ({ status: 200, json: { access_token: "x" } }) });
