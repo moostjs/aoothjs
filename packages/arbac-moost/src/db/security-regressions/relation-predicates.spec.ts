@@ -155,6 +155,23 @@ describe("client predicates follow the $with relation policy", () => {
     );
   });
 
+  it("a controls.$with list names the relation of a nested predicate by its path, as $with", async () => {
+    const queries = [
+      "ticket=$some(issues=$some(status=closed))",
+      "ticket=$none(issues=$some(status=closed))",
+      "$with=ticket($with=issues)",
+      "$with=ticket(issues=$some(status=closed))",
+    ];
+    const statusOf = async (role: string) => {
+      const app = await bootIssues([role, "tickets-all"]);
+      return Promise.all(queries.map(async (q) => (await app.get(`/issues/query?${q}`)).status));
+    };
+    expect(await statusOf("lead-with-1")).toEqual([403, 403, 403, 403]);
+    expect(await statusOf("lead-with-2")).toEqual([200, 200, 200, 200]);
+    const one = await bootIssues(["lead-with-1", "tickets-all"]);
+    expect(await query(one, "ticket=$some(status=open)")).toEqual([1, 2, 4, 5]);
+  });
+
   it("a from-relation operand is bounded by the caller's grant on the related table", async () => {
     await space.setStatus(3, "closed");
     const lead = await bootIssues(["lead", "tickets-all"]);
