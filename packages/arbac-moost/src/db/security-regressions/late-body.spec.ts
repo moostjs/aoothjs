@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { AtscriptArbacUserProvider } from "../../atscript/auto-provider";
+import { ArbacUserProvider } from "../../user.provider";
 import {
   bootIssues,
   createIssueSpace,
@@ -41,6 +42,27 @@ class UserProvider extends AtscriptArbacUserProvider<{ id: string; roles: string
   }
 }
 
+let reads = 0;
+
+/** A provider of an app's own, with its read shared by `once()`. */
+class OwnProvider extends ArbacUserProvider {
+  private user(id: string) {
+    return this.once(id, () => {
+      reads++;
+      return Promise.resolve({ id, roles });
+    });
+  }
+  override getUserId() {
+    return "u1";
+  }
+  override async getRoles(id: string) {
+    return (await this.user(id)).roles;
+  }
+  override async getAttrs(id: string) {
+    return this.user(id);
+  }
+}
+
 let space: IssueSpace;
 let app: IssueApp;
 beforeAll(async () => {
@@ -51,8 +73,13 @@ beforeEach(() => space.seed());
 afterEach(() => app.http.getHttpApp().getServer()!.close());
 
 /** Runs `change` while the body of the request is on its way. */
-async function whileHeld(path: string, body: unknown, change: () => void) {
-  app = await bootIssues([], { user: new UserProvider() });
+async function whileHeld(
+  path: string,
+  body: unknown,
+  change: () => void,
+  user: ArbacUserProvider = new UserProvider(),
+) {
+  app = await bootIssues([], { user });
   await app.http.listen(0, "127.0.0.1");
   const { port } = app.http.getHttpApp().getServer()!.address() as AddressInfo;
   const headers = { "content-type": "application/json" };
@@ -116,6 +143,18 @@ describe("roles that change while the body is on its way", () => {
       roles = ["triage-us"];
     });
     expect(status).toBeGreaterThanOrEqual(400);
+    expect(await closed()).toEqual([4]);
+  });
+
+  it("a provider of the app's own with once() reads the user again, and only then", async () => {
+    roles = ["triage-eu"];
+    const body = { ids: [{ id: 1 }] };
+    reads = 0;
+    const lost = () => {
+      roles = [];
+    };
+    expect(await whileHeld("/issues/actions/close", body, lost, new OwnProvider())).toBe(403);
+    expect(reads).toBe(2);
     expect(await closed()).toEqual([4]);
   });
 });

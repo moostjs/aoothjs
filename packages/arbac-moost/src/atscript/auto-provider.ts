@@ -1,9 +1,6 @@
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
-import type { EventContext } from "@wooksjs/event-core";
-import { current } from "@wooksjs/event-core";
 import { Injectable } from "moost";
 
-import { userRecordsKey } from "../user-records";
 import { ArbacUserProvider } from "../user.provider";
 import { uniqueStrings } from "./role-list";
 
@@ -231,16 +228,6 @@ function getArbacProjection(type: TAtscriptAnnotatedType): Record<string, 1> {
   return projection;
 }
 
-// One fetch per event, provider instance and user id: `getRoles` and `getAttrs`
-// share it. Several providers in one event (e.g. admin handlers that probe
-// several user types) stay apart. The provider class itself stays SINGLETON so
-// it inherits the base `ArbacUserProvider`'s scope metadata.
-function eventRecords(ctx: EventContext = current()) {
-  let records = ctx.has(userRecordsKey) ? ctx.get(userRecordsKey) : undefined;
-  if (!records) ctx.set(userRecordsKey, (records = new WeakMap()));
-  return records;
-}
-
 /** Options of {@link AtscriptArbacUserProvider}. */
 export interface AtscriptArbacUserProviderOptions {
   /**
@@ -337,7 +324,7 @@ export class ArbacUserRecordCache {
  * inherited from the base `ArbacUserProvider` by infact, so the decorator
  * must be re-applied here. SINGLETON is the right scope: there is no
  * per-instance state worth scoping per event. Per-event memoization is
- * provided via a wooks-slot cache keyed by `this` — see `eventRecords` above.
+ * {@link ArbacUserProvider.once}.
  *
  * Consumers extend this class, implement `getUserId()` (typically reading
  * the JWT subject from the auth composable), inject their atscript-db
@@ -443,41 +430,20 @@ export abstract class AtscriptArbacUserProvider<
     return out;
   }
 
-  /**
-   * Per-event, per-instance, per-userId memoized fetch. The cache lives on
-   * the wooks event context so two distinct events never share state, and
-   * is keyed by `this` so multiple replacement subclasses in the same
-   * process do not collide.
-   */
+  /** One read per request ({@link ArbacUserProvider.once}), or the record of the shared cache. */
   private fetchRecord(userId: string): Promise<T | null> {
-    const ctxCache = eventRecords();
-    let perProvider = ctxCache.get(this) as Map<string, Promise<T | null>> | undefined;
-    if (!perProvider) {
-      perProvider = new Map<string, Promise<T | null>>();
-      ctxCache.set(this, perProvider);
-    }
-    const cached = perProvider.get(userId);
-    if (cached !== undefined) return cached;
-    const shared = this.recordCache?.get(this, userId) as Promise<T | null> | undefined;
-    if (shared !== undefined) {
-      perProvider.set(userId, shared);
-      return shared;
-    }
-    // userIdField is guaranteed non-empty by the constructor check.
-    const userIdField = this.spec.userIdField as string;
-    const controls: { $select: Record<string, 1>; $with?: Array<{ name: string }> } = {
-      $select: this.projection,
-    };
-    if (this.withClause) controls.$with = this.withClause;
-    const promise = this.table.findOne({
-      filter: { [userIdField]: userId },
-      controls,
+    return this.once(userId, () => {
+      const shared = this.recordCache?.get(this, userId) as Promise<T | null> | undefined;
+      if (shared !== undefined) return shared;
+      // userIdField is guaranteed non-empty by the constructor check.
+      const userIdField = this.spec.userIdField as string;
+      const controls: { $select: Record<string, 1>; $with?: Array<{ name: string }> } = {
+        $select: this.projection,
+      };
+      if (this.withClause) controls.$with = this.withClause;
+      const record = this.table.findOne({ filter: { [userIdField]: userId }, controls });
+      this.recordCache?.set(this, userId, record);
+      return record;
     });
-    // Drop a rejected entry so a retry within the same event can re-fetch
-    // (otherwise concurrent getRoles/getAttrs would all see the same failure).
-    promise.catch(() => perProvider?.delete(userId));
-    perProvider.set(userId, promise);
-    this.recordCache?.set(this, userId, promise);
-    return promise;
   }
 }

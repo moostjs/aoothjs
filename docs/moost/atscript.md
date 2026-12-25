@@ -154,6 +154,43 @@ Roles and attributes are read once per request, however often they are asked for
 
 Extend `ArbacUserProvider` from `@aooth/arbac-moost` and write `getUserId()`, `getRoles(id)` and `getAttrs(id)` yourself. For a user that does not exist, throw `new UserAuthError("NOT_FOUND")` from `@aooth/user`: the answer is a `401`. Any other error is a `500`.
 
+Several checks in one request call these methods again. Wrap your read in `once()`, and it happens once per request:
+
+```ts
+import { ArbacUserProvider } from "@aooth/arbac-moost";
+import { useAuth } from "@aooth/auth-moost";
+import { UserService } from "@aooth/user";
+import { Injectable } from "moost";
+
+@Injectable()
+export class AppUserProvider extends ArbacUserProvider {
+  constructor(private users: UserService<{ roles: string[] }>) {
+    super();
+  }
+
+  private user(id: string) {
+    return this.once(id, () => this.users.getUser(id));
+  }
+
+  getUserId() {
+    return useAuth().getUserId();
+  }
+
+  async getRoles(id: string) {
+    return (await this.user(id)).roles;
+  }
+
+  async getAttrs(id: string) {
+    const { username } = await this.user(id);
+    return { username };
+  }
+}
+```
+
+::: warning Do not cache roles in your own way
+A cache of your own, for example with `cachedBy`, still has the old roles when the [body of a request comes in late](./auth-guard#slow-body). `once()` reads them again then, and after `useArbac().refresh()`.
+:::
+
 ## Forms {#the-forms-model-from-aooth-auth-moost}
 
 The forms of the flows are Atscript models too. [Replace a Form](./forms) lists them.

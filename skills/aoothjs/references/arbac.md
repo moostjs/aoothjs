@@ -98,7 +98,7 @@ Test without a server: `effectiveScope(normalizeScopes(await arbac.evaluate({ re
 - It finds the id by `@arbac.userId`, then `@db.table.preferredId.uniqueIndex`, then `@meta.id`. With a preferred id on the user table everybody gets a `403`: mark the id with `annotate User { @arbac.userId id }`.
 - Roles in a table of their own: extend `AoothUserCredentials`, put `@arbac.role @db.rel.from` on `roles: UserRole[]`, and `@arbac.userId` on the column of `UserRole` with the role name. You write these rows yourself.
 - Cache over requests: `new ArbacUserRecordCache({ ttlMs: 5_000 })` (from `@aooth/arbac-moost/atscript`), passed as `cache`, with `users.onUserWrite((id) => cache.invalidate(id))`. It hears only `UserService` in this process: a role taken away otherwise works up to `ttlMs` longer.
-- A provider without Atscript extends `ArbacUserProvider`: `getUserId()`, `getRoles(id)`, `getAttrs(id)`. An error in `getUserId()` is a `401`; `new UserAuthError("NOT_FOUND")` in the others is a `401`, any other error a `500`.
+- A provider without Atscript extends `ArbacUserProvider`: `getUserId()`, `getRoles(id)`, `getAttrs(id)`. An error in `getUserId()` is a `401`; `new UserAuthError("NOT_FOUND")` in the others is a `401`, any other error a `500`. Share one read per request with `this.once(id, () => load(id))`, not with a cache of your own (`cachedBy`): that one keeps the old roles when a late request body or `useArbac().refresh()` asks again.
 
 ## Protect routes
 
