@@ -52,7 +52,7 @@ const manager = defineRole()
 ::: danger Without a list, whoever may invite can make an administrator
 If you do not say which roles can be given, every role is accepted, `admin` too. The grant `auth.invite` / `start` is enough for that. The form offers no roles then, but a request by hand gets through. The only sign is one warning in the log of the server.
 
-**An empty list, `invitableRoles: []`, counts as no list.** To let nobody give a role, use `collectRoles: false` as below.
+An empty list, `invitableRoles: []`, lets nobody give a role. Then hide the field with `collectRoles: false` as below.
 
 Set `invitableRoles` before you give the first grant, and leave `admin` out of the list. With permissions in the app, the person who invites also needs `assign:<role>` for each role. So a manager can hand out `sales`, and nothing else.
 
@@ -131,7 +131,7 @@ protected override async resolveInviteContext(ctx: AuthWfCtx, start?: Record<str
 
 The value stays on the server, and arrives in the methods below as `app`. It is stored as JSON with the open invite, so return texts, numbers and plain objects. When the invite is accepted, it is deleted: copy what the account needs into columns, with `prepareUser()`.
 
-The roles and the shop are decided when the form is opened, not when it is sent. Read [Let an open form end](./invite-resend#open-form).
+The shop is decided when the form is opened, not when it is sent. Read [Let an open form end](./invite-resend#open-form).
 
 ## The columns of the account {#prepare-user}
 

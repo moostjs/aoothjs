@@ -81,7 +81,7 @@ The text tells a manager of another shop that the address is known. You cannot a
 
 ## Let an open form end {#open-form}
 
-The form for a new invite holds the roles that may be given and the shop. Both are decided when it is opened, and not asked again when it is sent. The form never expires, and works for everybody who may invite. So somebody who has lost a right can still use a form from before, and whoever has the token of a form that the boss opened can give the roles of the boss.
+The form for a new invite works only for the user who opened it (`403` for others). When it is sent, the right to invite and the roles are asked again. The shop is not: it stays the one from when the form was opened. And the form never expires, so somebody who has moved to another shop could still invite into the old one.
 
 Give such forms an end, with this method in your [`Trigger`](./flow-setup#trigger). It counts for the login form too:
 

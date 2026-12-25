@@ -28,7 +28,7 @@ On this page a user has a list of regions, `@arbac.attribute regions: string[]` 
 // src/session.as
 import { AoothAuthCredential, AoothCredentialMetadataBase } from '@aooth/auth/atscript-db/model'
 
-@db.table 'sessions'
+@db.table 'aooth_credentials'
 export interface Session extends AoothAuthCredential {
     @arbac.attenuate.role
     onlyRoles?: string[]

@@ -62,7 +62,7 @@ Asks for permissions in a handler or an interceptor. Guide: [Check a Permission 
 | ------------------------ | --------------------------------------- | --------------------------------------------------------------------- |
 | `evaluate(opts?)`        | `Promise<{ allowed, scopes?, userId }>` | asks, and leaves the decision to you                                  |
 | `evaluateOrThrow(opts?)` | the same                                | throws a `403` with the code `ARBAC_FORBIDDEN` when it is not allowed |
-| `principal()`            | `Promise<ArbacPrincipal>`               | the user, read again for each call                                    |
+| `principal()`            | `Promise<ArbacPrincipal>`               | the user, read once for each request                                  |
 | `getScopes()`            | `TScope[] \| undefined`                 | the scopes that the check of this route has found                     |
 | `setScopes(scopes)`      | `void`                                  | replaces them, `undefined` removes them                               |
 | `resource`, `action`     | `string`                                | the names that the check uses for this handler                        |
