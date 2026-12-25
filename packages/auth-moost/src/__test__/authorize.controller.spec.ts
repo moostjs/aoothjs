@@ -1204,6 +1204,65 @@ describe("AuthorizeController — refresh_token grant", () => {
     expect(without.refresh_token).toBeUndefined();
   });
 
+  /** `/authorize`, then the code that the sign-in workflow mints from what it recorded. */
+  async function codeOf(query: Record<string, string>, verifier: string): Promise<string> {
+    const params = new URLSearchParams({
+      response_type: "code",
+      code_challenge: pkce(verifier),
+      code_challenge_method: "S256",
+      ...query,
+    });
+    const res = await h.request(`/auth/authorize?${params.toString()}`);
+    const handle = new URLSearchParams(res.location!.split("?")[1]).get("authz")!;
+    const { redirectUri, clientId, tokenPolicy } = (await h.pending.get(handle))!;
+    const { code } = await h.codes.mint({
+      userId: "u-1",
+      codeChallenge: pkce(verifier),
+      redirectUri,
+      ...(clientId !== undefined && { clientId }),
+      tokenPolicy: { ...tokenPolicy, refresh: { ttl: 100_000 } },
+    });
+    return code;
+  }
+
+  it("keeps the name of the client, and the host that got the code, in its session", async () => {
+    const client = await registerClient();
+    const code = await codeOf({ client_id: client.clientId, redirect_uri: DYN_REDIRECT }, "v-n");
+    const first = await redeemCode(client, "v-n", code);
+    const next = await h.request(
+      "/auth/token",
+      form({
+        grant_type: "refresh_token",
+        refresh_token: first.refresh_token!,
+        client_id: client.clientId,
+      }),
+    );
+    expect(next.status).toBe(200);
+    // Nothing is looked up for the list: the registration may be gone.
+    await h.clients.delete(client.clientId);
+    expect(await h.auth.listSessions("u-1", { kind: "*" })).toMatchObject([
+      {
+        kind: "mcp-session",
+        metadata: {
+          authzClientId: client.clientId,
+          authzClientName: "Refresh Connector",
+          authzClientHost: "connector.example",
+        },
+      },
+    ]);
+    // Whatever name a stranger registers: it is no sign-in of the user.
+    expect(await h.auth.listSessions("u-1")).toEqual([]);
+  });
+
+  it("a client without a registration has no name", async () => {
+    const code = await codeOf({ redirect_uri: LOOPBACK }, "v-cli");
+    await redeemCode(undefined, "v-cli", code);
+    const [session] = await h.auth.listSessions("u-1", { kind: "*" });
+    expect(session.kind).toBe("cli-session");
+    expect(session.metadata).not.toHaveProperty("authzClientName");
+    expect(session.metadata).not.toHaveProperty("authzClientHost");
+  });
+
   it("names the granted scope in every answer, and keeps it on the token over a refresh", async () => {
     // WHY: RFC 6749 5.1 — a client must learn that it got less than it asked for;
     // and the app can only limit a token whose grant it can read.

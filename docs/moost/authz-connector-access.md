@@ -134,14 +134,13 @@ A request now needs both: the user may do it, **and** a role of the scope allows
 
 ## Show and end connections {#list-and-end}
 
-The protocol has a way for an app to give its token back. Aooth does not offer it. The user ends a connection in your app. This controller lists them with the name and the hosts of the app:
+The protocol has a way for an app to give its token back. Aooth does not offer it. The user ends a connection in your app. This controller lists them with the name and the host of the app:
 
 ```ts
 // src/connected-apps.controller.ts
 import { useAuth } from "@aooth/auth-moost";
 import { Delete, Get, HttpError } from "@moostjs/event-http";
 import { Controller, Param } from "moost";
-import { clients } from "./connectors";
 
 function requirePerson() {
   const auth = useAuth();
@@ -154,14 +153,13 @@ export class ConnectedAppsController {
   @Get("")
   async list() {
     const sessions = await requirePerson().listSessions({ kind: "mcp-session" });
-    return Promise.all(
-      sessions.map(async ({ sessionId, createdAt, metadata }) => {
-        const client = await clients.get(metadata?.authzClientId ?? "");
-        const hosts = client?.redirectUris.map((uri) => new URL(uri).host);
-        const scope = metadata?.scope;
-        return { sessionId, since: createdAt, name: client?.clientName, hosts, scope };
-      }),
-    );
+    return sessions.map(({ sessionId, createdAt, metadata }) => ({
+      sessionId,
+      since: createdAt,
+      name: metadata?.authzClientName,
+      host: metadata?.authzClientHost,
+      scope: metadata?.scope,
+    }));
   }
 
   @Delete(":sessionId")
@@ -172,10 +170,10 @@ export class ConnectedAppsController {
 }
 ```
 
-`DELETE` ends the access token and the refresh token at once. Another user's connection cannot be ended this way. The name was chosen by the app, so show the hosts next to it.
+`DELETE` ends the access token and the refresh token at once. Another user's connection cannot be ended this way.
 
-::: warning Show all hosts, not only the first
-An app can register up to five addresses. If you show one, a foreign app puts a well-known host first, and gets its codes at another. Which one was used is not stored: only the [consent screen](./authz-consent) shows it.
+::: warning Show the host next to the name
+The app chose its name, and may have none. The host is the one that the user read on the [consent screen](./authz-consent), where the code was sent. `localhost` and `127.0.0.1` are a program on the user's computer.
 :::
 
 - "Sign out all other devices" [ends connections too](./sessions#kinds).

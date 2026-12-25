@@ -134,6 +134,7 @@ interface TokenPolicy {
   ttl?: number;
   payload?: Record<string, unknown>;
   refresh?: { ttl?: number; graceMs?: number };
+  client?: { name?: string; host: string };
 }
 ```
 
@@ -145,6 +146,7 @@ What the app gets. It is fixed when the user agrees.
 | `ttl`     | `accessTtl` of `AuthCredential`                                                                                                                                                        |
 | `payload` | none. [Fields of your own](/auth/credentials#keep-your-own-fields) in the token, for example to [take rights away](/arbac/attenuation). Must be JSON                                   |
 | `refresh` | none: no refresh token. `{}` gives one for 30 days (`DEFAULT_AUTHZ_REFRESH_TTL_MS`). `graceMs` as in [`RefreshConfig`](./auth#refreshconfig). Ignored for an app without a `client_id` |
+| `client`  | Leave it out: `/authorize` writes it, from the `clientName` and the `redirectUri` of the [policy](#clientredirectpolicy)                                                               |
 
 ## Registration {#registration}
 
@@ -399,7 +401,7 @@ function tokenPolicyToIssueOptions(
 ): IssueOptions;
 ```
 
-`tokenPolicyToIssueOptions()` turns a policy into the options of [`auth.issue()`](./auth#issueoptions-tpayload), for a `/token` route of your own. It writes the client into the token as `metadata.authzClientId`, and the granted scope. In a refresh, compare the client in the `guard` of [`auth.refresh()`](./auth#authcredential-tpayload-extends-object-object), or one app can use the refresh token of another.
+`tokenPolicyToIssueOptions()` turns a policy into the options of [`auth.issue()`](./auth#issueoptions-tpayload), for a `/token` route of your own. It writes the client into the token as `metadata.authzClientId`, `authzClientName` and `authzClientHost`, and the granted scope. In a refresh, compare the client in the `guard` of [`auth.refresh()`](./auth#authcredential-tpayload-extends-object-object), or one app can use the refresh token of another.
 
 ## Errors
 

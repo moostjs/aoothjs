@@ -47,6 +47,19 @@ A **session** is one sign-in on one device: both tokens and all that replace the
 - `revokeOtherSessions()` and `revokeAllForUser()` also end personal access tokens and tokens of other apps. To keep those, loop over `listSessions(userId)` and end each.
 - **With JWT and encrypted tokens** `revokeSession()` and `revokeOtherSessions()` do nothing, and `revokeAllForUser()` works only on this instance until it restarts: [auth-stores.md](auth-stores.md#what-ends-when). `auth.canEnumerateSessions` tells.
 
+**Close live pages** (event streams, WebSocket) with the option `onSessionsEnded` of `AuthCredential`:
+
+```ts
+onSessionsEnded({ userId, sessionId, keptSessionId }) {
+  for (const s of streams) {
+    if (s.userId !== userId || s.sessionId === keptSessionId) continue;
+    if (sessionId === undefined || s.sessionId === sessionId) s.close();
+  }
+},
+```
+
+`{ userId, sessionId }`: this one; `{ userId, keptSessionId }`: all others; `{ userId }`: everything. Called for every call of the table above except `revoke(token)`, for the session limit and for a reused refresh token. Not for expiry (close at `expiresAt` yourself), and only in the process that ended the session: send the object to other instances. Nothing waits for it, an error is logged. Do not override the revoke methods for this.
+
 ## List sessions
 
 `listSessions(userId, { kind?, enrich? })` → `{ sessionId, userId, createdAt, expiresAt, lastSeenAt?, metadata?, kind? }[]`. Without `kind` only sign-ins; a name, a list, or `"*"`. `enrich(session)` may add `device`, `browser`, `os`, `location`, `geo` from `metadata`. `trackLastSeen: "refresh"` keeps `lastSeenAt` for free, `"validate"` costs a write per request. Metadata needs a column in a database. An own `sessionId` for `issue()` must be a UUIDv7.

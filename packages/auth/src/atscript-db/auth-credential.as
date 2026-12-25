@@ -34,6 +34,10 @@ export type AoothCredentialMetadataBase = {
      * refresh_token grant's client binding (written by @aooth/auth-moost).
      */
     authzClientId?: string
+    /** Name of that client, a text of its own choice (written by @aooth/auth-moost). */
+    authzClientName?: string
+    /** Host of the redirect_uri the OAuth grant went to (written by @aooth/auth-moost). */
+    authzClientHost?: string
     /** The scope an OAuth grant got, space-joined (written by @aooth/auth-moost). */
     scope?: string
     /**
