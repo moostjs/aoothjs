@@ -188,8 +188,8 @@ export class OAuthController {
    * Disconnect a linked provider identity from the current user. Self-scoped
    * and for an interactive session only (401 for an anonymous caller, 403 for
    * any other token). Refuses to remove the user's ONLY
-   * remaining sign-in method (no other federated identity AND no real password)
-   * — that would strand them. On success revokes the user's sessions so a
+   * remaining sign-in method (no other federated identity, no passkey AND no real
+   * password) — that would strand them. On success revokes the user's sessions so a
    * session established through the now-removed identity can't outlive it.
    */
   @Delete(":provider/:subject")
@@ -211,7 +211,8 @@ export class OAuthController {
     const otherIdentities = owned.length - 1;
     if (otherIdentities === 0) {
       const user = await this.users.getUser(userId);
-      if (user.password.isInitial) {
+      const passkeys = this.users.getConfig().passkeys ? user.passkeys : undefined;
+      if (user.password.isInitial && !passkeys?.length) {
         throw aoothHttpError(409, "LAST_SIGN_IN_METHOD");
       }
     }

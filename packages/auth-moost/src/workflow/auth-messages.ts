@@ -16,6 +16,8 @@ export const AOOTH_MESSAGES = {
   // ── Sign-in ──
   INVALID_CREDENTIALS: "Invalid credentials",
   AOOTH_ACCOUNT_LOCKED: "Account locked, please try again later",
+  /** Every failed sign-in with a passkey, whatever the reason: the log has it. */
+  PASSKEY_INVALID: "This passkey was not accepted. Please try again.",
   INVALID_PASSWORD: "Invalid password",
   INCORRECT_PASSWORD: "Incorrect password",
   SESSION_LIMIT_REACHED: "Session limit reached",
@@ -64,6 +66,7 @@ export const AOOTH_MESSAGES = {
   MFA_METHOD_TOTP: "Authenticator app",
   MFA_METHOD_EMAIL: "Email code",
   MFA_METHOD_SMS: "Text-message code",
+  MFA_METHOD_PASSKEY: "Passkey",
   /** Params: `method` (the method's label). */
   MFA_METHOD_ADDED: "{method} added.",
   /** Params: `method`. */

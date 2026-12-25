@@ -162,6 +162,11 @@ export class FederatedLoginService<T extends object = object> {
     return this.federated.link(rec);
   }
 
+  /** Whether the user has a linked provider account to sign in with. */
+  async hasIdentity(userId: string): Promise<boolean> {
+    return (await this.federated.listForUser(userId)).length > 0;
+  }
+
   // --- internals -------------------------------------------------------
 
   /** Email-verified AND the provider is explicitly trusted (RFC §4). */
