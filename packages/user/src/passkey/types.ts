@@ -68,13 +68,20 @@ export interface PasskeyChallenge {
   purpose: "add" | "login";
   /** The account it was made for. Absent: a sign-in with any account's passkey. */
   userId?: string;
+  /**
+   * With `"add"`, while the account's invitation is pending: the marker of its
+   * current link (`account.inviteNonce`, `""` when it has none).
+   */
+  inviteNonce?: string;
   expiresAt: number;
 }
 
 /**
  * Remembers used challenges, so that each is good for one answer. It must be
  * shared by all instances of the server, and count atomically. The
- * `RateLimitStore` classes of `@aooth/auth` fit as they are.
+ * `RateLimitStore` classes of `@aooth/auth` fit; one with a maximum of entries
+ * must drop the keys that start with `passkey:` last (`evictLast`), or a flood
+ * of other keys makes a used challenge good again.
  */
 export interface PasskeyUseCounter {
   /** Add one to the count of `key`, which is kept for `ttlMs`; returns the new count. */

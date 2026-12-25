@@ -95,7 +95,10 @@ const DEVICE_TRUST_SEPARATOR = ".";
 export const SEEN_DEVICES_DEFAULT_CAP = 5;
 
 // ---- passkey limits ----
-const MAX_PASSKEYS = 20;
+/** `mfa.defaultMethod` of an account that wants to be asked for a passkey first. */
+const PASSKEY_FACTOR = "passkey";
+/** The most passkeys an account can have. */
+export const MAX_PASSKEYS = 20;
 const MAX_PASSKEY_NAME = 100;
 /** How long a sign-in form may wait with its challenge: the browser's autofill starts with the form. */
 const PASSKEY_FORM_TTL_MS = 60 * 60_000;
@@ -361,6 +364,10 @@ export class UserService<T extends object = object> {
    * a caller that completes the sign-in later (MFA, a forced password change …)
    * and calls `recordLogin(id)` only then, so an abandoned attempt records
    * no login. `firstLogin` is reported either way.
+   *
+   * `mfaRequired`: the account has a confirmed MFA method or a passkey, so the
+   * password alone is not enough ({@link verifyMfa}, or
+   * {@link passkeyLoginOptions} with the user's id).
    */
   async login(
     handle: string,
@@ -385,7 +392,7 @@ export class UserService<T extends object = object> {
     if (await this.isPasswordOf(user, password)) {
       await this.releaseAttempt(user.id, attempt);
       await this.upgradeHash(user, password);
-      const mfaRequired = this.hasConfirmedMfaMethods(user.mfa);
+      const mfaRequired = this.hasConfirmedMfaMethods(user.mfa) || !!user.passkeys?.length;
       // Read before the stamp below overwrites it.
       const firstLogin = !user.account.lastLogin;
       if (opts?.recordLogin === false) return { user, mfaRequired, firstLogin };
@@ -905,9 +912,17 @@ export class UserService<T extends object = object> {
     );
   }
 
+  /**
+   * The factor to ask for first: the name of an MFA method, or `"passkey"` for
+   * the account's passkeys. `""` clears it.
+   */
   async setDefaultMfaMethod(id: string, name: string): Promise<void> {
     await this.store.withCas(id, (user) => {
-      if (name && !user.mfa.methods.some((m) => m.name === name)) {
+      const has =
+        name === PASSKEY_FACTOR
+          ? !!user.passkeys?.length
+          : user.mfa.methods.some((m) => m.name === name);
+      if (name && !has) {
         throw new UserAuthError("MFA_NOT_CONFIGURED");
       }
       return { set: { mfa: { defaultMethod: name, autoSend: false } } };
@@ -1258,6 +1273,9 @@ export class UserService<T extends object = object> {
    * after a new password. The browser stores the user `id` with the passkey, so
    * the ids must not be personal data (such as an email address).
    *
+   * For an invited account, whoever holds the link proves that much: check that
+   * the link is current, and that `challenge.inviteNonce` is the link's.
+   *
    * Throws `PASSKEY_LIMIT_REACHED` when the account has 20 already.
    */
   async passkeyAddOptions(id: string): Promise<PasskeyRequest<PasskeyAddOptions>> {
@@ -1270,7 +1288,11 @@ export class UserService<T extends object = object> {
     if (handle.length > 64) {
       throw new Error("UserService: passkeys need user ids of at most 64 bytes");
     }
-    const challenge = this.newPasskeyChallenge("add", id);
+    const inviteNonce = openInvite(user);
+    const challenge: PasskeyChallenge = {
+      ...this.newPasskeyChallenge("add", id),
+      ...(inviteNonce !== undefined && { inviteNonce }),
+    };
     return {
       challenge,
       options: {
@@ -1305,7 +1327,12 @@ export class UserService<T extends object = object> {
    * Throws `PASSKEY_INVALID` for an answer that is not right,
    * `PASSKEY_EXPIRED` for a late or used challenge (start again),
    * `PASSKEY_ALREADY_ADDED`, and `PASSKEY_LIMIT_REACHED`. Adds that run at once
-   * are all kept.
+   * are all kept; one that lost to ten other writes of the account in a row
+   * answers `CAS_EXHAUSTED`.
+   *
+   * For an invited account the options hold as long as its invite: once it was
+   * sent again, claimed by another run or accepted in between, the answer is
+   * refused (`PASSKEY_INVALID`), so that nobody with an old link keeps a way in.
    */
   async addPasskey(id: string, answer: PasskeyAnswer & { name: string }): Promise<PasskeyInfo> {
     const config = this.requirePasskeyConfig();
@@ -1322,6 +1349,7 @@ export class UserService<T extends object = object> {
     await this.store.withCas(
       id,
       (user) => {
+        if (challenge.inviteNonce !== openInvite(user)) throw passkeyInvalid("challenge");
         const passkeys = user.passkeys ?? [];
         if (passkeys.some((p) => p.id === passkey.id)) {
           throw new UserAuthError("PASSKEY_ALREADY_ADDED");
@@ -1353,6 +1381,8 @@ export class UserService<T extends object = object> {
    *   `PASSKEY_NOT_FOUND` when the user has none. The options list the user's
    *   passkeys, so ask for them only once the user has proven something:
    *   for a name that anybody can type they would tell whether it has an account.
+   *   An `undefined` id is the first case, not an error: make sure that you have
+   *   one, or any account's passkey passes as this user's second factor.
    */
   async passkeyLoginOptions(id?: string): Promise<PasskeyRequest<PasskeyLoginOptions>> {
     const { rpId } = this.requirePasskeyConfig();
@@ -1391,6 +1421,9 @@ export class UserService<T extends object = object> {
    * told only to somebody whose passkey was right. A refused passkey does NOT
    * count towards the lock, unlike a wrong password or code: nobody can guess
    * one, and counting would let strangers lock an account.
+   *
+   * For a second factor, or a proof before a change, compare `user.id` of the
+   * result with the user you are asking.
    *
    * `opts.recordLogin: false` checks without stamping the sign-in, as in
    * {@link login}: for a second factor or a proof, or a sign-in that is
@@ -1491,13 +1524,16 @@ export class UserService<T extends object = object> {
    * `hasOtherSignIn: true` when there is one. The rule holds for removals that
    * run at once.
    *
+   * With `unless`, nothing is removed (`false`) when it answers `true` for the
+   * record the write is based on, as in {@link removeMfaMethod}.
+   *
    * It does not end sessions: call `AuthCredential.revokeAllForUser(id)` (or
    * end the other ones) for a passkey that was lost.
    */
   async removePasskey(
     id: string,
     passkeyId: string,
-    opts?: { hasOtherSignIn?: boolean },
+    opts?: { hasOtherSignIn?: boolean; unless?: (user: UserCredentials) => boolean },
   ): Promise<boolean> {
     let removed = false;
     await this.store.withCas(
@@ -1505,12 +1541,16 @@ export class UserService<T extends object = object> {
       (user) => {
         const passkeys = user.passkeys ?? [];
         const rest = passkeys.filter((p) => p.id !== passkeyId);
-        removed = rest.length < passkeys.length;
+        removed = rest.length < passkeys.length && !opts?.unless?.(user);
         if (!removed) return null;
         if (rest.length === 0 && user.password.isInitial && !opts?.hasOtherSignIn) {
           throw new UserAuthError("LAST_SIGN_IN_METHOD");
         }
-        return { set: { passkeys: rest } };
+        const mfa: Pick<DeepPartial<UserCredentials>, "mfa"> | undefined =
+          rest.length === 0 && user.mfa.defaultMethod === PASSKEY_FACTOR
+            ? { mfa: { defaultMethod: "" } }
+            : undefined;
+        return { set: { passkeys: rest, ...mfa } };
       },
       PASSKEY_CAS,
     );
@@ -1888,11 +1928,14 @@ function passkeyDescriptors(user: UserCredentials): PasskeyDescriptor[] {
 /** A name as typed by the user: trimmed, cut, and never empty. */
 function passkeyName(name: unknown): string {
   const text = typeof name === "string" ? name.trim() : "";
-  // By code points: half a character would not be valid text.
   return (
+    // By code points: a cut in the middle of a character would leave half of it.
     Array.from(text.slice(0, 2 * MAX_PASSKEY_NAME))
       .slice(0, MAX_PASSKEY_NAME)
-      .join("") || "Passkey"
+      .join("")
+      // Control characters, and halves of characters.
+      .replace(/[\p{Cc}\p{Cs}]/gu, "")
+      .trim() || "Passkey"
   );
 }
 
@@ -1947,6 +1990,11 @@ function isCurrentInvite(user: UserCredentials, nonce: string | undefined): bool
     account.pendingInvitation === true &&
     (account.inviteNonce == null || account.inviteNonce === nonce)
   );
+}
+
+/** The marker of the link that a pending invitation can be accepted with; `""` for an old one without. */
+function openInvite({ account }: UserCredentials): string | undefined {
+  return account.pendingInvitation ? (account.inviteNonce ?? "") : undefined;
 }
 
 /** {@link isCurrentInvite}, and no link of the invite has set a password yet. */

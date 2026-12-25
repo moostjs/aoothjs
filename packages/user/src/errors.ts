@@ -55,7 +55,7 @@ export const USER_AUTH_ERROR_MESSAGES: Readonly<Record<UserAuthErrorCode, string
   MFA_INVALID: "Invalid MFA code",
   MFA_NOT_CONFIGURED: "MFA method is not configured",
   /** One text for every refused passkey; the reason is in the error's `details` only. */
-  PASSKEY_INVALID: "This passkey was not accepted",
+  PASSKEY_INVALID: "This passkey was not accepted. Please try again.",
   PASSKEY_EXPIRED: "This took too long. Please try again.",
   PASSKEY_ALREADY_ADDED: "This passkey is already added",
   PASSKEY_LIMIT_REACHED: "Too many passkeys. Remove one first.",

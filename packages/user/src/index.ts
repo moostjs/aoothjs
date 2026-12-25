@@ -49,7 +49,7 @@ export {
 } from "./errors";
 
 // Service
-export { UserService, SEEN_DEVICES_DEFAULT_CAP } from "./user-service";
+export { MAX_PASSKEYS, UserService, SEEN_DEVICES_DEFAULT_CAP } from "./user-service";
 
 // Store
 export { UserStore } from "./store/user-store";

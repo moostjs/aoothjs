@@ -107,7 +107,7 @@ export function readPasskeyAssertion(
   const { signCount, backedUp, userVerified } = readAuthenticatorData(authData, rp);
   return {
     id,
-    ...(fields.userHandle != null && { userHandle: decodeUtf8(bytesOf(fields.userHandle)) }),
+    ...(fields.userHandle != null && { userHandle: readUserHandle(fields.userHandle) }),
     signCount,
     backedUp,
     userVerified,
@@ -200,6 +200,13 @@ function readAuthenticatorData(bytes: Buffer, rp: PasskeyConfig) {
   };
 }
 
+/** The user id: at most 64 bytes by the specification, and some databases fail on a NUL character. */
+function readUserHandle(value: unknown): string {
+  const bytes = bytesOf(value);
+  if (bytes.length > 64 || bytes.includes(0)) throw passkeyInvalid("format");
+  return decodeUtf8(bytes);
+}
+
 /**
  * A COSE key of one of {@link PASSKEY_ALGORITHMS}, with exactly the members of
  * its kind (the specification forbids others).
@@ -220,7 +227,8 @@ function readCoseKey(cose: CborValue): { alg: number; key: KeyObject } {
       jwk = { kty: "OKP", crv: "Ed25519", x: x.toString("base64url") };
     }
   } else if (alg === RS256) {
-    // 2048 to 8192 bits, and the exponent 65537 that every device uses.
+    // 256 to 1024 bytes without a leading zero (the specification's own example
+    // does not set the highest bit), and the exponent 65537 that every device uses.
     const n = bytesIn(cose, -1, 256, 1024);
     const e = bytesIn(cose, -2, 3);
     if (cose.size === 4 && cose.get(1) === 3 && n && n[0] !== 0 && e?.readUIntBE(0, 3) === 65_537) {

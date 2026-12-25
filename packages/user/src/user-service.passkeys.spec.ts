@@ -78,6 +78,10 @@ describe("config", () => {
     ["a scheme in rpId", { rpId: "https://shop.example" }],
     ["a port in rpId", { rpId: "shop.example:3000" }],
     ["an empty rpId", { rpId: "" }],
+    ["a pattern in rpId", { rpId: "*.shop.example" }],
+    ["an IP address as rpId", { rpId: "192.168.1.10" }],
+    ["a dot at the end of rpId", { rpId: "shop.example." }],
+    ["an empty label in rpId", { rpId: "shop..example" }],
     ["no name", { rpName: "" }],
     ["no origins", { origins: [] }],
     ["an origin with a path", { origins: ["https://shop.example/"] }],
@@ -85,6 +89,7 @@ describe("config", () => {
     ["the default port written down", { origins: ["https://shop.example:443"] }],
     ["a pattern", { origins: ["https://*.shop.example"] }],
     ["no scheme", { origins: ["shop.example"] }],
+    ["white space in an app's origin", { origins: ["android:apk-key-hash:7d10 "] }],
   ])("the service does not start with %s", (_name, over) => {
     expect(() => service({ passkeys: { ...passkeys, ...over } })).toThrow(/passkeys/);
   });
@@ -246,6 +251,44 @@ describe("addPasskey", () => {
     await send(id, challenge);
   });
 
+  // The holder of a link that no longer counts must not leave a way in behind.
+  describe("an invited account", () => {
+    const device = new Authenticator();
+    let answer: { response: unknown; challenge: PasskeyChallenge; uses: PasskeyUseCounter };
+
+    beforeEach(async () => {
+      id = (await users.createUser("invited")).id;
+      await patch({ account: { pendingInvitation: true, inviteNonce: "n1" } });
+      const { options, challenge } = await users.passkeyAddOptions(id);
+      answer = { response: device.create(options), challenge, uses };
+    });
+
+    it("can get one while its link is current", async () => {
+      await users.addPasskey(id, { ...answer, name: "Phone" });
+      expect(await users.listPasskeys(id)).toHaveLength(1);
+    });
+
+    it.each<[string, () => Promise<unknown>]>([
+      ["re-issued", () => users.refreshInvitation(id, { account: { inviteNonce: "n2" } })],
+      ["claimed by another run", () => users.claimInvitation(id, "n1", "c1", "Password2!")],
+      ["accepted", () => users.acceptInvitation(id, "n1")],
+    ])("gets none once the invite was %s in between", async (_name, change) => {
+      await change();
+      await expect(users.addPasskey(id, { ...answer, name: "Phone" })).rejects.toMatchObject(
+        invalid("challenge"),
+      );
+      expect(await users.listPasskeys(id)).toEqual([]);
+    });
+
+    it("an invite of an old version, without a link marker, works too", async () => {
+      await patch({ account: { inviteNonce: null as unknown as string } });
+      const { options, challenge } = await users.passkeyAddOptions(id);
+      const old = { response: new Authenticator().create(options), challenge, uses, name: "" };
+      await users.addPasskey(id, old);
+      expect(await users.listPasskeys(id)).toHaveLength(1);
+    });
+  });
+
   it("the same passkey twice, and more than 20", async () => {
     const device = new Authenticator();
     await add(device);
@@ -369,6 +412,21 @@ describe("loginWithPasskey", () => {
   });
 
   // WHY: a database may compare text loosely; the row it finds can be somebody else's.
+  it.each([
+    ["a NUL character", "a\0b"],
+    ["more than 64 bytes", "ä".repeat(33)],
+  ])("a user handle with %s is refused before the store is asked", async (_name, handle) => {
+    const device = new Authenticator();
+    const { options, challenge } = await users.passkeyLoginOptions();
+    const response = device.get(options);
+    response.response.userHandle = b64(Buffer.from(handle));
+    const find = vi.spyOn(store, "findById");
+    await expect(users.loginWithPasskey({ response, challenge, uses })).rejects.toMatchObject(
+      invalid("format"),
+    );
+    expect(find).not.toHaveBeenCalled();
+  });
+
   it("a user that the store finds for another id is not that user", async () => {
     const alice = await row();
     vi.spyOn(store, "findById").mockResolvedValue(alice);
@@ -549,6 +607,35 @@ describe("rename and remove", () => {
     expect(await name()).toBe("Passkey");
   });
 
+  it("control characters and half characters are left out of a name", async () => {
+    const { id: passkeyId } = await add(new Authenticator(), id, " My\u0000\u001b\n phone\ud83d ");
+    expect((await users.listPasskeys(id))[0].name).toBe("My phone");
+    await users.renamePasskey(id, passkeyId, "\u0007\udc00");
+    expect((await users.listPasskeys(id))[0].name).toBe("Passkey");
+  });
+
+  it("can be the default factor while the account has one", async () => {
+    await expect(users.setDefaultMfaMethod(id, "passkey")).rejects.toMatchObject({
+      type: "MFA_NOT_CONFIGURED",
+    });
+    const first = await add(new Authenticator());
+    const second = await add(new Authenticator());
+    await users.setDefaultMfaMethod(id, "passkey");
+    await users.removePasskey(id, first.id);
+    expect((await row()).mfa.defaultMethod).toBe("passkey");
+    await users.removePasskey(id, second.id);
+    expect((await row()).mfa.defaultMethod).toBe("");
+  });
+
+  it("a rule of the caller decides on the row that is written", async () => {
+    const first = await add(new Authenticator());
+    const second = await add(new Authenticator());
+    const unless = (user: UserCredentials) => user.passkeys!.length < 2;
+    const both = [first, second].map((p) => users.removePasskey(id, p.id, { unless }));
+    expect((await Promise.all(both)).filter(Boolean)).toHaveLength(1);
+    expect(await users.listPasskeys(id)).toHaveLength(1);
+  });
+
   it("removes one; the last one, too, when the account has a password", async () => {
     const [a, b] = [new Authenticator(), new Authenticator()];
     await add(a);
@@ -593,6 +680,12 @@ describe("rename and remove", () => {
 });
 
 describe("other changes of the account", () => {
+  it("a password alone is not enough for an account whose only factor is a passkey", async () => {
+    expect((await users.login("alice", PASSWORD)).mfaRequired).toBe(false);
+    await add(new Authenticator());
+    expect((await users.login("alice", PASSWORD)).mfaRequired).toBe(true);
+  });
+
   it("a new password keeps the passkeys", async () => {
     const device = new Authenticator();
     await add(device);
