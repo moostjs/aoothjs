@@ -2260,7 +2260,7 @@ export class AuthWorkflow {
     return {
       resolveInput: (opts) =>
         stamped(() => {
-          this.fillHiddenFields(ctx);
+          this.fillHiddenFields(ctx, type);
           return wf.resolveInput(opts);
         }, useWfState().input<{ formData?: unknown }>()?.formData === undefined),
       resolveAction: () => stamped(() => wf.resolveAction()),
@@ -2271,17 +2271,23 @@ export class AuthWorkflow {
   /**
    * `consents` and `rememberDevice` are required fields the bundled forms mostly
    * hide: a client may leave out what its form does not show (same conditions as
-   * in `forms.as`). A shown one stays required — no answer is not a "no".
+   * in `forms.as`). A shown one stays required — no answer is not a "no". An
+   * app's own form may have an optional field of that name: it is left alone.
    */
-  private fillHiddenFields(ctx: AuthWfCtx): void {
+  private fillHiddenFields(ctx: AuthWfCtx, form: Parameters<typeof useAtscriptWf>[0]): void {
     const envelope = useWfState().input<{ formData?: unknown }>();
     if (!envelope?.formData || typeof envelope.formData !== "object") return;
     const { consents, trust, newPasswordRequired } = ctx.public ?? {};
     const consentsShown = !!consents?.pending?.length && consents.decidedAt === undefined;
     const trustShown = !!trust?.optIn && !newPasswordRequired;
+    const props = (form.type as { props?: Map<string, { optional?: boolean }> }).props;
+    const required = (name: string) => {
+      const prop = props?.get(name);
+      return prop !== undefined && !prop.optional;
+    };
     envelope.formData = {
-      ...(!consentsShown && { consents: [] }),
-      ...(!trustShown && { rememberDevice: false }),
+      ...(!consentsShown && required("consents") && { consents: [] }),
+      ...(!trustShown && required("rememberDevice") && { rememberDevice: false }),
       ...envelope.formData,
     };
   }
@@ -3664,12 +3670,14 @@ export class AuthWorkflow {
   @Public()
   prepareDeviceTrust(@WorkflowParam("context") ctx: AuthWfCtx): undefined | Promise<undefined> {
     const apply = (policy: NonNullable<AuthWfCtx["deviceTrust"]>): undefined => {
-      // For everybody, not only for the user who ticks "Remember this device".
       if (policy.enabled && !this.users.hasDeviceTrustSecret()) {
-        throw new Error(
+        // Off for everybody: the box is not offered, the second factor is always asked for.
+        useLogger("aooth:auth", current()).error(
           "resolveDeviceTrust() has `enabled: true`, but UserService has no secret to sign the " +
-            "device cookies with: pass `deviceTrust: { secret }` in its config.",
+            "device cookies with, so no device is trusted: pass `deviceTrust: { secret }` in its config.",
         );
+        ctx.deviceTrust = { ...policy, enabled: false };
+        return undefined;
       }
       ctx.deviceTrust = policy;
       return undefined;
@@ -8007,7 +8015,7 @@ export class AuthWorkflow {
     if (!safeEqual(cookieSeed, payload.random)) return this.finishOAuth(ctx, "csrf");
 
     // Before the exchange: after a silent refresh the client may send the callback again.
-    if (payload.userId) this.requireLinkSession(payload.userId, payload.session);
+    if (payload.userId) await this.requireLinkSession(payload.userId, payload.session);
 
     // Re-derive the PKCE verifier + OIDC nonce from the signed-state seed — the
     // SAME pair `beginSso` built the authorize request from (no flow store). The
@@ -8135,12 +8143,21 @@ export class AuthWorkflow {
   }
 
   /**
-   * A link is finished only in the live interactive session that started it, else
-   * refused as `GET /auth/oauth/:provider/link` is: 401 without a session, 403 in another.
+   * A link is finished only while the interactive session that started it is alive,
+   * else refused as `GET /auth/oauth/:provider/link` is: 401 without a session, 403
+   * in another. A callback without a credential (the access token ended while the
+   * user was at the provider) counts when the store still lists that session; the
+   * CSRF cookie has proven the browser. A store that lists none (JWT) answers 401:
+   * the client refreshes and sends the callback again.
    */
-  private requireLinkSession(userId: string, session: string | undefined): void {
+  private async requireLinkSession(userId: string, session: string | undefined): Promise<void> {
+    const auth = useAuth();
+    if (!auth.getAuthContext() && this.auth.canEnumerateSessions) {
+      const live = await this.auth.listSessions(userId);
+      if (live.some(({ sessionId }) => safeEqual(linkSessionMark(sessionId), session))) return;
+    }
     const current = requireSessionUserId();
-    const sessionId = useAuth().getSessionId();
+    const sessionId = auth.getSessionId();
     if (current !== userId || !sessionId || !safeEqual(linkSessionMark(sessionId), session)) {
       throw aoothHttpError(403, "AOOTH_SESSION_REQUIRED");
     }

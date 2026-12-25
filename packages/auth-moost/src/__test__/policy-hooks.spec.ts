@@ -126,19 +126,40 @@ describe("resolveEnrollPreConfirmed() and how the invite travelled", () => {
 });
 
 describe("resolveDeviceTrust() without UserService's `deviceTrust.secret`", () => {
-  // WHY: it used to work until the first user ticked "Remember this device" —
-  // a 500 for that user alone, with the code used up.
-  it("fails at the first sign-in of anybody, before a code is sent, and the log says why", async () => {
+  // WHY: a missing secret may cost the trusted device. It must neither keep
+  // everybody out nor fail the one user who ticks "Remember this device".
+  it("signs in without trusting a device, and the log says why", async () => {
     trust = true;
+    mfaMode = "disabled";
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const app = await prepareFlowApp({ workflowClass: PolicyWorkflow });
     await app.seedUser(EMAIL, PASSWORD);
-    const res = await app.login(EMAIL, PASSWORD);
-    expect(res.status).toBe(500);
-    expect(delivered).toHaveLength(0);
-    expect(JSON.stringify(res.body)).not.toContain("secret");
+    expect(await app.login(EMAIL, PASSWORD)).toMatchObject({
+      status: 201,
+      body: { finished: true },
+    });
     expect(log.mock.calls.flat().map(String).join("\n")).toContain("deviceTrust: { secret }");
     log.mockRestore();
+  });
+
+  it("asks for the second factor and does not offer to remember the device", async () => {
+    trust = true;
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const offered: boolean[] = [];
+    for (const deviceTrust of [undefined, { secret: "s" }]) {
+      const app = await prepareFlowApp({
+        workflowClass: PolicyWorkflow,
+        userConfig: { deviceTrust },
+      });
+      await app.seedUser(EMAIL, PASSWORD);
+      const res = await app.login(EMAIL, PASSWORD);
+      expect(formOf(res)).toBe("EnrollAddressForm");
+      const code = await app.submit(res.body.wfs, { formData: { address: EMAIL } });
+      expect(formOf(code)).toBe("EnrollConfirmForm");
+      offered.push(JSON.stringify(code.body).includes('"optIn":true'));
+    }
+    log.mockRestore();
+    expect(offered).toEqual([false, true]);
   });
 
   it("is nobody's concern while devices are not trusted, nor with the secret", async () => {

@@ -1,4 +1,11 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import {
+  AuthCredential,
+  type CredentialStore,
+  CredentialStoreJwt,
+  CredentialStoreMemory,
+  DenylistStoreMemory,
+} from "@aooth/auth";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   type FederatedApp,
@@ -54,6 +61,50 @@ describe("the callback of an account link", () => {
     expect(await linked(app, id)).toEqual(["s1"]);
   });
 
+  // WHY: a minute at the provider is enough for an access token to end. The
+  // callback route is public, so nothing refreshes the token before it.
+  describe("when the access token ended while the user was at the provider", () => {
+    async function bootShort(store: CredentialStore) {
+      const credential = new AuthCredential({
+        store,
+        method: "token",
+        accessTtl: 60_000,
+        refresh: { ttl: 3_600_000, rotation: "always" },
+      });
+      const app = await prepareFederatedApp({ credential });
+      app.idp.setProfile("code", googleProfile());
+      const id = await app.seedUser("ann", "Password123!");
+      const first = await app.auth.issue(id);
+      const link = await app.beginLink(bearerOf(first.accessToken));
+      vi.setSystemTime(Date.now() + 61_000);
+      return { app, id, first, link };
+    }
+    beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"] }));
+    afterEach(() => void vi.useRealTimers());
+
+    it("links, because the session is alive", async () => {
+      const { app, id, first, link } = await bootShort(new CredentialStoreMemory());
+      const res = await app.callback(link, "code", bearerOf(first.accessToken));
+      expect(res.body.next.action.reason).toBe("oauth-linked");
+      expect(await linked(app, id)).toEqual(["s1"]);
+    });
+
+    it("links after a refresh with a store that lists no sessions (JWT)", async () => {
+      const store = new CredentialStoreJwt({
+        secret: "s".repeat(40),
+        algorithm: "HS256",
+        denylist: new DenylistStoreMemory(),
+      });
+      const { app, id, first, link } = await bootShort(store);
+      expect(await app.callback(link, "code", bearerOf(first.accessToken))).toMatchObject({
+        status: 401,
+      });
+      const second = await app.auth.refresh(first.refreshToken!);
+      await app.callback(link, "code", bearerOf(second.accessToken));
+      expect(await linked(app, id)).toEqual(["s1"]);
+    });
+  });
+
   it("does not name the session in the state", async () => {
     const { app, session, link } = await boot();
     const { sessionId } = (await app.auth.validate(session.authorization.slice(7)))!;
@@ -61,12 +112,18 @@ describe("the callback of an account link", () => {
     expect(claims).not.toContain(sessionId);
   });
 
-  it("is a 401 without a session, or when it has ended", async () => {
+  it("is a 401 when the session has ended", async () => {
     const { app, id, session, link } = await boot();
-    const anonymous = await app.callback(link, "code");
-    expect(anonymous).toMatchObject({ status: 401, body: { code: "AOOTH_NOT_AUTHENTICATED" } });
     await app.auth.revokeAllForUser(id);
-    expect(await app.callback(link, "code", session)).toMatchObject({ status: 401 });
+    for (const headers of [undefined, session]) {
+      expect(await app.callback(link, "code", headers)).toMatchObject({
+        status: 401,
+        body: { code: "AOOTH_NOT_AUTHENTICATED" },
+      });
+    }
+    // another live session of the user does not stand in for the ended one
+    await app.auth.issue(id);
+    expect(await app.callback(link, "code")).toMatchObject({ status: 401 });
     expect(await linked(app, id)).toEqual([]);
     expect(FederatedWorkflow.delivered).toEqual([]);
   });

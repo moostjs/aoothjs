@@ -1,5 +1,5 @@
 import { AuthCredential } from "@aooth/auth";
-import { current, eventTypeKey } from "@wooksjs/event-core";
+import { current, eventTypeKey, key } from "@wooksjs/event-core";
 import type { EventContext } from "@wooksjs/event-core";
 import {
   defineBeforeInterceptor,
@@ -17,7 +17,10 @@ import { RefreshCookiePathHolder } from "./auth.route";
 import { aoothHttpError } from "./http-messages";
 
 /** The guards that were given options: attached to a route, such a guard is the one that counts. */
-const configuredGuards = new WeakSet<object>();
+const configuredGuards = new WeakMap<object, AuthOptions>();
+
+/** The guard of the route that a guard before it already ran in its place. */
+const ranInPlaceKey = key<object>("auth.guard.inPlace");
 
 /**
  * The guard with options attached to the route (`@AuthGuarded(opts)`), else to
@@ -45,8 +48,8 @@ function guardOfRoute(cc: ControllerContext): TInterceptorDef | undefined {
  * invalid token leaves AuthContext as `null` and the handler runs anyway;
  * on protected routes it throws `HttpError(401)`.
  *
- * Of several guards on one route the nearest one with options counts, alone:
- * that of the method, of the controller, then the global one ({@link AuthGuarded}).
+ * Of several guards on one route the nearest one with options counts: that of
+ * the method, of the controller, then the global one ({@link AuthGuarded}).
  *
  * Never auto-refreshes — refresh is a separate REST endpoint.
  *
@@ -57,6 +60,48 @@ function guardOfRoute(cc: ControllerContext): TInterceptorDef | undefined {
  * step handler).
  */
 export function authGuardInterceptor(opts?: AuthOptions): TInterceptorDef {
+  const run = guardRunner(opts);
+  // The guards of routes, with what they leave out filled from this one.
+  const inPlace = new WeakMap<object, ReturnType<typeof guardRunner>>();
+
+  // No Promise on a non-HTTP event or on a `@Public()` route without a token —
+  // moost keeps a sync interceptor chain sync. Everything else (the first-
+  // request merge, the credential validation, the 401s) stays async.
+  const guard = defineBeforeInterceptor(() => {
+    const ctx = current();
+    if (ctx.get(eventTypeKey) !== "http") return undefined;
+    const cc = useControllerContext(ctx);
+    const nearest = guardOfRoute(cc);
+    if (nearest === undefined) return run(ctx, cc);
+    if (nearest === guard) {
+      return ctx.has(ranInPlaceKey) && ctx.get(ranInPlaceKey) === guard ? undefined : run(ctx, cc);
+    }
+    // In its place, now: other global interceptors (ARBAC) need the user before
+    // the route's own ones run.
+    let runNearest = inPlace.get(nearest);
+    if (!runNearest) {
+      runNearest = guardRunner(fillAuthOptions(configuredGuards.get(nearest)!, opts));
+      inPlace.set(nearest, runNearest);
+    }
+    ctx.set(ranInPlaceKey, nearest);
+    return runNearest(ctx, cc);
+  }, TInterceptorPriority.GUARD);
+  if (opts !== undefined) configuredGuards.set(guard, opts);
+  return guard;
+}
+
+/** What `opts` leaves out comes from `base`, field by field, also inside the cookies. */
+function fillAuthOptions(opts: AuthOptions, base: AuthOptions = {}): AuthOptions {
+  return {
+    ...base,
+    ...opts,
+    cookie: { ...base.cookie, ...opts.cookie },
+    refreshCookie: { ...base.refreshCookie, ...opts.refreshCookie },
+  };
+}
+
+/** Authenticates a request with `opts`. */
+function guardRunner(opts: AuthOptions | undefined) {
   const resolved = resolveAuthOptions(opts);
   // An explicit refresh-cookie path always wins. Otherwise adopt the path
   // `AuthController`'s `@MoostInit` resolved at boot from its real mounted route
@@ -73,17 +118,7 @@ export function authGuardInterceptor(opts?: AuthOptions): TInterceptorDef {
     refreshPathMerged = true;
   };
 
-  // No Promise on a non-HTTP event or on a `@Public()` route without a token —
-  // moost keeps a sync interceptor chain sync. Everything else (the first-
-  // request merge, the credential validation, the 401s) stays async.
-  const guard = defineBeforeInterceptor((reply) => {
-    const ctx = current();
-    if (ctx.get(eventTypeKey) !== "http") return undefined;
-    const cc = useControllerContext(ctx);
-    const nearest = guardOfRoute(cc);
-    // In its place, now: other global interceptors (ARBAC) need the user before
-    // the route's own ones run.
-    if (nearest !== undefined && nearest !== guard) return nearest.before?.(reply);
+  return (ctx: EventContext, cc: ControllerContext): Promise<void> | undefined => {
     // Stash resolved options into the event slot BEFORE doing anything that
     // might call `useAuth()` (including ours below). Child events started via
     // `start({ eventContext: current() })` inherit this slot through the
@@ -92,9 +127,7 @@ export function authGuardInterceptor(opts?: AuthOptions): TInterceptorDef {
 
     if (!refreshPathMerged) return mergeRefreshPath(cc).then(() => authenticate(ctx, cc));
     return authenticate(ctx, cc);
-  }, TInterceptorPriority.GUARD);
-  if (opts !== undefined) configuredGuards.add(guard);
-  return guard;
+  };
 }
 
 type ControllerContext = ReturnType<typeof useControllerContext>;
@@ -145,9 +178,9 @@ async function validateToken(
  * specific controller or method instead of globally. Equivalent to
  * `@Intercept(authGuardInterceptor(opts))`.
  *
- * Under a global guard the options here are used **in place of** the global
- * ones (they are not merged; what is left out has its default), and only a token
- * that this guard finds opens the route. Without options the global ones stay.
+ * Under a global guard the options here win on this route, and what they leave
+ * out comes from the global ones (without a global guard, from those of the
+ * controller). Only a token that this guard finds opens the route.
  * A cookie name of its own is no permission: any valid token of the app is
  * accepted in it, and the bundled sign-in does not set it.
  */
