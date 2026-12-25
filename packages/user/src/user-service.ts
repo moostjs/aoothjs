@@ -1645,6 +1645,10 @@ export class UserService<T extends object = object> {
       },
       FACTOR_CAS,
     );
+    // Only now, or a user keeps codes that never work: a store of the app's own may not know the column.
+    if (!(await this.getUser(id)).recoveryCodes) {
+      throw new Error("UserService: the user store does not save the column `recoveryCodes`");
+    }
     return codes;
   }
 

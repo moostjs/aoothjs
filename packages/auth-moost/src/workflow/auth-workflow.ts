@@ -288,11 +288,12 @@ type AuthDeliveryPayloadOf =
    * `resolveRiskStepUp` override) — routed through the same `deliver()` as
    * every other notice. `reason` is the machine-readable trigger
    * (e.g. `"impossible-travel"`); `context` is free-form template data
-   * (distances, cities). The base class sends three itself: `"account-linked"`,
+   * (distances, cities). The base class sends four itself: `"account-linked"`,
    * when a signed-in user linked a provider account (`context`: `provider` and,
    * if known, its `email`), `"passkey-added"` (`context`: its `name`, free text
-   * of whoever added it: show it in quotes, as a name), and
-   * `"recovery-code-used"` (`context`: how many are `left`).
+   * of whoever added it: show it in quotes, as a name),
+   * `"recovery-code-used"` (`context`: how many are `left`), and
+   * `"recovery-codes-made"`, for a new list made in "Manage MFA".
    */
   | {
       kind: "security-alert";
@@ -637,6 +638,8 @@ const CONFIRM_FORMS = [
   "magicLinkConfirm",
   "removeMfaConfirm",
   "stepUpConfirm",
+  "saveRecoveryCodes",
+  "recoveryCodesLeft",
 ] as const;
 
 /** Refuses an app's form that cannot say that the user clicked, before anybody is on it. */
@@ -824,11 +827,10 @@ function accountFactors(user: UserCredentials): string[] {
 /** Up to this many unused recovery codes, the user is told at the sign-in. */
 const FEW_RECOVERY_CODES = 3;
 
-/** Tells one state of an account's recovery codes from another. */
+/** Tells one state of an account's recovery codes, and of the factors they stand in for, from another. */
 function codesStamp(user: UserCredentials): string {
-  return createHash("sha256")
-    .update((user.recoveryCodes ?? []).join())
-    .digest("base64url");
+  const state = JSON.stringify([user.recoveryCodes ?? [], accountFactors(user)]);
+  return createHash("sha256").update(state).digest("base64url");
 }
 
 /** The message code of each MFA method's label. */
@@ -1017,8 +1019,9 @@ export class AuthWorkflow {
    * `seedChannelState` and refreshed by `verify/email`. No recipient →
    * SILENT no-op (a user with no provable inbox simply can't be alerted —
    * mirrors `notifyNewDevice`'s posture). The base class calls it after an
-   * account link (`"account-linked"`), for a new passkey (`"passkey-added"`) and
-   * for a used recovery code (`"recovery-code-used"`).
+   * account link (`"account-linked"`), for a new passkey (`"passkey-added"`), for
+   * a used recovery code (`"recovery-code-used"`) and for a new list of them made
+   * in "Manage MFA" (`"recovery-codes-made"`).
    */
   protected async sendSecurityAlert(
     ctx: AuthWfCtx,
@@ -3585,8 +3588,8 @@ export class AuthWorkflow {
    */
   private async alertOwner(
     ctx: AuthWfCtx & { subject: string },
-    reason: "passkey-added" | "recovery-code-used",
-    context: Record<string, unknown>,
+    reason: "passkey-added" | "recovery-code-used" | "recovery-codes-made",
+    context?: Record<string, unknown>,
   ): Promise<void> {
     try {
       if (!ctx.notice?.email) {
@@ -6634,6 +6637,8 @@ export class AuthWorkflow {
       return undefined;
     }
     const { code } = wf.resolveInput() as { code: string };
+    // The factors that the code stands in for, read before the check as in `totp-check`.
+    const factors = accountFactors(await this.users.getUser(ctx.subject));
     try {
       state.left = await this.withStoreErrorTranslation(() =>
         this.users.verifyRecoveryCode(ctx.subject, code, this.lockoutOverride(ctx)),
@@ -6643,6 +6648,7 @@ export class AuthWorkflow {
     }
     delete state.use;
     this.acceptProof(ctx);
+    this.factorShown(ctx, ...factors);
     (ctx.otp ??= {}).verified = true;
     delete ctx.trust?.newDevice;
     this.rearmRiskStepUp(ctx);
@@ -6654,8 +6660,9 @@ export class AuthWorkflow {
    * Show a list of recovery codes: after a factor was set up, when the account
    * has no codes (left), and for "Make new recovery codes" of the manage flow. The
    * list replaces the old one when the user has saved it, so a page that was
-   * closed changes nothing. Only the codes that were there when it was made are
-   * replaced: a list of another window, or a code used meanwhile, answers 410.
+   * closed changes nothing. It is for the codes and the factors that were there
+   * when it was made: a list of another window, a code used or a factor changed
+   * meanwhile answers 410.
    */
   @Step("save-recovery-codes")
   @Public()
@@ -6694,7 +6701,10 @@ export class AuthWorkflow {
         );
       }
       state.told = true; // of new ones: few are not left any more
-      if (renew) ctx.addMfa!.recoveryCodesMade = true;
+      if (renew) {
+        ctx.addMfa!.recoveryCodesMade = true;
+        await this.alertOwner(ctx, "recovery-codes-made");
+      }
     } else if (renew) ctx.aborted = true;
     delete state.list;
     delete state.replaces;

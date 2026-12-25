@@ -1,6 +1,7 @@
-import { generateTotpCode, generateTotpSecret } from "@aooth/user";
+import { generateTotpCode, generateTotpSecret, type UserStore } from "@aooth/user";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { RecoveryCodeForm } from "../atscript/index";
 import { prepareFederatedApp } from "./federated-utils";
 import {
   CLICK,
@@ -231,6 +232,7 @@ describe("a list with the first factor", () => {
     expectSignedIn(done, id);
     expect(JSON.stringify(done.body)).not.toContain(list[0]);
     expect(await count()).toBe(10);
+    expect(alerts()).toEqual([]);
     expectSignedIn(await app.submit((await toCodeForm()).body.wfs, typed(list[3])), id);
   });
 
@@ -324,6 +326,49 @@ describe("a list with the first factor", () => {
     expect(await count()).toBe(0);
   });
 
+  /** The owner, or an administrator, takes the factors away and sets up another one. */
+  const replaceFactors = async ({ app, id }: Awaited<ReturnType<typeof boot>>) => {
+    await app.users.removeMfaMethod(id, "totp");
+    const value = generateTotpSecret();
+    await app.users.addMfaMethod(id, { name: "totp", value, confirmed: true });
+  };
+
+  it("left open while the factor was replaced: the list does not fit the new one", async () => {
+    knobs.policy = { mode: "required", availableTransports: ["totp"] };
+    const kit = await boot();
+    const shown = await setUpTotp(kit.app, await kit.login());
+    await replaceFactors(kit);
+    const res = await kit.app.submit(shown.body.wfs, CLICK);
+    expect(res.body.code, bodyOf(res)).toBe("SIGN_IN_AGAIN");
+    expect(await kit.count()).toBe(0);
+  });
+
+  it("…also when it is replaced in the moment of the click", async () => {
+    knobs.policy = { mode: "required", availableTransports: ["totp"] };
+    const kit = await boot();
+    const shown = await setUpTotp(kit.app, await kit.login());
+    const make = kit.app.users.createRecoveryCodes.bind(kit.app.users);
+    vi.spyOn(kit.app.users, "createRecoveryCodes").mockImplementationOnce(async (...args) => {
+      await replaceFactors(kit);
+      return make(...args);
+    });
+    const res = await kit.app.submit(shown.body.wfs, CLICK);
+    expect(res.body.code, bodyOf(res)).toBe("SIGN_IN_AGAIN");
+    expect(await kit.count()).toBe(0);
+  });
+
+  it("a sign-in with a code, left open while the factors were replaced, gives no session", async () => {
+    const kit = await boot();
+    const codes = await kit.withCodes();
+    for (const code of codes.slice(1, 7)) await kit.app.users.verifyRecoveryCode(kit.id, code);
+    const told = await kit.app.submit((await kit.toCodeForm()).body.wfs, typed(codes[0]));
+    expect(formOf(told)).toBe("RecoveryCodesLeftForm");
+    await replaceFactors(kit);
+    const res = await kit.app.submit(told.body.wfs, CLICK);
+    expect(res.body.data?.accessToken).toBeUndefined();
+    expect(res.body.message?.text, bodyOf(res)).toBe("Please sign in again.");
+  });
+
   it("client-held state: an old token does not bring used codes back", async () => {
     knobs.policy = { mode: "required", availableTransports: ["totp"] };
     const { app, id, login, toCodeForm, count } = await boot({ storeMode: "encapsulated" });
@@ -338,6 +383,27 @@ describe("a list with the first factor", () => {
     );
   });
 });
+
+it("a store that drops the column: nobody is made to believe that they have codes", async () => {
+  knobs.policy = { mode: "required", availableTransports: ["totp"] };
+  const { app, id, addTotp } = await boot();
+  const { store } = app.users as unknown as { store: UserStore };
+  const update = store.update.bind(store);
+  vi.spyOn(store, "update").mockImplementation((user, { set, ...rest }) => {
+    const { recoveryCodes: _, ...known } = set ?? {};
+    return update(user, { ...rest, set: known });
+  });
+  await addTotp();
+  await expect(app.users.createRecoveryCodes(id)).rejects.toThrow("recoveryCodes");
+});
+
+it.each(["saveRecoveryCodes", "recoveryCodesLeft"] as const)(
+  "an app's form for %s must be able to say that the user clicked",
+  async (form) => {
+    const forms = { [form]: RecoveryCodeForm };
+    await expect(boot({ workflowOpts: { forms } })).rejects.toThrow(`forms.${form}`);
+  },
+);
 
 describe("accept an invite", () => {
   const EMAIL = "new@x.example";
@@ -444,6 +510,11 @@ describe('"Manage MFA"', () => {
     const list = listOf(next);
     const done = await send(next, CLICK);
     expect(done.body.data, bodyOf(done)).toEqual({ recoveryCodes: true });
+    expect(alerts().map((a) => a.reason)).toEqual([
+      "recovery-code-used", // the proof, twice
+      "recovery-code-used",
+      "recovery-codes-made",
+    ]);
     expect(await count()).toBe(10);
     await expect(app.users.verifyRecoveryCode(id, codes[2])).rejects.toThrow();
     expect(await app.users.verifyRecoveryCode(id, list[0])).toBe(9);
