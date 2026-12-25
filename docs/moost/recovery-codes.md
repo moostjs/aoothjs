@@ -41,7 +41,7 @@ A code looks like `7K2M-QX4T-9B0R-HZ5E`. Upper and lower case, dashes and spaces
 
 Every form that asks for the second factor has a button "Use a recovery code", if the account has some. The one that asks for a passkey has it, too. The password, a [link](./magic-link-flow) or a [provider](./oauth) comes first, as always. After a sign-in with a passkey no second factor is asked, so no code is needed. The form for a [forgotten password](./recovery) takes no recovery code.
 
-- Wrong codes count for the [lock](./lockout), together with wrong passwords and wrong codes of the app.
+- Wrong codes count for the [lock](./lockout), together with wrong passwords and wrong codes of the app. During a lock a right code is refused, too, except in a [browser that the user knows](./lockout#known-browsers), if you allow that.
 - [`deliver()`](./flow-setup#deliver) gets a `security-alert` with the `reason` `recovery-code-used`, and how many codes are `left` in `context`. It goes to the [address for notices](./devices#security-notices). Say in the mail what to do if it was somebody else: choose a new password, which ends the other sessions, then look at the factors and make new codes.
 - With three codes or fewer the user is told before the session starts.
 - `ctx.recoveryCodes.left` has the number in [`afterLogin()`](./flow-hooks). It is missing when no code was used.

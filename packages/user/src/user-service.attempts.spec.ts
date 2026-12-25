@@ -396,6 +396,7 @@ describe("a sign-in whose attempts are counted elsewhere", () => {
       password: FAST_SCRYPT,
       clock: () => now,
       lockout: { threshold: 3, duration: 60_000 },
+      recoveryCodes: true,
     });
     id = (
       await svc.createUser("alice", PASSWORD, {
@@ -437,12 +438,34 @@ describe("a sign-in whose attempts are counted elsewhere", () => {
     expect(await account()).toMatchObject({ locked: false, failedLoginAttempts: 1 });
   });
 
+  it("a recovery code does the same", async () => {
+    const [one, two] = await svc.createRecoveryCodes(id);
+    await tally([svc.login("alice", "wrong")]);
+    await expect(svc.verifyRecoveryCode(id, "0000", ELSEWHERE)).rejects.toMatchObject({
+      type: "MFA_INVALID",
+    });
+    expect(await svc.verifyRecoveryCode(id, one, ELSEWHERE)).toBe(9);
+    expect(await account()).toMatchObject({ locked: false, failedLoginAttempts: 1 });
+
+    await lockByFailures();
+    const before = await account();
+    expect(before.locked).toBe(true);
+    await expect(svc.verifyRecoveryCode(id, "0000", ELSEWHERE)).rejects.toMatchObject({
+      type: "MFA_INVALID",
+    });
+    await expect(svc.verifyRecoveryCode(id, two)).rejects.toMatchObject({ type: "LOCKED" });
+    expect(await svc.verifyRecoveryCode(id, two, ELSEWHERE)).toBe(8);
+    expect(await account()).toEqual(before);
+  });
+
   it("no passage through a lock by hand, one without an end, or an inactive account", async () => {
+    const [recovery] = await svc.createRecoveryCodes(id);
     const refused = async (type: string, password = type) => {
       await expect(svc.login("alice", PASSWORD, ELSEWHERE)).rejects.toMatchObject({
         type: password,
       });
       await expect(svc.verifyMfa(id, code(), undefined, ELSEWHERE)).rejects.toMatchObject({ type });
+      await expect(svc.verifyRecoveryCode(id, recovery, ELSEWHERE)).rejects.toMatchObject({ type });
       await expect(svc.assertCanSignIn(id, undefined, ELSEWHERE)).rejects.toMatchObject({ type });
     };
     await svc.lockAccount(id, "Unusual payments", 60_000);

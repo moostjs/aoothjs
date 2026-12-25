@@ -247,7 +247,7 @@ export class SignIn extends AuthWorkflow {
 
 **With the last two a stranger can lock any known account for good.** Only for few accounts with names that are not public.
 
-With `"temporary"` a stranger can still keep the owner out, 15 minutes at a time. `deviceRecognition: { passLockout: true }` in the options lets a browser in which this user signed in before past such a lock with the right password. Wrong passwords and authenticator codes there count per device (`threshold` per `duration`), then it is a stranger. The lock and the count of the account stay.
+With `"temporary"` a stranger can still keep the owner out, 15 minutes at a time. `deviceRecognition: { passLockout: true }` in the options lets a browser in which this user signed in before past such a lock with the right password. Wrong passwords, authenticator codes and [recovery codes](mfa.md#recovery-codes) there count per device (`threshold` per `duration`), then it is a stranger. The lock and the count of the account stay.
 
 - Needs `deviceTrust.secret` of `UserService`, a `lockout` with `duration`, and a shared `lockoutShadowStore` with several instances. Without the first two it does nothing; only a missing secret is warned about, at the start.
 - Not for locks of `lockAccount()`, `"self-service"` and `"admin-only"`, nor for sign-in links, providers and passkeys without a password. It does cover the password typed again in "change password" and "manage MFA", but not a code or a passkey asked for in "manage MFA".

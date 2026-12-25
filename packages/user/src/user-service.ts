@@ -1685,10 +1685,10 @@ export class UserService<T extends object = object> {
   async verifyRecoveryCode(
     id: string,
     code: string,
-    lockoutOverride?: Partial<LockoutConfig>,
+    lockoutOverride?: LockoutOverride,
   ): Promise<number> {
     this.requireRecoveryCodes();
-    const account = await this.assertCanSignIn(id);
+    const account = await this.assertCanSignIn(id, undefined, lockoutOverride);
     if (!hasFactor(account) || !account.recoveryCodes?.length) {
       throw new UserAuthError("MFA_NOT_CONFIGURED");
     }

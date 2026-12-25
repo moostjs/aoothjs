@@ -3782,6 +3782,18 @@ export class AuthWorkflow {
   }
 
   /**
+   * The lockout for a code of the authenticator app or a recovery code: a known
+   * device whose password was right takes one more of its own attempts.
+   */
+  private async codeLockout(
+    ctx: AuthWfCtx & { subject: string },
+  ): Promise<LockoutOverride | undefined> {
+    const device =
+      this.runLockout(ctx) && (await this.takeDeviceAttempt(ctx, async () => ctx.subject));
+    return device ?? this.lockoutOverride(ctx);
+  }
+
+  /**
    * Route a credentials alt-action click (forgotPassword / signup / magicLink
    * / sso-<id>) to a `finishWf` redirect envelope. Returns `ALT_HANDLED` when
    * the caller should short-circuit without running form validation.
@@ -6665,16 +6677,10 @@ export class AuthWorkflow {
     // Read before the check: one that is replaced meanwhile was not shown.
     const { mfa } = await this.users.getUser(ctx.subject);
     const app = mfa.methods.find((m) => m.name === "totp" && m.confirmed);
-    const device =
-      this.runLockout(ctx) && (await this.takeDeviceAttempt(ctx, async () => ctx.subject));
+    const lockout = await this.codeLockout(ctx);
     try {
       await this.withStoreErrorTranslation(() =>
-        this.users.verifyMfa(
-          ctx.subject,
-          input.code,
-          undefined,
-          device ?? this.lockoutOverride(ctx),
-        ),
+        this.users.verifyMfa(ctx.subject, input.code, undefined, lockout),
       );
       this.acceptProof(ctx);
       (ctx.otp ??= {}).verified = true;
@@ -6739,9 +6745,10 @@ export class AuthWorkflow {
     const { code } = wf.resolveInput() as { code: string };
     // The factors that the code stands in for, read before the check as in `totp-check`.
     const factors = accountFactors(await this.users.getUser(ctx.subject));
+    const lockout = await this.codeLockout(ctx);
     try {
       state.left = await this.withStoreErrorTranslation(() =>
-        this.users.verifyRecoveryCode(ctx.subject, code, this.lockoutOverride(ctx)),
+        this.users.verifyRecoveryCode(ctx.subject, code, lockout),
       );
     } catch (err) {
       throw this.codeRefused(ctx, wf, err);
