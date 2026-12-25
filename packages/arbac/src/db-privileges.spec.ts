@@ -8,6 +8,7 @@ import {
   allowTableRead,
   allowTableWrite,
   defineTableAccess,
+  denyTableOps,
   TABLE_OP_ACTIONS,
   TABLE_READ_ACTIONS,
   TABLE_WRITE_ACTIONS,
@@ -272,6 +273,46 @@ describe("allowTableOps", () => {
     }
     for (const action of ["query", "getOne", "geo", "update", "remove"]) {
       expect((await arbac.evaluate({ resource: "leads", action }, user)).allowed).toBe(false);
+    }
+  });
+});
+
+describe("denyTableOps", () => {
+  it("must deny every handler of an operation", () => {
+    const denied = (...ops: Parameters<typeof denyTableOps>[1]) =>
+      actionsOf(denyTableOps("tasks", ops)());
+    expect(denied("remove")).toStrictEqual(["remove", "removeComposite"]);
+    // A PUT changes a row too.
+    expect(denied("update")).toStrictEqual(["update", "replace"]);
+    expect(denied("replace")).toStrictEqual(["replace"]);
+    expect(denied("read")).toStrictEqual(READ_ACTIONS);
+    expect(denied("update", "replace", "insert")).toStrictEqual(["update", "replace", "insert"]);
+    expect(denyTableOps("tasks", ["insert"])()).toStrictEqual([
+      { resource: "tasks", action: "insert", effect: "deny" },
+    ]);
+  });
+
+  it("must throw on an unknown operation: a deny that matches nothing denies nothing", () => {
+    expect(() => denyTableOps("tasks", ["delete" as never])).toThrow(
+      'Unknown table operation "delete"',
+    );
+  });
+
+  it("must win over the grants of every role", async () => {
+    const arbac = new Arbac<TestAttrs, TestScope>();
+    arbac.registerRole(
+      defineRole<TestAttrs, TestScope>().id("admin").use(allowTableWrite("tasks")).build(),
+    );
+    arbac.registerRole(
+      defineRole<TestAttrs, TestScope>()
+        .id("frozen")
+        .use(denyTableOps("tasks", ["update", "remove"]))
+        .build(),
+    );
+    const user = { id: "u1", roles: ["admin", "frozen"], attrs: { tenant: "acme" } };
+    for (const action of [...READ_ACTIONS, ...WRITE_ACTIONS]) {
+      const { allowed } = await arbac.evaluate({ resource: "tasks", action }, user);
+      expect(allowed, action).toBe(action === "insert" || READ_ACTIONS.includes(action));
     }
   });
 });

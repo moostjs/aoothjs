@@ -46,6 +46,7 @@ describe("@aooth/arbac barrel — new API is present", () => {
   });
   it("allowTableOps / defineTableAccess + action-name constants are exported", () => {
     expect(typeof mod.allowTableOps).toBe("function");
+    expect(typeof mod.denyTableOps).toBe("function");
     expect(typeof mod.defineTableAccess).toBe("function");
     expect(mod.TABLE_READ_ACTIONS).toContain("geo");
     expect(mod.TABLE_WRITE_ACTIONS).toContain("removeComposite");

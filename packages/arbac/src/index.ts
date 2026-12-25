@@ -11,6 +11,7 @@ export {
   allowTableRead,
   allowTableWrite,
   defineTableAccess,
+  denyTableOps,
   TABLE_META_ACTIONS,
   TABLE_OP_ACTIONS,
   TABLE_READ_ACTIONS,

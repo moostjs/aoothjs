@@ -30,7 +30,7 @@ export const TABLE_WRITE_ACTIONS = [
 /** The `/meta` + `/meta/form/:name` handler actions (a subset of {@link TABLE_READ_ACTIONS}). */
 export const TABLE_META_ACTIONS = ["meta", "metaForm"] as const;
 
-/** Table operation names accepted by {@link allowTableOps} / {@link defineTableAccess}. */
+/** Table operation names accepted by {@link allowTableOps} / {@link denyTableOps} / {@link defineTableAccess}. */
 export type TTableOp = "read" | "meta" | "insert" | "update" | "replace" | "remove";
 
 /**
@@ -108,6 +108,25 @@ export function allowTableOps<TUserAttrs extends object = object, TScope extends
 ): TPrivilegeFunction<TUserAttrs, TScope> {
   const actions = actionsForOps(ops);
   return () => rulesFor(resource, actions, opts?.scope);
+}
+
+/**
+ * Deny operations on an `AsDbController` table, whatever another rule or role
+ * grants — the counterpart of {@link allowTableOps}, with every handler action
+ * that performs the operation:
+ *
+ * - `remove` → `remove`, `removeComposite`
+ * - `update` → `update`, `replace` (a `PUT` changes a row too)
+ * - `read`, `meta`, `insert`, `replace` → as in {@link allowTableOps}
+ *
+ * A deny has no scope. Throws on an unknown op name.
+ */
+export function denyTableOps<TUserAttrs extends object = object, TScope extends object = object>(
+  resource: string,
+  ops: readonly TTableOp[],
+): TPrivilegeFunction<TUserAttrs, TScope> {
+  const actions = actionsForOps(ops.flatMap((op) => (op === "update" ? [op, "replace"] : [op])));
+  return () => actions.map((action) => ({ resource, action, effect: "deny" }));
 }
 
 /** One or more declarative actions on the same table, sharing a scope. */
