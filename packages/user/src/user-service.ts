@@ -379,6 +379,11 @@ export class UserService<T extends object = object> {
    * it is right, so of any number of parallel guesses at most
    * `lockout.threshold` are ever checked — the rest get `LOCKED`.
    *
+   * A lock set with {@link lockAccount} is told to the right password only: a
+   * wrong one throws `INVALID_CREDENTIALS`, and so does every password once
+   * `lockout.threshold` wrong ones were checked during the lock. Wrong
+   * passwords never change such a lock.
+   *
    * A right password whose stored hash cost less than the configured scrypt
    * parameters is hashed again with those (the password stays the same:
    * `lastChanged`, history, sessions and trusted devices are not touched).
@@ -407,7 +412,7 @@ export class UserService<T extends object = object> {
     // read.
     let attempt: Attempt<T>;
     try {
-      attempt = await this.takeAttempt(found?.id ?? NO_ACCOUNT_ID, lockoutOverride);
+      attempt = await this.takeAttempt(found?.id ?? NO_ACCOUNT_ID, lockoutOverride, PASSWORD);
     } catch (err) {
       await this.burnPasswordHash(password);
       throw err;
@@ -416,6 +421,7 @@ export class UserService<T extends object = object> {
 
     if (await this.isPasswordOf(user, password)) {
       await this.releaseAttempt(user.id, attempt);
+      if (attempt.lockedByHand) throw lockedError(user.account);
       await this.upgradeHash(user, password);
       const mfaRequired = hasFactor(user);
       // Read before the stamp below overwrites it.
@@ -498,19 +504,21 @@ export class UserService<T extends object = object> {
    * count and the lockout with {@link login}: a wrong password throws
    * `INVALID_CREDENTIALS` and counts (with `details.lockEnds` when it locked
    * the account), a locked or inactive account throws `LOCKED` / `INACTIVE`
-   * without checking it. A right one counts nothing and records no login.
-   * Returns the account row.
+   * without checking it. A lock set with {@link lockAccount} is told to the
+   * right password only, as in {@link login}. A right one counts nothing and
+   * records no login. Returns the account row.
    */
   async reauthenticate(
     id: string,
     password: string,
     lockoutOverride?: Partial<LockoutConfig>,
   ): Promise<UserCredentials & T> {
-    const attempt = await this.takeAttempt(id, lockoutOverride);
+    const attempt = await this.takeAttempt(id, lockoutOverride, PASSWORD);
     if (!(await this.isPasswordOf(attempt.user, password))) {
       return this.failAttempt(id, attempt, "INVALID_CREDENTIALS");
     }
     await this.releaseAttempt(id, attempt);
+    if (attempt.lockedByHand) throw lockedError(attempt.user.account);
     return attempt.user;
   }
 
@@ -799,11 +807,16 @@ export class UserService<T extends object = object> {
     if (!found) throw new UserAuthError("NOT_FOUND");
   }
 
+  /**
+   * Lock the account for `duration` ms, or until {@link unlockAccount}. The
+   * failed-attempt count starts over: it bounds how many passwords are checked
+   * during the lock ({@link login}).
+   */
   async lockAccount(id: string, reason: string, duration?: number): Promise<void> {
     const lockEnds = duration ? this.config.clock() + duration : 0;
     const found = await this.store.update(id, {
       set: {
-        account: { locked: true, lockReason: reason, lockEnds },
+        account: { locked: true, lockReason: reason, lockEnds, failedLoginAttempts: 0 },
       },
     });
     if (!found) throw new UserAuthError("NOT_FOUND");
@@ -1876,6 +1889,12 @@ export class UserService<T extends object = object> {
     });
   }
 
+  /** Whether a lock set with {@link lockAccount} holds. */
+  private isLockedByHand(account: UserCredentials["account"]): boolean {
+    const { locked, expired, byAttempts } = this.getLockStatus(account);
+    return locked && !expired && !byAttempts;
+  }
+
   /** Throw `INACTIVE` / `LOCKED` for an account that may not sign in, else its lock status (none, or lapsed). */
   private requireUsable(account: UserCredentials["account"]): LockStatus {
     if (!account.active) throw new UserAuthError("INACTIVE");
@@ -1900,10 +1919,17 @@ export class UserService<T extends object = object> {
    * lock permanent (admin-/recovery-lift only) instead of timed. Unset fields
    * fall back to `this.config.lockout`. With lockout off (`threshold: 0`)
    * nothing bounds the guesses, so nothing is counted ahead: only a failure is.
+   *
+   * With `proof` {@link PASSWORD}, a lock set by hand is not thrown here: the
+   * caller checks the password and tells the lock to the right one only
+   * (`lockedByHand`). These attempts leave the lock alone, and once `threshold`
+   * are counted each further one throws `INVALID_CREDENTIALS` unchecked — else
+   * the two answers would let a stranger search for the password.
    */
   private async takeAttempt(
     id: string,
     lockoutOverride?: Partial<LockoutConfig>,
+    proof?: typeof PASSWORD,
   ): Promise<Attempt<T>> {
     const { threshold, duration } = { ...this.config.lockout, ...lockoutOverride };
     // Each lost round is another request's write, and at most `threshold`
@@ -1914,6 +1940,15 @@ export class UserService<T extends object = object> {
       id,
       (user) => {
         const { account } = user;
+        if (proof === PASSWORD && account.active && this.isLockedByHand(account)) {
+          const counted = threshold > 0;
+          if (counted && account.failedLoginAttempts >= threshold) {
+            throw new UserAuthError("INVALID_CREDENTIALS");
+          }
+          attempt = { user, counted, threshold, casAttempts, lockedByHand: true };
+          const failedLoginAttempts = account.failedLoginAttempts + 1;
+          return counted ? { set: { account: { failedLoginAttempts } } } : null;
+        }
         const status = this.requireUsable(account);
         if (status.expired) Object.assign(account, LIFTED_LOCK);
         attempt = { user, counted: threshold > 0, threshold, casAttempts };
@@ -2039,12 +2074,17 @@ interface Attempt<T extends object> {
   user: UserCredentials & T;
   /** Whether the attempt was added to the failed count (`false` with lockout off). */
   counted: boolean;
+  /** The account is locked by hand: a right password throws `LOCKED`. */
+  lockedByHand?: boolean;
   threshold: number;
   /** End of the lock this attempt tripped (`0` = permanent). */
   lockEnds?: number;
   /** Compare-and-set rounds the attempt's later writes may take. */
   casAttempts: number;
 }
+
+/** `takeAttempt` for a password, the first proof: whoever sends it may know nothing of the account. */
+const PASSWORD = "password";
 
 /** An id no account has (`randomUUID` never mints it). */
 const NO_ACCOUNT_ID = "00000000-0000-4000-8000-000000000000";

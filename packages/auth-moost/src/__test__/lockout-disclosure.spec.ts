@@ -216,3 +216,62 @@ describe("lockoutDisclosure 'uniform' — other spellings of the handle", { time
     expect(await failWith("alice")).toBe(INVALID);
   });
 });
+
+describe("an account locked with `lockAccount()`", { timeout: 60_000 }, () => {
+  const T = 3;
+  const DURATION = 60_000;
+
+  async function boot(lockoutDisclosure?: AuthWorkflowOpts["lockoutDisclosure"]) {
+    let now = 1_700_000_000_000;
+    const clock = () => now;
+    const app = await prepareFlowApp({
+      userConfig: { lockout: { threshold: T, duration: DURATION }, clock },
+      workflowOpts: {
+        ...(lockoutDisclosure && { lockoutDisclosure }),
+        lockoutShadowStore: new RateLimitStoreMemory({ clock: { now: clock } }),
+      },
+    });
+    await app.seedUser("alice", "Password123!");
+    const userId = await app.seedUser("mallory", "Password123!");
+    await app.users.lockAccount(userId, "Unusual payments");
+    const attempt = async (handle: string, password = "wrong-password") => {
+      const { status, body } = await app.login(handle, password);
+      const { payload, context } = body.inputRequired;
+      return { status, form: payload?.id, errors: context.errors };
+    };
+    /** `threshold + 2` wrong passwords, the time of a lock, and as many again. */
+    const series = async (handle: string) => {
+      const out = [];
+      for (let i = 0; i < T + 2; i++) out.push(await attempt(handle));
+      now += DURATION + 1;
+      for (let i = 0; i < T + 2; i++) out.push(await attempt(handle));
+      return out;
+    };
+    return { attempt, series };
+  }
+  const texts = (series: { errors: { __form?: string } }[]) => series.map((r) => r.errors.__form);
+
+  // WHY: "Account locked" to the first wrong password tells a stranger that the
+  // name exists, and that somebody locked it.
+  it("answers wrong passwords like an unknown name and like a normal account", async () => {
+    const { series } = await boot();
+    const byHand = await series("mallory");
+    const period = [INVALID, INVALID, INVALID, LOCKED, LOCKED];
+    expect(texts(byHand)).toEqual([...period, ...period]);
+    expect(byHand).toEqual(await series("ghost"));
+    expect(byHand).toEqual(await series("alice"));
+  });
+
+  it("tells the lock to the right password", async () => {
+    const { attempt } = await boot();
+    expect((await attempt("mallory", "Password123!")).errors.__form).toBe(LOCKED);
+  });
+
+  it("'generic' never tells it, 'reveal' only to the right password", async () => {
+    const generic = await boot("generic");
+    expect((await generic.attempt("mallory", "Password123!")).errors.__form).toBe(INVALID);
+    const reveal = await boot("reveal");
+    expect((await reveal.attempt("mallory")).errors.__form).toBe(INVALID);
+    expect((await reveal.attempt("mallory", "Password123!")).errors.__form).toBe(LOCKED);
+  });
+});

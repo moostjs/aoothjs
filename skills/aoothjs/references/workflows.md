@@ -247,7 +247,7 @@ export class SignIn extends AuthWorkflow {
 
 **With the last two a stranger can lock any known account for good.** Only for few accounts with names that are not public.
 
-`lockoutDisclosure`: `"uniform"` shows "Account locked" for unknown names too, after the same number of tries; `"generic"` always "Invalid credentials"; `"reveal"` tells a stranger which accounts exist. The message counts per typed name, so it does not prove that the account is locked.
+`lockoutDisclosure`: `"uniform"` shows "Account locked" for unknown names too, after the same number of tries; `"generic"` always "Invalid credentials"; `"reveal"` tells a stranger which accounts exist. The message counts per typed name, so it does not prove that the account is locked. A lock set with `lockAccount()` is told to the right password only.
 
 ## One-time codes
 

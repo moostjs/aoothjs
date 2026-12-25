@@ -86,7 +86,8 @@ export interface AuthWorkflowOpts {
    * - `'uniform'` (default) — a locked account answers "Account locked", and
    *   so does an unknown (or inactive) handle after the same number of failed
    *   attempts (a shadow counter, see `lockoutShadowStore`) — so the lock
-   *   message does not reveal which accounts exist.
+   *   message does not reveal which accounts exist. A lock set with
+   *   `lockAccount()` is told to the right password only.
    * - `'generic'` — every failure, locked or not, answers "Invalid credentials".
    * - `'reveal'` — only real locked accounts answer "Account locked" (the
    *   pre-0.2 behaviour; reveals which handles exist).
