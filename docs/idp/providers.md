@@ -89,9 +89,32 @@ Aooth reads the rest from `https://login.partner.example/.well-known/openid-conf
 - The provider belongs to a business customer, or speaks only SAML? See [Company Sign-In](/moost/company-sign-in).
 - Another app with `@aooth/auth-moost` can be the provider: [Sign In to Your Other Services](/moost/authz-service-sso).
 
-::: danger An address from a provider that does not check addresses
-A directory of a company often marks every address as verified, also one that an administrator only typed in. The user name of a new account is then `ceo@other.example`, and nobody proved it. [Do not trust such a provider](./account-resolution#email-trust).
+::: danger Without `emailDomains` every address of this provider is believed
+A directory of a company often marks every address as verified, also one that an administrator only typed in. The user name of a new account is then `ceo@other.example`, and nobody proved it. Leave [`emailDomains`](#account-settings) out only for a provider that proves addresses itself, or that you run.
 :::
+
+## Whose addresses count, and who gets in {#account-settings}
+
+Every provider above takes three more options:
+
+```ts
+new OidcProvider({
+  // …
+  emailDomains: ["partner.example"],
+  allowSignup: true,
+  emailMatch: "require-interactive-link",
+});
+```
+
+| Option         | Default                                           | Meaning                                                                        |
+| -------------- | ------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `emailDomains` | none: each address counts as the provider says    | the domains whose addresses this provider may vouch for, written exactly       |
+| `allowSignup`  | [that of the policy](./account-resolution#policy) | who is unknown gets an account                                                 |
+| `emailMatch`   | that of the policy                                | what happens when [somebody has the address](./account-resolution#email-match) |
+
+With `emailDomains`, who is not connected yet is refused if the address is missing, outside of the domains, or not verified. If the provider does not say whether it is verified, an address inside counts. [Company Sign-In](/moost/company-sign-in#accounts) has all cases, and what is special about Entra ID and Google Workspace.
+
+`providers.forEmailDomain("partner.example")` gives the provider that has the domain.
 
 ## What is checked {#checks}
 

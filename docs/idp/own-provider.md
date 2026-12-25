@@ -85,9 +85,11 @@ new OAuthProviderRegistry({ baseUrl, stateSecret, providers: [new PartnerProvide
 - **Pass on `code_challenge` and `code_verifier`,** if the provider supports PKCE. Without it, somebody who gets hold of a code can use it.
 - **Throw when in doubt.** Each error ends the sign-in. An [`OAuthError`](./account-resolution#errors) tells your log what it was.
 
-`raw` can hold what you need in a rule of your own, such as the [organization](/moost/oauth#one-company). It is never stored. This is also the place to keep the provider's access token, if your app wants to use it.
+`raw` can hold what you need in a rule of your own, such as the groups of a [company](/moost/company-sign-in#roles). It is never stored. This is also the place to keep the provider's access token, if your app wants to use it.
 
 To change only a detail of an OpenID Connect provider, extend `OidcProvider` and override `normalize()`.
+
+If your provider has its own rules for [who gets an account](./providers#account-settings), return them in the profile: `accountPolicy: { allowSignup: false }`. If it may vouch for some domains only, compare the address yourself, and set `emailVerified` by that.
 
 ## Next steps
 

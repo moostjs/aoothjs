@@ -32,6 +32,12 @@ new OidcProvider(opts: OidcProviderOptions);
 | `clock`                                             | the real one                      | for tests                                                                               |
 | `fetch`                                             | the global one                    | for all requests to the provider                                                        |
 
+And the [settings for accounts](#provideraccountpolicy).
+
+::: warning Without `emailDomains` every address of this provider is believed
+Leave it out only for a provider that proves addresses itself, or that you run.
+:::
+
 Methods: `authorizationUrl()` and `exchange()` as in every [`IdentityProvider`](#identityprovider), and `applyDefaults()`. In a subclass you can override:
 
 | Method                           | Default                                                                     |
@@ -78,6 +84,8 @@ new GithubProvider(opts: GithubProviderOptions);
 | `authorizationEndpoint`, `tokenEndpoint`, `userEndpoint`, `emailsEndpoint` | those of github.com       |
 | `fetch`                                                                    | the global one            |
 
+And the [settings for accounts](#provideraccountpolicy).
+
 ### `FakeIdentityProvider` {#fakeidentityprovider}
 
 ```ts
@@ -92,7 +100,21 @@ For tests, without a network. It checks nothing.
 | `authorizationEndpoint` | `https://fake-idp.test/authorize`            |
 | `defaultProfile`        | none. The profile for a code that is not set |
 
+And the [settings for accounts](#provideraccountpolicy), which work as in a real provider.
+
 `setProfile(code, profile)` sets the profile for one code. The profile has all fields of [`NormalizedProfile`](#normalizedprofile) but `provider`.
+
+### `ProviderAccountPolicy` {#provideraccountpolicy}
+
+Part of the options of all providers above. [What they do](/idp/providers#account-settings) is in the guide.
+
+| Option         | Type                                   | Default                                              |
+| -------------- | -------------------------------------- | ---------------------------------------------------- |
+| `emailDomains` | `string[]`                             | none: each address of the provider counts as it says |
+| `allowSignup`  | `boolean`                              | `allowSignup` of the [policy](#federatedpolicy)      |
+| `emailMatch`   | [`EmailMatchPolicy`](#federatedpolicy) | `emailMatch` of the policy                           |
+
+`INVALID_CONFIG` is thrown for an empty `emailDomains`, for an entry that is no domain, for a domain that another provider of the registry has, and for an issuer of Entra ID that is not one tenant (`common`, `organizations`, `consumers`). In the property `accountPolicy` a provider has the settings that were given.
 
 ### `IdentityProvider` {#identityprovider}
 
@@ -136,6 +158,7 @@ interface NormalizedProfile {
   displayName?: string;
   avatarUrl?: string;
   raw: unknown; // all that the provider sent. Never stored
+  accountPolicy?: ProviderAccountPolicy; // the settings of the provider. Never stored
 }
 ```
 
@@ -145,14 +168,14 @@ interface NormalizedProfile {
 new OAuthProviderRegistry(opts: OAuthProviderRegistryOptions);
 ```
 
-| Option                                                   | Default                          | Meaning                                            |
-| -------------------------------------------------------- | -------------------------------- | -------------------------------------------------- |
-| `baseUrl`                                                | required                         | the public address of your app                     |
-| `stateSecret`                                            | required                         | signs the `state`. At least 32 random bytes        |
-| `providers`                                              | required                         | two with the same id throw `INVALID_CONFIG`        |
-| `policy`                                                 | [the defaults](#federatedpolicy) | who gets an account                                |
-| `callbackPathTemplate`                                   | `/auth/oauth/:provider/callback` | the path to which the provider sends the user back |
-| `fetch`, `clock`, `clockToleranceSec`, `jwks.cacheTtlMs` | as in `OidcProvider`             | for each provider that has no value of its own     |
+| Option                                                   | Default                          | Meaning                                                                |
+| -------------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------- |
+| `baseUrl`                                                | required                         | the public address of your app                                         |
+| `stateSecret`                                            | required                         | signs the `state`. At least 32 random bytes                            |
+| `providers`                                              | required                         | two with the same id or the same `emailDomains` throw `INVALID_CONFIG` |
+| `policy`                                                 | [the defaults](#federatedpolicy) | who gets an account                                                    |
+| `callbackPathTemplate`                                   | `/auth/oauth/:provider/callback` | the path to which the provider sends the user back                     |
+| `fetch`, `clock`, `clockToleranceSec`, `jwks.cacheTtlMs` | as in `OidcProvider`             | for each provider that has no value of its own                         |
 
 `jwks.refreshOnUnknownKid` has no effect: unknown keys are always looked up.
 
@@ -160,6 +183,7 @@ new OAuthProviderRegistry(opts: OAuthProviderRegistryOptions);
 | -------------------------------------------------------- | --------------------------------------------------------------------- |
 | `get(id)`, `has(id)`                                     | the provider or `undefined`, and whether it is there                  |
 | `require(id)`                                            | the provider. Throws `UNKNOWN_PROVIDER`                               |
+| `forEmailDomain(domain)`                                 | the provider with this domain in its `emailDomains`, or `undefined`   |
 | `ids()`, `list()`                                        | all ids, all providers                                                |
 | `callbackPath(id)`                                       | the path, for example `/auth/oauth/google/callback`                   |
 | `redirectUri(id)`                                        | `baseUrl` and the path. Register exactly this address at the provider |
@@ -179,13 +203,15 @@ Finds the user for a profile. Guide: [Which Account a Sign-In Gets](/idp/account
 
 Returns a `ResolveOutcome`:
 
-| `kind`          | Fields                      | What it means                                                                      |
-| --------------- | --------------------------- | ---------------------------------------------------------------------------------- |
-| `"linked"`      | `userId`, `isNew: false`    | a known account                                                                    |
-| `"created"`     | `userId`, `isNew: true`     | a new account, already active                                                      |
-| `"auto-linked"` | `userId`, `isNew: false`    | the account with the same address, now connected                                   |
-| `"needs-link"`  | `candidateUserId`           | there is an account with this address. Ask for a proof, then call `linkIdentity()` |
-| `"denied"`      | `reason: "signup-disabled"` | the user is unknown, and `allowSignup` is `false`                                  |
+| `kind`          | Fields                        | What it means                                                                      |
+| --------------- | ----------------------------- | ---------------------------------------------------------------------------------- |
+| `"linked"`      | `userId`, `isNew: false`      | a known account                                                                    |
+| `"created"`     | `userId`, `isNew: true`       | a new account, already active                                                      |
+| `"auto-linked"` | `userId`, `isNew: false`      | the account with the same address, now connected                                   |
+| `"needs-link"`  | `candidateUserId`             | there is an account with this address. Ask for a proof, then call `linkIdentity()` |
+| `"denied"`      | `reason: "signup-disabled"`   | the user is unknown, and `allowSignup` is `false`                                  |
+| `"denied"`      | `reason: "email-unavailable"` | a provider with `emailDomains` gave no address for somebody unknown                |
+| `"denied"`      | `reason: "email-not-trusted"` | the address is outside of its `emailDomains`, or not verified                      |
 
 `opts.prepare` is a function that returns your own columns for a new account, such as a column that is required. It runs only when an account is about to be created. If it throws, there is no account.
 
@@ -260,7 +286,7 @@ It is signed, not encrypted, and it stands in the address of the browser. Do not
 
 `UNKNOWN_PROVIDER`, `INVALID_CONFIG`, `STATE_INVALID`, `STATE_EXPIRED`, `EXCHANGE_FAILED`, `JWKS_FAILED`, `ID_TOKEN_INVALID`
 
-The type `OAuthErrorType` also has `PROVIDER_DENIED` and `EMAIL_UNAVAILABLE`. Aooth never throws them. Use them in a provider of your own. In the same way, `resolveUser()` never returns the reason `"email-unavailable"`.
+The type `OAuthErrorType` also has `PROVIDER_DENIED` and `EMAIL_UNAVAILABLE`. Aooth never throws them. Use them in a provider of your own.
 
 ## Other types {#types}
 

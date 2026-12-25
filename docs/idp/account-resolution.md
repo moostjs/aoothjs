@@ -22,13 +22,14 @@ export const accountOf = (profile: NormalizedProfile) => logins.resolveUser(prof
 
 In a Moost app the sign-in flow calls it, and you give only the [policy](#policy).
 
-| Question, in this order                         | Answer                                                                 | `kind`                               |
-| ----------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------ |
-| Is this provider account connected with a user? | that user                                                              | `linked`                             |
-| Does a user have this email address?            | the user must [prove](/moost/oauth-linking) that it is the same person | `needs-link`, with `candidateUserId` |
-| the same, with `auto-link-if-verified`          | that user, connected from now on                                       | `auto-linked`                        |
-| Neither, and `allowSignup` is on                | a new account, active and without a password                           | `created`                            |
-| Neither, and it is off                          | nobody                                                                 | `denied`                             |
+| Question, in this order                                                                                                       | Answer                                                                 | `kind`                               |
+| ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------ |
+| Is this provider account connected with a user?                                                                               | that user                                                              | `linked`                             |
+| Does a user have this email address?                                                                                          | the user must [prove](/moost/oauth-linking) that it is the same person | `needs-link`, with `candidateUserId` |
+| the same, with `auto-link-if-verified`                                                                                        | that user, connected from now on                                       | `auto-linked`                        |
+| Neither, and `allowSignup` is on                                                                                              | a new account, active and without a password                           | `created`                            |
+| Neither, and it is off                                                                                                        | nobody                                                                 | `denied`                             |
+| A provider with [`emailDomains`](./providers#account-settings) and an address that does not count, before the second question | nobody                                                                 | `denied`                             |
 
 A user "has" an address if it is their user name, or stands in the column with [`@aooth.user.email`](/guide/atscript-db#email-and-phone). How strictly the letters are compared is up to your database: SQLite does not find `ana@shop.example` for `Ana@shop.example`.
 
@@ -48,6 +49,8 @@ If your user table has columns that every row needs, `roles` for example, pass t
 ::: danger `allowSignup` is on by default
 Everybody with a Google account can then create an account in your app. The switch for [sign-up with a password](/moost/signup) does not change that. Set `false` if people come by invitation, or [check the organization](/moost/oauth#one-company).
 :::
+
+A provider can have its own `allowSignup` and `emailMatch`, in [its options](./providers#account-settings). They win over the policy. `auto-link-if-verified` in the options of a provider needs no entry in `trustEmailVerifiedFrom`.
 
 ## The same address: three ways {#email-match}
 
@@ -72,7 +75,9 @@ Google and Apple check who owns an address. A directory of a partner company per
 - `account.verifiedEmail`, the address for security notices
 - `emailVerified: true` in `prepareUser()`, from which your code may derive a role
 
-`trustEmailVerifiedFrom` does not prevent that. For such a provider, set two things. The user names, in the policy:
+`trustEmailVerifiedFrom` does not prevent that. If the provider belongs to a company, name the [domains of its addresses](./providers#account-settings): then nothing outside of them counts.
+
+If you cannot name domains, set two things for the provider. The user names, in the policy:
 
 ```ts
 import type { FederatedPolicy, NormalizedProfile } from "@aooth/idp";
