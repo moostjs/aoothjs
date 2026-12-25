@@ -5,29 +5,29 @@ packages:
   - docs
 
 catalog:
-  "@atscript/core": ^0.2.58
-  "@atscript/db": ^0.1.249
-  "@atscript/db-client": ^0.1.249
-  "@atscript/db-mongo": ^0.1.249
-  "@atscript/db-sql-tools": ^0.1.249
-  "@atscript/db-sqlite": ^0.1.249
-  "@atscript/moost-db": ^0.1.249
-  "@atscript/moost-ui-presets": ^0.1.245
-  "@atscript/moost-validator": ^0.2.58
-  "@atscript/moost-wf": ^0.1.245
-  "@atscript/typescript": ^0.2.58
-  "@atscript/ui": ^0.1.245
-  "@atscript/ui-fns": ^0.1.245
-  "@atscript/ui-styles": ^0.1.245
-  "@atscript/ui-table": ^0.1.245
-  "@atscript/vue-aooth": ^0.1.245
-  "@atscript/vue-form": ^0.1.245
-  "@atscript/vue-table": ^0.1.245
-  "@atscript/vue-wf": ^0.1.245
+  "@atscript/core": ^0.2.59
+  "@atscript/db": ^0.1.250
+  "@atscript/db-client": ^0.1.250
+  "@atscript/db-mongo": ^0.1.250
+  "@atscript/db-sql-tools": ^0.1.250
+  "@atscript/db-sqlite": ^0.1.250
+  "@atscript/moost-db": ^0.1.250
+  "@atscript/moost-ui-presets": ^0.1.246
+  "@atscript/moost-validator": ^0.2.59
+  "@atscript/moost-wf": ^0.1.246
+  "@atscript/typescript": ^0.2.59
+  "@atscript/ui": ^0.1.246
+  "@atscript/ui-fns": ^0.1.246
+  "@atscript/ui-styles": ^0.1.246
+  "@atscript/ui-table": ^0.1.246
+  "@atscript/vue-aooth": ^0.1.246
+  "@atscript/vue-form": ^0.1.246
+  "@atscript/vue-table": ^0.1.246
+  "@atscript/vue-wf": ^0.1.246
   "@iconify/utils": ^3.1.0
-  "@moostjs/event-http": ^0.7.34
-  "@moostjs/event-wf": ^0.7.34
-  "@moostjs/vite": ^0.7.34
+  "@moostjs/event-http": ^0.7.35
+  "@moostjs/event-wf": ^0.7.35
+  "@moostjs/vite": ^0.7.35
   "@swc/core": ^1.15.18
   "@tanstack/vue-virtual": ^3.13.23
   "@tsdown/css": ^0.21.4
@@ -39,17 +39,17 @@ catalog:
   "@vitejs/plugin-vue": ^6
   "@vue/test-utils": ^2
   "@vueuse/core": ^14.2.1
-  "@wooksjs/event-core": ^0.8.27
-  "@wooksjs/event-http": ^0.8.27
-  "@wooksjs/event-wf": ^0.8.27
-  "@wooksjs/http-body": ^0.8.27
+  "@wooksjs/event-core": ^0.8.28
+  "@wooksjs/event-http": ^0.8.28
+  "@wooksjs/event-wf": ^0.8.28
+  "@wooksjs/http-body": ^0.8.28
   happy-dom: ^21.0.4
-  moost: ^0.7.34
+  moost: ^0.7.35
   reka-ui: ^2.9.2
   sirv: ^3.0.2
   typescript: ^5
   unocss: ^66.6.0
-  "unplugin-atscript": ^0.2.58
+  "unplugin-atscript": ^0.2.59
   "unplugin-swc": ^1.5.9
   vite: npm:@voidzero-dev/vite-plus-core@1.4.0
   vite-plus: 1.4.0
@@ -57,7 +57,7 @@ catalog:
   vue-router: ^4
   vue-tsc: ^3.2.6
   vunor: ^0.7.0
-  wooks: ^0.8.27
+  wooks: ^0.8.28
 catalogMode: prefer
 onlyBuiltDependencies:
   - better-sqlite3
