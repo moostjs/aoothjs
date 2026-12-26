@@ -77,7 +77,7 @@ function redirectAllowed(client: SelfDescribedClient, uri: string): boolean {
   } catch {
     return false;
   }
-  if (presented.hash !== "") return false;
+  if (uri.includes("#")) return false;
   return client.redirectUris.some((registered) => {
     if (!isLoopbackRedirectUri(registered)) return false;
     const reg = new URL(registered);

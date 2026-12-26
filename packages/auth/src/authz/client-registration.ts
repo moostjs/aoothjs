@@ -109,7 +109,7 @@ function isAcceptableRedirectUri(uri: string): boolean {
   } catch {
     return false;
   }
-  if (url.hash !== "") return false;
+  if (uri.includes("#")) return false;
   if (isLoopbackRedirectUri(uri)) return true;
   return (
     url.protocol === "https:" && url.hostname !== "" && url.username === "" && url.password === ""

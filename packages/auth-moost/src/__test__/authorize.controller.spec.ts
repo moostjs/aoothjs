@@ -999,6 +999,7 @@ describe("AuthorizeController — MCP connectors (RFC 8414 + RFC 7591 + dynamic 
       }),
     );
     expect(res.status).toBe(201);
+    expect(res.cacheControl).toBe("no-store"); // it has the secret
     const body = res.body as Record<string, unknown>;
     expect(body.token_endpoint_auth_method).toBe("client_secret_post");
     expect(body.client_secret).toMatch(/^[\w-]{43}$/u); // 32 bytes base64url
@@ -1384,6 +1385,7 @@ describe("AuthorizeController — refresh_token grant", () => {
       }),
     );
     expect(next.status).toBe(200);
+    expect(next.cacheControl).toBe("no-store"); // RFC 6749 5.1
     // Nothing is looked up for the list: the registration may be gone.
     await h.clients.delete(client.clientId);
     expect(await h.auth.listSessions("u-1", { kind: "*" })).toMatchObject([

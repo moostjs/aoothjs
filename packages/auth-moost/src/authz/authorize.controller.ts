@@ -380,11 +380,11 @@ export class AuthorizeController {
     id: "aooth.token-refresh",
   })
   async token(@Body() body: TokenRequestBody | undefined): Promise<TokenSuccess | TokenError> {
+    const res = useResponse(current());
+    res.setHeader("Cache-Control", "no-store"); // RFC 6749 5.1
     if (body?.grant_type === "refresh_token") {
       return await this.refreshTokenGrant(body);
     }
-    const res = useResponse(current());
-    res.setHeader("Cache-Control", "no-store"); // RFC 6749 5.1
     if (body?.grant_type !== "authorization_code") {
       res.status = 400;
       return { error: "unsupported_grant_type" };
@@ -757,6 +757,7 @@ export class AuthorizeController {
     }
     try {
       const client = await registration.register(body);
+      res.setHeader("Cache-Control", "no-store"); // it can have a secret
       // §3.2.1: echo ALL registered metadata, including server-narrowed values
       // (e.g. an unsupported requested grant that was intersected away) — the
       // echo of the narrowed set IS the contract the client must honor.

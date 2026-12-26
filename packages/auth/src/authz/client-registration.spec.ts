@@ -60,6 +60,8 @@ describe("validateClientRegistration", () => {
       "myapp://callback", // custom scheme (v1 non-goal)
       "http://connector.example/cb", // http on a real host
       "https://connector.example/cb#frag", // fragment (RFC 6749 §3.1.2)
+      "https://connector.example/cb#", // an empty one
+      "http://localhost:8000/cb#",
       "https://user@connector.example/cb", // embedded credentials
       "not a url",
     ]) {
