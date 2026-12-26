@@ -44,7 +44,12 @@ export function requireControllerContext(
   return cc;
 }
 
-type HandlerMeta = TArbacMeta & { id?: string; atscript_db_action?: { name?: string } };
+type HandlerMeta = TArbacMeta & {
+  id?: string;
+  atscript_db_action?: { name?: string };
+  /** Set by moost-db on the `POST` twin of a reading route: the handler of the `GET` it runs. */
+  atscript_db_runs?: string;
+};
 
 /**
  * The ARBAC resource + action a handler is authorized as. Resource: method
@@ -103,10 +108,14 @@ export function handlerArbacIds(controller: object, method: string | undefined):
     const mate = getMoostMate();
     const cMeta = mate.read(controller);
     const mMeta = mate.read(controller, method);
-    ids = {
-      ...arbacIdsFromMeta(cMeta, mMeta, controller, method ?? ""),
-      isPublic: mMeta?.arbacPublic || cMeta?.arbacPublic || false,
-    };
+    const runs = (mMeta as HandlerMeta | undefined)?.atscript_db_runs;
+    // The twin needs the right of the route it runs, under the same names.
+    ids = runs
+      ? handlerArbacIds(controller, runs)
+      : {
+          ...arbacIdsFromMeta(cMeta, mMeta, controller, method ?? ""),
+          isPublic: mMeta?.arbacPublic || cMeta?.arbacPublic || false,
+        };
     if (method === undefined || isClassMethod(ctor.prototype as object, method)) {
       byMethod.set(method, ids);
     }

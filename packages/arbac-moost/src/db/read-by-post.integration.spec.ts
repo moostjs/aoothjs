@@ -1,7 +1,12 @@
 import { allowTableRead, defineRole } from "@aooth/arbac";
 import { DbSpace } from "@atscript/db";
 import { BetterSqlite3Driver, SqliteAdapter } from "@atscript/db-sqlite";
-import { clearDbSpaces, provideDbSpace, TableController } from "@atscript/moost-db";
+import {
+  AsJsonValueHelpController,
+  clearDbSpaces,
+  provideDbSpace,
+  TableController,
+} from "@atscript/moost-db";
 import { type MoostHttp } from "@moostjs/event-http";
 import { Controller, Inherit, Moost, clearGlobalWooks } from "moost";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -38,6 +43,16 @@ class PeopleController extends AsArbacJsonValueHelpController<typeof WrUser> {
   }
 }
 
+/** The controller of moost-db as it is: a right is named after the handler of the GET route. */
+@Inherit()
+@Controller("words")
+@ArbacResource("words")
+class WordsController extends AsJsonValueHelpController<typeof WrUser> {
+  constructor(app: Moost) {
+    super(WrUser, ROWS, app);
+  }
+}
+
 const reader = defineRole<object, ArbacDbScope>()
   .id("reader")
   .use(
@@ -46,6 +61,7 @@ const reader = defineRole<object, ArbacDbScope>()
     }),
     allowTableRead("people", { scope: () => ({ filter: { tenant: "a" } }) }),
   )
+  .allow("words", "runQuery")
   .build();
 
 let driver: BetterSqlite3Driver;
@@ -71,7 +87,7 @@ async function boot(roles: string[]) {
   http = await bootArbacHttp({
     arbac,
     user: new FakeUserProvider("u1", roles),
-    controllers: [UsersController, PeopleController],
+    controllers: [UsersController, PeopleController, WordsController],
     authorize: true,
   });
 }
@@ -114,5 +130,14 @@ describe("reading by POST", () => {
     const { get, post } = await both(path, "");
     expect(post).toEqual(get);
     expect(post.status).toBe(403);
+  });
+
+  it("without the controllers of Aooth: the right of the GET route is enough, and needed", async () => {
+    const query = await both("words/query", "$sort=id");
+    expect(query.post).toEqual(query.get);
+    expect(query.post.status).toBe(200);
+    const pages = await both("words/pages", "");
+    expect(pages.post).toEqual(pages.get);
+    expect(pages.post.status).toBe(403);
   });
 });

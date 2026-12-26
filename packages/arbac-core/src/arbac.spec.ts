@@ -29,6 +29,23 @@ describe("arbac", () => {
       ),
     ).toStrictEqual({ allowed: true, scopes: [{}] });
   });
+  // `*` matched a line break and `**` did not: a deny with `**` was passed by.
+  it("must match a line break with both wildcards", async () => {
+    const arbac = new Arbac<object, object>();
+    arbac.registerRole({
+      id: "r",
+      rules: [
+        { action: "*", resource: "docs.*" },
+        { action: "**", resource: "docs.secret**", effect: "deny" },
+      ],
+    });
+    const user = { id: "u", roles: ["r"], attrs: {} };
+    const read = async (resource: string, action = "read") =>
+      (await arbac.evaluate({ action, resource }, user)).allowed;
+    expect(await read("docs.open\nplan")).toBe(true);
+    expect(await read("docs.secret\nplan")).toBe(false);
+    expect(await read("docs.secret", "re\nad")).toBe(false);
+  });
   // A promise has no `filter`, so taken as a scope it would mean "no restriction".
   it.each([
     ["resolves", async () => ({ entities: ["1"] })],
