@@ -212,7 +212,7 @@ export class McpController {
 
 ## Tools for assistants
 
-`@moostjs/event-mcp` (https://moost.org/mcp/): a tool is a method with `@McpTool()`. Attach `new MoostMcp({ name, jsonSchema: buildJsonSchema, requireScope })` **without `path`**; the route is `McpController` above. With `path` the `401` has no header, so no assistant finds the sign-in, and permissions ask for the resource `McpEndpoint`, action `mcpEndpoint`.
+`@moostjs/event-mcp` (https://moost.org/mcp/): a tool is a method with `@McpTool()`. Attach `new MoostMcp({ name, jsonSchema: buildJsonSchema, requireScope })` **without `path`**; the route is `McpController` above. **Install `app.applyGlobalPipes(validatorPipe())`** (`@atscript/moost-validator`): without it nothing checks the input of a tool. With `path` the `401` has no header, so no assistant finds the sign-in, and permissions ask for the resource `McpEndpoint`, action `mcpEndpoint`.
 
 ```ts
 import { ArbacAction, ArbacResource, useArbac } from "@aooth/arbac-moost";
@@ -243,6 +243,8 @@ export class OrderTools {
 - Order: the request (limits, guard, permission of the route), `visible`, `scope`, then guard, limits and permission of the tool. Only a refusal of the request or of the `scope` has a status (`401`, `403`, `429`); in the call the assistant reads code and message.
 - Under a global guard a tool takes the login of the request; the token is not checked twice. `@Public()` on a tool opens it only on a public route. On a public route the other tools still need a sign-in.
 - `@AuthGuarded(options)` on a tool looks for a login of its own, for this call only (not for `visible` and `scope`). Without a guard for the request `@AuthGuarded()` closes one tool, but the assistant does not learn where to sign in.
+- **A tool without `scope` is open to every connector**, with all rights of its user.
+- Requests from web pages (`Origin`) get a `403`, unless the option `allowedOrigins` of `MoostMcp` names them.
 - `rules` of `rateLimitInterceptors()` count the request, not the call again. No `RateLimit-*` headers for a call.
 
 Docs: https://aooth.moost.org/moost/mcp-tools

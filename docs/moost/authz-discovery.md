@@ -154,7 +154,9 @@ export const connectorCors = defineBeforeInterceptor((reply) => {
 }, TInterceptorPriority.BEFORE_ALL);
 ```
 
-Put it first in `applyGlobalInterceptors()`. "For every site" is right here: browsers then hand over the answer only when no cookie was sent, so another site gets nothing with the session of your user. Never open the other routes below `/auth` like this. [CORS](https://moost.org/webapp/headers#cors) on moost.org explains the rest.
+Put it first in `applyGlobalInterceptors()`. "For every site" is right here: browsers then hand over the answer only when no cookie was sent, so another site gets nothing with the session of your user. Never open the other routes below `/auth` like this.
+
+`MoostMcp` itself refuses requests from web pages with a `403`. List the pages that may call your tools in its option `allowedOrigins`, such as `["https://chat.example.com"]`. [CORS](https://moost.org/webapp/headers#cors) on moost.org explains the rest.
 
 ## Next steps
 

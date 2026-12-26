@@ -69,14 +69,14 @@ export interface WwwAuthenticateBearerChallengeOptions {
  * Header-injection defense: challenge parameter values can carry
  * attacker-influenced input (an `error_description` echoing request data, a
  * scope from a token). A raw CR/LF would terminate the header and let that
- * input inject arbitrary response headers (response splitting), so CR/LF — and
- * every other C0 control char plus DEL — are STRIPPED outright. `\` and `"`
+ * input inject arbitrary response headers (response splitting), so CR/LF and
+ * everything else but printable ASCII are STRIPPED outright (Node refuses a
+ * header with a character above U+00FF, and the request ends as a 500). `\` and `"`
  * are then backslash-escaped per the RFC 7235 quoted-string grammar so a value
  * cannot close its quote and smuggle extra challenge params.
  */
 function sanitizeQuotedStringValue(value: string): string {
-  // oxlint-disable-next-line no-control-regex -- stripping control chars is the point
-  return value.replace(/[\u0000-\u001F\u007F]/gu, "").replace(/(["\\])/gu, "\\$1");
+  return value.replace(/[^\u0020-\u007E]/gu, "").replace(/(["\\])/gu, "\\$1");
 }
 
 /**

@@ -1,3 +1,5 @@
+import { validateHeaderValue } from "node:http";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -78,6 +80,15 @@ describe("buildWwwAuthenticateBearerChallenge", () => {
       errorDescription: 'say "hi" \\ done',
     });
     expect(value).toBe('Bearer error_description="say \\"hi\\" \\\\ done"');
+  });
+
+  it("keeps only what a header can carry: Node refuses the others with an exception", () => {
+    const value = buildWwwAuthenticateBearerChallenge({
+      error: "insufficient_scope",
+      scope: "заказы:read orders:write",
+    });
+    expect(value).toBe('Bearer error="insufficient_scope", scope=":read orders:write"');
+    expect(() => validateHeaderValue("www-authenticate", value)).not.toThrow();
   });
 
   it("strips CR/LF and all other control chars (header-injection defense)", () => {

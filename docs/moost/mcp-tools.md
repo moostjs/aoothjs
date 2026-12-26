@@ -33,11 +33,12 @@ export class OrderTools {
 
 **1. The sign-in.** An assistant is an [MCP connector](./authz-connectors): it registers, and its user agrees. It finds your sign-in through the [discovery documents](./authz-discovery). There is also the [route for the tools](./authz-discovery#challenge), `McpController`. In an app with [permissions](./arbac-authorize), give this route one, such as `@ArbacResource("mcp")` with `@ArbacAction("use")`.
 
-**2. The adapter**, next to `MoostHttp`. Leave out its option `path`, because `McpController` is the route:
+**2. The adapter**, next to `MoostHttp`, and the check of the input. Leave out the option `path`, because `McpController` is the route:
 
 ```ts
 // src/main.ts
 import { requireGrantedScope } from "@aooth/auth-moost";
+import { validatorPipe } from "@atscript/moost-validator";
 import { buildJsonSchema } from "@atscript/typescript/utils";
 import { MoostMcp } from "@moostjs/event-mcp";
 import { ORIGIN } from "./connectors";
@@ -51,8 +52,13 @@ app.adapter(
     }),
   }),
 );
+app.applyGlobalPipes(validatorPipe());
 app.registerControllers(McpController, OrderTools);
 ```
+
+::: danger Without `validatorPipe()` the input is not checked
+The assistant learns the schema of the input, but nothing makes it keep to it. An `id` could arrive as an object, such as a condition for your database. The [setup of the check](https://moost.org/validation/) is a page of its own.
+:::
 
 **3. The global interceptors**, as in [any app](./setup): the guard, the limits and the permissions.
 
@@ -62,12 +68,12 @@ The route that the adapter makes for `path` is closed by the global guard too. B
 
 ## What is checked, and when {#order}
 
-| Step           | What is checked                                               | A refusal is                                       |
-| -------------- | ------------------------------------------------------------- | -------------------------------------------------- |
-| 1. the request | limits, sign-in and permission of the route                   | `401`, `403` or `429`: the assistant can act on it |
-| 2. `visible`   | whether the user has the tool                                 | "There is no tool …"                               |
-| 3. `scope`     | whether the user [granted it](./authz-connector-access#scope) | `403`: the assistant asks its user for the right   |
-| 4. each call   | `@AuthGuarded`, `@RateLimit` and permission of the tool       | a text for the assistant                           |
+| Step           | What is checked                                                                                                  | A refusal is                                       |
+| -------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| 1. the request | limits, sign-in and permission of the route                                                                      | `401`, `403` or `429`: the assistant can act on it |
+| 2. `visible`   | whether the user has the tool                                                                                    | "There is no tool …"                               |
+| 3. `scope`     | whether the user [granted it](./authz-connector-access#scope); a tool without `scope` is open to every connector | `403`: the assistant asks its user for the right   |
+| 4. each call   | `@AuthGuarded`, `@RateLimit` and permission of the tool                                                          | a text for the assistant                           |
 
 Only a refusal of the request can start a sign-in. In step 4 the assistant just reads the code and the message, such as `ARBAC_INSUFFICIENT_PRIVILEGES: Insufficient privileges for action "update" on resource "orders"`. So put the guard on the route, or install it for the whole app.
 
@@ -82,7 +88,7 @@ Under a global guard, all tools need a sign-in, and take the login of the reques
 
 ## Limits {#limits}
 
-`@RateLimit` on a tool or its controller counts its calls. The assistant reads `RATE_LIMITED` with your text; there are no `RateLimit-*` headers. The [limit for all routes](./rate-limit#default-rules) counts the request, and not the call again.
+`@RateLimit` on a tool or its controller counts its calls. The assistant reads `RATE_LIMITED` with your text; there are no `RateLimit-*` headers. The [limit for all routes](./rate-limit#default-rules) counts the request, and not the call again. So a route with `@RateLimit(false)` or limits of its own needs a `@RateLimit` on its tools too.
 
 ## Hide a tool {#visible}
 
@@ -97,7 +103,11 @@ const allowed = (resource: string, action: string) => async () =>
 ```
 
 ```ts
-@McpTool("delete_order", { destructive: true, visible: allowed("orders", "delete") })
+@McpTool("delete_order", {
+  destructive: true,
+  scope: "orders:write",
+  visible: allowed("orders", "delete"),
+})
 @ArbacAction("delete")
 delete(@McpInput() input: OrderId) {
   return this.orders.delete(input.id);
