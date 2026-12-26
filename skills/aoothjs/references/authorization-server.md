@@ -274,7 +274,7 @@ export const requireScope = requireGrantedScope({
 });
 ```
 
-`requireGrantedScope()`: only the person's own session (`kind === "session"`, no scope) passes without the scope. A connector that was granted nothing (`""`), and a personal access token without `metadata: { scope: "…" }` in `issue()`, get `403 AOOTH_SCOPE_REQUIRED` with a `WWW-Authenticate` header: it names the missing scope and those the token has, so that no right gets lost. Nobody signed in: `401` with the header. Needs a guard for the request, else `500`. Each scope of a tool must be in `allowedScopes` and in `scopesSupported` of the documents: connectors register with these, and get no other later. No scope contains another.
+`requireGrantedScope()`: only the person's own session (`kind === "session"`, no scope) passes without the scope. A connector that was granted nothing (`""`), and a personal access token without `metadata: { scope: "…" }` in `issue()`, get `403 AOOTH_SCOPE_REQUIRED` with a `WWW-Authenticate` header: it names the missing scope and those the token has, so that no right gets lost. Nobody signed in: `401` with the header. Needs a guard for the request, else `500`. Each scope of a tool must be in `allowedScopes` and in `scopesSupported` of the documents, else the user agrees and it is still missing. No scope contains another.
 
 With permissions: one role for each scope, and `getAttenuation()` in the user provider returns `{ roles: scopes, allowUnheldRoles: true }` for this `kind` ([scopes.md](scopes.md#tokens-with-fewer-rights)).
 

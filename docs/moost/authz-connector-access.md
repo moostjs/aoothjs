@@ -80,7 +80,7 @@ www-authenticate: Bearer error="insufficient_scope", resource_metadata="https://
 
 The list has the missing scope **and** those that the app has already. Some apps ask for exactly this list, and would lose the others with the new token.
 
-- **The scope of a tool must be in `allowedScopes`** of the [policy](./authz-connectors#policy), and in `scopesSupported` of the [documents](./authz-discovery#the-documents). Many connectors register with exactly the scopes of the documents, and get no other later. Then the app asks, the user agrees, and the scope is still missing.
+- **The scope of a tool must be in `allowedScopes`** of the [policy](./authz-connectors#policy), and in `scopesSupported` of the [documents](./authz-discovery#the-documents). Else the app asks, the user agrees, and the scope is still missing.
 - **No scope contains another.** `orders:write` does not allow what needs `orders:read`.
 - **Never read a missing scope as "all allowed"** in a check of your own: only `kind === "session"` has no scope by nature. A [metadata column](/auth/store-database#metadata-column-options-and-the-fail-closed-rule) whose type has no field `scope` cannot keep it. The server warns once, and then the token of a connector has no scope either. So do not name the `kind` of a connector `"session"`.
 - **A field `scope` of your own collides.** If you already pass one to `issue()`, for example a list on personal access tokens, code that reads it now also meets the text above. In the `payload` of a policy, your own value wins over the granted scope. Rename your field.

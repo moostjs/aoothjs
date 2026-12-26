@@ -54,12 +54,12 @@ function grantScope(
   allowed: string[] | undefined,
 ): string | undefined {
   if (!requested) return undefined;
-  let granted = requested.split(/\s+/u).filter(Boolean);
-  if (allowed) granted = granted.filter((s) => allowed.includes(s));
-  if (client.scope !== undefined) {
-    const registered = new Set(client.scope.split(/\s+/u).filter(Boolean));
-    granted = granted.filter((s) => registered.has(s));
-  }
+  // The registered scopes are the client's own claim: they count only where the
+  // server has no list. Else a client could never ask its user for one more.
+  const limit = allowed ?? client.scope?.split(/\s+/u);
+  const granted = requested
+    .split(/\s+/u)
+    .filter((s) => s !== "" && (limit === undefined || limit.includes(s)));
   return granted.length > 0 ? granted.join(" ") : undefined;
 }
 

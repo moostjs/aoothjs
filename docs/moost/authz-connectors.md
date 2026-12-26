@@ -74,14 +74,14 @@ The documents are cached. If the address came from the `Host` header, a stranger
 
 ## The policy {#policy}
 
-| Option                | Default             | Meaning                                                                                                                                                                                    |
-| --------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `store`               | required            | the same one as in the registration                                                                                                                                                        |
-| `allowedScopes`       | any scope           | the scopes that can be granted. **Set it:** without it the app writes any text on the consent screen. What is not in the list, or not in the registration of the app, is left out silently |
-| `tokenPolicy.kind`    | `"dynamic-session"` | the [kind](/auth/api-tokens#kinds-of-tokens) of the tokens. Give connectors one of their own, so that you can list and check them                                                          |
-| `tokenPolicy.ttl`     | 30 days             | lifetime of an access token. If you give a `tokenPolicy` without it, that of your access tokens counts                                                                                     |
-| `tokenPolicy.refresh` | none                | [refresh tokens](./authz-tokens#refresh-token-grant). Without it, the user has to agree again when the access token expires                                                                |
-| `requireResource`     | `true`              | refuses a connector that does not say [which server it wants a token for](./authz-tokens#resource). `false` lets in old ones, and with them a stranger's server that hides its address     |
+| Option                | Default             | Meaning                                                                                                                                                                                                                             |
+| --------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `store`               | required            | the same one as in the registration                                                                                                                                                                                                 |
+| `allowedScopes`       | any scope           | the scopes that can be granted. **Set it:** without it the app writes any text on the consent screen. What is not in the list is left out silently. Without a list, the app gets no scope that it has not named in its registration |
+| `tokenPolicy.kind`    | `"dynamic-session"` | the [kind](/auth/api-tokens#kinds-of-tokens) of the tokens. Give connectors one of their own, so that you can list and check them                                                                                                   |
+| `tokenPolicy.ttl`     | 30 days             | lifetime of an access token. If you give a `tokenPolicy` without it, that of your access tokens counts                                                                                                                              |
+| `tokenPolicy.refresh` | none                | [refresh tokens](./authz-tokens#refresh-token-grant). Without it, the user has to agree again when the access token expires                                                                                                         |
+| `requireResource`     | `true`              | refuses a connector that does not say [which server it wants a token for](./authz-tokens#resource). `false` lets in old ones, and with them a stranger's server that hides its address                                              |
 
 Connectors never get an ID token.
 

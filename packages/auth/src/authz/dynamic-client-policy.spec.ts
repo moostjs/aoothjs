@@ -107,17 +107,19 @@ describe("DynamicClientPolicy", () => {
     ).toBe("invalid_redirect");
   });
 
-  it("granted scope = requested ∩ allowedScopes ∩ registration scope", async () => {
+  it("granted scope = requested ∩ allowedScopes, also one that the client did not register", async () => {
+    // WHY: an MCP client registers with the scopes of its first question. When a
+    // tool needs one more, its user agrees, and the scope must be there then.
     const { client, policy } = await setup(
-      { scope: "read write admin" },
+      { scope: "read admin" },
       { allowedScopes: ["read", "write"] },
     );
     const r = await policy.resolveClient({
       clientId: client.clientId,
       redirectUri: BASE.redirectUris[0],
-      scope: "read admin other",
+      scope: "read write admin other",
     });
-    expect(r.scope).toBe("read");
+    expect(r.scope).toBe("read write");
   });
 
   it("without allowedScopes the grant falls back to requested ∩ registration scope; with neither, requested passes through", async () => {

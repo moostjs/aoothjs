@@ -215,18 +215,24 @@ describe("an assistant that knows the address of the tools alone", () => {
     await client.close();
   });
 
-  it("asks for one more scope when a tool needs it, and keeps those it has", async () => {
-    offer = { scopesSupported: ["orders:read"], clientIdMetadataDocuments: true };
-    const { ana, connect, signIn, askedFor } = await start(knownByDocument);
-    const { client, transport } = await connect();
-    expect(askedFor()).toBe("orders:read");
-    expect(textOf(await client.callTool({ name: "find_orders" }))).toBe(ana);
+  it.each([
+    ["registered with fewer", registers, false],
+    ["has a document", knownByDocument, true],
+  ] as const)(
+    "asks for one more scope when a tool needs it, and keeps those it has: %s",
+    async (_, policy, clientIdMetadataDocuments) => {
+      offer = { scopesSupported: ["orders:read"], clientIdMetadataDocuments };
+      const { ana, connect, signIn, askedFor } = await start(policy);
+      const { client, transport } = await connect();
+      expect(askedFor()).toBe("orders:read");
+      expect(textOf(await client.callTool({ name: "find_orders" }))).toBe(ana);
 
-    await expect(client.callTool({ name: "change_order" })).rejects.toThrow(UnauthorizedError);
-    expect(askedFor()).toBe("orders:read orders:write");
-    await transport.finishAuth(await signIn());
-    expect(textOf(await client.callTool({ name: "change_order" }))).toBe(ana);
-    expect(textOf(await client.callTool({ name: "find_orders" }))).toBe(ana);
-    await client.close();
-  });
+      await expect(client.callTool({ name: "change_order" })).rejects.toThrow(UnauthorizedError);
+      expect(askedFor()).toBe("orders:read orders:write");
+      await transport.finishAuth(await signIn());
+      expect(textOf(await client.callTool({ name: "change_order" }))).toBe(ana);
+      expect(textOf(await client.callTool({ name: "find_orders" }))).toBe(ana);
+      await client.close();
+    },
+  );
 });
