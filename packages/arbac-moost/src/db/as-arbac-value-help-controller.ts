@@ -12,11 +12,13 @@ import type { TAtscriptAnnotatedType, TAtscriptDataType } from "@atscript/typesc
 import { Inherit } from "moost";
 
 import { ArbacAction } from "../arbac.decorator";
+import { ARBAC_DELEGATED_AUTH } from "../arbac.mate";
 import { shareMeta } from "./meta-memo";
 import { applyArbacMetaOverlay } from "./meta-projection";
 import { registerArbacValueHelpTarget } from "./relation-policy";
 import {
   arbacRowFilter,
+  isDbEndpointHandler,
   requestFieldVisible,
   requireRequestScopes,
   resolveRequestScopes,
@@ -181,6 +183,14 @@ export abstract class AsArbacValueHelpController<
     await resolveRequestScopes();
   }
 
+  /**
+   * `POST /query` and `/pages` have no permission of their own: the GET route
+   * that answers them is checked as `query` / `pages`.
+   */
+  [ARBAC_DELEGATED_AUTH](method: string): boolean {
+    return isDbEndpointHandler(this, method);
+  }
+
   /** Same contract as {@link AsArbacDbController.transformFilter}. */
   protected transformFilter(filter: FilterExpr): FilterExpr | Promise<FilterExpr> {
     return arbacRowFilter(filter);
@@ -272,6 +282,14 @@ export class AsArbacJsonValueHelpController<
 
   protected async prepareRequest(_ctx: TDbRequestContext): Promise<void> {
     await resolveRequestScopes();
+  }
+
+  /**
+   * `POST /query` and `/pages` have no permission of their own: the GET route
+   * that answers them is checked as `query` / `pages`.
+   */
+  [ARBAC_DELEGATED_AUTH](method: string): boolean {
+    return isDbEndpointHandler(this, method);
   }
 
   /** Same contract as {@link AsArbacDbController.transformFilter}. */
