@@ -37,6 +37,13 @@ export interface UserCredentials {
    * password change or reset, like connected provider accounts.
    */
   passkeys?: PasskeyRecord[];
+  /**
+   * Hashes of the unused recovery codes, one-time codes for a user who lost the
+   * second factor. Managed by `UserService.createRecoveryCodes` and
+   * `verifyRecoveryCode`. They are no second factor of their own, and are dropped
+   * with the last one.
+   */
+  recoveryCodes?: string[];
 }
 
 export interface TrustedDeviceRecord {
@@ -174,6 +181,12 @@ export interface UserServiceConfig {
    * without it.
    */
   passkeys?: PasskeyConfig;
+  /**
+   * Recovery codes: users get a list of one-time codes with their second factor,
+   * for the day when it is lost. Off by default; off, codes that exist are not
+   * accepted.
+   */
+  recoveryCodes?: boolean;
 }
 
 export interface PasswordConfig {

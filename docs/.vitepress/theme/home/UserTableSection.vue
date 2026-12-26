@@ -18,6 +18,7 @@ const SHIPPED = [
   "roles",
   "mfa",
   "passkeys",
+  "recoveryCodes",
   "account",
   "trustedDevices",
 ];

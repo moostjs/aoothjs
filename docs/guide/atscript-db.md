@@ -159,7 +159,7 @@ Never list these in `allowedFields`:
 
 - `roles`, and each column with `@arbac.attribute`: whoever may write them chooses their own permissions.
 - `username`, and the columns for email and phone: whoever writes an address of somebody else there signs in and recovers with it. [Phone Numbers as Login](/moost/recovery-and-handles) shows how to prove an address first.
-- `password`, `account`, `mfa`, `passkeys`, `trustedDevices`, `seenDevices`: only `UserService` writes them. See [Change and Confirm a Password](/user/change-password) and [Lock Accounts](/user/lockout).
+- `password`, `account`, `mfa`, `passkeys`, `recoveryCodes`, `trustedDevices`, `seenDevices`: only `UserService` writes them. See [Change and Confirm a Password](/user/change-password) and [Lock Accounts](/user/lockout).
 
 ## Next steps
 

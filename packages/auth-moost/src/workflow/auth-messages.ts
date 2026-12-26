@@ -74,6 +74,8 @@ export const AOOTH_MESSAGES = {
   /** Params: `method`. */
   MFA_METHOD_REMOVED: "{method} removed.",
 
+  RECOVERY_CODES_MADE: "Your new recovery codes are active. Older ones no longer work.",
+
   // ── Passwords ──
   PASSWORDS_DO_NOT_MATCH: "Passwords do not match",
   PASSWORD_CHANGE_TOO_RECENT: "You changed your password too recently. Please try again later.",

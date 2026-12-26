@@ -4,7 +4,7 @@ description: Let signed-in users add, change and remove their second factors - t
 
 # Let Users Manage MFA
 
-The flow "Manage MFA" is the page in a profile where users add, change or remove their second factors, [passkeys](./passkeys) too. It is ready. Allow it in the roles:
+The flow "Manage MFA" is the page in a profile where users add, change or remove their second factors, [passkeys](./passkeys) too, and make new [recovery codes](./recovery-codes). It is ready. Allow it in the roles:
 
 ```ts
 import { defineRole } from "@aooth/arbac";
@@ -42,7 +42,7 @@ A session can be borrowed: a laptop left open is enough. So the flow asks who is
 
 Before a code goes out by email or SMS, the user confirms a form: "To continue, we will send a verification code to a***a@shop.example". So nobody gets a message only because they opened the page. If you want the code at once, return `false` from `resolveStepUpConfirmBeforeSend()`.
 
-After the proof the user picks what to do: add, change or remove. Without a factor they go straight to the setup. A changed factor replaces the old one only when its first code is right. Until then, and after a cancel, the old one works. The factor that the sign-in asks for first stays the same.
+After the proof the user picks what to do: add, change or remove. Without a factor they go straight to the setup. A [recovery code](./recovery-codes) is a proof, too: that is how a lost factor is replaced. A changed factor replaces the old one only when its first code is right. Until then, and after a cancel, the old one works. The factor that the sign-in asks for first stays the same.
 
 An account can have several [passkeys](./passkeys#manage). Each is added and removed on its own, and none is changed. After a passkey was removed, the other sessions of the user end.
 
@@ -53,6 +53,7 @@ The user keeps the session. `data` in the last answer tells what happened:
 | `data`                                                 | Meaning                                                     |
 | ------------------------------------------------------ | ----------------------------------------------------------- |
 | `{ "added": true, "method": "totp" }`                  | also `changed` and `removed`                                |
+| `{ "recoveryCodes": true }`                            | the user has new [recovery codes](./recovery-codes)         |
 | `{ "added": false, "reason": "cancelled" }`            | the user gave up                                            |
 | `{ "added": false, "reason": "no-methods-available" }` | your list of methods is empty                               |
 | `{ "added": false, "reason": "last-required-factor" }` | the last factor must stay, because the mode is `"required"` |
@@ -97,7 +98,7 @@ The last factor can be changed but not removed when the mode is `"required"`. Re
 
 ## Tell the user about a change {#notice}
 
-Only [a new passkey](./passkeys#manage) sends a message on its own. For the other changes send one in `afterMfaChanged()`, to the address in your table. The confirmed address may be the new one, that is the one of a thief:
+Only [a new passkey](./passkeys#manage), a used [recovery code](./recovery-codes#sign-in) and [a new list](./recovery-codes#list) of them send a message on their own. For the other changes send one in `afterMfaChanged()`, to the address in your table. The confirmed address may be the new one, that is the one of a thief:
 
 ```ts
 protected override async afterMfaChanged(ctx: AuthWfCtx) {

@@ -142,7 +142,7 @@ export const WORKFLOWS: ReadonlyArray<WfDescriptor> = [
     id: "auth/login/flow",
     label: "Login",
     description:
-      "Username/password with optional MFA (TOTP / email-OTP / SMS-OTP / backup codes) and a forced-password-change branch.",
+      "Username/password with optional MFA (TOTP / email-OTP / SMS-OTP / passkey / recovery codes) and a forced-password-change branch.",
     requiresAuth: false,
     testCreds: LOGIN_USERS,
   },

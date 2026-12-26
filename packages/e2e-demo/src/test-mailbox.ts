@@ -283,6 +283,8 @@ export function createTestMailboxController(
         defaultMethod: string;
       };
       passkeys: { id: string; name: string }[];
+      /** How many recovery codes are unused. */
+      recoveryCodes: number;
       account: {
         active: boolean;
         locked: boolean;
@@ -319,6 +321,7 @@ export function createTestMailboxController(
           defaultMethod: user.mfa.defaultMethod,
         },
         passkeys: (user.passkeys ?? []).map(({ id, name }) => ({ id, name })),
+        recoveryCodes: user.recoveryCodes?.length ?? 0,
         account: {
           active: user.account.active,
           locked: user.account.locked,

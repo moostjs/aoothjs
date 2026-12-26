@@ -13,8 +13,10 @@ import {
   ManageMfaForm,
   MfaCodeForm,
   PincodeForm,
+  RecoveryCodesLeftForm,
   RecoveryModeSelectForm,
   RemoveMfaConfirmForm,
+  SaveRecoveryCodesForm,
   Select2faForm,
   SetPasswordForm,
   StepUpConfirmForm,
@@ -89,6 +91,24 @@ describe("forms.as expression texts", () => {
       for (const id of Object.keys(schemaIn("de", form).$i18n ?? {})) served.add(id);
     }
     expect([...used].filter((text) => !served.has(text))).toEqual([]);
+  });
+
+  it("recovery codes: the menu, the list with one code a line, the few that are left", () => {
+    const menu = (recoveryCodes?: number) =>
+      field(ManageMfaForm, "operation", "ui.form.fn.options", {
+        public: { manage: { recoveryCodes } },
+      });
+    expect(menu()).toEqual([]);
+    expect(menu(0)).toEqual([{ key: "recovery-codes", label: "Make recovery codes" }]);
+    expect(menu(7)).toEqual([{ key: "recovery-codes", label: "Make new recovery codes (7 left)" }]);
+    const list = { public: { recoveryCodes: { list: ["A", "B"] } } };
+    expect(field(SaveRecoveryCodesForm, "codes", "ui.form.fn.value", list)).toBe("A\nB");
+    const left = (count: number) =>
+      field(RecoveryCodesLeftForm, "notice", "ui.form.fn.value", {
+        public: { recoveryCodes: { left: count } },
+      });
+    expect(left(2)).toMatch(/^Unused recovery codes: 2\./);
+    expect(left(0)).toMatch(/^That was your last recovery code\./);
   });
 
   it("keep their English wording without a translation", () => {

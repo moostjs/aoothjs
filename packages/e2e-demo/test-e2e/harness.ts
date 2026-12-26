@@ -281,7 +281,8 @@ export function rewriteToBaseUrl(absolute: string, baseURL: string | undefined):
 
 /** Read the `WfFinished` envelope JSON rendered by `WfPage.vue` after `@finished`. */
 export async function readFinishEnvelope(page: Page): Promise<unknown> {
-  const pre = page.locator("pre").first();
+  // Not any `<pre>`: a form can have one, too (new recovery codes).
+  const pre = page.locator("strong + pre");
   await pre.waitFor({ state: "visible" });
   const raw = (await pre.textContent()) ?? "";
   return JSON.parse(raw) as unknown;

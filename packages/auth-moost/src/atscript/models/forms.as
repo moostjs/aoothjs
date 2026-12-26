@@ -165,6 +165,11 @@ export interface PasskeyCheckForm {
     @ui.form.fn.hidden '(_, _d, ctx) => (ctx.public?.mfa?.methodCount ?? 0) < 2'
     useDifferentMethod?: ui.action
 
+    @ui.form.order 25
+    @ui.form.action 'useRecoveryCode', 'Use a recovery code'
+    @ui.form.fn.hidden '(_, _d, ctx) => !ctx.public?.recoveryCodes?.available'
+    useRecoveryCode?: ui.action
+
     @ui.form.order 30
     @ui.form.type 'checkbox'
     @meta.label 'Remember this device'
@@ -202,6 +207,10 @@ export interface MfaCodeForm {
     @ui.form.action 'useDifferentMethod', 'Use a different method'
     @ui.form.fn.hidden '(_, _d, ctx) => (ctx.public?.mfa?.methodCount ?? 0) < 2'
     useDifferentMethod?: ui.action
+
+    @ui.form.action 'useRecoveryCode', 'Use a recovery code'
+    @ui.form.fn.hidden '(_, _d, ctx) => !ctx.public?.recoveryCodes?.available'
+    useRecoveryCode?: ui.action
 
     @ui.form.type 'checkbox'
     @meta.label 'Remember this device'
@@ -486,6 +495,10 @@ export interface Select2faForm {
     @meta.label 'Save as default'
     @meta.default 'false'
     saveAsDefault: boolean
+
+    @ui.form.action 'useRecoveryCode', 'Use a recovery code'
+    @ui.form.fn.hidden '(_, _d, ctx) => !ctx.public?.recoveryCodes?.available'
+    useRecoveryCode?: ui.action
 }
 
 /**
@@ -541,6 +554,10 @@ export interface PincodeForm {
     @ui.form.action 'useDifferentMethod', 'Use a different method'
     @ui.form.fn.hidden '(_, _d, ctx) => (ctx.public?.mfa?.methodCount ?? 0) < 2'
     useDifferentMethod?: ui.action
+
+    @ui.form.action 'useRecoveryCode', 'Use a recovery code'
+    @ui.form.fn.hidden '(_, _d, ctx) => !ctx.public?.recoveryCodes?.available'
+    useRecoveryCode?: ui.action
 
     @ui.form.action 'useDifferentTransport', 'Use a different transport'
     @ui.form.fn.hidden '(_, _d, ctx) => (ctx.public?.otp?.transportCount ?? 0) < 2'
@@ -844,6 +861,8 @@ export interface OfferPasskeyForm {
  *   (`requiredNote` explains; Change stays available).
  * - An account may have several **passkeys**: each has its own Remove
  *   (`remove:passkey:<id>`, from `ctx.public.manage.passkeys`), none a Change.
+ * - **Recovery codes** (`recovery-codes`): a new list, with the number of unused
+ *   ones from `ctx.public.manage.recoveryCodes`; absent when they are off.
  *
  * A zero-MFA user never sees this form — the flow routes straight to the
  * enrol picker (first-time opt-in).
@@ -865,7 +884,7 @@ export interface ManageMfaForm {
 
     @ui.form.order 10
     @ui.form.type 'radio'
-    @ui.form.fn.options '(_, _d, ctx, _e, t) => { const lbl = (k) => k === "totp" ? t("authenticator app") : k === "sms" ? t("SMS") : k === "email" ? t("email") : k === "passkey" ? t("passkey") : k; const locked = ctx.public?.manage?.locked ?? []; const out = []; for (const k of (ctx.public?.manage?.candidates ?? [])) out.push({ key: "add:" + k, label: t("Add {method}", { method: lbl(k) }) }); for (const m of (ctx.public?.mfa?.enrolledMethods ?? [])) { if (m.kind === "passkey" || locked.includes(m.kind)) continue; const method = lbl(m.kind); out.push({ key: "replace:" + m.kind, label: m.masked ? t("Change {method} ({recipient})", { method, recipient: m.masked }) : t("Change {method}", { method }) }); if (!ctx.public?.manage?.removeBlocked) out.push({ key: "remove:" + m.kind, label: t("Remove {method}", { method }) }); } if (!ctx.public?.manage?.removeBlocked && !locked.includes("passkey")) for (const p of (ctx.public?.manage?.passkeys ?? [])) out.push({ key: "remove:passkey:" + p.id, label: t("Remove passkey {name}", { name: p.name }) }); return out; }'
+    @ui.form.fn.options '(_, _d, ctx, _e, t) => { const lbl = (k) => k === "totp" ? t("authenticator app") : k === "sms" ? t("SMS") : k === "email" ? t("email") : k === "passkey" ? t("passkey") : k; const locked = ctx.public?.manage?.locked ?? []; const out = []; for (const k of (ctx.public?.manage?.candidates ?? [])) out.push({ key: "add:" + k, label: t("Add {method}", { method: lbl(k) }) }); for (const m of (ctx.public?.mfa?.enrolledMethods ?? [])) { if (m.kind === "passkey" || locked.includes(m.kind)) continue; const method = lbl(m.kind); out.push({ key: "replace:" + m.kind, label: m.masked ? t("Change {method} ({recipient})", { method, recipient: m.masked }) : t("Change {method}", { method }) }); if (!ctx.public?.manage?.removeBlocked) out.push({ key: "remove:" + m.kind, label: t("Remove {method}", { method }) }); } if (!ctx.public?.manage?.removeBlocked && !locked.includes("passkey")) for (const p of (ctx.public?.manage?.passkeys ?? [])) out.push({ key: "remove:passkey:" + p.id, label: t("Remove passkey {name}", { name: p.name }) }); const left = ctx.public?.manage?.recoveryCodes; if (left !== undefined) out.push({ key: "recovery-codes", label: left ? t("Make new recovery codes ({count} left)", { count: left }) : t("Make recovery codes") }); return out; }'
     @meta.label 'What would you like to do?'
     @meta.required
     operation: string
@@ -888,6 +907,61 @@ export interface ConfirmForm {
     @ui.form.fn.hidden '() => true'
     @meta.default 'yes'
     confirmed: 'yes'
+}
+
+/** A recovery code in place of the second factor (step `recovery-code-check`). */
+@meta.label 'Use a recovery code'
+@meta.description 'Enter one of the codes that you saved when you set up two-factor authentication. Each code works once.'
+@wf.context.pass 'public'
+@ui.form.submit.text 'Verify'
+export interface RecoveryCodeForm {
+    @ui.form.order 10
+    @ui.form.type 'text'
+    @meta.label 'Recovery code'
+    @ui.form.autocomplete 'off'
+    @meta.required
+    @expect.minLength 1
+    @expect.maxLength 64
+    code: string
+
+    @ui.form.order 20
+    @ui.form.action 'useDifferentMethod', 'Use a different method'
+    useDifferentMethod?: ui.action
+}
+
+/**
+ * The new recovery codes, shown once (step `save-recovery-codes`). They count
+ * from the click on, so a closed page leaves the account as it was. `AsCopy`
+ * shows them one below the other and copies them.
+ */
+@meta.label 'Save your recovery codes'
+@meta.description 'If you lose your second factor, you can sign in with one of these codes. Each works once. Print them or keep them in a password manager: they are not shown again.'
+@wf.context.pass 'public'
+@ui.form.submit.text 'I have saved them'
+export interface SaveRecoveryCodesForm extends ConfirmForm {
+    @ui.form.order 1
+    @meta.label 'Recovery codes'
+    @ui.form.component 'AsCopy'
+    @ui.form.fn.attr 'multiline', '() => true'
+    @ui.form.fn.value '(_, _d, ctx) => (ctx.public?.recoveryCodes?.list ?? []).join("\n")'
+    @ui.form.grid.colSpan '12'
+    codes: ui.paragraph
+
+    // Hidden built-in cancel — host renders its own and fires `cancel` on
+    // abandon (so the durable wf-state row is cleaned, not left to expire).
+    @ui.form.action 'cancel', 'Cancel'
+    @ui.form.fn.hidden '() => true'
+    cancel?: ui.action
+}
+
+/** Said at a sign-in with a recovery code when few are left (step `recovery-codes-left`). */
+@meta.label 'You used a recovery code'
+@wf.context.pass 'public'
+@ui.form.submit.text 'Continue'
+export interface RecoveryCodesLeftForm extends ConfirmForm {
+    @ui.form.order 1
+    @ui.form.fn.value '(_, _d, ctx, _e, t) => ctx.public?.recoveryCodes?.left ? t("Unused recovery codes: {count}. If you have lost your second factor, set up a new one now, in your security settings. That takes one more code.", { count: ctx.public.recoveryCodes.left }) : t("That was your last recovery code. If you still have your second factor, make new codes in your security settings. If you have lost it, ask for help before you sign out.")'
+    notice: ui.paragraph
 }
 
 /**
@@ -960,6 +1034,10 @@ export interface StepUpConfirmForm extends ConfirmForm {
     @ui.form.action 'useDifferentMethod', 'Use a different method'
     @ui.form.fn.hidden '(_, _d, ctx) => (ctx.public?.mfa?.methodCount ?? 0) < 2'
     useDifferentMethod?: ui.action
+
+    @ui.form.action 'useRecoveryCode', 'Use a recovery code'
+    @ui.form.fn.hidden '(_, _d, ctx) => !ctx.public?.recoveryCodes?.available'
+    useRecoveryCode?: ui.action
 
     // Hidden built-in cancel — host renders its own and fires `cancel` on
     // abandon (so the durable wf-state row is cleaned, not left to expire).

@@ -142,7 +142,7 @@ export const users = new UserService(new SqlUserStore());
 - `createUser()` twice at the same moment with one name: one is `ALREADY_EXISTS`.
 - `update()` with an old `expectedVersion` returns `false` and changes nothing.
 - `update(id, { account: { lockReason: "x" } })` keeps the other fields.
-- Your own columns come back equal.
+- Your own columns come back equal, and so do the optional ones of Aooth: `passkeys`, `recoveryCodes`, `trustedDevices`, `seenDevices`. A store that loses one of them loses the feature.
 
 ## Next steps
 

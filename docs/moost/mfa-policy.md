@@ -130,7 +130,9 @@ An authenticator app shows "Shop: ana". The first half is `issuer`, the second o
 
 ## Somebody lost the phone {#lost-phone}
 
-A password reset does not take away the second factor. An administrator removes it, after making sure who is asking:
+With [recovery codes](./recovery-codes) the user gets in alone, and sets up the new phone.
+
+Without one, an administrator has to help: a password reset does not take away the second factor. The administrator removes it, after making sure who is asking:
 
 ```ts
 await users.removeMfaMethod(userId, "totp"); // or "email", "sms"

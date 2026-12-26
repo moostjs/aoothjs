@@ -32,11 +32,12 @@ export class SignIn extends AuthWorkflow {
 | 2   | the second factor                                                                                    | the account has one, and this is no [trusted device](./devices) and no sign-in with a passkey |
 | 3   | a new password                                                                                       | the password [has expired or was never chosen](#new-password)                                 |
 | 4   | email address or phone number, and a code                                                            | you [require a confirmed one](#confirmed-address)                                             |
-| 5   | set up a second factor                                                                               | the account has none, and [your rule](./mfa-policy) offers or requires it                     |
+| 5   | set up a second factor, and keep its [recovery codes](./recovery-codes)                              | the account has none, and [your rule](./mfa-policy) offers or requires it                     |
 | 6   | terms                                                                                                | [some are open](./consents)                                                                   |
 | 7   | "Sign in faster next time", with a passkey                                                           | [you offer it](./passkeys#offer)                                                              |
-| 8   | "Session limit reached"                                                                              | there are [too many sessions](#session-limit)                                                 |
-| 9   | "Authorize access"                                                                                   | the sign-in was started by [another app](./authorization-server)                              |
+| 8   | that few recovery codes are left                                                                     | the user signed in with [one](./recovery-codes#sign-in)                                       |
+| 9   | "Session limit reached"                                                                              | there are [too many sessions](#session-limit)                                                 |
+| 10  | "Authorize access"                                                                                   | the sign-in was started by [another app](./authorization-server)                              |
 
 Whoever has a second factor shows it before anything of the account changes. For that reason a trusted device does not skip it when step 3 or 4 follows.
 

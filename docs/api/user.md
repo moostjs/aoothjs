@@ -52,6 +52,7 @@ class UserService<T extends object = object> {
 | `recordLogin(id, { keepFailedCount? }?)`             | [Notes a complete sign-in](/user/service#record-login): sets `lastLogin`, and the count to 0. Returns the time                                                     | nothing for an unknown `id`                               |
 | `assertCanSignIn(id, fresh?, lockout?)`              | The checks of `login()` without a password. Returns the user. Pass the row as `fresh` if you have just read it                                                     | `INACTIVE`, `LOCKED`                                      |
 | `verifyMfa(id, code, totp?, lockout?)`               | [Checks a code](/user/mfa#sign-in) of an authenticator app. Each code works once                                                                                   | `INACTIVE`, `LOCKED`, `MFA_INVALID`, `MFA_NOT_CONFIGURED` |
+| `verifyRecoveryCode(id, code, lockout?)`             | Checks a [recovery code](/user/one-time-codes#recovery-codes) and uses it up. Returns how many are left                                                            | `INACTIVE`, `LOCKED`, `MFA_INVALID`, `MFA_NOT_CONFIGURED` |
 
 `lockout` is a `LockoutOverride` for this call only: `{ threshold?, duration?, countedElsewhere? }`. What is missing comes from the options. `countedElsewhere: true` is for code that [limits the tries itself](/user/lockout#own-limit); `assertCanSignIn()` and `loginWithPasskey()` look at nothing else.
 
@@ -77,17 +78,20 @@ class UserService<T extends object = object> {
 
 ### Second factors
 
-| Method                                 | Does                                                                                                                                  | Throws                                                                       |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `addMfaMethod(id, method)`             | Adds a method. **Replaces** [the one with the same name](/user/mfa#set-it-up), a confirmed one too                                    |                                                                              |
-| `verifyTotpSetupCode(id, code, totp?)` | Checks the first code of a new `totp` method and confirms it. Counts nothing                                                          | `MFA_INVALID`, `MFA_NOT_CONFIGURED` when none waits, so also the second time |
-| `confirmMfaMethod(id, name)`           | Confirms a method that you have checked yourself                                                                                      | `MFA_NOT_CONFIGURED`                                                         |
-| `removeMfaMethod(id, name, unless?)`   | Removes it. `unless(user)` is asked in the same write, and nothing is removed when it returns `true`. It can be called more than once |                                                                              |
-| `setDefaultMfaMethod(id, name)`        | Which one to offer first. An empty text for none. Sets `autoSend` to `false`                                                          | `MFA_NOT_CONFIGURED`                                                         |
-| `setMfaAutoSend(id, value)`            | Whether the code goes out without a click                                                                                             |                                                                              |
-| `getAvailableMfaMethods(user.mfa)`     | Not async. The confirmed ones as [`MfaMethodInfo`](#mfa-types), with a masked address                                                 | nothing                                                                      |
+| Method                                         | Does                                                                                                                                                                                             | Throws                                                                       |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `addMfaMethod(id, method)`                     | Adds a method. **Replaces** [the one with the same name](/user/mfa#set-it-up), a confirmed one too                                                                                               |                                                                              |
+| `verifyTotpSetupCode(id, code, totp?)`         | Checks the first code of a new `totp` method and confirms it. Counts nothing                                                                                                                     | `MFA_INVALID`, `MFA_NOT_CONFIGURED` when none waits, so also the second time |
+| `confirmMfaMethod(id, name)`                   | Confirms a method that you have checked yourself                                                                                                                                                 | `MFA_NOT_CONFIGURED`                                                         |
+| `removeMfaMethod(id, name, unless?)`           | Removes it. `unless(user)` is asked in the same write, and nothing is removed when it returns `true`. It can be called more than once                                                            |                                                                              |
+| `setDefaultMfaMethod(id, name)`                | Which one to offer first. An empty text for none. Sets `autoSend` to `false`                                                                                                                     | `MFA_NOT_CONFIGURED`                                                         |
+| `setMfaAutoSend(id, value)`                    | Whether the code goes out without a click                                                                                                                                                        |                                                                              |
+| `getAvailableMfaMethods(user.mfa)`             | Not async. The confirmed ones as [`MfaMethodInfo`](#mfa-types), with a masked address                                                                                                            | nothing                                                                      |
+| `createRecoveryCodes(id, { codes?, check? }?)` | Makes 10 new recovery codes in place of the old ones, and returns them. `codes`: a list of `generateRecoveryCodes()` that the user has seen already. `check(user)` may throw to refuse the write | `MFA_NOT_CONFIGURED` without a second factor                                 |
 
 The first confirmed method of an account drops its trusted devices, and so does the first passkey. `setDefaultMfaMethod(id, "passkey")` offers the passkeys first.
+
+The methods for recovery codes need the option `recoveryCodes`, else they throw an `Error`. The codes are removed with the last factor, and are no factor themselves.
 
 ### Passkeys {#passkeys}
 
@@ -141,14 +145,15 @@ The [invite flow](/moost/invites) calls these. In your own code you need only th
 
 ### `UserServiceConfig` {#service-configuration}
 
-| Option               | Type                                         | Default                                                                                                                   |
-| -------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `password`           | `PasswordConfig`                             | see below                                                                                                                 |
-| `lockout`            | `LockoutConfig`: `{ threshold?, duration? }` | 10 tries, 15 minutes. If you pass an object, each missing field is `0`: `threshold: 0` is off, `duration: 0` does not end |
-| `deviceTrust.secret` | `string`                                     | not set. Signs the tokens of [devices](#devices)                                                                          |
-| `passkeys`           | `{ rpId, rpName, origins }`                  | not set: no [passkeys](/moost/passkeys#set-up). A wrong value is an `Error` at the start                                  |
-| `emailField`         | `string`                                     | the one that the store has found. Your [email column](/user/find-users#email-field)                                       |
-| `clock`              | `() => number`                               | `Date.now`                                                                                                                |
+| Option               | Type                                               | Default                                                                                                                   |
+| -------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `password`           | `PasswordConfig`                                   | see below                                                                                                                 |
+| `lockout`            | `LockoutConfig`: `{ threshold?, duration? }`       | 10 tries, 15 minutes. If you pass an object, each missing field is `0`: `threshold: 0` is off, `duration: 0` does not end |
+| `deviceTrust.secret` | `string`                                           | not set. Signs the tokens of [devices](#devices)                                                                          |
+| `passkeys`           | `{ rpId, rpName, origins }`                        | not set: no [passkeys](/moost/passkeys#set-up). A wrong value is an `Error` at the start                                  |
+| `recoveryCodes`      | `true` for [recovery codes](/moost/recovery-codes) | off                                                                                                                       |
+| `emailField`         | `string`                                           | the one that the store has found. Your [email column](/user/find-users#email-field)                                       |
+| `clock`              | `() => number`                                     | `Date.now`                                                                                                                |
 
 ### `PasswordConfig`
 
@@ -298,6 +303,8 @@ function verifyTotpCode(secret: string, code: string, config?: TotpConfig): numb
 
 function generateMfaCode(length?: number): string; // 6 digits
 function hashMfaCode(code: string): string; // SHA-256
+function generateRecoveryCodes(): string[]; // 10, such as 7K2M-QX4T-9B0R-HZ5E
+function hashRecoveryCode(userId: string, code: unknown): string; // as in the column
 function verifyMfaCode(submitted: string, expectedHash: string): boolean;
 
 function maskEmail(email: string): string; // "a***a@shop.example"
@@ -320,6 +327,7 @@ interface UserCredentials {
   account: AccountData;
   mfa: MfaData;
   passkeys?: PasskeyRecord[];
+  recoveryCodes?: string[]; // hashes
   trustedDevices?: TrustedDeviceRecord[];
   seenDevices?: TrustedDeviceRecord[];
 }

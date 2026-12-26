@@ -25,7 +25,7 @@ In a Moost app, [Failed Sign-Ins and Locks](/moost/lockout) says what the sign-i
 One count for each account, for all of these together:
 
 - `login()`, `reauthenticate()` and `changePassword()` with a wrong password
-- `verifyMfa()` with a wrong code
+- `verifyMfa()` with a wrong code, `verifyRecoveryCode()` with a wrong recovery code
 
 So whoever knows the password still has only 5 tries for the code. A try is counted before it is checked, and many requests at the same moment get no extra ones.
 
@@ -70,7 +70,7 @@ To close an account for longer, call `deactivateAccount(id)` instead, and end th
 
 ## Other numbers for some accounts {#per-call}
 
-Each of the four methods takes a `lockout` for this one call: `login()` and `reauthenticate()` as third argument, `verifyMfa()` as fourth, `changePassword()` as fifth.
+Each of the five methods takes a `lockout` for this one call: `login()`, `reauthenticate()` and `verifyRecoveryCode()` as third argument, `verifyMfa()` as fourth, `changePassword()` as fifth.
 
 ```ts
 await users.login(name, password, { threshold: 3 }); // the duration stays that of the options

@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { UserAuthError } from "./errors";
+import { generateRecoveryCodes, hashRecoveryCode } from "./mfa/recovery-codes";
 import { verifyTotpCode } from "./mfa/totp";
 import { PasswordHasher, scryptCost } from "./password/hasher";
 import { checkPasskeyConfig } from "./passkey/config";
@@ -54,6 +55,7 @@ interface ResolvedConfig {
   deviceTrust?: { secret: string };
   emailField?: string;
   passkeys?: PasskeyConfig;
+  recoveryCodes?: boolean;
 }
 
 /** The lockout when `UserServiceConfig.lockout` is omitted: 10 failures lock for 15 minutes. */
@@ -81,6 +83,7 @@ function resolveConfig(config?: UserServiceConfig): ResolvedConfig {
     ...(config?.deviceTrust && { deviceTrust: config.deviceTrust }),
     ...(config?.emailField && { emailField: config.emailField }),
     ...(config?.passkeys && { passkeys: checkPasskeyConfig(config.passkeys) }),
+    ...(config?.recoveryCodes && { recoveryCodes: true }),
   };
 }
 
@@ -107,8 +110,8 @@ const PASSKEY_FORM_TTL_MS = 60 * 60_000;
 const PASSKEY_STEP_TTL_MS = 10 * 60_000;
 /** How long a used challenge is remembered after its end (clocks of several instances). */
 const PASSKEY_USED_GRACE_MS = 60_000;
-/** Compare-and-set rounds: an answer is good once, so a lost round must not cost it. */
-const PASSKEY_CAS = { maxAttempts: 10 };
+/** Compare-and-set rounds: what a user has just shown or proven must not be lost to another write. */
+const FACTOR_CAS = { maxAttempts: 10 };
 
 function signDeviceTrust(secret: string, payload: string): string {
   return createHmac("sha256", secret).update(payload).digest("hex");
@@ -138,13 +141,34 @@ function deviceTrustSafeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ab, bb);
 }
 
-/** `trustedDevices: []` when `methods` gives `user` its first confirmed MFA method. */
-function droppedByFirstFactor(
-  user: UserCredentials,
-  methods: MfaMethod[],
-): Pick<UserCredentials, "trustedDevices"> | undefined {
+/** The patch of an MFA method added or confirmed: what the first factor of an account drops goes along. */
+function mfaMethodsPatch(user: UserCredentials, methods: MfaMethod[]) {
   const first = !user.mfa.methods.some((m) => m.confirmed) && methods.some((m) => m.confirmed);
-  return first && user.trustedDevices?.length ? { trustedDevices: [] } : undefined;
+  return {
+    mfa: { methods },
+    ...(first && user.trustedDevices?.length ? { trustedDevices: [] } : {}),
+    ...codesWithoutFactor(user, { methods }),
+  };
+}
+
+/** Whether the account has a second factor. Recovery codes are none. */
+function hasFactor(user: Pick<UserCredentials, "mfa" | "passkeys">): boolean {
+  return !!user.passkeys?.length || user.mfa.methods.some((m) => m.confirmed);
+}
+
+/**
+ * `recoveryCodes: []` when `user` has no second factor before or after a change
+ * of its factors: the codes stand in for a factor, so they go with the last one,
+ * and none may be waiting when a new first one comes. Written only when the row
+ * has some, so a model without the column never receives it.
+ */
+function codesWithoutFactor(
+  user: UserCredentials,
+  { methods = user.mfa.methods, passkeys = user.passkeys }: Partial<MfaData & UserCredentials>,
+): Pick<UserCredentials, "recoveryCodes"> | undefined {
+  if (!user.recoveryCodes?.length) return undefined;
+  const after = { mfa: { ...user.mfa, methods }, passkeys };
+  return hasFactor(user) && hasFactor(after) ? undefined : { recoveryCodes: [] };
 }
 
 /**
@@ -372,8 +396,9 @@ export class UserService<T extends object = object> {
    * no login. `firstLogin` is reported either way.
    *
    * `mfaRequired`: the account has a confirmed MFA method or a passkey, so the
-   * password alone is not enough ({@link verifyMfa}, or
-   * {@link passkeyLoginOptions} with the user's id).
+   * password alone is not enough ({@link verifyMfa}, {@link passkeyLoginOptions}
+   * with the user's id, or {@link verifyRecoveryCode}). Recovery codes alone never
+   * set it.
    */
   async login(
     handle: string,
@@ -399,7 +424,7 @@ export class UserService<T extends object = object> {
       await this.releaseAttempt(user.id, attempt);
       if (attempt.lockedByHand) throw lockedError(user.account);
       await this.upgradeHash(user, password);
-      const mfaRequired = this.hasConfirmedMfaMethods(user.mfa) || !!user.passkeys?.length;
+      const mfaRequired = hasFactor(user);
       // Read before the stamp below overwrites it.
       const firstLogin = !user.account.lastLogin;
       if (opts?.recordLogin === false) return { user, mfaRequired, firstLogin };
@@ -675,8 +700,8 @@ export class UserService<T extends object = object> {
    * Refresh a pending invitation — a re-invite or a resend — in ONE
    * compare-and-set write: applies `patch` (the new link marker
    * `account.inviteNonce` and, for a re-invite, its roles, extras, issuer and
-   * app context) only while the row is still pending. Passkeys that a holder of
-   * an earlier link added are dropped. A row whose invite link
+   * app context) only while the row is still pending. Passkeys and recovery codes
+   * that a holder of an earlier link has are dropped. A row whose invite link
    * was already used to set a password starts the acceptance over in the same
    * write: a fresh random initial password, no MFA methods, no trusted devices
    * and no `account.verifiedEmail` (an earlier link holder may have proven an
@@ -698,11 +723,8 @@ export class UserService<T extends object = object> {
     await this.store.withCas(id, (user) => {
       refreshed = user.account.pendingInvitation === true;
       if (!refreshed) return null;
-      // Of an earlier link holder: each one is a full sign-in.
-      const passkeys: Pick<UserCredentials, "passkeys"> | undefined = user.passkeys?.length
-        ? { passkeys: [] }
-        : undefined;
-      if (user.password.isInitial) return { set: { ...patch, ...passkeys } };
+      const ways = waysOfEarlierHolder(user);
+      if (user.password.isInitial) return { set: { ...patch, ...ways } };
       return {
         set: {
           ...patch,
@@ -711,7 +733,7 @@ export class UserService<T extends object = object> {
           // `null` in a patch unsets the field (store contract).
           account: { ...account, verifiedEmail: null as unknown as string },
           ...(user.trustedDevices?.length ? { trustedDevices: [] } : {}),
-          ...passkeys,
+          ...ways,
         },
       };
     });
@@ -887,7 +909,7 @@ export class UserService<T extends object = object> {
   async addMfaMethod(id: string, method: MfaMethod): Promise<void> {
     await this.store.withCas(id, (user) => {
       const methods = [...user.mfa.methods.filter((m) => m.name !== method.name), method];
-      return { set: { mfa: { methods }, ...droppedByFirstFactor(user, methods) } };
+      return { set: mfaMethodsPatch(user, methods) };
     });
   }
 
@@ -902,12 +924,13 @@ export class UserService<T extends object = object> {
         return m;
       });
       if (!found) throw new UserAuthError("MFA_NOT_CONFIGURED");
-      return { set: { mfa: { methods }, ...droppedByFirstFactor(user, methods) } };
+      return { set: mfaMethodsPatch(user, methods) };
     });
   }
 
   /**
    * Remove the MFA method `name`; one that was the default clears the default.
+   * The recovery codes go with the last factor of the account.
    * With `unless`, nothing is removed when it answers `true` for the record the
    * write is based on — the record cannot change between that check and the
    * removal, so a rule like "keep at least one" holds under parallel removals.
@@ -917,18 +940,16 @@ export class UserService<T extends object = object> {
     name: string,
     unless?: (user: UserCredentials) => boolean,
   ): Promise<void> {
-    await this.store.withCas(id, (user) =>
-      unless?.(user)
-        ? null
-        : {
-            set: {
-              mfa: {
-                methods: user.mfa.methods.filter((m) => m.name !== name),
-                ...(user.mfa.defaultMethod === name && { defaultMethod: "" }),
-              },
-            },
-          },
-    );
+    await this.store.withCas(id, (user) => {
+      if (unless?.(user)) return null;
+      const methods = user.mfa.methods.filter((m) => m.name !== name);
+      return {
+        set: {
+          mfa: { methods, ...(user.mfa.defaultMethod === name && { defaultMethod: "" }) },
+          ...codesWithoutFactor(user, { methods }),
+        },
+      };
+    });
   }
 
   /**
@@ -1015,13 +1036,7 @@ export class UserService<T extends object = object> {
         const methods = current.mfa.methods.map((m) =>
           m.name === "totp" && m.confirmed ? { ...m, lastUsedWindow: matchedCounter } : m,
         );
-        // Both factors are proven: the shared count starts over, and with it a
-        // lock that only this and parallel attempts tripped.
-        const set: DeepPartial<UserCredentials> = { mfa: { methods } };
-        if (attempt.elsewhere) return { set };
-        if (isAttemptLock(current.account)) set.account = { ...LIFTED_LOCK };
-        else if (current.account.failedLoginAttempts > 0) set.account = { failedLoginAttempts: 0 };
-        return { set };
+        return { set: { mfa: { methods }, ...countStartsOver(attempt, current.account) } };
       };
       await this.store.withCas(id, accept, { maxAttempts: attempt.casAttempts });
       if (!replayDuringCas) return;
@@ -1052,7 +1067,7 @@ export class UserService<T extends object = object> {
       if (!totp) throw new UserAuthError("MFA_NOT_CONFIGURED");
       if (this.matchTotp(totp.value, code, config) === null) throw new UserAuthError("MFA_INVALID");
       const methods = user.mfa.methods.map((m) => (m === totp ? { ...m, confirmed: true } : m));
-      return { set: { mfa: { methods }, ...droppedByFirstFactor(user, methods) } };
+      return { set: mfaMethodsPatch(user, methods) };
     });
   }
 
@@ -1375,15 +1390,16 @@ export class UserService<T extends object = object> {
           throw new UserAuthError("PASSKEY_ALREADY_ADDED");
         }
         if (passkeys.length >= MAX_PASSKEYS) throw new UserAuthError("PASSKEY_LIMIT_REACHED");
-        const first = passkeys.length === 0 && !this.hasConfirmedMfaMethods(user.mfa);
+        const added = [...passkeys, passkey];
         return {
           set: {
-            passkeys: [...passkeys, passkey],
-            ...(first && user.trustedDevices?.length ? { trustedDevices: [] } : {}),
+            passkeys: added,
+            ...(!hasFactor(user) && user.trustedDevices?.length ? { trustedDevices: [] } : {}),
+            ...codesWithoutFactor(user, { passkeys: added }),
           },
         };
       },
-      PASSKEY_CAS,
+      FACTOR_CAS,
     );
     return passkeyInfo(passkey);
   }
@@ -1501,7 +1517,7 @@ export class UserService<T extends object = object> {
         };
         return { set: { passkeys, ...(Object.keys(account).length > 0 && { account }) } };
       },
-      PASSKEY_CAS,
+      FACTOR_CAS,
     );
     if (result.signCountWentBack) {
       console.warn(
@@ -1531,7 +1547,7 @@ export class UserService<T extends object = object> {
           },
         };
       },
-      PASSKEY_CAS,
+      FACTOR_CAS,
     );
   }
 
@@ -1571,9 +1587,9 @@ export class UserService<T extends object = object> {
           rest.length === 0 && user.mfa.defaultMethod === PASSKEY_FACTOR
             ? { mfa: { defaultMethod: "" } }
             : undefined;
-        return { set: { passkeys: rest, ...mfa } };
+        return { set: { passkeys: rest, ...mfa, ...codesWithoutFactor(user, { passkeys: rest }) } };
       },
-      PASSKEY_CAS,
+      FACTOR_CAS,
     );
     return removed;
   }
@@ -1617,6 +1633,87 @@ export class UserService<T extends object = object> {
     const key = createHash("sha256").update(challenge.value).digest("base64url");
     const ttl = challenge.expiresAt - this.config.clock() + PASSKEY_USED_GRACE_MS;
     if ((await uses.hit(`passkey:${key}`, ttl)) !== 1) throw new UserAuthError("PASSKEY_EXPIRED");
+  }
+
+  // ---- recovery codes ----
+
+  /**
+   * Make a new list of one-time codes for a user who may lose their second
+   * factor, in place of the old one. Returns the 10 codes: show them once, the
+   * account keeps only hashes. Needs `config.recoveryCodes`.
+   *
+   * Only do this for a user who has just set up a factor or shown one: each code
+   * stands in for it. Throws `MFA_NOT_CONFIGURED` for an account without a second
+   * factor.
+   *
+   * `opts.codes`: a list from {@link generateRecoveryCodes} that the user has seen
+   * already. `opts.check` is given the record that the write is based on, and may
+   * throw to refuse it.
+   */
+  async createRecoveryCodes(
+    id: string,
+    opts?: { codes?: readonly string[]; check?: (user: UserCredentials) => void },
+  ): Promise<string[]> {
+    this.requireRecoveryCodes();
+    const codes = [...(opts?.codes ?? generateRecoveryCodes())];
+    await this.store.withCas(
+      id,
+      (user) => {
+        opts?.check?.(user);
+        if (!hasFactor(user)) throw new UserAuthError("MFA_NOT_CONFIGURED");
+        return { set: { recoveryCodes: codes.map((code) => hashRecoveryCode(id, code)) } };
+      },
+      FACTOR_CAS,
+    );
+    // Only now, or a user keeps codes that never work: a store of the app's own may not know the column.
+    if (!(await this.getUser(id)).recoveryCodes) {
+      throw new Error("UserService: the user store does not save the column `recoveryCodes`");
+    }
+    return codes;
+  }
+
+  /**
+   * Check a recovery code in place of the second factor, after the password.
+   * The code is used up in the same write, so of two requests with it one
+   * passes. Returns how many codes are left. Case, spaces and dashes do not count.
+   *
+   * A wrong or used code counts like a wrong one of {@link verifyMfa}
+   * (`MFA_INVALID`, `LOCKED`). Throws `MFA_NOT_CONFIGURED` for an account without
+   * a second factor or without codes. Tell the owner of the account when a code
+   * was used.
+   */
+  async verifyRecoveryCode(
+    id: string,
+    code: string,
+    lockoutOverride?: LockoutOverride,
+  ): Promise<number> {
+    this.requireRecoveryCodes();
+    const account = await this.assertCanSignIn(id, undefined, lockoutOverride);
+    if (!hasFactor(account) || !account.recoveryCodes?.length) {
+      throw new UserAuthError("MFA_NOT_CONFIGURED");
+    }
+    const attempt = await this.takeAttempt(id, lockoutOverride);
+    const hash = hashRecoveryCode(id, code);
+    let left: number | undefined;
+    await this.store.withCas(
+      id,
+      (user) => {
+        left = undefined;
+        const codes = user.recoveryCodes ?? [];
+        const rest = codes.filter((stored) => stored !== hash);
+        if (rest.length === codes.length || !hasFactor(user)) return null;
+        left = rest.length;
+        return { set: { recoveryCodes: rest, ...countStartsOver(attempt, user.account) } };
+      },
+      { maxAttempts: attempt.casAttempts },
+    );
+    return left ?? this.failAttempt(id, attempt, "MFA_INVALID");
+  }
+
+  private requireRecoveryCodes(): void {
+    if (!this.config.recoveryCodes) {
+      throw new Error("UserService: config.recoveryCodes is required to use recovery codes");
+    }
   }
 
   // ---- correspondence email ----
@@ -1751,10 +1848,6 @@ export class UserService<T extends object = object> {
     }
   }
 
-  private hasConfirmedMfaMethods(mfa: MfaData): boolean {
-    return mfa.methods.some((m) => m.confirmed);
-  }
-
   /** Lazily minted hash of a random password, with the configured hasher params. */
   private dummyHash?: Promise<string>;
 
@@ -1836,10 +1929,10 @@ export class UserService<T extends object = object> {
    * not sign in, else adds the attempt to `failedLoginAttempts` (starting over
    * when a timed lock has lapsed) and locks the account when that reaches the
    * threshold. A right credential gives the attempt back
-   * ({@link releaseAttempt}, or `verifyMfa`'s own write); a wrong one leaves it
+   * ({@link releaseAttempt}, or the own write of a second factor); a wrong one leaves it
    * ({@link failAttempt}). So parallel guesses can never have more than
-   * `threshold` credentials checked. Shared by `login`, `verifyMfa` and
-   * `reauthenticate`: they have one counter.
+   * `threshold` credentials checked. Shared by `login`, `verifyMfa`,
+   * `verifyRecoveryCode` and `reauthenticate`: they have one counter.
    *
    * `lockoutOverride` lets a caller (e.g. a workflow policy resolver) force a
    * different posture for THIS lock — notably `{ duration: 0 }` to make the
@@ -2050,6 +2143,20 @@ const LIFTED_LOCK = Object.freeze({
 });
 
 /**
+ * The account patch of a second factor that was right: the count it shares with
+ * the password starts over, and with it a lock that only this and parallel
+ * attempts tripped. Not with an attempt that is counted elsewhere.
+ */
+function countStartsOver(
+  attempt: Pick<Attempt<object>, "elsewhere">,
+  account: UserCredentials["account"],
+): Pick<DeepPartial<UserCredentials>, "account"> | undefined {
+  if (attempt.elsewhere) return undefined;
+  if (isAttemptLock(account)) return { account: { ...LIFTED_LOCK } };
+  return account.failedLoginAttempts > 0 ? { account: { failedLoginAttempts: 0 } } : undefined;
+}
+
+/**
  * Whether `user` is a pending invite whose link marker is `nonce` (a row
  * without a marker matches any; `!= null`: a SQL store may read the unset
  * marker back as `null`).
@@ -2060,6 +2167,17 @@ function isCurrentInvite(user: UserCredentials, nonce: string | undefined): bool
     account.pendingInvitation === true &&
     (account.inviteNonce == null || account.inviteNonce === nonce)
   );
+}
+
+/** Drops what a holder of an earlier invite link has set up: each one is a way into the account. */
+function waysOfEarlierHolder(
+  user: UserCredentials,
+): Pick<UserCredentials, "passkeys" | "recoveryCodes"> | undefined {
+  if (!user.passkeys?.length && !user.recoveryCodes?.length) return undefined;
+  return {
+    ...(user.passkeys?.length && { passkeys: [] }),
+    ...(user.recoveryCodes?.length && { recoveryCodes: [] }),
+  };
 }
 
 /** The marker of the link that a pending invitation can be accepted with; `""` for an old one without. */

@@ -6,6 +6,7 @@ import { createShadowStore } from "../workflow/auth-workflow";
 import type { AuthWfLockoutMode } from "../workflow/auth-workflow.ctx";
 import type { AuthWorkflowOpts } from "../workflow/auth-workflow.opts";
 import {
+  CLICK,
   type FlowResponse,
   type PreparedFlowApp,
   prepareFlowApp,
@@ -472,6 +473,93 @@ describe("the rest of a sign-in past the lock", { timeout: 30_000 }, () => {
       at = await app.submit(at.body.wfs, { formData }, { cookie });
     }
     expectSignedIn(at, id);
+  });
+});
+
+// The user who lost the phone is the last one who should wait for a lock of strangers.
+describe("a recovery code past the lock", { timeout: 30_000 }, () => {
+  async function withCodes() {
+    const lockout = { threshold: THRESHOLD, duration: DURATION };
+    const all = await boot({ userConfig: { ...PASSKEYS, lockout, recoveryCodes: true } });
+    const { app, id, cookie } = all;
+    knobs.policy = { mode: "optional", availableTransports: ["totp"] };
+    await app.users.addMfaMethod(id, { name: "totp", value: TOTP, confirmed: true });
+    const codes = await app.users.createRecoveryCodes(id);
+    const send = (at: FlowResponse, code: string) =>
+      app.submit(at.body.wfs, { formData: { code } }, { cookie });
+    /** The password, then the form for a code. */
+    const toForm = async () => {
+      const at = await signIn(app, PASSWORD, cookie);
+      const form = await app.submit(at.body.wfs, { action: "useRecoveryCode" }, { cookie });
+      expect(formOf(form), JSON.stringify(form.body).slice(0, 300)).toBe("RecoveryCodeForm");
+      return form;
+    };
+    return { ...all, codes, send, toForm };
+  }
+
+  it("works on a known browser, and the lock stays", async () => {
+    const { app, id, account, codes, send, toForm } = await withCodes();
+    await strangersLock(app);
+    const before = await account();
+    const wrong = await send(await toForm(), "0000-0000-0000-0000");
+    expect(errorOf(wrong)).toBe(WRONG_CODE);
+    expectSignedIn(await send(wrong, codes[0]), id);
+    expect(await account()).toEqual({ ...before, lastLogin: Date.now() });
+  });
+
+  it("the account is locked while the browser is at the form for the code", async () => {
+    const { app, id, codes, send, toForm } = await withCodes();
+    const form = await toForm();
+    await strangersLock(app);
+    expectSignedIn(await send(form, codes[0]), id);
+  });
+
+  it("wrong ones count on the browser, together with codes of the app, up to its limit", async () => {
+    const { app, cookie, account, codes, send } = await withCodes();
+    await strangersLock(app);
+    const before = await account();
+    const typed = await send(await signIn(app, PASSWORD, cookie), "000000");
+    expect(errorOf(typed)).toBe(WRONG_CODE);
+    let at = await app.submit(typed.body.wfs, { action: "useRecoveryCode" }, { cookie });
+    const outcomes: Array<string | undefined> = [];
+    for (let i = 0; i < THRESHOLD; i++) {
+      at = await send(at, "0000-0000-0000-0000");
+      outcomes.push(errorOf(at));
+    }
+    expect(outcomes).toEqual([...Array(THRESHOLD - 1).fill(WRONG_CODE), LOCKED]);
+    // The limit is reached: now also the right one is refused, and is not used up.
+    expect(errorOf(await send(at, codes[0]))).toBe(LOCKED);
+    expect(await account()).toEqual(before);
+    expect((await app.users.findByHandle("ann"))!.recoveryCodes).toHaveLength(10);
+  });
+
+  it("the device is forgotten meanwhile: a stranger's attempt", async () => {
+    const { app, id, codes, send, toForm } = await withCodes();
+    await strangersLock(app);
+    const form = await toForm();
+    await app.users.revokeSeenDevices(id);
+    expect(errorOf(await send(form, codes[0]))).toBe(LOCKED);
+  });
+
+  it("a lock set by hand while the browser is at the form stays closed", async () => {
+    const { app, id, codes, send, toForm, account } = await withCodes();
+    const form = await toForm();
+    await app.users.lockAccount(id, "Unusual payments", DURATION);
+    expect(errorOf(await send(form, codes[0]))).toBe(LOCKED);
+    expect(await account()).toMatchObject({ locked: true, lockReason: "Unusual payments" });
+    expect((await app.users.getUser(id)).recoveryCodes).toHaveLength(10);
+  });
+
+  it("a list that comes with a new factor is stored during the lock", async () => {
+    const { app, id, cookie } = await withCodes();
+    await app.users.removeMfaMethod(id, "totp");
+    knobs.policy = { mode: "required", availableTransports: ["passkey"] };
+    await strangersLock(app);
+    const at = await signIn(app, PASSWORD, cookie);
+    const list = await app.submit(at.body.wfs, answer(new Authenticator(), at), { cookie });
+    expect(formOf(list), JSON.stringify(list.body).slice(0, 300)).toBe("SaveRecoveryCodesForm");
+    expectSignedIn(await app.submit(list.body.wfs, CLICK, { cookie }), id);
+    expect((await app.users.getUser(id)).recoveryCodes).toHaveLength(10);
   });
 });
 

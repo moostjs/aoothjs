@@ -73,6 +73,7 @@ describe("UsersStoreAtscriptDb — integration against real SQLite", () => {
       expect(user).not.toHaveProperty("trustedDevices");
       expect(user).not.toHaveProperty("seenDevices");
       expect(user).not.toHaveProperty("passkeys");
+      expect(user).not.toHaveProperty("recoveryCodes");
     }
   });
 
@@ -112,6 +113,20 @@ describe("UsersStoreAtscriptDb — integration against real SQLite", () => {
     expect(await users.acceptInvitation(id, undefined)).toBe(false);
     expect(await users.acceptInvitation(id, "older")).toBe(false);
     expect(await users.acceptInvitation(id, "newer")).toBe(true);
+  });
+
+  it("round-trips recovery codes: make, use up, drop with the last factor", async () => {
+    users = new UserService(store, { recoveryCodes: true });
+    const { id } = await users.createUser("ana", "Password1");
+    await users.activateAccount(id);
+    await users.addMfaMethod(id, { name: "totp", value: "secret", confirmed: true });
+    const [one, two] = await users.createRecoveryCodes(id);
+    const tries = [one, one, two].map((code) => users.verifyRecoveryCode(id, code));
+    const done = await Promise.allSettled(tries);
+    expect(done.filter((r) => r.status === "fulfilled")).toHaveLength(2);
+    expect((await store.findById(id))!.recoveryCodes).toHaveLength(8);
+    await users.removeMfaMethod(id, "totp");
+    expect((await store.findById(id))!.recoveryCodes).toEqual([]);
   });
 
   // WHY: the passkeys are a JSON column with optional members, written under

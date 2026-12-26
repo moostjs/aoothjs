@@ -22,10 +22,10 @@ A field that you leave out is `0`. Without `duration` a lock never ends. `thresh
 These count together, per account:
 
 - wrong passwords at the sign-in, also when you call `users.login()` yourself
-- wrong codes of an authenticator app
+- wrong codes of an authenticator app, and wrong [recovery codes](./recovery-codes)
 - a wrong password where a signed-in user types it again: [change password](./change-password), [Manage MFA](./manage-mfa), and to connect a [provider account](./oauth-linking)
 
-Codes by email and SMS have [limits of their own](./codes). The count starts over when a sign-in is finished, or with a right code of the app. A right password alone does not reset it.
+Codes by email and SMS have [limits of their own](./codes). The count starts over when a sign-in is finished, or with a right code of the app or a right recovery code. A right password alone does not reset it.
 
 ## Who lifts a lock {#modes}
 
@@ -85,11 +85,11 @@ super({ deviceRecognition: { passLockout: true } }, users, auth, consents);
 
 Without the secret the option does nothing, and a warning at the start says so. It does nothing either without `duration` in `lockout`. Several instances must [share the counters](./flow-setup#several-instances).
 
-| Who                                                    | A wrong password or code of an app counts | While strangers keep the account locked                            |
-| ------------------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------ |
-| a [known device](./devices)                            | for this device only                      | the right password works, and the second factor is asked as always |
-| a known device after `threshold` wrong tries           | for the account, like a stranger's        | refused, until `duration` after its first wrong try                |
-| everybody else, also the user in a browser that is new | for the account                           | refused                                                            |
+| Who                                                    | A wrong password, code of an app or recovery code counts | While strangers keep the account locked                            |
+| ------------------------------------------------------ | -------------------------------------------------------- | ------------------------------------------------------------------ |
+| a [known device](./devices)                            | for this device only                                     | the right password works, and the second factor is asked as always |
+| a known device after `threshold` wrong tries           | for the account, like a stranger's                       | refused, until `duration` after its first wrong try                |
+| everybody else, also the user in a browser that is new | for the account                                          | refused                                                            |
 
 The same goes for a signed-in user who types the password again to [change it](./change-password) or to [manage the factors](./manage-mfa).
 
@@ -99,7 +99,7 @@ What it does not do:
 
 - **It does not lift other locks.** One that you set with `lockAccount()` holds, and so does one of `"self-service"` or `"admin-only"`.
 - **A new browser waits.** Every browser is new after a password change or reset, until its next sign-in. After a reset, [lift the lock](#modes).
-- **It is only for the password.** Sign-in links, providers and a [passkey](./passkeys) without a password are refused during a lock. "Manage MFA" too, when it asks for a code of an app or a passkey instead of the password.
+- **It is only for the password.** Sign-in links, providers and a [passkey](./passkeys) without a password are refused during a lock. "Manage MFA" too, when it asks for a code of an app, a recovery code or a passkey instead of the password.
 - **It does not replace the second factor.** Somebody with a stolen cookie can try `threshold` passwords more per `duration`. Take the cookies of a user away with `users.revokeSeenDevices(id)`.
 
 ## What a stranger learns {#messages}

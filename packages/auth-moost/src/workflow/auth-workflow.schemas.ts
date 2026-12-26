@@ -94,21 +94,38 @@ export const enrollTrioSteps: TWorkflowSchema<AuthWfCtx> = [
     id: "enroll-passkey",
     condition: (ctx) => ctx.mfaEnroll?.method === "passkey" && !ctx.mfaEnroll.done,
   },
+  // A factor was set up (not skipped): codes for the day when it is lost.
+  {
+    id: "save-recovery-codes",
+    condition: (ctx) => !!ctx.mfaEnroll?.done && !!ctx.mfaEnroll.method && !ctx.recoveryCodes?.done,
+  },
 ];
+
+/** Whether the challenge is answered with a code that was sent. */
+function byPincode(ctx: AuthWfCtx): boolean {
+  return ctx.mfa?.method === "sms" || ctx.mfa?.method === "email";
+}
 
 /**
  * The challenges of an account's factor but the TOTP one: the code pair for
- * sms / email, or a passkey. One group, so that `passkey-check` (LAST, a paused
- * run is stored with the index of its step) moves no other step of the loops.
+ * sms / email, a passkey, or a recovery code in place of the factor. One group,
+ * so that the last two (at the END, a paused run is stored with the index of its
+ * step) move no other step of the loops.
  */
-const codeOrPasskeyCheck: TWorkflowSchema<AuthWfCtx>[number] = {
-  condition: (ctx) => !ctx.otp?.verified && !!ctx.mfa?.method && ctx.mfa.method !== "totp",
+const otherChallenges: TWorkflowSchema<AuthWfCtx>[number] = {
+  condition: (ctx) =>
+    !ctx.otp?.verified &&
+    (!!ctx.recoveryCodes?.use || (!!ctx.mfa?.method && ctx.mfa.method !== "totp")),
   steps: [
-    { id: "pincode-send", condition: (ctx) => ctx.mfa?.method !== "passkey" && !ctx.pinNonce },
-    { id: "pincode-check", condition: (ctx) => ctx.mfa?.method !== "passkey" && !ctx.aborted },
+    { id: "pincode-send", condition: (ctx) => byPincode(ctx) && !ctx.pinNonce },
+    { id: "pincode-check", condition: (ctx) => byPincode(ctx) && !ctx.aborted },
     {
       id: "passkey-check",
       condition: (ctx) => ctx.mfa?.method === "passkey" && !ctx.otp?.verified && !ctx.aborted,
+    },
+    {
+      id: "recovery-code-check",
+      condition: (ctx) => !!ctx.recoveryCodes?.use && !ctx.otp?.verified,
     },
   ],
 };
@@ -159,7 +176,10 @@ export const mfaStepUpLoop: TWorkflowSchema<AuthWfCtx> = [
       {
         id: "select-2fa",
         condition: (ctx) =>
-          !ctx.otp?.verified && !ctx.mfa?.method && (ctx.mfa?.enrolledMethods?.length ?? 0) > 1,
+          !ctx.otp?.verified &&
+          !ctx.mfa?.method &&
+          !ctx.recoveryCodes?.use &&
+          (ctx.mfa?.enrolledMethods?.length ?? 0) > 1,
       },
       // Explicit-consent pause BEFORE the sms/email dispatch — opening the
       // manage dialog must not email/text the user as a side effect (the
@@ -181,7 +201,7 @@ export const mfaStepUpLoop: TWorkflowSchema<AuthWfCtx> = [
       // without this break the pincode pair below would dispatch the very code
       // the user just declined, in the same engine pass.
       { break: (ctx) => !!ctx.aborted },
-      codeOrPasskeyCheck,
+      otherChallenges,
       { id: "totp-check", condition: (ctx) => !ctx.otp?.verified && ctx.mfa?.method === "totp" },
     ],
   },
@@ -203,12 +223,15 @@ export const mfaLoopSchema: TWorkflowSchema<AuthWfCtx> = [
       {
         id: "select-2fa",
         condition: (ctx) =>
-          !ctx.otp?.verified && !ctx.mfa?.method && (ctx.mfa?.enrolledMethods?.length ?? 0) > 1,
+          !ctx.otp?.verified &&
+          !ctx.mfa?.method &&
+          !ctx.recoveryCodes?.use &&
+          (ctx.mfa?.enrolledMethods?.length ?? 0) > 1,
       },
       // SMS/email challenge pair — UNIFIED step bodies (also used by recovery's OTP loop).
       // `ctx.mfa.method` set → step body picks MFA-context form (`opts.forms.pincode`) —
-      // or the passkey challenge.
-      codeOrPasskeyCheck,
+      // or the passkey challenge, or a recovery code.
+      otherChallenges,
       // TOTP challenge
       { id: "totp-check", condition: (ctx) => !ctx.otp?.verified && ctx.mfa?.method === "totp" },
       // Forced enrolment trio (fires when user has no enrolled methods). Also
@@ -350,9 +373,10 @@ export const passwordPhaseSchema: TWorkflowSchema<AuthWfCtx> = [
 ];
 
 /**
- * login.flow: the consents still to be asked for, then the offer to add a
- * passkey. ONE item, where the consents alone were: a run paused on them is
- * stored at this index, and goes on in the group.
+ * login.flow: the consents still to be asked for, the offer to add a passkey,
+ * and what there is to say about recovery codes. ONE item, where the consents
+ * alone were: a run paused on them is stored at this index, and goes on in the
+ * group.
  */
 export const consentsAndOfferSchema: TWorkflowSchema<AuthWfCtx> = [
   {
@@ -365,6 +389,14 @@ export const consentsAndOfferSchema: TWorkflowSchema<AuthWfCtx> = [
         // After a password (or a link), at the browser that gets the session.
         id: "offer-passkey",
         condition: (ctx) => ctx.passwordStamp !== undefined && !ctx.authz && !ctx.passkey?.offered,
+      },
+      {
+        id: "save-recovery-codes",
+        condition: (ctx) => ctx.passkey?.offered === "added" && !ctx.recoveryCodes?.done,
+      },
+      {
+        id: "recovery-codes-left",
+        condition: (ctx) => ctx.recoveryCodes?.left !== undefined && !ctx.recoveryCodes.told,
       },
     ],
   },
