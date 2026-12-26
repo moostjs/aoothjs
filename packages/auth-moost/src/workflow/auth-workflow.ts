@@ -87,6 +87,7 @@ import {
   useLogger,
 } from "moost";
 
+import { findUser, mayOpenSession } from "../account-guard";
 import { appArbac } from "../app-arbac";
 import { requireSessionUserId, useAuth } from "../auth.composables";
 import { aoothHttpError, codedHttpError } from "../http-messages";
@@ -6278,15 +6279,19 @@ export class AuthWorkflow {
    * session. The session is ended and the request answers 410
    * `PASSWORD_CHANGED_SIGN_IN_AGAIN`. The same holds for a run that stands on a
    * passkey, a provider account or a second factor that is gone by then
-   * (410 `SIGN_IN_AGAIN`).
+   * (410 `SIGN_IN_AGAIN`), and for every run when the account was deactivated,
+   * locked by hand or deleted meanwhile: whoever did that has ended its sessions
+   * and could not see this one.
    */
   private async issueForContext(ctx: AuthWfCtx & { subject: string }): Promise<IssueResult> {
     const issue = await this.auth.issue(ctx.subject, { metadata: this.resolveIssueMetadata(ctx) });
     const stamp = ctx.passwordStamp;
-    if (stamp === undefined && !ctx.passkey?.signIn && !ctx.oauth && !ctx.mfa?.shown) return issue;
-    const user = await this.users.getUser(ctx.subject);
-    const changed = stamp !== undefined && (user.password.lastChanged ?? 0) !== stamp;
-    if (!changed && !(await this.signInRevoked(ctx, user))) return issue;
+    const user = await findUser(this.users, ctx.subject);
+    const changed = stamp !== undefined && !!user && (user.password.lastChanged ?? 0) !== stamp;
+    if (!changed && mayOpenSession(this.users, user)) {
+      const proven = stamp !== undefined || ctx.passkey?.signIn || ctx.oauth || ctx.mfa?.shown;
+      if (!proven || !(await this.signInRevoked(ctx, user))) return issue;
+    }
     // Nobody receives these tokens; a store that cannot revoke them lets them expire.
     const tokens = [issue.accessToken, issue.refreshToken].filter((t) => t !== undefined);
     await Promise.allSettled(tokens.map((token) => this.auth.revoke(token)));

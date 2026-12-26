@@ -174,6 +174,31 @@ describe("a sign-in left open, and what it stood on is gone", () => {
   });
 });
 
+describe("an account that is ended right while the session is made", () => {
+  const ways: Record<string, (kit: Kit) => Promise<unknown>> = {
+    deactivated: ({ app, id }) => app.users.deactivateAccount(id),
+    "locked by hand": ({ app, id }) => app.users.lockAccount(id, "left the company"),
+    deleted: ({ app, id }) => app.users.deleteUser(id),
+  };
+  // WHY: whoever ends an account ends its sessions right after, and cannot see one that
+  // is stored a moment later. It worked for one access token, and again after the
+  // account was enabled.
+  it.each(Object.keys(ways))("%s: nobody gets the session", async (way) => {
+    knobs.policy = { mode: "disabled", availableTransports: [] };
+    const kit = await boot();
+    const issue = kit.app.auth.issue.bind(kit.app.auth);
+    vi.spyOn(kit.app.auth, "issue").mockImplementationOnce(async (...args) => {
+      await ways[way](kit);
+      await kit.app.auth.revokeAllForUser(kit.id);
+      return issue(...args);
+    });
+    const res = await kit.app.login("ann", PASSWORD);
+    expect(res.status).toBe(410);
+    expect(res.body.code).toBe("SIGN_IN_AGAIN");
+    expect(await kit.sessions()).toBe(0);
+  });
+});
+
 describe("a second factor that the run has shown or set up, and is gone", () => {
   type Way = (kit: Kit) => Promise<FlowResponse>;
   const code = (secret: string) => ({ formData: { code: generateTotpCode(secret) } });

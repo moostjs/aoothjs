@@ -16,14 +16,30 @@ export async function assertAccountActive(
   opts?: { newSession?: boolean },
 ): Promise<void> {
   if (!users) return;
-  let user: UserCredentials | undefined;
+  const user = await findUser(users, userId);
+  const allowed = opts?.newSession ? mayOpenSession(users, user) : user?.account.active;
+  if (!allowed) throw new AuthError("INVALID_TOKEN");
+}
+
+/** The user as stored now, `undefined` when it is gone. */
+export async function findUser(
+  users: UserService,
+  userId: string,
+): Promise<UserCredentials | undefined> {
   try {
-    user = await users.getUser(userId);
+    return await users.getUser(userId);
   } catch (err) {
-    if (!(err instanceof UserAuthError && err.type === "NOT_FOUND")) throw err;
+    if (err instanceof UserAuthError && err.type === "NOT_FOUND") return undefined;
+    throw err;
   }
-  if (!user?.account.active) throw new AuthError("INVALID_TOKEN");
-  if (!opts?.newSession) return;
+}
+
+/** An active account that nobody has locked by hand. */
+export function mayOpenSession(
+  users: UserService,
+  user: UserCredentials | undefined,
+): user is UserCredentials {
+  if (!user?.account.active) return false;
   const lock = users.getLockStatus(user.account);
-  if (lock.locked && !lock.expired && !lock.byAttempts) throw new AuthError("INVALID_TOKEN");
+  return !lock.locked || lock.expired || lock.byAttempts;
 }

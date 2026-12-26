@@ -70,6 +70,8 @@ await users.deactivateAccount(ben.id);
 await auth.revokeAllForUser(ben.id);
 ```
 
+Keep this order, and end the sessions outside of a database transaction, or once more after it. Else a sign-in at the same moment can still see the active account, and its session stays.
+
 The check in the refresh is on [Refresh Tokens](./refresh#check-the-account). The routes of `@aooth/auth-moost` have it.
 :::
 
