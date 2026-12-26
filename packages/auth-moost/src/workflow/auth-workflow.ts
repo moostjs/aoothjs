@@ -89,7 +89,7 @@ import {
 
 import { findUser, mayOpenSession } from "../account-guard";
 import { appArbac } from "../app-arbac";
-import { requireSessionUserId, useAuth } from "../auth.composables";
+import { plainCookieAttrs, requireSessionUserId, useAuth } from "../auth.composables";
 import { aoothHttpError, codedHttpError } from "../http-messages";
 import { ConsentStore } from "../consent.store";
 import { Public } from "../auth.decorator";
@@ -369,6 +369,10 @@ const MAX_AUTHZ_CODE_TTL_MS = 10 * 60_000;
 
 /** Default name of the cookie that binds a sign-in link to its browser (opt-in). */
 const MAGIC_LINK_BROWSER_COOKIE = "aooth_magic_link";
+
+/** A short-lived cookie of a sign-in; its name depends on `hostCookies`. */
+const readSignInCookie = (name: string) =>
+  useCookies(current()).getCookie(useAuth().cookieName(name));
 
 /** The id an unknown identifier's recovery reads, so its lookups match a known one's. */
 const UNKNOWN_ACCOUNT_ID = "00000000-0000-4000-8000-000000000000";
@@ -1495,7 +1499,7 @@ export class AuthWorkflow {
       type: "data",
       value: envelope,
       cookies: {
-        [OAUTH_CSRF_COOKIE]: {
+        [useAuth().cookieName(OAUTH_CSRF_COOKIE)]: {
           value: seed,
           options: oauthCsrfCookieAttrs({
             secure: useAuth().options.cookie.secure,
@@ -7980,7 +7984,9 @@ export class AuthWorkflow {
         // differently across versions (milliseconds before 0.8, seconds since).
         [name]: {
           value,
-          options: auth.cookieAttrs({ maxAge: `${Math.max(0, Math.floor(ttlMs / 1000))}s` }),
+          options: plainCookieAttrs(auth.options, {
+            maxAge: `${Math.max(0, Math.floor(ttlMs / 1000))}s`,
+          }),
         },
       };
     };
@@ -8165,7 +8171,7 @@ export class AuthWorkflow {
    * redeem the handle. See {@link authzConsent}.
    */
   protected verifyAuthzBinding(req: { binding: string }): boolean {
-    const cookie = useCookies(current()).getCookie(AUTHZ_BINDING_COOKIE);
+    const cookie = readSignInCookie(AUTHZ_BINDING_COOKIE);
     return safeEqual(cookie, req.binding);
   }
 
@@ -8787,7 +8793,7 @@ export class AuthWorkflow {
   private bindMagicLinkBrowser(): string {
     const nonce = randomBytes(24).toString("base64url");
     useResponse(current()).setCookie(
-      this.magicLinkBrowserCookie(),
+      useAuth().cookieName(this.magicLinkBrowserCookie()),
       nonce,
       authzBindingCookieAttrs({
         secure: useAuth().options.cookie.secure,
@@ -8799,7 +8805,7 @@ export class AuthWorkflow {
 
   /** Whether this request carries the browser-binding cookie the link was sent with. */
   private sameMagicLinkBrowser(expected: string): boolean {
-    const cookie = useCookies(current()).getCookie(this.magicLinkBrowserCookie());
+    const cookie = readSignInCookie(this.magicLinkBrowserCookie());
     if (!cookie) return false;
     return safeEqual(sha256url(cookie), expected);
   }
@@ -8980,7 +8986,7 @@ export class AuthWorkflow {
 
     // CSRF double-submit: the Lax cookie set by `beginSso` must match the
     // verified state's `random`. Constant-time; a missing cookie fails closed.
-    const cookieSeed = useCookies(current()).getCookie(OAUTH_CSRF_COOKIE) ?? undefined;
+    const cookieSeed = readSignInCookie(OAUTH_CSRF_COOKIE) ?? undefined;
     if (!safeEqual(cookieSeed, payload.random)) return this.finishOAuth(ctx, "csrf");
 
     // Before the exchange: after a silent refresh the client may send the callback again.
@@ -9374,7 +9380,7 @@ export class AuthWorkflow {
     // An owner sent to someone else's run would link that person's identity to
     // their own account: only the browser that made the callback goes on.
     if (pending.browser !== undefined) {
-      const seed = useCookies(current()).getCookie(OAUTH_CSRF_COOKIE) ?? "";
+      const seed = readSignInCookie(OAUTH_CSRF_COOKIE) ?? "";
       if (!safeEqual(sha256url(seed), pending.browser)) {
         delete ctx.pendingLink;
         return this.finishOAuth(ctx, "csrf");

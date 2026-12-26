@@ -356,7 +356,7 @@ export class AuthorizeController {
     //    `ttlMs` — never a stale constant.
     const maxAgeSec = Math.max(1, Math.round((expiresAt - Date.now()) / 1000));
     res.setCookie(
-      AUTHZ_BINDING_COOKIE,
+      useAuth().cookieName(AUTHZ_BINDING_COOKIE),
       binding,
       authzBindingCookieAttrs({ secure: useAuth().options.cookie.secure, maxAgeSec }),
     );

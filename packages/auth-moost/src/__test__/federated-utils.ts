@@ -114,7 +114,7 @@ export async function prepareFederatedApp(
     const query = new URL(target!).searchParams;
     return {
       state: query.get("state")!,
-      cookie: setCookies.find((c) => c.startsWith("aooth_oauth="))!.split(";")[0],
+      cookie: setCookies.find((c) => /^(__Host-)?aooth_oauth=/.test(c))!.split(";")[0],
       query,
       provider: new URL(query.get("redirect_uri")!).pathname.split("/").at(-2),
     };

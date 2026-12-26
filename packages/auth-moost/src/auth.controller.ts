@@ -16,7 +16,7 @@ import {
   useControllerContext,
 } from "moost";
 
-import { resolveRefreshToken, useAuth } from "./auth.composables";
+import { clearRefusedCookies, resolveRefreshToken, useAuth } from "./auth.composables";
 import { Public } from "./auth.decorator";
 import { normalizeCookiePath, RefreshCookiePathHolder } from "./auth.route";
 import { RateLimit } from "./rate-limit/decorator";
@@ -285,7 +285,7 @@ export class AuthController {
       // jar. Only when the cookie itself was refused: a refused body token says
       // nothing about the cookie pair, and a request that carried no refresh
       // cookie (e.g. a cross-site form POST) must not be able to sign anyone out.
-      if (!fromBody) auth.clearCookies();
+      if (!fromBody) clearRefusedCookies(auth.options, refreshToken);
       throw aoothHttpError(401, "INVALID_REFRESH_TOKEN");
     }
 

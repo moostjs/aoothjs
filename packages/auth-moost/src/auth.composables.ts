@@ -17,7 +17,7 @@ import {
 } from "@wooksjs/event-http";
 import type { WfFinishedResponse } from "@wooksjs/event-wf";
 
-import type { ResolvedAuthOptions } from "./auth.config";
+import { hostCookieName, type ResolvedAuthOptions } from "./auth.config";
 import type { AuthLoginResponse } from "./auth.dto";
 import { aoothHttpError } from "./http-messages";
 import { tryParseBody } from "./rate-limit/subjects";
@@ -90,6 +90,11 @@ export interface AuthBindings {
   buildFinishedCookies(issue: IssueResult): WfFinishedResponse["cookies"];
   /** Build cookie attrs from the resolved access-cookie config, with optional overrides. */
   cookieAttrs(extra?: TCookieAttributesInput): TCookieAttributesInput;
+  /**
+   * The name under which a cookie of a sign-in travels, such as
+   * `OAUTH_CSRF_COOKIE`: with the prefix `__Host-` when `hostCookies` is on.
+   */
+  cookieName(name: string): string;
 }
 
 /**
@@ -128,6 +133,91 @@ function cookieAttrsFrom(
     ...(c.domain !== undefined && { domain: c.domain }),
     ...extra,
   };
+}
+
+/** Internal: attributes for a cookie that `hostCookies` leaves as it is. */
+export function plainCookieAttrs(
+  options: ResolvedAuthOptions,
+  extra?: TCookieAttributesInput,
+): TCookieAttributesInput {
+  return cookieAttrsFrom(options.hostCookies?.cookie ?? options.cookie, extra);
+}
+
+/** The cookies without the prefix that this app still knows: read until the date, then only deleted. */
+function oldCookies(options: ResolvedAuthOptions): ResolvedAuthOptions["cookie"][] {
+  const { hostCookies } = options;
+  if (hostCookies?.acceptOldUntil === undefined) return [];
+  return [hostCookies.cookie, hostCookies.refreshCookie].filter(
+    ({ name }) => name !== hostCookieName(name),
+  );
+}
+
+/** The value of the old `which` cookie, for a browser that has not moved to the new names. */
+function readOldCookie(
+  options: ResolvedAuthOptions,
+  ctx: EventContext,
+  which: "cookie" | "refreshCookie",
+): string | undefined {
+  const { hostCookies } = options;
+  if (hostCookies?.acceptOldUntil === undefined || Date.now() >= hostCookies.acceptOldUntil) {
+    return undefined;
+  }
+  const { getCookie } = useCookies(ctx);
+  // The new refresh cookie comes with every request. With it here, the browser
+  // has moved: an old cookie beside it is a planted one.
+  if (getCookie(options.refreshCookie.name) || getCookie(options[which].name)) return undefined;
+  return getCookie(hostCookies[which].name) ?? undefined;
+}
+
+type SetCookies = NonNullable<WfFinishedResponse["cookies"]>;
+
+/** Deletes these cookies, each at its own name, path and domain. */
+function deletions(cookies: ResolvedAuthOptions["cookie"][]): SetCookies {
+  return Object.fromEntries(
+    cookies.map((c) => [c.name, { value: "", options: cookieAttrsFrom(c, { maxAge: 0 }) }]),
+  );
+}
+
+function setCookies(ctx: EventContext, cookies: SetCookies): void {
+  const response = useResponse(ctx);
+  for (const [name, cookie] of Object.entries(cookies)) {
+    response.setCookie(name, cookie.value, cookie.options);
+  }
+}
+
+/**
+ * Internal: when the valid `token` came in an old cookie, puts it into the new
+ * one. A handler that writes or clears the cookies later has the last word.
+ */
+export function moveOldAccessCookie(
+  ctx: EventContext,
+  options: ResolvedAuthOptions,
+  token: string,
+  expiresAt: number,
+): void {
+  if (!options.enableCookie || readOldCookie(options, ctx, "cookie") !== token) return;
+  const { cookie } = options;
+  setCookies(ctx, {
+    [cookie.name]: {
+      value: token,
+      options: cookieAttrsFrom(cookie, persistFor(cookie, expiresAt)),
+    },
+    ...deletions([options.hostCookies!.cookie]),
+  });
+}
+
+/**
+ * Internal: clears the cookies after a refused refresh cookie. An old one that
+ * is refused says nothing about the new cookies: another request may have
+ * moved the browser meanwhile.
+ */
+export function clearRefusedCookies(options: ResolvedAuthOptions, refreshToken: string): void {
+  const ctx = current();
+  if (readOldCookie(options, ctx, "refreshCookie") === refreshToken) {
+    setCookies(ctx, deletions(oldCookies(options)));
+  } else {
+    useAuth(ctx).clearCookies();
+  }
 }
 
 /**
@@ -212,7 +302,8 @@ export const useAuth = defineWook((ctx: EventContext): AuthBindings => {
       if (auth.is("bearer")) token = auth.credentials() ?? undefined;
     }
     if (!token && options.enableCookie) {
-      token = useCookies(ctx).getCookie(options.cookie.name) ?? undefined;
+      token =
+        useCookies(ctx).getCookie(options.cookie.name) ?? readOldCookie(options, ctx, "cookie");
     }
     return token;
   };
@@ -225,7 +316,7 @@ export const useAuth = defineWook((ctx: EventContext): AuthBindings => {
   const buildFinishedCookies = (issue: IssueResult): WfFinishedResponse["cookies"] => {
     const options = requireOptions();
     if (!options.enableCookie) return undefined;
-    const cookies: NonNullable<WfFinishedResponse["cookies"]> = {
+    const cookies: SetCookies = {
       [options.cookie.name]: {
         value: issue.accessToken,
         options: cookieAttrsFrom(options.cookie, persistFor(options.cookie, issue.accessExpiresAt)),
@@ -240,27 +331,20 @@ export const useAuth = defineWook((ctx: EventContext): AuthBindings => {
         ),
       };
     }
-    return cookies;
+    return { ...cookies, ...deletions(oldCookies(options)) };
   };
 
   const writeCookies = (issue: IssueResult): void => {
     const cookies = buildFinishedCookies(issue);
-    if (!cookies) return;
-    const response = useResponse(current());
-    for (const [name, cookie] of Object.entries(cookies)) {
-      response.setCookie(name, cookie.value, cookie.options);
-    }
+    if (cookies) setCookies(current(), cookies);
   };
 
   const clearCookies = (): void => {
     const options = requireOptions();
     if (!options.enableCookie) return;
-    const response = useResponse(current());
-    response.setCookie(options.cookie.name, "", cookieAttrsFrom(options.cookie, { maxAge: 0 }));
-    response.setCookie(
-      options.refreshCookie.name,
-      "",
-      cookieAttrsFrom(options.refreshCookie, { maxAge: 0 }),
+    setCookies(
+      current(),
+      deletions([options.cookie, options.refreshCookie, ...oldCookies(options)]),
     );
   };
 
@@ -292,6 +376,10 @@ export const useAuth = defineWook((ctx: EventContext): AuthBindings => {
     return cookieAttrsFrom(requireOptions().cookie, extra);
   };
 
+  // Without a guard there are no options, so nobody asked for the prefix.
+  const cookieName = (name: string): string =>
+    ctx.has(authOptionsKey) && requireOptions().hostCookies ? hostCookieName(name) : name;
+
   return {
     getAuthContext,
     getUserId,
@@ -309,6 +397,7 @@ export const useAuth = defineWook((ctx: EventContext): AuthBindings => {
     buildLoginResponse: buildLoginResponseFn,
     buildFinishedCookies,
     cookieAttrs,
+    cookieName,
   };
 });
 
@@ -360,7 +449,10 @@ export function resolveRefreshToken(
   const fromBody = (body as { refreshToken?: unknown } | undefined)?.refreshToken;
   if (typeof fromBody === "string") return fromBody;
   if (!options?.enableCookie) return undefined;
-  return useCookies(ctx).getCookie(options.refreshCookie.name) ?? undefined;
+  return (
+    useCookies(ctx).getCookie(options.refreshCookie.name) ??
+    readOldCookie(options, ctx, "refreshCookie")
+  );
 }
 
 /**

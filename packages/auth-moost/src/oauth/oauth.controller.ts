@@ -183,7 +183,7 @@ export class OAuthController {
 
     const res = useResponse(current());
     res.setCookie(
-      OAUTH_CSRF_COOKIE,
+      useAuth().cookieName(OAUTH_CSRF_COOKIE),
       seed,
       oauthCsrfCookieAttrs({ secure: useAuth().options.cookie.secure, maxAgeSec: OAUTH_TTL_SEC }),
     );

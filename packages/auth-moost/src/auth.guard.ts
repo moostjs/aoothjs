@@ -12,7 +12,13 @@ import {
 } from "moost";
 
 import { type AuthOptions, resolveAuthOptions } from "./auth.config";
-import { authOptionsKey, setAuthContext, setAuthCredential, useAuth } from "./auth.composables";
+import {
+  authOptionsKey,
+  moveOldAccessCookie,
+  setAuthContext,
+  setAuthCredential,
+  useAuth,
+} from "./auth.composables";
 import type { TAuthMeta } from "./auth.mate";
 import { RefreshCookiePathHolder } from "./auth.route";
 import { aoothHttpError } from "./http-messages";
@@ -137,7 +143,9 @@ function guardRunner(opts: AuthOptions | undefined) {
   const mergeRefreshPath = async (cc: ControllerContext): Promise<void> => {
     const holder = await cc.instantiate(RefreshCookiePathHolder);
     if (holder.path) {
-      resolved.refreshCookie = { ...resolved.refreshCookie, path: holder.path };
+      // A `__Host-` cookie has the path `/`; the route is the one of the old cookie.
+      const configured = resolved.hostCookies ?? resolved;
+      configured.refreshCookie = { ...configured.refreshCookie, path: holder.path };
     }
     refreshPathMerged = true;
   };
@@ -192,8 +200,13 @@ async function validateToken(
     const authContext = await checkToken(ctx, credential, token);
     if (!authContext && !isPublic) throw aoothHttpError(401, "AOOTH_CREDENTIAL_INVALID");
     setAuthContext(ctx, authContext);
+    return authContext;
   };
-  await check();
+  const authContext = await check();
+  // The request of a tool call has done it.
+  if (authContext && !isToolCall(ctx)) {
+    moveOldAccessCookie(ctx, ctx.get(authOptionsKey), token, authContext.expiresAt);
+  }
   // A client may hold its body back for minutes: the session at the moment the
   // body is in counts.
   useRequest(ctx).onLateBody(check);
