@@ -28,6 +28,7 @@ import { createMagicLinkOutlet, MAGIC_LINK_STRATEGY } from "../workflow/magic-li
 import { derivePincodeKey, pincodeKeySlot, WF_STATE_KEY_LABEL } from "../workflow/pincode-key";
 import { withoutPublicProjection } from "../workflow/public-projection";
 import { runExpiresBy } from "../workflow/run-expiry";
+import { useAuth } from "../auth.composables";
 import { aoothHttpError, codedHttpError } from "../http-messages";
 
 /** Cap of the default (in-memory) magic-link store. */
@@ -386,6 +387,18 @@ function mapRefusal(error: unknown, allowed: boolean): unknown {
 }
 
 /**
+ * With `hostCookies` a plain cookie counts for nothing: a page on another
+ * subdomain can plant the token of its own half-finished sign-in there, and the
+ * visitor would go on with it. A wire that writes the cookie itself is left as
+ * it is (its reader needs it); the docs tell to name it `__Host-…`.
+ */
+function withoutPlainCookie(token: WfOutletTokenConfig): WfOutletTokenConfig {
+  const { read = ["body", "query", "cookie"], write, name = "wfs" } = token;
+  if (write === "cookie" || useAuth().cookieName(name) === name) return token;
+  return { ...token, read: read.filter((source) => source !== "cookie") };
+}
+
+/**
  * Run one trigger attempt. The invite outlet reads the link callback from a
  * slot reserved on the HTTP event; it is reserved per run, so a run that
  * `around` retries starts clean. Access refusals leave in aooth's form
@@ -682,7 +695,7 @@ export class WfTriggerProvider {
         around: around ? (run) => around(() => attempt(run)) : attempt,
         state: this.triggerRegistry(),
         outlets: this.outlets,
-        token: opts.token ?? this.token,
+        token: withoutPlainCookie(opts.token ?? this.token),
       },
       deps,
     );
