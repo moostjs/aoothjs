@@ -7020,6 +7020,7 @@ export class AuthWorkflow {
       return undefined;
     }
     if (mode === "optional" && action === "skip") {
+      this.clearEnrollScratch(ctx); // a skip is told by the missing method
       m.done = true;
       (ctx.otp ??= {}).verified = true;
       return undefined;

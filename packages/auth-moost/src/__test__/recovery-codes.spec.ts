@@ -253,6 +253,16 @@ describe("a list with the first factor", () => {
     expectSignedIn(await setUpTotp(off.app, await off.login()), off.id);
   });
 
+  // WHY: the picked method stayed, so the skip counted as a factor that was set up.
+  it("no list when the setup is skipped at the address", async () => {
+    knobs.policy = { mode: "optional", availableTransports: ["sms", "email"] };
+    const { app, id, login, count } = await boot();
+    const address = await app.submit((await login()).body.wfs, { formData: { method: "sms" } });
+    expect(formOf(address), bodyOf(address)).toBe("EnrollAddressForm");
+    expectSignedIn(await app.submit(address.body.wfs, { action: "skip" }), id);
+    expect(await count()).toBe(0);
+  });
+
   it("after a passkey, and after the offer of one", async () => {
     knobs.policy = { mode: "required", availableTransports: ["passkey"] };
     const { app, id, login, count } = await boot();
