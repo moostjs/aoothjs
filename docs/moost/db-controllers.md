@@ -133,6 +133,25 @@ A mistake in a scope shows at the first request, not at the start. It is a `500`
 
 A field that the `projection` hides cannot be used in a filter, for sorting or in a total either. The answer is `400 Unknown field "margin"`, the same as for a name that no table has. [Limit What Is Read](./db-read#hidden) has the details.
 
+## Many customers in one table {#row-owner}
+
+When each row belongs to one customer of your app, say so in the model, with [`@db.table.ownedBy`](https://db.atscript.dev/api/row-owner). The controller names the customer, and the rules no longer have to:
+
+```ts
+@TableController(Invoice)
+@ArbacResource("invoices")
+export class InvoicesController extends AsArbacDbController<typeof Invoice> {
+  protected override async rowOwner() {
+    const caller = await useArbac().principal<{ tenantId: string }>();
+    return (await caller.attrs()).tenantId;
+  }
+}
+```
+
+The rules then work inside the rows of this customer. A rule without a scope allows all rows of one customer, never those of another. This holds for related rows, `checkRefs` and actions too, and a rule that somebody forgets a filter in shows nothing of a stranger.
+
+`useArbac` comes from `@aooth/arbac-moost`, and `tenantId` is one of the [attributes of the user](./atscript). A caller without one gets an error, not all rows.
+
 ## Only reading
 
 For a [view](https://db.atscript.dev/views/), or a table that nobody changes over HTTP, use `AsArbacDbReadableController`. It has no routes for writing:

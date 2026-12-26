@@ -142,6 +142,10 @@ The permission check only decides who may call a route. **Without `useArbacDbSco
 - `resolveRowIds()` runs after the permission check; the row it names must be in reach.
 - ARBAC on another base class: <https://aooth.moost.org/api/arbac-moost#custom-arbac-controller-building-blocks>.
 
+## Rows of one customer
+
+A model with `@db.table.ownedBy 'tenantId'` (Atscript DB) needs `rowOwner()` in its controller: `protected override async rowOwner() { return (await (await useArbac().principal<{ tenantId: string }>()).attrs()).tenantId; }`. Scopes, `$with`, `checkRefs` and actions then work inside the rows of that owner, so no scope has to name the tenant. More: <https://aooth.moost.org/moost/db-controllers#row-owner>.
+
 ## Writable views
 
 `@TableController(View, "orders")` with `AsArbacDbController<typeof View>` over a `@db.view.writable` view.

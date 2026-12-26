@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-
 
 import { bootArbacHttp } from "../__testing__/arbac-http";
 import { FakeUserProvider } from "../__testing__/user-provider";
+import { useArbac } from "../arbac.composables";
 import { ArbacResource } from "../arbac.decorator";
 import { MoostArbac } from "../moost-arbac";
 import { type ArbacDbScope, AsArbacDbController } from "./as-arbac-db-controller";
@@ -33,8 +34,15 @@ class AuthorsController extends AsArbacDbController<typeof RoAuthor> {
 @TableController(RoBook, "books")
 @ArbacResource("books")
 class BooksController extends AsArbacDbController<typeof RoBook> {
-  protected override rowOwner() {
-    return tenant();
+  protected override async rowOwner() {
+    const caller = await useArbac().principal<{ tenantId: string }>();
+    return (await caller.attrs()).tenantId;
+  }
+}
+
+class Members extends FakeUserProvider<{ tenantId: string }> {
+  override getAttrs() {
+    return { tenantId: tenant() };
   }
 }
 
@@ -90,7 +98,7 @@ beforeEach(async () => {
   arbac.registerRole(role);
   http = await bootArbacHttp({
     arbac,
-    user: new FakeUserProvider("u1", ["member"]),
+    user: new Members("u1", ["member"]),
     controllers: [AuthorsController, BooksController],
     authorize: true,
     logger,
@@ -149,6 +157,12 @@ describe("rights over rows of an owner", () => {
     const missing = await patch({ id: 77, title: "taken" });
     expect(foreign.status).toBe(missing.status);
     expect((await books().findOne({ filter: { id: 2 }, controls: {} }))?.title).toBe("b1");
+  });
+
+  it("a caller without an owner gets an error, never all rows", async () => {
+    const res = await send("", "GET", "/books/query");
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(res.body)).not.toContain("a1");
   });
 
   it("nobody moves a row to another owner", async () => {
