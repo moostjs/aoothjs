@@ -37,6 +37,8 @@ Write the types at `allowTableRead<…>` as shown. Then TypeScript refuses a key
 | `/one/2`                                           | `404`, like an order that does not exist                 |
 | `/query?region=South`                              | `[]`: your filter and that of the client must both match |
 
+A [query too long for a URL](https://db.atscript.dev/http/query-syntax#long) comes as a `POST` to the same path. It needs no rule of its own: the rights to read count.
+
 - The `filter` is a [filter of Atscript DB](https://db.atscript.dev/api/filters). It may use hidden fields, and [related rows](./db-relations#filter-by-related-rows).
 - **When an attribute of the user can be empty, return `null` from the scope.** `{ region: null }` finds the orders without a region: see [Roles and Attributes of a User](./atscript#use-the-attributes-in-a-role).
 - A wrong field name in the filter makes each read a `400`. It never opens the table.

@@ -1,7 +1,7 @@
 import { createServer, get } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { Get, Upgrade } from "@moostjs/event-http";
+import { Get, Post, Upgrade } from "@moostjs/event-http";
 import { McpTool } from "@moostjs/event-mcp";
 import { key } from "@wooksjs/event-core";
 import { useResponse } from "@wooksjs/event-http";
@@ -11,7 +11,9 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { AuthOptions } from "../auth.config";
 import { useAuth } from "../auth.composables";
 import { Public, UserId } from "../auth.decorator";
+import { AuthController } from "../auth.controller";
 import { AuthGuarded, authGuardInterceptor } from "../auth.guard";
+import { WfTrigger } from "../wf-trigger/decorator";
 import type { AuthWfCtx } from "../workflow/auth-workflow.ctx";
 import { type PrepareControllerOpts, prepareControllerApp } from "./controller-utils";
 import { googleProfile, prepareFederatedApp } from "./federated-utils";
@@ -600,6 +602,69 @@ describe("hostCookies: signing in", () => {
     expect(await deviceCookies({ cookie, hostCookies: { acceptOldUntil: soon() } })).toEqual(
       before,
     );
+  });
+
+  // A stranger signs in to their own account, stops at the second factor, and
+  // plants the token of that run: the visitor would finish it.
+  it("a planted token of a run does not continue the run of a stranger", async () => {
+    @Inherit()
+    @Injectable()
+    @Controller()
+    class SecondFactor extends FlowWorkflow {
+      protected override resolveMfaPolicy(ctx: AuthWfCtx) {
+        const policy = super.resolveMfaPolicy(ctx) as NonNullable<AuthWfCtx["mfaPolicy"]>;
+        return { ...policy, mode: "required" as const };
+      }
+    }
+    const app = await prepareFlowApp({
+      ...flowOpts,
+      workflowClass: SecondFactor,
+      hostCookies: true,
+    });
+    await app.seedUser("eve", PASSWORD);
+    const form = await app.start("auth/login/flow");
+    const formData = { username: "eve", password: PASSWORD };
+    const half = await app.submit(form.body.wfs, { formData });
+    expect(half.body.wfs, JSON.stringify(half.body)).toMatch(/^store\./);
+    const browser = new Browser();
+    browser.plant("wfs", encodeURIComponent(half.body.wfs));
+    const cookie = browser.header("/auth/trigger");
+    const visitor = await app.start("auth/login/flow", { cookie });
+    expect(visitor.body.inputRequired.payload.id).toBe(form.body.inputRequired.payload.id);
+    // Also a request that names no flow.
+    expect((await app.post("/auth/trigger", { input: {} }, { cookie })).status).toBe(400);
+  });
+
+  it("a trigger that writes the token into a cookie with the prefix reads it", async () => {
+    @Inherit()
+    @Controller("auth")
+    class CookieTrigger extends AuthController {
+      @Post("trigger-cookie")
+      @Public()
+      @WfTrigger({
+        allow: ["auth/login/flow"],
+        token: { read: ["cookie"], write: "cookie", name: "__Host-wfs", secure: true },
+      })
+      triggerCookie(): void {}
+    }
+    const app = await prepareFlowApp({
+      ...flowOpts,
+      controllerClass: CookieTrigger,
+      hostCookies: true,
+    });
+    const id = await app.seedUser("ana", PASSWORD);
+    const browser = new Browser();
+    const send = async (body: object) => {
+      const cookie = browser.header("/auth/trigger-cookie");
+      const res = await app.post("/auth/trigger-cookie", body, { cookie });
+      browser.take(res.setCookies);
+      return res;
+    };
+    await send({ wfid: "auth/login/flow" });
+    expect(browser.names).toEqual(["__Host-wfs"]);
+    await send({ input: { formData: { username: "ana", password: PASSWORD } } });
+    const cookie = browser.header("/auth/status");
+    expect((await app.get("/auth/status", { cookie })).body.userId).toBe(id);
   });
 
   it("with a provider: the cookie that binds the browser has the prefix", async () => {

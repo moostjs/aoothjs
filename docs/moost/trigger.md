@@ -61,7 +61,7 @@ Without it the route starts and continues **every** flow of the app, except thos
 - `startOnly` is for a flow whose first step sends a link that is opened on another route. The invite is not one of them: whoever invites sends a form first.
 - A token of another flow is refused, and stays valid on its own route. So nobody carries a run from a protected route to a public one.
 
-The decorator takes two more things: the [hooks](./trigger-hooks), and `token`, which says where the token is read. By default that is `wfs` in the body, then in the query, then in a cookie.
+The decorator takes two more things: the [hooks](./trigger-hooks), and `token`, which says where the token is read. By default that is `wfs` in the body, then in the query, then in a cookie. With [`hostCookies`](./cookies#host-cookies) a plain cookie is not read.
 
 The lists know nothing about the user. That is the job of [`@ArbacResource`](./arbac-authorize), or of [`beforeResume`](./trigger-hooks#before-resume).
 

@@ -84,13 +84,14 @@ A browser protects names that begin with `__Host-`. It keeps such a cookie only 
 authGuardInterceptor({ hostCookies: true });
 ```
 
-The cookies are now `__Host-aooth_session` and `__Host-aooth_refresh`. The short cookies of a sign-in with a provider, for another app or with a link get the prefix too. The cookies that [remember a device](./devices) stay as they are: they sign nobody in.
+The cookies are now `__Host-aooth_session` and `__Host-aooth_refresh`. The short cookies of a sign-in with a provider, for another app or with a link get the prefix too. The cookies that [remember a device](./devices) stay as they are: they sign nobody in. And the [token of a flow](./flow-tokens) is not read from a plain cookie, or a stranger could plant the token of their own half-finished sign-in.
 
 - **It protects the cookies, not your forms.** A page on `demo.example.com` can still send a form that signs your visitor in to its own account. So also [check where a request comes from](#csrf).
 - **The session belongs to one host.** If several hosts share it with `cookie.domain`, you cannot use the prefix.
 - **The refresh cookie goes with every request**, because the path must be `/`. Keep the header `Cookie` out of your logs.
 - **It needs HTTPS**, as `Secure` does. Where you set `secure: false`, leave `hostCookies` off. The server does not start with both.
 - **Your own code** takes the name of the cookie from `useAuth().options.cookie.name`. A route with [a cookie of its own](./auth-guard) reads the name with the prefix too: write it under `useAuth().cookieName("office_session")`.
+- **A trigger that writes the token of a flow into a cookie** needs the prefix in its [`token` option](./trigger): `{ read: ["cookie"], write: "cookie", name: "__Host-wfs", secure: true }`.
 
 ### Switch an app that has visitors {#host-cookies-switch}
 
