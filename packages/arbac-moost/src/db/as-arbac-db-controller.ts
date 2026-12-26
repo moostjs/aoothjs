@@ -461,6 +461,17 @@ export class AsArbacDbController<
   }
 
   /**
+   * moost-db refuses `$inc` / `$dec` / `$mul` of a `PATCH` body on a field
+   * that has a limit and that the caller may not read: the limit would tell
+   * the stored number. By the grants to READ — {@link hasField} answers a
+   * write by the grant to write.
+   */
+  protected async readableFields(paths: readonly string[]): Promise<readonly string[]> {
+    const shown = paths.filter((path) => super.hasField(path));
+    return readGrantFields(shown, this.readable);
+  }
+
+  /**
    * Untrusted-body stage: reject nested writes the scopes do not opt in
    * (`nestedWrites`), then apply the `allowedFields` whitelist and `set` —
    * against `this.table` (on a writable view, moost-db dropped the view's own

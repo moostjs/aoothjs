@@ -33,7 +33,13 @@ import {
 } from "../arbac.evaluate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
 import { getOrCreate, isClassMethod, isKeyObject } from "./helpers";
-import { actionArbacIds, grantedActions, readHandlerIds, WRITE_CRUD_OPS } from "./meta-projection";
+import {
+  actionArbacIds,
+  anyReadHandlerIds,
+  grantedActions,
+  readHandlerIds,
+  WRITE_CRUD_OPS,
+} from "./meta-projection";
 import { checkProjectionFields } from "./projection-fields";
 import { enforceRelationGates } from "./shared-read-helpers";
 import {
@@ -42,9 +48,10 @@ import {
   readableOf,
   requestRelations,
   resolveHandlerArbacIds,
+  resolveRelationTree,
   resolveRequestRelations,
 } from "./relation-policy";
-import type { ArbacHandlerIds } from "./relation-policy";
+import type { ArbacHandlerIds, RelationNameTree } from "./relation-policy";
 import {
   buildScopeVisibility,
   isIdentifierSet,
@@ -225,6 +232,33 @@ export function requestFieldVisible(
   }
   const scopes = request?.scopes;
   return scopes !== undefined && isMetaFieldVisible(path, visibilityFor(scopes, source, request));
+}
+
+/**
+ * Those of `paths` (`rate`, `lines.qty`) that the caller may read through the
+ * current controller: some grant on one of its read handlers shows them.
+ * Under a write, {@link requestFieldVisible} answers by the grant to write,
+ * which says nothing about reading.
+ */
+export async function readGrantFields(
+  paths: readonly string[],
+  source: VisibilityTableSource,
+): Promise<string[]> {
+  const scopes = await evaluateHandlers(anyReadHandlerIds(requireControllerContext().instance));
+  if (!scopes) return [];
+  const names: RelationNameTree = new Map();
+  for (const path of paths) {
+    let level = names;
+    let table: VisibilityTableSource | undefined = source;
+    for (const name of path.split(".")) {
+      table = table?.relatedTable?.(name) as VisibilityTableSource | undefined;
+      if (!table) break;
+      level = getOrCreate(level, name, () => new Map());
+    }
+  }
+  const relations = await resolveRelationTree(scopes, source, names, { listSiblings: false });
+  const visibility = buildScopeVisibility(scopes, source, { relations });
+  return paths.filter((path) => isMetaFieldVisible(path, visibility));
 }
 
 /**

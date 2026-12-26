@@ -68,6 +68,10 @@ Without the list, a caller may set every field, hidden ones too. With it, all ot
 - **An insert without a required field is a `400`**, also when the client did send it: the list has dropped it. Give the field a default in the model, or a value in `set`.
 - For a field inside an object, write `"address.city"`. A `PATCH` replaces an object as a whole, so there the list drops the object, unless the model says [`@db.patch.strategy 'merge'`](https://db.atscript.dev/api/patch-rules).
 
+### `$inc` on a field that the role cannot read {#unreadable}
+
+A clerk may write `margin` and not see it. If the model has `@expect.max 100` there, `{ "id": 1, "margin": { "$inc": 5 } }` would be refused or not, depending on the stored number. So [`$inc`, `$dec` and `$mul`](https://db.atscript.dev/api/update-patch#field-ops) on a field with a limit need a role that may **read** the field too, through `query`, `pages` or `one`. Otherwise the answer is always a `400` with the code `FIELD_OP_UNREADABLE`. A plain number can be written.
+
 ### `PUT` keeps the other fields {#keptonreplace}
 
 A `PUT` [normally resets every field](https://db.atscript.dev/http/crud#put-replace) that the body leaves out. Under `allowedFields` it touches only the listed ones: a listed field that is missing is reset, and all others keep what is stored. The body may leave them out, even required ones.

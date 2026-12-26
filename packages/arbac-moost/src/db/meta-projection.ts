@@ -1540,6 +1540,14 @@ export function readHandlerIds(instance: object): ArbacHandlerIds[] {
   return crudHandlerIds(instance, "query");
 }
 
+/** {@link readHandlerIds} for every way to read a row: `query`, `pages`, `one`. */
+export function anyReadHandlerIds(instance: object): ArbacHandlerIds[] {
+  const { methods } = controllerMethodIndex(instance);
+  return (["query", "pages", "one"] as const).flatMap((op) =>
+    crudHandlerIds(instance, op, methods),
+  );
+}
+
 /**
  * Test-friendly internal helper — exported for unit tests and helper
  * composition; regular consumers should not call this directly.

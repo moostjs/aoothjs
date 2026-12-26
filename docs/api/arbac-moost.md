@@ -153,19 +153,20 @@ Each has the routes of the class that it replaces, and limits them by the roles.
 
 It overrides the [hooks](https://db.atscript.dev/http/customization#all-hooks) below, and `AsArbacDbReadableController` those for reading. If you override one of them too, call `super` and combine the results, or the limits of the roles are gone. The guide shows [how](/moost/db-custom-routes).
 
-| Hook                                                        | What it does with the scopes                                                  |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `prepareRequest`                                            | asks the roles, `403`                                                         |
-| `transformFilter`                                           | adds the filter for reads                                                     |
-| `transformRelationFilter`                                   | adds the filter of a related table                                            |
-| `transformProjection`, `hasField`                           | hide columns. A hidden column gives the same `400` as one that does not exist |
-| `validateControls`                                          | the gates of `controls`, `403`                                                |
-| `parseQueryString`, `parseControlsOnlyFromUrl`              | give the `400` for a query that cannot be read a code                         |
-| `applyMetaOverlay`                                          | shows in `/meta` only what the user may use                                   |
-| `metaForm`, `authorizeForm`                                 | the forms of actions                                                          |
-| `allowedActions`, `actionRowScope`, `actionFieldVisible`    | [row actions](/moost/db-actions), each by its own permission                  |
-| `onWrite`, `keptOnReplace`                                  | `allowedFields`, `set` and `nestedWrites`                                     |
-| `guardWrite`, `guardRemove`, `checkWrite`, `usesCheckWrite` | filter, `check` and `checkRefs` for writes                                    |
+| Hook                                                        | What it does with the scopes                                                                                 |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `prepareRequest`                                            | asks the roles, `403`                                                                                        |
+| `transformFilter`                                           | adds the filter for reads                                                                                    |
+| `transformRelationFilter`                                   | adds the filter of a related table                                                                           |
+| `transformProjection`, `hasField`                           | hide columns. A hidden column gives the same `400` as one that does not exist                                |
+| `readableFields`                                            | refuse [`$inc` on a field](../moost/db-write#unreadable) with a limit that the caller may write and not read |
+| `validateControls`                                          | the gates of `controls`, `403`                                                                               |
+| `parseQueryString`, `parseControlsOnlyFromUrl`              | give the `400` for a query that cannot be read a code                                                        |
+| `applyMetaOverlay`                                          | shows in `/meta` only what the user may use                                                                  |
+| `metaForm`, `authorizeForm`                                 | the forms of actions                                                                                         |
+| `allowedActions`, `actionRowScope`, `actionFieldVisible`    | [row actions](/moost/db-actions), each by its own permission                                                 |
+| `onWrite`, `keptOnReplace`                                  | `allowedFields`, `set` and `nestedWrites`                                                                    |
+| `guardWrite`, `guardRemove`, `checkWrite`, `usesCheckWrite` | filter, `check` and `checkRefs` for writes                                                                   |
 
 The classes for dictionaries override `prepareRequest`, `transformFilter`, `transformProjection`, `hasField`, `validateControls` and `applyMetaOverlay`.
 

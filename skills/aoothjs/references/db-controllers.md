@@ -68,6 +68,7 @@ No scope or `{}`: everything. `null`: nothing. Own keys must be registered ([sco
 
 - **Always write the `filter` too.** `set: { region }` alone lets the user change rows of others, and moves them.
 - A `check` of your own replaces the filter for the row afterwards: repeat what must stay true.
+- `$inc` / `$dec` / `$mul` in a `PATCH` on a field with a limit (`@expect.max`) need a role that may READ the field (`query`, `pages` or `one`); else 400 `FIELD_OP_UNREADABLE`, as the refusal would tell the stored number.
 - Without `allowedFields` a caller may set hidden fields, and a `PUT` resets them. Under `allowedFields` a `PUT` touches only the listed ones.
 - An insert whose required field is dropped by the list is a `400`: give it a default or a `set`.
 - Nested: `"address.city"` in `allowedFields` works for a `PATCH` only with `@db.patch.strategy 'merge'` on the object.
