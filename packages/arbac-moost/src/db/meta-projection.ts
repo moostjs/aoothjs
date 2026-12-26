@@ -1540,12 +1540,12 @@ export function readHandlerIds(instance: object): ArbacHandlerIds[] {
   return crudHandlerIds(instance, "query");
 }
 
-/** {@link readHandlerIds} for every way to read a row: `query`, `pages`, `one`. */
+/** {@link readHandlerIds} for every crud op that reads (`query`, `pages`, `one`, …). */
 export function anyReadHandlerIds(instance: object): ArbacHandlerIds[] {
   const { methods } = controllerMethodIndex(instance);
-  return (["query", "pages", "one"] as const).flatMap((op) =>
-    crudHandlerIds(instance, op, methods),
-  );
+  return (Object.keys(DB_CRUD_HANDLERS) as TCrudOp[])
+    .filter((op) => !WRITE_CRUD_OPS.has(op))
+    .flatMap((op) => crudHandlerIds(instance, op, methods));
 }
 
 /**

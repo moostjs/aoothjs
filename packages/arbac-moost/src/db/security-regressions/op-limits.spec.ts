@@ -1,7 +1,7 @@
 // `$inc` on a field with a limit is refused or not, depending on the stored
 // number. So a caller whose grants to READ hide the field may not use it: the
 // grant to write shows every field, unless it has a projection of its own.
-import { allowTableOps, allowTableRead, defineRole } from "@aooth/arbac";
+import { allowTableAction, allowTableOps, allowTableRead, defineRole } from "@aooth/arbac";
 import { DbSpace } from "@atscript/db";
 import { BetterSqlite3Driver, SqliteAdapter } from "@atscript/db-sqlite";
 import { clearDbSpaces, provideDbSpace, TableController } from "@atscript/moost-db";
@@ -31,7 +31,7 @@ beforeEach(async () => {
   table = space.getTable(OaDoc);
   await table.ensureTable();
   await space.getTable(OaLine).ensureTable();
-  await table.insertOne({ id: 1, margin: 60, lines: [{ id: 5, qty: 60 }] } as never);
+  await table.insertOne({ id: 1, margin: 60, lines: [{ id: 5, qty: 60 }] });
   provideDbSpace(space);
 });
 afterEach(() => {
@@ -49,7 +49,7 @@ async function as(docs: ArbacDbScope | false, lines: ArbacDbScope | false = {}, 
     role = role.use(
       op === "read"
         ? allowTableRead("docs", { scope: () => docs })
-        : allowTableOps("docs", [op as "query"], { scope: () => docs }),
+        : allowTableAction("docs", op, { scope: () => docs }),
     );
   }
   if (lines) role = role.use(allowTableRead("lines", { scope: () => lines }));
@@ -65,7 +65,8 @@ const both = [1, 90];
 
 describe("$inc on a field with a limit, under the grants to read", () => {
   it("hidden from every read: the same 400 inside and past the limit", async () => {
-    for (const patch of [await as({ projection: { margin: 0 } }), await as(false)]) {
+    for (const docs of [{ projection: { margin: 0 } }, false] as const) {
+      const patch = await as(docs);
       for (const by of both) {
         expect(await patch({ id: 1, margin: { $inc: by } })).toMatchObject(blind("margin"));
       }
@@ -75,7 +76,8 @@ describe("$inc on a field with a limit, under the grants to read", () => {
   });
 
   it("shown by one way to read: the limit answers", async () => {
-    for (const patch of [await as({}), await as({}, {}, "query")]) {
+    for (const op of ["read", "query"]) {
+      const patch = await as({}, {}, op);
       expect((await patch({ id: 1, margin: { $inc: 1 } })).status).toBe(200);
       expect(await patch({ id: 1, margin: { $inc: 90 } })).toMatchObject({
         status: 400,
@@ -86,7 +88,8 @@ describe("$inc on a field with a limit, under the grants to read", () => {
 
   it("a field of a related row, by the grant on its table", async () => {
     const body = (by: number) => ({ id: 1, lines: { $update: [{ id: 5, qty: { $inc: by } }] } });
-    for (const patch of [await as({}, { projection: { qty: 0 } }), await as({}, false)]) {
+    for (const lines of [{ projection: { qty: 0 } }, false] as const) {
+      const patch = await as({}, lines);
       for (const by of both) expect(await patch(body(by))).toMatchObject(blind("lines.qty"));
     }
     const patch = await as({});
