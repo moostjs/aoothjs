@@ -138,6 +138,7 @@ const policy = new CompositeClientPolicy({
 
 - In your own discovery document: `clientIdMetadataDocuments: policy.clientIdMetadataDocuments`. `AuthorizeController` does it by itself.
 - The server fetches the document itself: listed hosts, public IP addresses, no redirect, no proxy, 3 seconds, 5 KB, kept for 5 minutes in memory. There is no option to loosen this; in development use registration.
+- At most 60 fetches a minute for the unknown clients of a host: limit `/auth/authorize` to less than that for one IP address (`20/1m`), or a stranger can stop first sign-ins.
 - A document that is gone or changed stops new sign-ins, never a connection. Removing the host from `hosts` also ends the refreshes.
 - A refused sign-in is a plain `400 invalid request`; the reason is in the log of the server.
 

@@ -85,6 +85,32 @@ describe("fetchClientDocument", () => {
     await expect(fetchClientDocument(URL_)).rejects.toThrow(`the answer is ${status}`);
   });
 
+  it("refuses a server that wants to switch the protocol, instead of waiting for ever", async () => {
+    net.handler = (req) =>
+      req.socket.write(
+        "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+      );
+    await expect(fetchClientDocument(URL_)).rejects.toThrow("no answer");
+  });
+
+  it("takes no connection from an agent of the app, which could skip the check", async () => {
+    let used = 0;
+    class ProxyAgent extends https.Agent {
+      override createConnection(...args: Parameters<https.Agent["createConnection"]>) {
+        used++;
+        return super.createConnection(...args);
+      }
+    }
+    const { globalAgent } = https;
+    https.globalAgent = new ProxyAgent();
+    try {
+      expect(await fetchClientDocument(URL_)).toEqual({ a: 1 });
+    } finally {
+      https.globalAgent = globalAgent;
+    }
+    expect(used).toBe(0);
+  });
+
   it("takes JSON only", async () => {
     json(`{"a":1}`, "application/client+json");
     expect(await fetchClientDocument(URL_)).toEqual({ a: 1 });

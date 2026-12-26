@@ -37,7 +37,9 @@ export async function fetchClientDocument(url: string): Promise<unknown> {
       .request(
         url,
         {
-          agent: false, // a connection of its own, and no proxy
+          // A connection of its own, and no proxy. `agent: false` would take the
+          // class of an agent that the app has set, and that one may skip `lookup`.
+          agent: new https.Agent(),
           lookup: publicLookup,
           rejectUnauthorized: true, // also when the environment says otherwise
           headers: { accept: "application/json", "user-agent": "aooth" },
@@ -46,6 +48,8 @@ export async function fetchClientDocument(url: string): Promise<unknown> {
         resolve,
       )
       .on("error", reject)
+      // A `101` ends the request without an error, and without an answer.
+      .on("close", () => reject(new Error("no answer")))
       .end();
   });
   try {

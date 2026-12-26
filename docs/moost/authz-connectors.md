@@ -116,7 +116,9 @@ Whoever can put a JSON file on a listed host is a connector of that host for you
 
 **What the document must have:** its own address as `client_id`, at least one [good address](#registration) in `redirect_uris`, and `none` as its way to authenticate, if it names one. It can also have `client_name` and `grant_types`. All else is ignored, also its `scope` and its logo.
 
-**What your server does.** Anybody can make it send a request, so the request is narrow: `https` on the normal port, only to a public IP address, no redirect, no cookies, 3 seconds, 5 KB. It keeps a document for 5 minutes in memory, and sends at most 60 requests a minute for the unknown clients of a host. Through a proxy it does not work: the server needs direct access to the internet. Give `/auth/authorize` a [rate limit](./authorization-server#rate-limits) too.
+**What your server does.** Anybody can make it send a request, so the request is narrow: `https` on the normal port, only to a public IP address, no redirect, no cookies, 3 seconds, 5 KB. It keeps a document for 5 minutes in memory, and sends at most 60 requests a minute for the unknown clients of a host. Through a proxy it does not work: the server needs direct access to the internet.
+
+**Limit `/auth/authorize` to well under 60 calls a minute from one address**, such as `20/1m` ([how](./authorization-server#rate-limits)). Somebody who asks for made-up addresses of a host uses up its 60 requests, and then a connector that your server has not read yet cannot sign in for that minute.
 
 | When                                             | New sign-ins                                            | Connections that exist                                |
 | ------------------------------------------------ | ------------------------------------------------------- | ----------------------------------------------------- |
