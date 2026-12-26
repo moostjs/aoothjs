@@ -64,16 +64,16 @@ The user and the session of the request. The type of the result is `AuthBindings
 
 For a [sign-in route of your own](/moost/cookies):
 
-| Member                                     | What it does                                                                                                                                      |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `writeCookies(issue)`                      | sets both cookies from the result of `auth.issue()`                                                                                               |
-| `clearCookies()`                           | deletes both                                                                                                                                      |
-| `buildLoginResponse(userId, issue, opts?)` | the body of the answer, an [`AuthLoginResponse`](#dtos). It has the tokens only with `exposeTokensInBody`, or with `opts.exposeTokens: true`      |
-| `buildFinishedCookies(issue)`              | the cookies in the form that the end of a flow takes. `undefined` when cookies are off                                                            |
-| `cookieAttrs(extra?)`                      | the attributes of the access cookie, for [a cookie of your own](https://wooks.moost.org/webapp/cookies#set)                                       |
-| `cookieName(name)`                         | `name`, with the prefix `__Host-` when [`hostCookies`](/moost/cookies#host-cookies) is on. For a cookie of a sign-in, such as `OAUTH_CSRF_COOKIE` |
-| `extractToken()`                           | the token of the request, as it was sent                                                                                                          |
-| `options`                                  | the options of the guard, with all defaults                                                                                                       |
+| Member                                     | What it does                                                                                                                                          |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `writeCookies(issue)`                      | sets both cookies from the result of `auth.issue()`                                                                                                   |
+| `clearCookies()`                           | deletes both                                                                                                                                          |
+| `buildLoginResponse(userId, issue, opts?)` | the body of the answer, an [`AuthLoginResponse`](#dtos). It has the tokens only with `exposeTokensInBody`, or with `opts.exposeTokens: true`          |
+| `buildFinishedCookies(issue)`              | the cookies in the form that the end of a flow takes. `undefined` when cookies are off                                                                |
+| `cookieAttrs(extra?)`                      | the attributes of the access cookie, for [a cookie of your own](https://wooks.moost.org/webapp/cookies#set). With `hostCookies` they have no `domain` |
+| `cookieName(name)`                         | `name`, with the prefix `__Host-` when [`hostCookies`](/moost/cookies#host-cookies) is on. For a cookie of a sign-in, such as `OAUTH_CSRF_COOKIE`     |
+| `extractToken()`                           | the token of the request, as it was sent                                                                                                              |
+| `options`                                  | the options of the guard, with all defaults                                                                                                           |
 
 Without the guard, the members for sessions, cookies and options throw a `500`. Only `cookieName()` then returns the name as it is.
 

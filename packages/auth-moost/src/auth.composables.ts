@@ -187,7 +187,8 @@ function setCookies(ctx: EventContext, cookies: SetCookies): void {
 
 /**
  * Internal: when the valid `token` came in an old cookie, puts it into the new
- * one. A handler that writes or clears the cookies later has the last word.
+ * one. A handler that writes or clears the cookies later has the last word. A
+ * WebSocket upgrade has no response to write to: a later request does it.
  */
 export function moveOldAccessCookie(
   ctx: EventContext,
@@ -196,6 +197,7 @@ export function moveOldAccessCookie(
   expiresAt: number,
 ): void {
   if (!options.enableCookie || readOldCookie(options, ctx, "cookie") !== token) return;
+  if (!useResponse(ctx)) return;
   const { cookie } = options;
   setCookies(ctx, {
     [cookie.name]: {

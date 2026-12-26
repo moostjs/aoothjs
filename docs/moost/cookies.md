@@ -86,6 +86,7 @@ authGuardInterceptor({ hostCookies: true });
 
 The cookies are now `__Host-aooth_session` and `__Host-aooth_refresh`. The short cookies of a sign-in with a provider, for another app or with a link get the prefix too. The cookies that [remember a device](./devices) stay as they are: they sign nobody in.
 
+- **It protects the cookies, not your forms.** A page on `demo.example.com` can still send a form that signs your visitor in to its own account. So also [check where a request comes from](#csrf).
 - **The session belongs to one host.** If several hosts share it with `cookie.domain`, you cannot use the prefix.
 - **The refresh cookie goes with every request**, because the path must be `/`. Keep the header `Cookie` out of your logs.
 - **It needs HTTPS**, as `Secure` does. Where you set `secure: false`, leave `hostCookies` off. The server does not start with both.
@@ -103,11 +104,12 @@ authGuardInterceptor({
 });
 ```
 
-A visitor who comes with an old cookie gets the new one in the same answer, and the old one is deleted. Nobody has to sign in again.
+A visitor who opens a guarded route with an old cookie gets the new one in the same answer, and the old one is deleted. Nobody has to sign in again. A [public route](./auth-guard) knows the visitor by the old cookie and leaves it as it is.
 
-1. **Choose the time.** Until then, a planted cookie still works on a visitor who has no new cookie yet. So keep it short: two weeks are enough for most apps. Whoever does not come back in this time signs in again.
-2. **After it**, the old cookies are not read any more. Sign-in and sign-out still delete them.
-3. **Later**, remove `domain` and set `hostCookies: true`.
+1. **Choose the time.** Until then, a planted cookie still works on a visitor who has none of the new cookies, so also after signing out. The session it starts gets the new names too and may last longer than your date. So keep the time short: two weeks are enough for most apps. Whoever does not come back in this time signs in again.
+2. **Switch all servers together.** A server without the option does not know the new cookies and answers 401.
+3. **After it**, the old cookies are not read any more. Sign-in and sign-out still delete them.
+4. **Later**, remove `domain` and set `hostCookies: true`.
 
 A date without a time means midnight UTC, at the start of that day.
 

@@ -1,5 +1,9 @@
-import { Get } from "@moostjs/event-http";
+import { createServer, get } from "node:http";
+import type { AddressInfo } from "node:net";
+
+import { Get, Upgrade } from "@moostjs/event-http";
 import { McpTool } from "@moostjs/event-mcp";
+import { key } from "@wooksjs/event-core";
 import { useResponse } from "@wooksjs/event-http";
 import { Controller, Inherit, Injectable } from "moost";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -89,6 +93,11 @@ class Pages {
   open() {
     return useAuth().getAuthContext()?.userId ?? "nobody";
   }
+  /** Holds the user of a socket: an upgrade has no response to write to. */
+  @Upgrade("chat")
+  chat(@UserId() userId: string) {
+    upgraded.push(userId);
+  }
   @Get("office")
   @AuthGuarded({ cookie: { name: "office_session" } })
   office(@UserId() userId: string) {
@@ -102,6 +111,8 @@ class Pages {
     return userId;
   }
 }
+
+const upgraded: string[] = [];
 
 const HOUR = 3_600_000;
 const soon = () => new Date(Date.now() + HOUR);
@@ -371,6 +382,44 @@ describe("hostCookies: the way over from the old names", () => {
     const { accessToken } = await app.auth.issue(app.ana);
     const res = await app.open("/me", { authorization: `Bearer ${accessToken}` });
     expect([res.body, res.setCookies]).toEqual([app.ana, []]);
+  });
+
+  it("a public page reads the old cookie and leaves it: its answer may be kept for all", async () => {
+    const app = await boot({ hostCookies: { acceptOldUntil: soon() } });
+    await app.signedInBefore(app.ana);
+    const page = await app.open("/open");
+    expect([page.body, page.setCookies]).toEqual([app.ana, []]);
+    expect((await app.open("/me")).body).toBe(app.ana);
+    expect(app.browser.names).toContain("__Host-aooth_session");
+  });
+
+  it("a WebSocket opens with an old cookie", async () => {
+    const app = await boot({ hostCookies: { acceptOldUntil: soon() } });
+    const { accessToken } = await app.auth.issue(app.ana);
+    const http = app.http.getHttpApp();
+    const keys = { reqKey: key("req"), socketKey: key("socket"), headKey: key("head") };
+    http.ws({ ...keys, handleUpgrade() {} } as never);
+    const server = createServer(http.getServerCb());
+    // The answer of a real WebSocket engine is not the matter here.
+    server.on("upgrade", async (req, socket, head) => {
+      await http.getUpgradeCb()(req, socket, head);
+      socket.destroy();
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    upgraded.length = 0;
+    await new Promise<void>((done) => {
+      const { port } = server.address() as AddressInfo;
+      const headers = {
+        connection: "Upgrade",
+        upgrade: "websocket",
+        cookie: `aooth_session=${accessToken}`,
+      };
+      get({ host: "127.0.0.1", port, path: "/chat", headers })
+        .on("error", () => {})
+        .on("close", done);
+    });
+    server.close();
+    expect(upgraded).toEqual([app.ana]);
   });
 
   it("a handler that signs in has the last word", async () => {

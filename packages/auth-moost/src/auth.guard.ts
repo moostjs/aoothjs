@@ -203,8 +203,9 @@ async function validateToken(
     return authContext;
   };
   const authContext = await check();
-  // The request of a tool call has done it.
-  if (authContext && !isToolCall(ctx)) {
+  // The request of a tool call has done it. The answer of a public route may be
+  // kept by a cache for everybody: no token goes there.
+  if (authContext && !isPublic && !isToolCall(ctx)) {
     moveOldAccessCookie(ctx, ctx.get(authOptionsKey), token, authContext.expiresAt);
   }
   // A client may hold its body back for minutes: the session at the moment the
