@@ -106,6 +106,7 @@ const navFieldsCache = new WeakMap<object, ReadonlySet<string>>();
 /** The table's navigation fields (`navFields`, else its relation names), cached per table. */
 export function navFieldsOf(table: NavSource): ReadonlySet<string> {
   return (
-    table.navFields ?? getOrCreate(navFieldsCache, schemaKey(table), () => new Set(table.relations?.keys()))
+    table.navFields ??
+    getOrCreate(navFieldsCache, schemaKey(table), () => new Set(table.relations?.keys()))
   );
 }

@@ -400,24 +400,19 @@ describe("hostCookies: the way over from the old names", () => {
     const keys = { reqKey: key("req"), socketKey: key("socket"), headKey: key("head") };
     http.ws({ ...keys, handleUpgrade() {} } as never);
     const server = createServer(http.getServerCb());
-    // The answer of a real WebSocket engine is not the matter here.
-    server.on("upgrade", async (req, socket, head) => {
-      await http.getUpgradeCb()(req, socket, head);
-      socket.destroy();
-    });
+    server.on("upgrade", http.getUpgradeCb());
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     upgraded.length = 0;
-    await new Promise<void>((done) => {
-      const { port } = server.address() as AddressInfo;
-      const headers = {
-        connection: "Upgrade",
-        upgrade: "websocket",
-        cookie: `aooth_session=${accessToken}`,
-      };
-      get({ host: "127.0.0.1", port, path: "/chat", headers })
-        .on("error", () => {})
-        .on("close", done);
-    });
+    const { port } = server.address() as AddressInfo;
+    const headers = {
+      connection: "Upgrade",
+      upgrade: "websocket",
+      cookie: `aooth_session=${accessToken}`,
+    };
+    // No engine answers the upgrade here: the handler was reached, or it was not.
+    const socket = get({ host: "127.0.0.1", port, path: "/chat", headers }).on("error", () => {});
+    await vi.waitFor(() => expect(upgraded).toHaveLength(1));
+    socket.destroy();
     server.close();
     expect(upgraded).toEqual([app.ana]);
   });

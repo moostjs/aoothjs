@@ -143,7 +143,12 @@ function encodeLevel(
       sub ? encodeLevel(sub, tree.get(name) ?? NO_TREE, ctx, seen, depth + 1) : 0,
     );
   }
-  return [idOf(vis.table && schemaKey(vis.table)), projectionKey(vis.allowed), withGrants, relations];
+  return [
+    idOf(vis.table && schemaKey(vis.table)),
+    projectionKey(vis.allowed),
+    withGrants,
+    relations,
+  ];
 }
 
 /** Inputs of one `/meta` projection (see `applyArbacMetaOverlay`). */
