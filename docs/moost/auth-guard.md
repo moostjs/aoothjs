@@ -149,7 +149,7 @@ In an app without a global guard, `@AuthGuarded()` installs it for one class or 
 
 ## WebSockets and other events {#websocket}
 
-The guard checks HTTP requests. A WebSocket starts as one, so the guard protects the route with [`@Upgrade()`](https://moost.org/wsapp/integration): without a session the connection is refused with a `401`. After that nobody asks again.
+The guard checks HTTP requests, and the calls of [tools for AI assistants](./mcp-tools). A WebSocket starts as one, so the guard protects the route with [`@Upgrade()`](https://moost.org/wsapp/integration): without a session the connection is refused with a `401`. After that nobody asks again.
 
 ```ts
 // src/chat.ts

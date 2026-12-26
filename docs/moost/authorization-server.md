@@ -141,6 +141,7 @@ It lets **any** program on the computer of a user ask for a token. `loopback` is
 - [Sign In from a CLI](./authz-cli)
 - [Sign In to Your Other Services](./authz-service-sso)
 - <span id="wiring-mcp-connectors"></span>[MCP Connectors](./authz-connectors): how an assistant finds your server and registers
+- [Tools for AI Assistants](./mcp-tools): what a connector can call, and with which checks
 - [Limit What a Connector May Do](./authz-connector-access): scopes, permissions, the list of connected apps
 - [Discovery Documents](./authz-discovery): the addresses at which connectors look for you
 - <span id="consent-gate-browser-binding"></span><span id="consent-only"></span>[Consent and Existing Sessions](./authz-consent): what the user sees, and signing in without the password again

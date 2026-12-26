@@ -86,7 +86,7 @@ The **`id` of the user** is the subject everywhere: sessions, permissions, flows
 | **Providers and other apps**                                  |                                                                          |
 | [oauth.md](references/oauth.md)                               | "Continue with Google" in a Moost app, connected accounts, company SSO   |
 | [idp.md](references/idp.md)                                   | providers, account policy, own provider, without Moost                   |
-| [authorization-server.md](references/authorization-server.md) | sign-in for other services, MCP connectors, CLIs                         |
+| [authorization-server.md](references/authorization-server.md) | sign-in for other services, MCP connectors, tools of AI assistants, CLIs |
 | [login-client.md](references/login-client.md)                 | the CLI side                                                             |
 | **Permissions**                                               |                                                                          |
 | [arbac.md](references/arbac.md)                               | roles, user provider, route checks, audit, codegen                       |

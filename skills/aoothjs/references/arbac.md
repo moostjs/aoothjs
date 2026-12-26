@@ -126,7 +126,7 @@ export class ReportsController {
 - No permission for "everybody signed in": give a common role in `extractRoles()`.
 - Each step of a flow is checked by itself: the same `@ArbacResource` and `@ArbacAction` on the flow and on every step, or `@Public()`.
 - `401` nobody signed in (`ARBAC_NOT_AUTHORIZED`), `403` no role allows it (`ARBAC_INSUFFICIENT_PRIVILEGES`), `500` roles cannot be loaded or a role has a mistake (log).
-- WebSocket messages and commands are checked too. A refused message answers `{ code: 500, message: "Internal Error" }`.
+- WebSocket messages, commands and [tools of AI assistants](authorization-server.md#tools-for-assistants) are checked too. A refused message answers `{ code: 500, message: "Internal Error" }`.
 - `@ArbacAuthorize()` installs the check for one class or method, in an app that must not have it globally.
 
 Permissions of the bundled parts:

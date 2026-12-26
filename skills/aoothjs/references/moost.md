@@ -42,6 +42,8 @@ export class ShopController {
 | `extractToken()`                                                                 | the raw token                                                                                    |
 | `writeCookies(tokens)`, `clearCookies()`, `buildLoginResponse(userId, tokens)`   | for a route of your own that calls `auth.issue()`. It must do all [checks](auth.md#rules) itself |
 
+Tools of AI assistants (`@McpTool()`): guarded like routes, see [authorization-server.md](authorization-server.md#tools-for-assistants).
+
 WebSocket: the guard checks the route with `@Upgrade()`, and nobody after that. `useAuth()` in a message is who opened the connection, also after the sign-out: call `auth.validate(useAuth().extractToken() ?? "")` for what matters. Check `Origin` in the upgrade.
 
 ## Options of the guard

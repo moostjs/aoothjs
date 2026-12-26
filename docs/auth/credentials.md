@@ -60,7 +60,7 @@ It rejects when the store cannot be reached. Answer `500` then, not `401`: the u
 | `credentialId` | A hash of this one access token. It may be logged, and nobody can sign in with it. It changes with every refresh: use `userId` or `sessionId` as the key of a limit or a log |
 | `expiresAt`    | When this access token ends                                                                                                                                                  |
 | `method`       | The label from the option `method`, `"token"` by default. It changes nothing                                                                                                 |
-| `scope`        | Only on tokens for [other apps](/moost/authz-connector-access). Nothing enforces it                                                                                          |
+| `scope`        | Only on tokens for [other apps](/moost/authz-connector-access). Nothing enforces it until [you check it](/moost/authz-connector-access#scope)                                |
 
 ::: warning The account is not checked
 `AuthCredential` does not know your users: `validate()` and `refresh()` go on working for a user you deactivated or deleted. End their sessions at that moment, and check the account in every refresh:

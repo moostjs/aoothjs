@@ -141,6 +141,7 @@ export const sidebar: Item[] = [
     page("Sign In from a CLI", "/moost/authz-cli"),
     page("Sign In to Your Other Services", "/moost/authz-service-sso"),
     page("MCP Connectors", "/moost/authz-connectors"),
+    page("Tools for AI Assistants", "/moost/mcp-tools"),
     page("Limit What a Connector May Do", "/moost/authz-connector-access"),
     page("Discovery Documents", "/moost/authz-discovery"),
     page("Consent and Existing Sessions", "/moost/authz-consent"),

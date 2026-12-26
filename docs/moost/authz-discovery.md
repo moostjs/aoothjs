@@ -68,8 +68,9 @@ When the browser goes back to the app, the address has `iss` beside `code` or `e
 
 ```ts
 // src/mcp.controller.ts
-import { buildWwwAuthenticateBearerChallenge, useAuth } from "@aooth/auth-moost";
-import { HttpError, Post } from "@moostjs/event-http";
+import { buildWwwAuthenticateBearerChallenge } from "@aooth/auth-moost";
+import { All, HttpError } from "@moostjs/event-http";
+import { MoostMcp } from "@moostjs/event-mcp";
 import { useResponse } from "@wooksjs/event-http";
 import { Controller, defineErrorInterceptor, Intercept, TInterceptorPriority } from "moost";
 import { ORIGIN } from "./connectors";
@@ -86,13 +87,17 @@ const sayWhereToSignIn = defineErrorInterceptor((error) => {
 
 @Controller()
 export class McpController {
-  @Post("mcp")
+  constructor(private mcp: MoostMcp) {}
+
+  @All("mcp")
   @Intercept(sayWhereToSignIn)
-  mcp() {
-    return { hello: useAuth().getUserId() }; // your MCP server goes here
+  handle() {
+    return this.mcp.handle();
   }
 }
 ```
+
+`MoostMcp` offers methods of your controllers: [Tools for AI Assistants](./mcp-tools). With an MCP server of another kind, call that one here.
 
 The guard refuses the request before your method runs. That is why the header is set in [an error interceptor](https://moost.org/moost/interceptor-hooks#give-all-errors-one-format), and why it needs the priority `BEFORE_ALL`. The builder makes quotes and line breaks in its values harmless.
 
@@ -153,5 +158,6 @@ Put it first in `applyGlobalInterceptors()`. "For every site" is right here: bro
 
 ## Next steps
 
+- [Tools for AI Assistants](./mcp-tools)
 - [MCP Connectors](./authz-connectors)
 - [Limit What a Connector May Do](./authz-connector-access)

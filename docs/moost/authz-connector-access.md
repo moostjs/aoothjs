@@ -43,34 +43,50 @@ It looks at the `kind` that you set in the [policy](./authz-connectors#policy). 
 
 ## Check the scope {#scope}
 
-`useAuth().getAuthContext()?.scope` is a text with spaces between the scopes. It stays the same over every refresh. Ask for it in each tool of your MCP server:
+`requireGrantedScope()` makes a check for one scope. For the [tools of an assistant](./mcp-tools), give it to the adapter. It runs before each call of a tool that names a `scope`:
 
 ```ts
-// src/connector-access.ts
-import { useAuth } from "@aooth/auth-moost";
-import { HttpError } from "@moostjs/event-http";
+import { requireGrantedScope } from "@aooth/auth-moost";
+import { MoostMcp } from "@moostjs/event-mcp";
+import { ORIGIN } from "./connectors";
 
-export function requireScope(scope: string) {
-  const token = useAuth().getAuthContext();
-  if (token?.kind === "session") return; // the person, in the browser
-  if (!token?.scope?.split(" ").includes(scope)) {
-    throw new HttpError(403, `This connection has no access to ${scope}`);
-  }
-}
+const requireScope = requireGrantedScope({
+  resourceMetadataUrl: `${ORIGIN}/.well-known/oauth-protected-resource/mcp`,
+});
+
+new MoostMcp({ name: "Shop", requireScope });
 ```
 
 ```ts
-requireScope("orders:write"); // at the start of the tool that changes an order
+@McpTool("change_order", { scope: "orders:write" })
 ```
 
-| The token                                                                                      | `scope`                                           |
-| ---------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| of a connector or a service                                                                    | what was granted: asked for, **and** in your list |
-| of a connector that asked for nothing you allow, or of a command line tool that named no scope | `""`                                              |
-| of the user in the browser, or a personal access token                                         | not there                                         |
+In a route, call it yourself, in the first line: `requireScope("orders:write")`. If all of several scopes are needed, write them into one text with spaces.
 
-- **Never read a missing scope as "all allowed"** without looking at `kind`. A [metadata column](/auth/store-database#metadata-column-options-and-the-fail-closed-rule) whose type has no field `scope` cannot keep it. The server warns once, and then `scope` is missing on the token of a connector too.
+| Who asks                                                                                 | `scope` of the token                              | The check                                  |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------ |
+| the person, signed in to your app                                                        | not there                                         | passes: this is all that the person may do |
+| a connector or a service                                                                 | what was granted: asked for, **and** in your list | passes if the scope is in it               |
+| a connector that asked for nothing you allow, or a command line tool that named no scope | `""`                                              | `403`                                      |
+| a [personal access token](/auth/api-tokens)                                              | not there                                         | `403`                                      |
+| a personal access token with `metadata: { scope: "orders:read" }` in `issue()`           | what you wrote                                    | passes if the scope is in it               |
+| nobody                                                                                   |                                                   | `401`                                      |
+
+**What the app learns.** The `403` has the code `AOOTH_SCOPE_REQUIRED` and a header, and the app then asks its user for the right:
+
+```http
+www-authenticate: Bearer error="insufficient_scope", resource_metadata="https://…", scope="orders:read orders:write"
+```
+
+The list has the missing scope **and** those that the app has already. Some apps ask for exactly this list, and would lose the others with the new token.
+
+- **The scope of a tool must be in `allowedScopes`** of the [policy](./authz-connectors#policy), and in `scopesSupported` of the [documents](./authz-discovery#the-documents). Many connectors register with exactly the scopes of the documents, and get no other later. Then the app asks, the user agrees, and the scope is still missing.
+- **No scope contains another.** `orders:write` does not allow what needs `orders:read`.
+- **Never read a missing scope as "all allowed"** in a check of your own: only `kind === "session"` has no scope by nature. A [metadata column](/auth/store-database#metadata-column-options-and-the-fail-closed-rule) whose type has no field `scope` cannot keep it. The server warns once, and then the token of a connector has no scope either. So do not name the `kind` of a connector `"session"`.
 - **A field `scope` of your own collides.** If you already pass one to `issue()`, for example a list on personal access tokens, code that reads it now also meets the text above. In the `payload` of a policy, your own value wins over the granted scope. Rename your field.
+- **A guard must run for the request**, global or on the route. Without one the check is a `500`.
+
+The scope stays the same over every refresh. `useAuth().getAuthContext()?.scope` reads it.
 
 ## Tie scopes to your roles {#roles}
 
@@ -126,8 +142,8 @@ export class CurrentUser extends AtscriptArbacUserProvider<User> {
 A request now needs both: the user may do it, **and** a role of the scope allows it. Ana still sees only her region and no margin, and with `orders:read` nothing can be changed. With an empty scope, nothing is allowed at all.
 
 - Keep `allowedScopes` in the [policy](./authz-connectors#policy). Without it an app can ask for `sales`, the name of one of your ordinary roles, and gets all that this role allows.
-- Give the route `/mcp` a permission, here `@ArbacResource("mcp")` with `@ArbacAction("use")`, and allow it to the roles of your users too. So you also decide who may connect an assistant.
-- The limit counts wherever permissions are checked. A tool that reads the database itself has to [ask first](./check-in-code).
+- Give the route `/mcp` a permission, here `@ArbacResource("mcp")` with `@ArbacAction("use")` on `McpController`, and allow it to the roles of your users too. So you also decide who may connect an assistant.
+- The limit counts wherever permissions are checked. On a tool, `@ArbacAction()` does it. A tool that reads the database itself also has to [apply the row filter](./check-in-code).
 - Keep `connectorsOnlyOnMcp`: it also closes routes that ask for no permission.
 
 [Tokens with Fewer Rights](/arbac/attenuation) explains the details.

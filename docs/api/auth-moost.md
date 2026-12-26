@@ -22,7 +22,7 @@ The package is ESM only. It also exports some types and functions of [`@aooth/au
 app.applyGlobalInterceptors(authGuardInterceptor(opts));
 ```
 
-Finds the user of each HTTP request, from the header `Authorization` or the cookie. On a protected route it answers `401` without a valid token. On a [`@Public()`](#public) route it lets everybody in, and still knows who is signed in. It never refreshes a session. For other events than HTTP it does nothing. Guide: [Require a Signed-In User](/moost/auth-guard).
+Finds the user of each HTTP request, and of each call of a [tool for AI assistants](/moost/mcp-tools#guard), from the header `Authorization` or the cookie. On a protected route it answers `401` without a valid token. On a [`@Public()`](#public) route it lets everybody in, and still knows who is signed in. It never refreshes a session. For other events it does nothing. Guide: [Require a Signed-In User](/moost/auth-guard).
 
 `opts` are the [`AuthOptions`](/moost/config#authoptions), with their defaults in the guide:
 
@@ -381,6 +381,15 @@ Override these methods in a subclass:
 ::: warning A constructor of your own must pass `users` on
 Without it, a deactivated user goes on getting tokens.
 :::
+
+### `requireGrantedScope({ resourceMetadataUrl })` {#requiregrantedscope}
+
+```ts
+const requireScope = requireGrantedScope({ resourceMetadataUrl });
+requireScope("orders:write"); // in a route, or as the option `requireScope` of `MoostMcp`
+```
+
+Returns a function that checks the scope of the current request. It lets the person pass, and a token that has the scope. Else it throws a `403 AOOTH_SCOPE_REQUIRED`, or a `401` when nobody is signed in, with the header `WWW-Authenticate`. `resourceMetadataUrl` (`RequireGrantedScopeOptions`) is the address of the [document about your server](/moost/authz-discovery). [Who passes](/moost/authz-connector-access#scope).
 
 ### Runtime and cookie {#authorize-runtime}
 

@@ -43,7 +43,7 @@ The kind limits nothing by itself. Before an action that only the person may do,
 if (session.kind !== "session") throw new Error("Sign in to do this");
 ```
 
-To give a token fewer rights than its user, see [Tokens with Fewer Rights](/arbac/attenuation).
+To give a token fewer rights than its user, see [Tokens with Fewer Rights](/arbac/attenuation). A route or a tool that [asks for a scope](/moost/authz-connector-access#scope) refuses it, unless you give it one: `metadata: { scope: "orders:read" }`.
 :::
 
 ## Kinds of tokens

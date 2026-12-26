@@ -9,7 +9,7 @@ Your app as an OAuth 2.0 / OpenID Connect server: `GET /auth/authorize` → your
 | MCP connectors that do not register                      | `DocumentClientPolicy`   | the address of a document | the same                                                 |
 | MCP connectors                                           | `DynamicClientPolicy`    | registers itself          | access token, refresh token if you turn it on            |
 
-**A scope limits nothing.** The library shows it and stores it; the token can do all that its user can do, until [your code checks it](#limit-the-tokens). Only changing the password, managing the second factor and connecting provider accounts are refused.
+**A scope limits nothing.** The library shows it and stores it; the token can do all that its user can do, until [you check it](#limit-the-tokens). Only changing the password, managing the second factor and connecting provider accounts are refused.
 
 ## Common set-up
 
@@ -152,9 +152,9 @@ import {
   buildProtectedResourceMetadata,
   buildWwwAuthenticateBearerChallenge,
   Public,
-  useAuth,
 } from "@aooth/auth-moost";
-import { Get, HttpError, Post } from "@moostjs/event-http";
+import { All, Get, HttpError } from "@moostjs/event-http";
+import { MoostMcp } from "@moostjs/event-mcp";
 import { useResponse } from "@wooksjs/event-http";
 import { Controller, defineErrorInterceptor, Intercept, TInterceptorPriority } from "moost";
 import { ORIGIN, SCOPES } from "./connectors";
@@ -197,10 +197,12 @@ const sayWhereToSignIn = defineErrorInterceptor((error) => {
 
 @Controller()
 export class McpController {
-  @Post("mcp")
+  constructor(private mcp: MoostMcp) {}
+
+  @All("mcp")
   @Intercept(sayWhereToSignIn)
-  mcp() {
-    return { hello: useAuth().getUserId() }; // your MCP server
+  handle() {
+    return this.mcp.handle(); // the tools, see below
   }
 }
 ```
@@ -208,15 +210,53 @@ export class McpController {
 - Unknown addresses below `/.well-known/` must be a `404`, not the page of the front end.
 - CORS for every site, without cookies, only for the documents, `/auth/register`, `/auth/token` and `/mcp`; never for the rest of `/auth`. Code: https://aooth.moost.org/moost/authz-discovery#cors
 
+## Tools for assistants
+
+`@moostjs/event-mcp` (https://moost.org/mcp/): a tool is a method with `@McpTool()`. Attach `new MoostMcp({ name, jsonSchema: buildJsonSchema, requireScope })` **without `path`**; the route is `McpController` above. With `path` the `401` has no header, so no assistant finds the sign-in, and permissions ask for the resource `McpEndpoint`, action `mcpEndpoint`.
+
+```ts
+import { ArbacAction, ArbacResource, useArbac } from "@aooth/arbac-moost";
+import { RateLimit, UserId } from "@aooth/auth-moost";
+import { McpInput, McpTool } from "@moostjs/event-mcp";
+import { Controller } from "moost";
+import { ChangeOrder } from "./change-order.as";
+import { OrdersService } from "./orders.service";
+
+const allowed = (resource: string, action: string) => async () =>
+  (await useArbac().evaluate({ resource, action })).allowed;
+
+@Controller()
+@ArbacResource("orders")
+export class OrderTools {
+  constructor(private orders: OrdersService) {}
+
+  // `visible` hides the tool from who may not call it; @ArbacAction still decides on the call
+  @McpTool("change_order", { scope: "orders:write", visible: allowed("orders", "update") })
+  @ArbacAction("update")
+  @RateLimit("20/1h", { key: "user" }) // counts each call
+  change(@McpInput() input: ChangeOrder, @UserId() userId: string) {
+    return this.orders.change(input, userId);
+  }
+}
+```
+
+- Order: the request (limits, guard, permission of the route), `visible`, `scope`, then guard, limits and permission of the tool. Only a refusal of the request or of the `scope` has a status (`401`, `403`, `429`); in the call the assistant reads code and message.
+- Under a global guard a tool takes the login of the request; the token is not checked twice. `@Public()` on a tool opens it only on a public route. On a public route the other tools still need a sign-in.
+- `@AuthGuarded(options)` on a tool looks for a login of its own, for this call only (not for `visible` and `scope`). Without a guard for the request `@AuthGuarded()` closes one tool, but the assistant does not learn where to sign in.
+- `rules` of `rateLimitInterceptors()` count the request, not the call again. No `RateLimit-*` headers for a call.
+
+Docs: https://aooth.moost.org/moost/mcp-tools
+
 ## Limit the tokens
 
 `useAuth().getAuthContext()` has `kind` and `scope` (text, spaces between). **Decide by `kind`; never read a missing scope as "all allowed".** `""` means nothing was granted.
 
 ```ts
-import { useAuth } from "@aooth/auth-moost";
+import { requireGrantedScope, useAuth } from "@aooth/auth-moost";
 import { HttpError } from "@moostjs/event-http";
 import { useRequest } from "@wooksjs/event-http";
 import { defineBeforeInterceptor, TInterceptorPriority } from "moost";
+import { ORIGIN } from "./connectors";
 
 // in applyGlobalInterceptors(), after authGuardInterceptor()
 export const connectorsOnlyOnMcp = defineBeforeInterceptor(() => {
@@ -226,15 +266,13 @@ export const connectorsOnlyOnMcp = defineBeforeInterceptor(() => {
   }
 }, TInterceptorPriority.AFTER_GUARD);
 
-// at the start of each tool
-export function requireScope(scope: string) {
-  const token = useAuth().getAuthContext();
-  if (token?.kind === "session") return; // the person, in the browser
-  if (!token?.scope?.split(" ").includes(scope)) {
-    throw new HttpError(403, `This connection has no access to ${scope}`);
-  }
-}
+// option of MoostMcp for tools with a `scope`; in a route: requireScope("orders:write")
+export const requireScope = requireGrantedScope({
+  resourceMetadataUrl: `${ORIGIN}/.well-known/oauth-protected-resource/mcp`,
+});
 ```
+
+`requireGrantedScope()`: only the person's own session (`kind === "session"`, no scope) passes without the scope. A connector that was granted nothing (`""`), and a personal access token without `metadata: { scope: "…" }` in `issue()`, get `403 AOOTH_SCOPE_REQUIRED` with a `WWW-Authenticate` header: it names the missing scope and those the token has, so that no right gets lost. Nobody signed in: `401` with the header. Needs a guard for the request, else `500`. Each scope of a tool must be in `allowedScopes` and in `scopesSupported` of the documents: connectors register with these, and get no other later. No scope contains another.
 
 With permissions: one role for each scope, and `getAttenuation()` in the user provider returns `{ roles: scopes, allowUnheldRoles: true }` for this `kind` ([scopes.md](scopes.md#tokens-with-fewer-rights)).
 

@@ -208,5 +208,6 @@ Refuse an app with an `AuthorizeError` from `@aooth/auth/authz`. In `authenticat
 ## Next steps
 
 - [Discovery Documents](./authz-discovery)
+- [Tools for AI Assistants](./mcp-tools)
 - [Limit What a Connector May Do](./authz-connector-access)
 - [Stores and Refresh Tokens](./authz-tokens)

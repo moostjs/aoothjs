@@ -24,14 +24,15 @@ An error has a `code` that never changes, and a `message` that may be [translate
 
 ## Who are you? {#auth}
 
-| Status | Code                       | When                                                                                                                                                              |
-| ------ | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `401`  | `AOOTH_AUTH_REQUIRED`      | a protected route without a token                                                                                                                                 |
-| `401`  | `AOOTH_CREDENTIAL_INVALID` | the token is wrong, has expired or was ended. Refresh, then try once more                                                                                         |
-| `401`  | `AOOTH_NOT_AUTHENTICATED`  | the code needs a user, and nobody is signed in                                                                                                                    |
-| `401`  | `MISSING_REFRESH_TOKEN`    | `/auth/refresh` without a refresh token                                                                                                                           |
-| `401`  | `INVALID_REFRESH_TOKEN`    | the refresh token is unknown, has expired or was used before. Go to the login page                                                                                |
-| `403`  | `AOOTH_SESSION_REQUIRED`   | only the person in the browser may do this: change the password, manage the second factor, connect a provider account. A token of a script or another app may not |
+| Status | Code                             | When                                                                                                                                                              |
+| ------ | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401`  | `AOOTH_AUTH_REQUIRED`            | a protected route without a token                                                                                                                                 |
+| `401`  | `AOOTH_CREDENTIAL_INVALID`       | the token is wrong, has expired or was ended. Refresh, then try once more                                                                                         |
+| `401`  | `AOOTH_NOT_AUTHENTICATED`        | the code needs a user, and nobody is signed in                                                                                                                    |
+| `401`  | `MISSING_REFRESH_TOKEN`          | `/auth/refresh` without a refresh token                                                                                                                           |
+| `401`  | `INVALID_REFRESH_TOKEN`          | the refresh token is unknown, has expired or was used before. Go to the login page                                                                                |
+| `403`  | `AOOTH_SESSION_REQUIRED`         | only the person in the browser may do this: change the password, manage the second factor, connect a provider account. A token of a script or another app may not |
+| `403`  | `AOOTH_SCOPE_REQUIRED` `{scope}` | the token of an app does not have [this scope](./authz-connector-access#scope)                                                                                    |
 
 `createAuthedFetch()` [does the refresh](/auth/client) for you.
 

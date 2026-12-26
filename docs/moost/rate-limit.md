@@ -110,6 +110,8 @@ So neither a limit on your subclass of `AuthController` nor the `rules` change t
 
 `@RateLimit(false)` on a class frees only the methods without a limit of their own.
 
+`@RateLimit` also works on [tools for AI assistants](./mcp-tools#limits).
+
 ## Options of the interceptors {#options}
 
 | Option        | Default                                 | Meaning                                                                   |
