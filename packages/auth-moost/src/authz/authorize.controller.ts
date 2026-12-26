@@ -517,7 +517,7 @@ export class AuthorizeController {
     }
 
     // They ended while the tokens were made, or the code came twice: nobody gets these.
-    if ((await this.auth.reservedSession(reservation)) === undefined) {
+    if (!(await this.auth.redeemReservation(reservation))) {
       await this.auth.revokeSession(row.userId, sessionId);
       return this.invalidGrant(new AuthError("INVALID_TOKEN"));
     }

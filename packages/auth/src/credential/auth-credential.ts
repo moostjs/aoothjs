@@ -675,8 +675,8 @@ export class AuthCredential<TPayload extends object = object> {
 
   /**
    * The `sessionId` to {@link issue} a reserved session with; `undefined` once
-   * the reservation has ended or expired. Ask again AFTER `issue()`, and hand
-   * the tokens out only if it still stands: a revocation that ran meanwhile may
+   * the reservation has ended or expired. After `issue()` hand the tokens out only
+   * if {@link redeemReservation} says so: a revocation that ran meanwhile may
    * not have seen them. The row stays until it expires, never deleted by
    * `issue()`: a revocation that lists the user's rows right then has to find
    * it, and so to look again (see {@link sweepUntilEmpty}).
@@ -687,6 +687,23 @@ export class AuthCredential<TPayload extends object = object> {
       return undefined;
     }
     return this.sessionKeyOf({ ...found.state, token: found.key });
+  }
+
+  /**
+   * Call it AFTER `issue()`, in the same transaction if there is one: `true` when
+   * the reservation still stood, `false` when it has ended, and then nobody may
+   * get the tokens. It answers `true` once. A write that has to find the row, not
+   * a read: inside a transaction a read can miss that a revocation deletes it
+   * right now, while the revocation cannot see tokens that are not committed.
+   * With the write one of them waits for the other.
+   */
+  async redeemReservation(reservation: string): Promise<boolean> {
+    const found = await this.find(reservation);
+    const now = this.clock.now();
+    if (found?.state.kind !== RESERVED || found.state.expiresAt <= now) return false;
+    // A store without the conditional write has the read alone.
+    if (!this.store.markRotated) return true;
+    return await this.store.markRotated(found.key, { ...found.state, rotatedAt: now });
   }
 
   /**

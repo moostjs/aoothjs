@@ -56,6 +56,23 @@ describe.each(stores)("a reserved session (%s store)", (_, create) => {
     expect(await auth.reservedSession(reservation)).toBeUndefined();
   });
 
+  it("can be redeemed until it ends", async () => {
+    const { auth, clock } = setup();
+    const [first, second, third] = [
+      await auth.reserveSession("alice", 60_000),
+      await auth.reserveSession("alice", 60_000),
+      await auth.reserveSession("bob", 60_000),
+    ];
+    expect(await auth.redeemReservation(first)).toBe(true);
+    clock.advance(1);
+    await auth.revokeAllForUser("alice");
+    expect(await auth.redeemReservation(first)).toBe(false);
+    expect(await auth.redeemReservation(second)).toBe(false);
+    expect(await auth.redeemReservation((await auth.issue("bob")).accessToken)).toBe(false);
+    clock.advance(60_000);
+    expect(await auth.redeemReservation(third)).toBe(false);
+  });
+
   it("is no token, and no token is a reservation", async () => {
     const { auth } = setup();
     const reservation = await auth.reserveSession("alice", 60_000);
@@ -110,6 +127,25 @@ describe.each(stores.slice(0, 3))("a reserved session beside others (%s store)",
     expect(await auth.validate(accessToken)).toBeNull();
     expect(await auth.reservedSession(reservation)).toBeUndefined();
     expect(await auth.validate(other.accessToken)).not.toBeNull();
+  });
+
+  // WHY: in a transaction of the app, a read can still show a row that somebody else has
+  // deleted meanwhile, and nobody sees the tokens before it commits. A write to the row
+  // makes one side wait for the other.
+  it("is redeemed by a write that has to find it, once", async () => {
+    const clock = fakeClock();
+    const store = create(clock);
+    const auth = new AuthCredential({ store, clock });
+    const once = await auth.reserveSession("alice", 60_000);
+    expect(await auth.redeemReservation(once)).toBe(true);
+    expect(await auth.redeemReservation(once)).toBe(false);
+
+    const reservation = await auth.reserveSession("alice", 60_000);
+    const stale = new Map((await store.listForUser!("alice")).map((row) => [row.token, row]));
+    vi.spyOn(store, "retrieve").mockImplementation(async (key) => stale.get(key) ?? null);
+    await store.revokeAllForUser("alice");
+    expect(await auth.reservedSession(reservation)).toBeDefined(); // what the read shows
+    expect(await auth.redeemReservation(reservation)).toBe(false);
   });
 
   // WHY: the revocation may list the user's rows before the tokens are written, and delete them
