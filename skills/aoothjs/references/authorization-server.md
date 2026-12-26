@@ -244,7 +244,7 @@ export class OrderTools {
 - Under a global guard a tool takes the login of the request; the token is not checked twice. `@Public()` on a tool opens it only on a public route. On a public route the other tools still need a sign-in.
 - `@AuthGuarded(options)` on a tool looks for a login of its own, for this call only (not for `visible` and `scope`). Without a guard for the request `@AuthGuarded()` closes one tool, but the assistant does not learn where to sign in.
 - **A tool without `scope` is open to every connector**, with all rights of its user.
-- Requests from web pages (`Origin`) get a `403`, unless the option `allowedOrigins` of `MoostMcp` names them.
+- Requests from web pages (`Origin`) get a `403`, unless the option `allowedOrigins` of `MoostMcp` names them. `"*"` allows all: only for a route with `enableCookie: false`.
 - `rules` of `rateLimitInterceptors()` count the request, not the call again. No `RateLimit-*` headers for a call.
 
 Docs: https://aooth.moost.org/moost/mcp-tools
