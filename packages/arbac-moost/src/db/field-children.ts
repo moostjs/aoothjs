@@ -1,10 +1,10 @@
 import type { TProjectionChildren } from "@aooth/arbac";
 
-import { getOrCreate, hasSelfOrAncestor, navFieldsOf } from "./helpers";
+import { getOrCreate, hasSelfOrAncestor, navFieldsOf, schemaKey } from "./helpers";
 import type { VisibilityTableSource } from "./visibility";
 
 // Per table: parent path → direct child paths, from its flattened schema.
-const fieldChildrenCache = new WeakMap<VisibilityTableSource, TProjectionChildren>();
+const fieldChildrenCache = new WeakMap<object, TProjectionChildren>();
 const NONE: ReadonlySet<string> = new Set();
 
 /**
@@ -18,7 +18,7 @@ export function fieldChildrenOf(
 ): TProjectionChildren | undefined {
   const flatMap = table?.flatMap;
   if (!flatMap) return undefined;
-  return getOrCreate(fieldChildrenCache, table, () => {
+  return getOrCreate(fieldChildrenCache, schemaKey(table), () => {
     const nav = navFieldsOf(table);
     const json = table.jsonParents ?? NONE;
     const byParent = new Map<string, string[]>();

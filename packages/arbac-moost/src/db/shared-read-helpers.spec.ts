@@ -480,7 +480,12 @@ describe("applyArbacProjection — $select ∩ scope projection", () => {
   it("only relations named, no identifiers to fall back to: never the universe", () => {
     const rel: ArbacDbScope[] = [{ projection: { owner: 1 } }];
     expect(applyArbacProjection(undefined, rel, table)).toEqual({ id: 1 });
-    const keyless = { ...table, primaryKeys: [], preferredId: [] };
+    const keyless = {
+      ...table,
+      flatMap: new Map(table.flatMap),
+      primaryKeys: [],
+      preferredId: [],
+    };
     // Not executable (a relation cannot be selected) — the read fails closed.
     expect(applyArbacProjection(undefined, rel, keyless)).toEqual({ owner: 1 });
   });

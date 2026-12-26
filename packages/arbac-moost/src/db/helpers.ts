@@ -87,7 +87,16 @@ export function isScalar(v: unknown): boolean {
   return typeof v !== "object" || (!Array.isArray(v) && !isPlainObject(v));
 }
 
+/**
+ * What caches per table are keyed by. A table bound to the owner of its rows
+ * (`table.of(owner)`) is a new object for every request, over the same schema.
+ */
+export function schemaKey(table: { flatMap?: object }): object {
+  return table.flatMap ?? table;
+}
+
 interface NavSource {
+  flatMap?: object;
   navFields?: ReadonlySet<string>;
   relations?: ReadonlyMap<string, unknown>;
 }
@@ -97,6 +106,6 @@ const navFieldsCache = new WeakMap<object, ReadonlySet<string>>();
 /** The table's navigation fields (`navFields`, else its relation names), cached per table. */
 export function navFieldsOf(table: NavSource): ReadonlySet<string> {
   return (
-    table.navFields ?? getOrCreate(navFieldsCache, table, () => new Set(table.relations?.keys()))
+    table.navFields ?? getOrCreate(navFieldsCache, schemaKey(table), () => new Set(table.relations?.keys()))
   );
 }

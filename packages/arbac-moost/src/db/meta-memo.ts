@@ -1,6 +1,7 @@
 import type { TMetaResponse } from "@atscript/db";
 import { stableMeta } from "@atscript/moost-db";
 
+import { schemaKey } from "./helpers";
 import { isBuiltVisibility } from "./visibility";
 import type { MetaVisibility } from "./visibility";
 
@@ -142,7 +143,7 @@ function encodeLevel(
       sub ? encodeLevel(sub, tree.get(name) ?? NO_TREE, ctx, seen, depth + 1) : 0,
     );
   }
-  return [idOf(vis.table), projectionKey(vis.allowed), withGrants, relations];
+  return [idOf(vis.table && schemaKey(vis.table)), projectionKey(vis.allowed), withGrants, relations];
 }
 
 /** Inputs of one `/meta` projection (see `applyArbacMetaOverlay`). */

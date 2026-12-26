@@ -9,7 +9,7 @@ import { findAncestorInSet, writableIn, writableViewReadOnlyFields } from "@atsc
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 
 import type { ArbacDbScope } from "./as-arbac-db-controller";
-import { getOrCreate, hasSelfOrAncestor } from "./helpers";
+import { getOrCreate, hasSelfOrAncestor, schemaKey } from "./helpers";
 
 /**
  * The slice of an atscript-db readable (table / view) the visibility walk
@@ -299,15 +299,15 @@ export function visibleRelation(name: string, vis: MetaVisibility): MetaVisibili
 
 const NO_NAMES: ReadonlySet<string> = new Set();
 
-// Identifiers per table object (model-derived, stable for its lifetime).
-const identifierSetCache = new WeakMap<VisibilityTableSource, ReadonlySet<string>>();
+// Identifiers per table (model-derived, stable for its lifetime).
+const identifierSetCache = new WeakMap<object, ReadonlySet<string>>();
 
 /** PK + `preferredId` of a table — the identifiers reads always return. */
 export function identifierSet(table: VisibilityTableSource | undefined): ReadonlySet<string> {
   if (!table) return NO_NAMES;
   return getOrCreate(
     identifierSetCache,
-    table,
+    schemaKey(table),
     () => new Set([...table.primaryKeys, ...table.preferredId]),
   );
 }
@@ -361,11 +361,11 @@ const NO_POLICY: TablePolicy = {
   unwritableIn: { insert: NO_NAMES, update: NO_NAMES },
   relations: undefined,
 };
-const tablePolicyCache = new WeakMap<VisibilityTableSource, TablePolicy>();
+const tablePolicyCache = new WeakMap<object, TablePolicy>();
 
 export function tablePolicy(table: VisibilityTableSource | undefined): TablePolicy {
   if (!table) return NO_POLICY;
-  return getOrCreate(tablePolicyCache, table, () => {
+  return getOrCreate(tablePolicyCache, schemaKey(table), () => {
     const derived = new Map<string, readonly string[]>();
     for (const fd of table.fieldDescriptors ?? []) {
       if (fd.derived?.sourcePath) derived.set(fd.path, [fd.derived.sourcePath]);

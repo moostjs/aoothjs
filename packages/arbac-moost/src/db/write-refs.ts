@@ -38,10 +38,15 @@ export interface RefTableSource {
   readonly type?: object;
   /** The FK a TO relation is backed by (atscript-db's `readable.foreignKeyOf`). */
   foreignKeyOf?(relationName: string): RefForeignKey | undefined;
+  /** The table of a type with the rows this one leads to: of the same owner, or of all. */
+  _tableOf?(type: object): object | undefined;
 }
 
 /** The target-table surface the check counts on. */
 interface RefCountTable {
+  readonly type?: object;
+  /** Set on a table whose rows have an owner (`@db.table.ownedBy`). */
+  readonly ownership?: object;
   count(query: { filter: TScopeFilter; controls: Record<string, never> }): Promise<number>;
 }
 
@@ -196,6 +201,19 @@ async function countInScope(
   return table.count({ filter: scope ? { $and: [ids, scope] } : ids, controls: {} });
 }
 
+/**
+ * What the references of a write to `written` are counted on. The controller
+ * of the target table has no owner of its own in this request, so its table
+ * gives no rows of an owner: they are the ones `written` leads to.
+ */
+function countTableOf(target: unknown, written: RefTableSource): RefCountTable | undefined {
+  const table = target as Partial<RefCountTable> | undefined;
+  const rows = (table?.ownership && table.type && written._tableOf?.(table.type)) || table;
+  return typeof (rows as Partial<RefCountTable>)?.count === "function"
+    ? (rows as RefCountTable)
+    : undefined;
+}
+
 interface TargetRefs {
   fk: RefForeignKey;
   tuples: unknown[][];
@@ -207,10 +225,14 @@ interface TargetRefs {
  * (or two FKs naming one row through different keys) each FK is re-counted
  * exactly. Returns the offending FK.
  */
-async function unreadableRef(type: object, refs: TargetRefs[]): Promise<RefForeignKey | undefined> {
+async function unreadableRef(
+  type: object,
+  refs: TargetRefs[],
+  written: RefTableSource,
+): Promise<RefForeignKey | undefined> {
   const target = await evaluateTypeRead(type);
-  const table = target?.table as RefCountTable | undefined;
-  if (!target || typeof table?.count !== "function") return refs[0].fk;
+  const table = countTableOf(target?.table, written);
+  if (!target || !table) return refs[0].fk;
   const scope = effectiveScope(target.scopes).filter;
   if (refs.length > 1) {
     const keys = new Set<string>();
@@ -233,7 +255,10 @@ interface SetRefs {
 }
 
 /** The first FK of `set` with a reference the caller cannot read — one check per target type. */
-async function firstUnreadable(set: readonly SetRefs[]): Promise<RefForeignKey | undefined> {
+async function firstUnreadable(
+  set: readonly SetRefs[],
+  written: RefTableSource,
+): Promise<RefForeignKey | undefined> {
   const byType = new Map<object, TargetRefs[]>();
   for (const { fk, rows } of set) {
     if (rows.size === 0) continue;
@@ -243,7 +268,7 @@ async function firstUnreadable(set: readonly SetRefs[]): Promise<RefForeignKey |
     getOrCreate(byType, type, () => []).push({ fk, tuples: [...tuples.values()] });
   }
   for (const [type, refs] of byType) {
-    const fk = await unreadableRef(type, refs);
+    const fk = await unreadableRef(type, refs, written);
     if (fk) return fk;
   }
   return undefined;
@@ -263,8 +288,8 @@ async function withoutKeptRefs(
   table: RefTableSource,
 ): Promise<readonly SetRefs[]> {
   const own = table.type && (await evaluateTypeRead(table.type));
-  const ownTable = own?.table as Partial<RefCountTable> | undefined;
-  if (!own || typeof ownTable?.count !== "function") return set;
+  const ownTable = countTableOf(own?.table, table);
+  if (!own || !ownTable) return set;
   const ids = new Map<string, TScopeFilter>();
   for (let i = 0; i < ctx.rows.length; i++) {
     const id = ctx.filterFor(i);
@@ -273,7 +298,7 @@ async function withoutKeptRefs(
   }
   const all = { $or: [...ids.values()] };
   const scope = effectiveScope(own.scopes).filter;
-  if ((await countInScope(ownTable as RefCountTable, all, scope)) !== ids.size) return set;
+  if ((await countInScope(ownTable, all, scope)) !== ids.size) return set;
   const visibility = buildScopeVisibility(own.scopes, own.table);
   const pre = await ctx.currentAll();
   // A key set by a nested object is not kept: that object writes the related row.
@@ -319,9 +344,9 @@ export async function assertRefsInScope(
     }
     return { fk, rows };
   });
-  let refused = await firstUnreadable(set);
+  let refused = await firstUnreadable(set, table);
   if (refused && hasPreImage(ctx.action)) {
-    refused = await firstUnreadable(await withoutKeptRefs(ctx, set, table));
+    refused = await firstUnreadable(await withoutKeptRefs(ctx, set, table), table);
   }
   if (refused) throw outOfScope(refused);
 }

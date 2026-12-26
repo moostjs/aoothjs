@@ -15,7 +15,7 @@ import { getConstructor, getMoostMate } from "moost";
 import { arbacIdsFromMeta, currentMoostArbac, requireControllerContext } from "../arbac.evaluate";
 import type { TArbacMeta } from "../arbac.mate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
-import { getOrCreate, hasSelfOrAncestor, navFieldsOf } from "./helpers";
+import { getOrCreate, hasSelfOrAncestor, navFieldsOf, schemaKey } from "./helpers";
 import { memoMetaProjection, metaDecisionKey } from "./meta-memo";
 import type { MetaRecordContext } from "./meta-memo";
 import {
@@ -1432,12 +1432,12 @@ async function resolveRefTargets(
 }
 
 // Per table: the annotated types its own (non-nav) fields `ref` into or bind value help to.
-const refTypesCache = new WeakMap<VisibilityTableSource, ReadonlySet<object>>();
+const refTypesCache = new WeakMap<object, ReadonlySet<object>>();
 
 function foreignRefTypes(table: VisibilityTableSource): ReadonlySet<object> {
   const flatMap = table.flatMap;
   if (!flatMap) return NO_TYPES;
-  return getOrCreate(refTypesCache, table, () => {
+  return getOrCreate(refTypesCache, schemaKey(table), () => {
     const nav = navFieldsOf(table);
     const out = new Set<object>();
     for (const [path, entry] of flatMap) {

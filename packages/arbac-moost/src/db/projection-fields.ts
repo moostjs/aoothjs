@@ -4,12 +4,12 @@ import { useLogger } from "moost";
 
 import { asServerError } from "../arbac.evaluate";
 import type { ArbacDbScope } from "./as-arbac-db-controller";
-import { getOrCreate, navFieldsOf } from "./helpers";
+import { getOrCreate, navFieldsOf, schemaKey } from "./helpers";
 import { identifierSet } from "./visibility";
 import type { VisibilityTableSource } from "./visibility";
 
 /** Per table: the projection names already warned about. */
-const warned = new WeakMap<VisibilityTableSource, Set<string>>();
+const warned = new WeakMap<object, Set<string>>();
 
 /**
  * Check the names in the `projection` of the scopes of a grant (and of their
@@ -36,7 +36,7 @@ export function checkProjectionFields(
       const relation = excludes ? findAncestorInSet(field, navFieldsOf(table)) : undefined;
       if (relation !== undefined) refuseExclusion(field, relation, table, resource, action);
       if (hasFieldPath(table, field)) continue;
-      const names = getOrCreate(warned, table, () => new Set());
+      const names = getOrCreate(warned, schemaKey(table), () => new Set());
       if (names.has(field)) continue;
       names.add(field);
       const name = (table as { tableName?: string }).tableName ?? "the value-help source";
