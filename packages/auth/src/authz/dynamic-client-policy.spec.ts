@@ -51,6 +51,7 @@ describe("DynamicClientPolicy", () => {
     expect(r.accessToken).toBe(true);
     expect(r.idToken).toBeUndefined(); // NO id_token for dynamic clients (v1)
     expect(r.clientName).toBe("Test Connector");
+    expect(r.requireResource).toBe(true); // it must name its server (RFC 8707)
   });
 
   it("https redirect: exact match only — path or host drift is rejected", async () => {

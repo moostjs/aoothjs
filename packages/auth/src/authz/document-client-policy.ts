@@ -33,6 +33,11 @@ export interface DocumentClientPolicyOptions {
    * library, see `DynamicClientPolicyOptions.allowedScopes`.
    */
   allowedScopes?: string[];
+  /**
+   * Refuse a client that does not name the server it wants a token for. Default
+   * `true`, see `DynamicClientPolicyOptions.requireResource`.
+   */
+  requireResource?: boolean;
 }
 
 /** A document is used again for this long, then fetched anew. */

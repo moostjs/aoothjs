@@ -60,8 +60,12 @@ describe("DocumentClientPolicy", () => {
       accessToken: true,
       scope: "read",
       tokenPolicy,
+      requireResource: true,
     });
     expect(fetched.mock.calls).toEqual([[ID]]);
+    expect(await resolve(policyOf({ requireResource: false }))).toMatchObject({
+      requireResource: false,
+    });
   });
 
   it("has the defaults of a registered connector, and no refresh token without its grant type", async () => {

@@ -132,12 +132,12 @@ With refresh tokens, keep the `ttl` of the access token short: it is the time th
 
 Until the policy has accepted the app and its address, `/auth/authorize` answers `400` with a short text, and does not say what was wrong. After that, errors go back to the app, in the address, with `state` and [`iss`](./authz-discovery#iss):
 
-| `error`                     | When                                                |
-| --------------------------- | --------------------------------------------------- |
-| `invalid_request`           | no `response_type`, or no PKCE with `S256`          |
-| `unsupported_response_type` | a `response_type` other than `code`                 |
-| `invalid_target`            | `resource` is [not yours](#resource), or came twice |
-| `access_denied`             | the user clicked "Deny"                             |
+| `error`                     | When                                                         |
+| --------------------------- | ------------------------------------------------------------ |
+| `invalid_request`           | no `response_type`, or no PKCE with `S256`                   |
+| `unsupported_response_type` | a `response_type` other than `code`                          |
+| `invalid_target`            | `resource` is [not yours](#resource), missing, or came twice |
+| `access_denied`             | the user clicked "Deny"                                      |
 
 `/auth/token` answers `{ "error": "…" }`, as OAuth wants it, without the [codes](./error-codes) of your other routes:
 
@@ -156,17 +156,22 @@ An app throws its tokens away on `invalid_grant` and `invalid_client`. So a data
 
 Connectors name the MCP server that they want a token for. **Aooth gives a token only for a server of yours.** Else a stranger could set up an MCP server that names your app as its sign-in: the user sees your real consent screen, and the connector then hands your token to the stranger.
 
-| `resource`                                                             | Answer                                   |
-| ---------------------------------------------------------------------- | ---------------------------------------- |
-| missing or empty                                                       | a token: older connectors do not send it |
-| the origin of your `getIssuer()`, with any path                        | a token                                  |
-| an address from `ownResources()`, or below it                          | a token                                  |
-| any other server, another port, `http` instead of `https`              | `invalid_target`                         |
-| twice, longer than 2,000 characters, or not a plain address (below)    | `invalid_target`                         |
-| at `/auth/token`, for a code: not the text from `/auth/authorize`      | `invalid_target`                         |
-| any, while the server knows neither `getIssuer()` nor `ownResources()` | `invalid_target`                         |
+| `resource`                                                             | Answer                                |
+| ---------------------------------------------------------------------- | ------------------------------------- |
+| missing or empty, from a connector                                     | `invalid_target` at `/auth/authorize` |
+| missing or empty, from a command line tool or a service of yours       | a token                               |
+| the origin of your `getIssuer()`, with any path                        | a token                               |
+| an address from `ownResources()`, or below it                          | a token                               |
+| any other server, another port, `http` instead of `https`              | `invalid_target`                      |
+| twice, longer than 2,000 characters, or not a plain address (below)    | `invalid_target`                      |
+| at `/auth/token`, for a code: not the text from `/auth/authorize`      | `invalid_target`                      |
+| any, while the server knows neither `getIssuer()` nor `ownResources()` | `invalid_target`                      |
 
-The rule is the same at `/auth/authorize` and for both grants of `/auth/token`. A refused refresh does not use up the refresh token. A plain address has no user name, no `#`, no backslash or space, only ASCII, and no `//`, `..`, `%2F`, `%5C` or `%2E` in its path: other programs could read those as another server. Your server logs each refused address, with the method to override.
+A connector is an app that has registered itself, or that a [document](./authz-connectors#documents) describes. It must name the server, because a stranger's server can hide its address from the connector. To let in old connectors that never send `resource`, set [`requireResource: false`](./authz-connectors#policy).
+
+This stops a server that only hides its address. Against one that also gives the connector a changed address of your sign-in, no server can help: the connector has to compare [`iss`](./authz-discovery#iss).
+
+The other rules are the same at `/auth/authorize` and for both grants of `/auth/token`. But at `/auth/token`, a missing `resource` is no error. A refused refresh does not use up the refresh token. A plain address has no user name, no `#`, no backslash or space, only ASCII, and no `//`, `..`, `%2F`, `%5C` or `%2E` in its path: other programs could read those as another server. Your server logs each refused address, with the method to override.
 
 ### Your API has another address {#own-resources}
 

@@ -13,6 +13,7 @@ export type SelfDescribedClient = Pick<
 export interface SelfDescribedClientGrant {
   tokenPolicy?: TokenPolicy;
   allowedScopes?: string[];
+  requireResource?: boolean;
 }
 
 const DEFAULT_TOKEN_POLICY: TokenPolicy = {
@@ -41,6 +42,7 @@ export function resolveSelfDescribedClient(
     redirectUri: args.redirectUri,
     accessToken: true,
     tokenPolicy,
+    requireResource: grant.requireResource ?? true,
     ...(client.clientName !== undefined && { clientName: client.clientName }),
     ...(scope !== undefined && { scope }),
   };

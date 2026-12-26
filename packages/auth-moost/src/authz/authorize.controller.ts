@@ -14,6 +14,7 @@ import {
   NoopOidcClaimsResolver,
   type OidcClaimsResolver,
   type PendingAuthorizationStore,
+  type ResolvedClient,
 } from "@aooth/auth/authz";
 import { pkceChallengeFor } from "@aooth/idp";
 import { UserService } from "@aooth/user";
@@ -303,7 +304,8 @@ export class AuthorizeController {
     // several, so they are counted on the raw params.
     if (
       useUrlParams(current()).params().getAll("resource").length > 1 ||
-      this.refusesResource(resource)
+      this.refusesResource(resource) ||
+      this.missesResource(resource, resolved)
     ) {
       return this.redirectError(resolved.redirectUri, "invalid_target", state);
     }
@@ -612,6 +614,19 @@ export class AuthorizeController {
         (own.length > 0
           ? `it is not below ${own.join(", ")}. If it is yours, add it in \`ownResources()\` of the AuthorizeController.`
           : "no address is known to be yours. Override `getIssuer()` of the AuthorizeController, or `ownResources()`."),
+    );
+    return true;
+  }
+
+  /**
+   * Whether a client that must name its server (`ResolvedClient.requireResource`)
+   * did not: a foreign server can hide its address from the client, and would
+   * get a token that works here.
+   */
+  private missesResource(resource: string | undefined, client: ResolvedClient): boolean {
+    if (resource || !client.requireResource) return false;
+    useLogger("aooth:auth", current()).warn(
+      `Refused a sign-in for the client ${JSON.stringify(client.clientId?.slice(0, 200))}: it did not say which server it wants a token for (\`resource\`). A client reads that from \`/.well-known/oauth-protected-resource\` of your server. \`requireResource: false\` of its client policy lets it in, and with it a foreign server that hides its address.`,
     );
     return true;
   }

@@ -22,7 +22,7 @@
  *
  * Negatives pin the symmetric client binding (a dynamic code without its
  * client_id is 401) and the RFC 8707 checks (the resource of a foreign server,
- * and a mismatched one between the legs, are invalid_target).
+ * a missing one, and a mismatched one between the legs, are invalid_target).
  */
 import { createHash, randomBytes } from "node:crypto";
 
@@ -276,16 +276,18 @@ test("AUTHZ-DCR-02: symmetry + resource negatives — missing client_id is 401; 
   expect(missingClient.status()).toBe(401);
   expect(((await missingClient.json()) as { error: string }).error).toBe("invalid_client");
 
-  // A connector of a FOREIGN server that names this app as its sign-in: refused
-  // before the user is asked.
-  await page.goto(
-    `${origin}/auth/authorize?response_type=code&client_id=${clientId}` +
-      `&redirect_uri=${encodeURIComponent(connector.redirectUri)}` +
-      `&code_challenge=chal&code_challenge_method=S256` +
-      `&resource=${encodeURIComponent("https://evil.example/mcp")}`,
-  );
-  await page.waitForURL(/\/__test\/oidc-callback\?/u);
-  expect(new URL(page.url()).searchParams.get("error")).toBe("invalid_target");
+  // A connector of a FOREIGN server that names this app as its sign-in, or that
+  // does not say which server it is for: refused before the user is asked.
+  for (const resource of [`&resource=${encodeURIComponent("https://evil.example/mcp")}`, ""]) {
+    const state = resource ? "foreign" : "missing";
+    await page.goto(
+      `${origin}/auth/authorize?response_type=code&client_id=${clientId}` +
+        `&redirect_uri=${encodeURIComponent(connector.redirectUri)}&state=${state}` +
+        `&code_challenge=chal&code_challenge_method=S256${resource}`,
+    );
+    await page.waitForURL(new RegExp(`/__test/oidc-callback\\?.*state=${state}`, "u"));
+    expect(new URL(page.url()).searchParams.get("error")).toBe("invalid_target");
+  }
 
   // RFC 8707: the token-leg resource must match the recorded one.
   const second = await mintCodeViaBrowser(page, origin, connector);

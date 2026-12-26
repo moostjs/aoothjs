@@ -65,12 +65,13 @@ A secret without `type: "confidential"`, and the other way round, throws `INVALI
 new DynamicClientPolicy(opts: DynamicClientPolicyOptions);
 ```
 
-| Option          | Default                                                                                                                                                                          |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `store`         | required, a [`DynamicClientStore`](#stores)                                                                                                                                      |
-| `tokenPolicy`   | `{ kind: "dynamic-session", ttl: 30 days }`, without a refresh token. Its `refresh` counts only for an app that has registered the grant type `refresh_token`, or no grant types |
-| `allowedScopes` | what the app has registered, or all if it has registered none. It writes that itself, so set your own list                                                                       |
-| `clock`         | the time of the computer                                                                                                                                                         |
+| Option            | Default                                                                                                                                                                          |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `store`           | required, a [`DynamicClientStore`](#stores)                                                                                                                                      |
+| `tokenPolicy`     | `{ kind: "dynamic-session", ttl: 30 days }`, without a refresh token. Its `refresh` counts only for an app that has registered the grant type `refresh_token`, or no grant types |
+| `allowedScopes`   | what the app has registered, or all if it has registered none. It writes that itself, so set your own list                                                                       |
+| `requireResource` | `true`: an app that does not send [`resource`](/moost/authz-tokens#resource) is refused                                                                                          |
+| `clock`           | the time of the computer                                                                                                                                                         |
 
 It gives access tokens only, never an identity token.
 
@@ -82,10 +83,11 @@ interface DocumentClientPolicyOptions {
   hosts: string[];
   tokenPolicy?: TokenPolicy;
   allowedScopes?: string[];
+  requireResource?: boolean;
 }
 ```
 
-Reads who the client is from the document at its `client_id`, for the listed `hosts` only. [What it checks, and what happens when the document changes](/moost/authz-connectors#documents). `tokenPolicy` and `allowedScopes` are as in `DynamicClientPolicy`, but nothing that the document says about scopes counts. A host that is no plain name throws `INVALID_CONFIG` at the start.
+Reads who the client is from the document at its `client_id`, for the listed `hosts` only. [What it checks, and what happens when the document changes](/moost/authz-connectors#documents). `tokenPolicy`, `allowedScopes` and `requireResource` are as in `DynamicClientPolicy`, but nothing that the document says about scopes counts. A host that is no plain name throws `INVALID_CONFIG` at the start.
 
 ### `CompositeClientPolicy` {#compositeclientpolicy}
 
@@ -124,6 +126,7 @@ interface AuthenticateClientArgs {
 For a policy of your own.
 
 - `resolveClient()` must check `redirectUri`, and throw an [`AuthorizeError`](#authorizeerror) for one that is not allowed. Nothing else checks it. An address that you let through gets the code.
+- For clients that describe themselves, `resolveClient()` returns `requireResource: true`. Without it, a client that sends no [`resource`](/moost/authz-tokens#resource) is let in.
 - `authenticateClient()` runs at `/token`. Check the secret, and throw `invalid_client`. `codeRedeemed: true` says that a user has just agreed to this client. For a refresh it is missing. A policy around another one must pass all arguments on, or [clients in use are deleted](#dynamicclientregistration).
 - `hasClient()` is needed in the place `document`, and in the place `registered` when there is a `document` or `dynamic` too.
 - `clientIdMetadataDocuments` is `true` for a policy that takes the address of a document as `client_id`. The discovery documents of `AuthorizeController` then say so. A policy around another one passes it on.
@@ -140,6 +143,7 @@ interface ResolvedClient {
   idToken?: boolean;
   accessToken?: boolean; // missing means yes
   audience?: string; // `aud` of the identity token
+  requireResource?: boolean; // refuse a sign-in without `resource`
 }
 ```
 
@@ -448,7 +452,7 @@ class AuthorizeError extends Error {
 | `invalid_client`            | the client is unknown, or its secret is wrong                                     |
 | `unauthorized_client`       | the client may not do this                                                        |
 | `invalid_grant`             | the code or refresh token is unknown, used, expired, or belongs to another client |
-| `invalid_target`            | `resource` is not yours, differs from the first request, or came twice            |
+| `invalid_target`            | `resource` is not yours, missing, differs from the first request, or came twice   |
 | `access_denied`             | the user has refused                                                              |
 | `server_error`              | something else failed                                                             |
 

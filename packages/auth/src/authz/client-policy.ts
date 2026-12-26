@@ -38,6 +38,12 @@ export interface ResolvedClient {
    * The library does not enforce it on the app's routes.
    */
   scope?: string;
+  /**
+   * This client must name the server that it wants a token for (`resource`, RFC
+   * 8707), else `/auth/authorize` refuses it with `invalid_target`. Set by the
+   * policies for clients that describe themselves.
+   */
+  requireResource?: boolean;
 }
 
 /** What the token endpoint gives {@link ClientRedirectPolicy.authenticateClient}. */

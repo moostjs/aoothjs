@@ -32,6 +32,13 @@ export interface DynamicClientPolicyOptions {
    * `useAuth().getAuthContext()?.scope` on its routes.
    */
   allowedScopes?: string[];
+  /**
+   * Refuse a client that does not name the server it wants a token for
+   * (`resource`, RFC 8707). Default `true`: a foreign server that names this app
+   * as its sign-in, and hides its own address, would else get a token that works
+   * here. `false` lets in connectors that never send it.
+   */
+  requireResource?: boolean;
   /** Injectable clock for deterministic `lastUsedAt` stamps. Defaults to wall-clock. */
   clock?: Clock;
 }

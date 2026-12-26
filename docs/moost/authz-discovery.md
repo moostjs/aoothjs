@@ -56,7 +56,7 @@ export class DiscoveryController {
 
 - The first address of each pair is the one of the standard: the path of the server comes at the end. Some connectors ask only for the second one, so serve both.
 - `issuer` must be the same text everywhere, without a slash at the end. Pass the same scopes as in `scopesSupported()` of your [controller](./authz-connectors), so that both documents say the same.
-- `resource` must be on the origin of your `getIssuer()`, or in [`ownResources()`](./authz-tokens#own-resources). Else the sign-in ends with `invalid_target`.
+- `resource` must be on the origin of your `getIssuer()`, or in [`ownResources()`](./authz-tokens#own-resources). Else the sign-in ends with `invalid_target`. It ends so too if this document is missing: a connector reads there which server to name.
 - If you accept [connectors that do not register](./authz-connectors#documents), add `clientIdMetadataDocuments: policy.clientIdMetadataDocuments` to `signIn`.
 - If you also [sign in other services](./authz-service-sso), add `jwksUri: "https://shop.example/auth/jwks"`.
 

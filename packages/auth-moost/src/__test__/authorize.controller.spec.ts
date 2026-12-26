@@ -852,6 +852,7 @@ async function buildDcrApp(opts?: {
   rateLimit?: RateLimitInterceptorOptions;
   /** Hand the controller a `UserService`: both grants then need an active account. */
   withUsers?: boolean;
+  requireResource?: boolean;
 }): Promise<DcrHarness> {
   (getMoostInfact() as unknown as { _cleanup?: () => void })._cleanup?.();
 
@@ -876,6 +877,7 @@ async function buildDcrApp(opts?: {
       store: clients,
       tokenPolicy: { kind: "mcp-session", ttl: 30 * 24 * 60 * 60_000 },
       allowedScopes: ["read", "write"],
+      ...(opts?.requireResource === false && { requireResource: false }),
     }),
   });
   const registration = new DynamicClientRegistration({
@@ -1157,6 +1159,40 @@ describe("AuthorizeController — MCP connectors (RFC 8414 + RFC 7591 + dynamic 
     expect(row?.tokenPolicy.kind).toBe("mcp-session");
   });
 
+  // WHY: a foreign server that names us as its sign-in can hide its own address
+  // from the client, which then asks for a token without saying for whom.
+  it("a client that registered itself must say which server it wants a token for", async () => {
+    const ask = async (app: DcrHarness, resource?: string) => {
+      const registered = await app.request(
+        "/auth/register",
+        registerJson({ redirect_uris: [DYN_REDIRECT] }),
+      );
+      const query = new URLSearchParams({
+        response_type: "code",
+        client_id: (registered.body as { client_id: string }).client_id,
+        redirect_uri: DYN_REDIRECT,
+        state: "cs",
+        code_challenge: "chal",
+        code_challenge_method: "S256",
+        ...(resource !== undefined && { resource }),
+      });
+      return (await app.request(`/auth/authorize?${query.toString()}`)).location!;
+    };
+    const create = vi.spyOn(h.pending, "create");
+    for (const resource of [undefined, ""]) {
+      const location = new URL(await ask(h, resource));
+      expect(location.origin + location.pathname).toBe(DYN_REDIRECT);
+      expect(location.searchParams.get("error")).toBe("invalid_target");
+      expect(location.searchParams.get("state")).toBe("cs");
+    }
+    expect(create).not.toHaveBeenCalled();
+    expect(await ask(h, "http://localhost/mcp")).toMatch(/^\/login\?authz=/);
+
+    const lenient = await buildDcrApp({ requireResource: false });
+    expect(await ask(lenient)).toMatch(/^\/login\?authz=/);
+    expect(errorOf(await ask(lenient, EVIL))).toBe("invalid_target");
+  });
+
   it("an unregistered redirect_uri for a dynamic client is a benign 400, never a redirect", async () => {
     const client = await registerClient();
     const res = await h.request(
@@ -1374,7 +1410,8 @@ describe("AuthorizeController — refresh_token grant", () => {
 
   it("keeps the name of the client, and the host that got the code, in its session", async () => {
     const client = await registerClient();
-    const code = await codeOf({ client_id: client.clientId, redirect_uri: DYN_REDIRECT }, "v-n");
+    const query = { client_id: client.clientId, redirect_uri: DYN_REDIRECT };
+    const code = await codeOf({ ...query, resource: "http://localhost/mcp" }, "v-n");
     const first = await redeemCode(client, "v-n", code);
     const next = await h.request(
       "/auth/token",

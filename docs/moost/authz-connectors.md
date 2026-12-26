@@ -65,7 +65,7 @@ export class ShopAuthorizeController extends AuthorizeController {
 
 1. In the common set-up, use `connectorPolicy` as the policy, and register `ShopAuthorizeController` instead of `AuthorizeController`.
 2. Add `AoothDynamicClient` to the list of `syncSchema()`, [with all your models in one call](./authz-tokens#stores).
-3. Add the [discovery documents](./authz-discovery). Without them no connector finds your server.
+3. Add the [discovery documents](./authz-discovery). Without them no connector finds your server, or knows what to send as [`resource`](./authz-tokens#resource).
 4. Is your MCP server on another origin than `getIssuer()`? Add its address in [`ownResources()`](./authz-tokens#own-resources). Connectors get a token only for your own servers.
 
 ::: warning Set `PUBLIC_ORIGIN`, never read it from the request
@@ -81,6 +81,7 @@ The documents are cached. If the address came from the `Host` header, a stranger
 | `tokenPolicy.kind`    | `"dynamic-session"` | the [kind](/auth/api-tokens#kinds-of-tokens) of the tokens. Give connectors one of their own, so that you can list and check them                                                          |
 | `tokenPolicy.ttl`     | 30 days             | lifetime of an access token. If you give a `tokenPolicy` without it, that of your access tokens counts                                                                                     |
 | `tokenPolicy.refresh` | none                | [refresh tokens](./authz-tokens#refresh-token-grant). Without it, the user has to agree again when the access token expires                                                                |
+| `requireResource`     | `true`              | refuses a connector that does not say [which server it wants a token for](./authz-tokens#resource). `false` lets in old ones, and with them a stranger's server that hides its address     |
 
 Connectors never get an ID token.
 
@@ -104,11 +105,12 @@ const policy = new CompositeClientPolicy({
 
 Use this `policy` in the common set-up. With a command line tool, `loopback` is [its policy](./authorization-server#several-cases). In your own [discovery document](./authz-discovery#the-documents), add `clientIdMetadataDocuments: policy.clientIdMetadataDocuments`. Then connectors know that they need not register.
 
-| Option          | Default             | Meaning                                                                                                                              |
-| --------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `hosts`         | required            | exact host names, without port or wildcard. Nothing is ever fetched from another host. With an empty list, the policy accepts nobody |
-| `allowedScopes` | any scope           | as [above](#policy). **Set it**                                                                                                      |
-| `tokenPolicy`   | as [above](#policy) | as above. `refresh` counts if the document has the grant type `refresh_token`, or names none                                         |
+| Option            | Default             | Meaning                                                                                                                              |
+| ----------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `hosts`           | required            | exact host names, without port or wildcard. Nothing is ever fetched from another host. With an empty list, the policy accepts nobody |
+| `allowedScopes`   | any scope           | as [above](#policy). **Set it**                                                                                                      |
+| `tokenPolicy`     | as [above](#policy) | as above. `refresh` counts if the document has the grant type `refresh_token`, or names none                                         |
+| `requireResource` | `true`              | as [above](#policy)                                                                                                                  |
 
 ::: warning List only hosts where strangers cannot publish files
 Whoever can put a JSON file on a listed host is a connector of that host for your users. A host for pages or files of its users does not belong here.
