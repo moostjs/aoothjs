@@ -22,7 +22,7 @@ import { isClassMethod } from "./db/helpers";
 import type { VisibilityTableSource } from "./db/visibility";
 import type { RefTableSource } from "./db/write-refs";
 import { MoostArbac } from "./moost-arbac";
-import { forgetUserRecords, isHttpEvent } from "./user-records";
+import { forgetUserRecords, hasInEvent, isHttpEvent, isToolCall } from "./user-records";
 import { ArbacUserProvider, ArbacUserProviderToken } from "./user.provider";
 import { arbacHttpError } from "./messages";
 
@@ -137,7 +137,8 @@ export function setArbacScopes(
   action: string,
 ): void {
   if (scopes) tagScopesOwner(scopes, resource, action);
-  ctx.set(arbacScopesKey, scopes);
+  if (isToolCall(ctx)) ctx.setOwn(arbacScopesKey, scopes);
+  else ctx.set(arbacScopesKey, scopes);
 }
 
 /**
@@ -269,17 +270,22 @@ export async function loadCurrentPrincipal(ctx: EventContext): Promise<Principal
   return loadPrincipal(user);
 }
 
-// Per-event principal memo, HTTP events only: a WF event spans steps whose
-// principal may change. Who fills and reads it: {@link PrincipalSource}. It
-// records the provider that loaded it: a child event (a moost-db delegation,
-// `MoostHttp.invoke`) may resolve another provider for its controller.
+// Per-event principal memo, HTTP events and tool calls only: a WF event spans
+// steps whose principal may change. Who fills and reads it: {@link PrincipalSource}.
+// It records the provider that loaded it: a child event (a moost-db delegation,
+// `MoostHttp.invoke`) may resolve another provider for its controller. A tool call
+// never reads the memo of its request: the guard of the tool may have found
+// another user.
 const principalKey = key<{ user: ArbacUserProvider; principal: Promise<Principal> } | undefined>(
   "arbac.principal",
 );
 
+/** Whether one handler with one user runs in this event, so that both are kept for it. */
+const keepsPrincipal = (ctx: EventContext) => isHttpEvent(ctx) || isToolCall(ctx);
+
 /**
- * Where an evaluation takes the principal from (off HTTP events: always a
- * fresh load).
+ * Where an evaluation takes the principal from (off HTTP events and tool calls:
+ * always a fresh load).
  * - `fresh`: load it (the public `evaluate()`).
  * - `seed`: load it; once loaded, it is this event's memo (the authorize interceptor).
  * - `memo`: read the memo, else load and store it (the DB layer).
@@ -291,10 +297,10 @@ function principalFor(
   user: ArbacUserProvider,
   source: PrincipalSource,
 ): Promise<Principal> {
-  if (source === "fresh" || !isHttpEvent(ctx)) return loadPrincipal(user);
+  if (source === "fresh" || !keepsPrincipal(ctx)) return loadPrincipal(user);
   if (source === "memo") {
     // Read through to a parent event's memo only when the same provider loaded it.
-    const memo = ctx.has(principalKey) ? ctx.get(principalKey) : undefined;
+    const memo = hasInEvent(ctx, principalKey) ? ctx.get(principalKey) : undefined;
     if (memo?.user === user) return memo.principal;
     const principal = loadPrincipal(user);
     ctx.setOwn(principalKey, { user, principal });
@@ -331,13 +337,13 @@ function outcomeMemo(
 }
 
 /**
- * A handler chain starts on an HTTP event (the authorize interceptor, before
+ * A handler chain starts on an HTTP event or a tool call (the authorize interceptor, before
  * any early return): drop this context's own principal and outcomes. Only an
  * earlier handler chain of the same event (wooks runs the next one when a
  * handler declines) can have filled them, for that chain's provider.
  */
 export function startArbacHandlerChain(ctx: EventContext): void {
-  if (!isHttpEvent(ctx)) return;
+  if (!keepsPrincipal(ctx)) return;
   if (ctx.hasOwn(principalKey)) ctx.setOwn(principalKey, undefined);
   if (ctx.hasOwn(outcomesKey)) ctx.setOwn(outcomesKey, undefined);
 }
@@ -534,7 +540,7 @@ function collectCustomKeys(scope: object, into: Set<string>): void {
 }
 
 /**
- * {@link evaluateArbac} memoized for the current HTTP event (with the
+ * {@link evaluateArbac} memoized for the current HTTP event or tool call (with the
  * per-event principal memo) — `/meta`, `$with` resolution and `checkRefs`
  * evaluate the same pairs repeatedly, and an evaluation the authorize
  * interceptor already ran is reused. Other events (a WF event spans steps)
@@ -549,7 +555,7 @@ export function evaluateArbacCached(
   const normalized =
     table ??
     (requireControllerContext(ctx).instance as { readable?: VisibilityTableSource }).readable;
-  const pending = isHttpEvent(ctx)
+  const pending = keepsPrincipal(ctx)
     ? outcomeMemo(ctx, normalized).get(`${resource}\u0000${action}`)
     : undefined;
   return pending ?? evaluateArbac(ctx, { resource, action, table: normalized }, "memo");

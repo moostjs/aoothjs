@@ -1,4 +1,4 @@
-import type { EventContext } from "@wooksjs/event-core";
+import type { EventContext, Key } from "@wooksjs/event-core";
 import { current, eventTypeKey, key } from "@wooksjs/event-core";
 import { useRequest } from "@wooksjs/event-http";
 
@@ -9,6 +9,27 @@ const userRecordsKey = key<WeakMap<object, Map<string, Promise<unknown>>> | unde
 
 export function isHttpEvent(ctx: EventContext): boolean {
   return ctx.has(eventTypeKey) && ctx.get(eventTypeKey) === "http";
+}
+
+/**
+ * Whether `ctx` is the call of a tool of an AI assistant (an event of
+ * `@moostjs/event-mcp`). Its parent is the HTTP request. A tool may have a guard
+ * and a user of its own: what is found out in a call belongs to it alone.
+ */
+export function isToolCall(ctx: EventContext): boolean {
+  return ctx.has(eventTypeKey) && ctx.get(eventTypeKey) === "mcp";
+}
+
+/** Whether a slot is set in this event; for a tool call, not only in its request. */
+export function hasInEvent(ctx: EventContext, slot: Key<unknown>): boolean {
+  if (!isToolCall(ctx)) return ctx.has(slot);
+  // A fork of the call (`withControllerContext()`) is of the same kind.
+  let event: EventContext | undefined = ctx;
+  while (event && isToolCall(event)) {
+    if (event.hasOwn(slot)) return true;
+    event = event.parent;
+  }
+  return false;
 }
 
 /** So that rights that are asked again are read again. */

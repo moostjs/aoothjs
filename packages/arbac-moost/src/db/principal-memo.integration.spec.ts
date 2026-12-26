@@ -33,9 +33,10 @@ import { type ArbacDbScope, AsArbacDbController } from "./as-arbac-db-controller
 class CountingUserProvider extends FakeUserProvider {
   loads = 0;
   failNextLoad: Error | undefined;
+  signedIn: string | undefined;
   override getUserId(): string {
     this.loads++;
-    return super.getUserId();
+    return this.signedIn ?? super.getUserId();
   }
   override getRoles(): string[] {
     const error = this.failNextLoad;
@@ -67,6 +68,7 @@ async function usersVerdict(): Promise<{ userId: string; allowed: boolean }> {
 }
 
 const wfKind = defineEventKind("WF", {});
+const mcpKind = defineEventKind("mcp", {});
 const gate = arbacAuthorizeInterceptor.before as (
   reply: (v: unknown) => void,
 ) => Promise<void> | undefined;
@@ -197,6 +199,25 @@ class ProbeController {
       return usersVerdict();
     });
     return { wf, parent: await usersVerdict() };
+  }
+
+  // Calls of tools of an AI assistant: events inside this one. The guard of a
+  // tool may find another user than the guard of the request.
+  @Get("tool-calls")
+  @ArbacAction("query")
+  async toolCalls() {
+    const parent = current();
+    const call = (withGate: boolean) =>
+      createEventContext({ logger: parent.logger, parent }, mcpKind, {}, async () => {
+        setControllerContext(this, "toolCalls", "");
+        if (withGate) await gate(() => undefined);
+        const loads = provider.loads;
+        const { userId } = await usersVerdict();
+        return { userId, loadsOfDbLayer: provider.loads - loads };
+      });
+    provider.signedIn = "u3";
+    const calls = [await call(true), await call(false)];
+    return { calls, parent: (await usersVerdict()).userId };
   }
 }
 
@@ -377,6 +398,22 @@ describe("per-event principal memo", () => {
     expect(res.body).toEqual({
       wf: { userId: "u2", allowed: false },
       parent: { userId: "u1", allowed: true },
+    });
+  });
+});
+
+describe("the call of a tool of an AI assistant", () => {
+  it("has a principal of its own, loaded once, and never that of its request", async () => {
+    // WHY: the tool may have a guard with another cookie: with the principal of
+    // the request, its DB layer decided for another user than its gate.
+    const get = await boot();
+    const res = await get("/pm-probe/tool-calls");
+    expect(res.body).toEqual({
+      calls: [
+        { userId: "u3", loadsOfDbLayer: 0 },
+        { userId: "u3", loadsOfDbLayer: 1 },
+      ],
+      parent: "u1",
     });
   });
 });

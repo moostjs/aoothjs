@@ -23,7 +23,7 @@ import type { ArbacDelegatedAuth } from "./arbac.mate";
  * declaration is empty — pair with an upstream auth guard (e.g. JWT
  * bearer) that publishes the principal.
  *
- * Runs for every event kind (HTTP, WF, CLI, WS). The `arbacPublic` mate
+ * Runs for every event kind (HTTP, WF, CLI, WS, tools of AI assistants). The `arbacPublic` mate
  * flag (written by auth-moost's combined `@Public()`) is the only bypass —
  * apply it to controllers/handlers that should remain reachable without an
  * evaluated rule (e.g. login/recovery workflows, health probes).

@@ -12,6 +12,7 @@ import {
 } from "./arbac.evaluate";
 import type { VisibilityTableSource } from "./db/visibility";
 import { arbacHttpError } from "./messages";
+import { hasInEvent } from "./user-records";
 
 /**
  * The scopes cached for the current event (`undefined` before the authorize
@@ -24,7 +25,10 @@ import { arbacHttpError } from "./messages";
 // oxlint-disable-next-line typescript/no-unnecessary-type-parameters
 export function getArbacScopes<TScope extends object>(ctx?: EventContext): TScope[] | undefined {
   const c = ctx ?? current();
-  return c.has(arbacScopesKey) ? (c.get(arbacScopesKey) as TScope[] | undefined) : undefined;
+  // Those of its request are the scopes of the route, not of the tool.
+  return hasInEvent(c, arbacScopesKey)
+    ? (c.get(arbacScopesKey) as TScope[] | undefined)
+    : undefined;
 }
 
 /** Options of `useArbac().evaluate()` / `evaluateOrThrow()`. */
