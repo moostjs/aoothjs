@@ -21,6 +21,7 @@ import type { ResolvedAuthOptions } from "./auth.config";
 import type { AuthLoginResponse } from "./auth.dto";
 import { aoothHttpError } from "./http-messages";
 import { tryParseBody } from "./rate-limit/subjects";
+import { setInEvent } from "./tool-call";
 
 // `null` means the guard ran on a `@Public()` route with no valid credential.
 // Absent means the guard never ran.
@@ -334,7 +335,7 @@ export function setAuthContext<TPayload extends object>(
   // `AuthContext<TPayload>` (= the read envelope intersected with the
   // credential's typed payload) is a subtype of the slot's `AuthContext`, so
   // the extra payload fields are erased to the base envelope at the slot.
-  ctx.set(authContextKey, value);
+  setInEvent(ctx, authContextKey, value);
 }
 
 /**
@@ -342,7 +343,7 @@ export function setAuthContext<TPayload extends object>(
  * instantiated, so the `useAuth()` session facade can reach the store.
  */
 export function setAuthCredential(ctx: EventContext, value: AuthCredential): void {
-  ctx.set(authCredentialKey, value);
+  setInEvent(ctx, authCredentialKey, value);
 }
 
 /**

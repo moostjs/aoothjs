@@ -83,6 +83,7 @@ export { FEDERATED_IDENTITY_STORE_TOKEN } from "./oauth/oauth-tokens";
 //    endpoints + the moost-DI binding tokens (mirrors the federated split, where
 //    the store lives in `@aooth/user` and only the token lives here). ──
 export { AuthorizeController } from "./authz/authorize.controller";
+export { requireGrantedScope, type RequireGrantedScopeOptions } from "./authz/granted-scope";
 export { AuthorizeRuntime } from "./authz/authorize-runtime";
 export { AUTHZ_BINDING_COOKIE, authzBindingCookieAttrs } from "./authz/authz-binding";
 export {

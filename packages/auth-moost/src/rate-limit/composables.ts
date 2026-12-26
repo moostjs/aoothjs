@@ -2,6 +2,8 @@ import type { RateLimitDecision, RateLimiter, RateLimitRule } from "@aooth/auth"
 import type { EventContext } from "@wooksjs/event-core";
 import { current, key } from "@wooksjs/event-core";
 
+import { hasInEvent, setInEvent } from "../tool-call";
+
 /**
  * Internal: the governing decision for this event (across every policy
  * evaluated so far), written by `rateLimitInterceptors`.
@@ -19,7 +21,7 @@ export interface RateLimitRuntime {
   message?: string;
 }
 
-/** Internal: the installed interceptors' runtime, published on every HTTP event. */
+/** Internal: the installed interceptors' runtime, published on every HTTP event and tool call. */
 export const rateLimitRuntimeKey = key<RateLimitRuntime>("aooth.rateLimit.runtime");
 
 // Per limiter, by `<phase>:<scope>`: keyed by limiter so another app's limiter (or
@@ -31,14 +33,14 @@ const rateLimitCheckedKey =
  * Internal: the decision of every policy already checked on `limiter` during
  * this event, by `<phase>:<scope>` — the double-count guard (a policy registered
  * twice on the same limiter counts once) and what a later chain on the same
- * event re-answers.
+ * event re-answers. Each tool call of a request has its own.
  */
 export function checkedPolicies(
   ctx: EventContext,
   limiter: RateLimiter,
 ): Map<string, RateLimitDecision> {
-  let byLimiter = ctx.has(rateLimitCheckedKey) ? ctx.get(rateLimitCheckedKey) : undefined;
-  if (!byLimiter) ctx.set(rateLimitCheckedKey, (byLimiter = new Map()));
+  let byLimiter = hasInEvent(ctx, rateLimitCheckedKey) ? ctx.get(rateLimitCheckedKey) : undefined;
+  if (!byLimiter) setInEvent(ctx, rateLimitCheckedKey, (byLimiter = new Map()));
   let checked = byLimiter.get(limiter);
   if (!checked) byLimiter.set(limiter, (checked = new Map()));
   return checked;
@@ -63,9 +65,8 @@ export function setRateLimitSubject(
   subject: string,
   ctx: EventContext = current(),
 ): void {
-  const subjects = ctx.has(rateLimitSubjectsKey) ? ctx.get(rateLimitSubjectsKey) : {};
-  subjects[kind] = subject;
-  ctx.set(rateLimitSubjectsKey, subjects);
+  const subjects = ctx.has(rateLimitSubjectsKey) ? ctx.get(rateLimitSubjectsKey) : undefined;
+  setInEvent(ctx, rateLimitSubjectsKey, { ...subjects, [kind]: subject });
 }
 
 /** Read a named rate-limit subject set for this event (or `undefined`). */

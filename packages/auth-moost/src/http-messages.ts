@@ -20,6 +20,8 @@ export const AOOTH_HTTP_MESSAGES = {
   AOOTH_NOT_AUTHENTICATED: "Not authenticated",
   /** 403 — an action for the signed-in person, asked for with another kind of token (a PAT, a CLI or OAuth-client token). */
   AOOTH_SESSION_REQUIRED: "Sign in to do this",
+  /** 403 — `requireGrantedScope()`: the token of the connection lacks the scope. Params: `scope`. */
+  AOOTH_SCOPE_REQUIRED: "This connection has no access to {scope}",
   /** 403 — `AuthWorkflow.resolveInvitePermission` does not let this user issue invites. */
   AOOTH_INVITE_NOT_ALLOWED: "You may not invite users",
   /** 403 — `SessionsController.resolveReadAnyPermission` does not let this user read another user's sessions. */

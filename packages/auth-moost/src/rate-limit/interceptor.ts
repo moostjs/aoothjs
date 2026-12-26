@@ -38,6 +38,7 @@ import {
 } from "./registry";
 import type { RateLimitKeyStrategy, TRateLimitMeta, TRateLimitPolicy } from "./mate";
 import { codedHttpError } from "../http-messages";
+import { hasInEvent, isToolCall, setInEvent } from "../tool-call";
 
 registerMessages(RATE_LIMIT_MESSAGES);
 
@@ -52,6 +53,7 @@ export interface RateLimitInterceptorOptions {
   /**
    * App-wide default rules applied to EVERY http route without its own
    * `@RateLimit(...)` metadata. Opt out per-route with `@RateLimit(false)`.
+   * For the tools of AI assistants they count the request, not each call.
    */
   rules?: RateLimitRuleInput[];
   /**
@@ -128,6 +130,8 @@ interface PolicyConfig {
  * `null` = the route opted out or has no rules — nothing to enforce.
  */
 interface RouteConfig {
+  /** The app-wide default rules, not a `@RateLimit` of the route or its controller. */
+  isDefault: boolean;
   /** Policies owned by the pre-guard phase (`'ip'` / custom-function keys). */
   pre: PolicyConfig[];
   /** Policies owned by the post-guard phase (NAMED subject keys — need the auth context). */
@@ -165,6 +169,9 @@ interface RouteConfig {
  * the handler chains of two apps sharing one router (wooks moves on to the next
  * chain when a handler throws) — the second chain re-answers a policy's
  * rejection without counting it again and checks only the policies it adds.
+ *
+ * A call of a tool of an AI assistant (`@moostjs/event-mcp`) is an event of its
+ * own: the `@RateLimit` of the tool or its controller counts each call.
  *
  * On rejection: draft `RateLimit-*` headers + `Retry-After` are written to
  * the accumulated response (they survive the throw — wooks renders the error
@@ -231,11 +238,11 @@ export function rateLimitInterceptors(opts?: RateLimitInterceptorOptions): TInte
       false;
     // Method-level policies replace class-level; class-level covers methods
     // without their own; interceptor defaults cover undecorated routes.
-    const declared: TRateLimitPolicy[] | undefined =
-      mMeta?.rateLimitPolicies ?? cMeta?.rateLimitPolicies ?? defaultPolicies;
+    const own = mMeta?.rateLimitPolicies ?? cMeta?.rateLimitPolicies;
+    const declared: TRateLimitPolicy[] | undefined = own ?? defaultPolicies;
     if (!disabled && declared && declared.length > 0) {
       const baseScope = `${ctor.name}.${method}`;
-      const route: RouteConfig = { pre: [], post: [] };
+      const route: RouteConfig = { isDefault: !own, pre: [], post: [] };
       for (const [i, policy] of declared.entries()) {
         // Each stacked policy gets its own bucket unless it names one.
         const scope = policy.options?.id ?? (i === 0 ? baseScope : `${baseScope}#${i}`);
@@ -271,12 +278,14 @@ export function rateLimitInterceptors(opts?: RateLimitInterceptorOptions): TInte
   // returns at once, without a Promise (moost keeps a sync chain sync).
   const evaluate = (phase: "pre" | "post"): Promise<void> | undefined => {
     const ctx = current();
-    if (ctx.get(eventTypeKey) !== "http") return undefined;
+    const toolCall = isToolCall(ctx);
+    if (!toolCall && ctx.get(eventTypeKey) !== "http") return undefined;
     // Policies enforced from inside a handler (the auth workflow's sends) use
     // the same limiter and overrides — see `enforceRateLimit`.
     if (!ctx.has(rateLimitRuntimeKey)) ctx.set(rateLimitRuntimeKey, runtime);
     const config = resolveRouteConfig(ctx);
-    if (!config) return undefined;
+    // The default rules have counted the request that brings the call.
+    if (!config || (toolCall && config.isDefault)) return undefined;
     const owned = config[phase];
     if (owned.length === 0) return undefined; // the other phase owns this route
     return enforce(ctx, phase, owned);
@@ -315,9 +324,9 @@ export function rateLimitInterceptors(opts?: RateLimitInterceptorOptions): TInte
       headers.push(policy.policyHeader);
     }
     if (decisions.length === 0) return;
-    if (ctx.has(rateLimitDecisionKey)) decisions.unshift(ctx.get(rateLimitDecisionKey));
+    if (hasInEvent(ctx, rateLimitDecisionKey)) decisions.unshift(ctx.get(rateLimitDecisionKey));
     const decision = pickGoverning(decisions, (d) => !d.allowed);
-    ctx.set(rateLimitDecisionKey, decision);
+    setInEvent(ctx, rateLimitDecisionKey, decision);
 
     answerDecision(decision, headers, emitHeaders, ctx);
   };
@@ -408,7 +417,8 @@ export function requestClientNetwork(ctx?: EventContext): string {
 
 /**
  * Write the decision's `RateLimit-*` headers (with `emitHeaders`) and, when it
- * rejects, `Retry-After` and the coded 429.
+ * rejects, `Retry-After` and the coded 429. A tool call writes no headers: the
+ * response belongs to its request, and may have begun.
  */
 function answerDecision(
   decision: RateLimitDecision,
@@ -416,8 +426,8 @@ function answerDecision(
   emitHeaders: boolean,
   ctx: EventContext,
 ): void {
-  const response = useResponse(ctx);
-  if (emitHeaders) {
+  const response = isToolCall(ctx) ? undefined : useResponse(ctx);
+  if (response && emitHeaders) {
     const prior = response.getHeader("ratelimit-policy");
     if (typeof prior === "string" && prior) policyHeaders.unshift(prior);
     response.setHeader("ratelimit-limit", String(decision.limit));
@@ -426,7 +436,7 @@ function answerDecision(
     response.setHeader("ratelimit-policy", policyHeaders.join(", "));
   }
   if (!decision.allowed) {
-    response.setHeader("retry-after", String(Math.ceil(decision.resetAfterMs / 1000)));
+    response?.setHeader("retry-after", String(Math.ceil(decision.resetAfterMs / 1000)));
     throw codedHttpError(
       429,
       decision.code ?? "RATE_LIMITED",

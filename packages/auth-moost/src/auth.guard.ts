@@ -1,4 +1,4 @@
-import { AuthCredential } from "@aooth/auth";
+import { AuthCredential, type AuthContext } from "@aooth/auth";
 import { current, eventTypeKey, key } from "@wooksjs/event-core";
 import type { EventContext } from "@wooksjs/event-core";
 import { useRequest } from "@wooksjs/event-http";
@@ -16,12 +16,21 @@ import { authOptionsKey, setAuthContext, setAuthCredential, useAuth } from "./au
 import type { TAuthMeta } from "./auth.mate";
 import { RefreshCookiePathHolder } from "./auth.route";
 import { aoothHttpError } from "./http-messages";
+import { isToolCall, setInEvent } from "./tool-call";
 
 /** The guards that were given options: attached to a route, such a guard is the one that counts. */
 const configuredGuards = new WeakMap<object, AuthOptions>();
 
 /** The guard of the route that a guard before it already ran in its place. */
 const ranInPlaceKey = key<object>("auth.guard.inPlace");
+
+/** A token of this request and what its `AuthCredential` said about it. */
+interface CheckedToken {
+  credential: AuthCredential;
+  token: string;
+  auth: Promise<AuthContext | null>;
+}
+const checkedTokensKey = key<CheckedToken[]>("auth.guard.checkedTokens");
 
 /**
  * The guard with options attached to the route (`@AuthGuarded(opts)`), else to
@@ -57,7 +66,12 @@ function guardOfRoute(cc: ControllerContext): TInterceptorDef | undefined {
  *
  * Never auto-refreshes — refresh is a separate REST endpoint.
  *
- * No-ops on non-HTTP event contexts (workflow steps, CLI, WS messages). The
+ * The call of a tool of an AI assistant (`@moostjs/event-mcp`) is guarded like a
+ * route, with the headers and cookies of its request. Without guard options of
+ * its own it takes those of the guard that ran for the request. A token that the
+ * request has validated already is not validated again.
+ *
+ * No-ops on all other events (workflow steps, CLI, WS messages). The
  * guard reads tokens from HTTP headers/cookies; nothing to read elsewhere.
  * Authorization for workflow steps is the step's own responsibility (e.g.
  * an admin-only invite endpoint protects its outlet HTTP route, not the
@@ -68,17 +82,23 @@ export function authGuardInterceptor(opts?: AuthOptions): TInterceptorDef {
   // The guards of routes, with what they leave out filled from this one.
   const inPlace = new WeakMap<object, ReturnType<typeof guardRunner>>();
 
-  // No Promise on a non-HTTP event or on a `@Public()` route without a token —
+  // No Promise on an event without a guard or on a `@Public()` route without a token —
   // moost keeps a sync interceptor chain sync. Everything else (the first-
   // request merge, the credential validation, the 401s) stays async.
   const guard = defineBeforeInterceptor(() => {
     const ctx = current();
-    if (ctx.get(eventTypeKey) !== "http") return undefined;
+    const toolCall = isToolCall(ctx);
+    if (!toolCall && ctx.get(eventTypeKey) !== "http") return undefined;
     const cc = useControllerContext(ctx);
     const nearest = guardOfRoute(cc);
-    if (nearest === undefined) return run(ctx, cc);
+    if (nearest === undefined) {
+      // A tool keeps the options of the guard that ran for its request.
+      return toolCall && ctx.has(authOptionsKey) ? authenticate(ctx, cc) : run(ctx, cc);
+    }
     if (nearest === guard) {
-      return ctx.has(ranInPlaceKey) && ctx.get(ranInPlaceKey) === guard ? undefined : run(ctx, cc);
+      return ctx.hasOwn(ranInPlaceKey) && ctx.getOwn(ranInPlaceKey) === guard
+        ? undefined
+        : run(ctx, cc);
     }
     // In its place, now: other global interceptors (ARBAC) need the user before
     // the route's own ones run.
@@ -87,7 +107,7 @@ export function authGuardInterceptor(opts?: AuthOptions): TInterceptorDef {
       runNearest = guardRunner(fillAuthOptions(configuredGuards.get(nearest)!, opts));
       inPlace.set(nearest, runNearest);
     }
-    ctx.set(ranInPlaceKey, nearest);
+    ctx.setOwn(ranInPlaceKey, nearest);
     return runNearest(ctx, cc);
   }, TInterceptorPriority.GUARD);
   if (opts !== undefined) configuredGuards.set(guard, opts);
@@ -127,7 +147,7 @@ function guardRunner(opts: AuthOptions | undefined) {
     // might call `useAuth()` (including ours below). Child events started via
     // `start({ eventContext: current() })` inherit this slot through the
     // parent-context chain. A guard without options keeps those of the guard before it.
-    if (opts !== undefined || !ctx.has(authOptionsKey)) ctx.set(authOptionsKey, resolved);
+    if (opts !== undefined || !ctx.has(authOptionsKey)) setInEvent(ctx, authOptionsKey, resolved);
 
     if (!refreshPathMerged) return mergeRefreshPath(cc).then(() => authenticate(ctx, cc));
     return authenticate(ctx, cc);
@@ -143,7 +163,10 @@ function authenticate(ctx: EventContext, cc: ControllerContext): Promise<void> |
 
   // Extract the token BEFORE instantiating AuthCredential — public routes
   // with no token (e.g. health checks) avoid the DI lookup entirely.
-  const token = useAuth().extractToken();
+  // A tool call gets bindings of its own here: those of the request read the
+  // options and the user of the request.
+  const auth = isToolCall(ctx) ? ctx.getOwn(useAuth._slot) : useAuth(ctx);
+  const token = auth.extractToken();
 
   if (!token && isPublic) {
     setAuthContext(ctx, null);
@@ -166,7 +189,7 @@ async function validateToken(
   // revokeSession / revokeOtherSessions) can reach the configured store.
   setAuthCredential(ctx, credential);
   const check = async () => {
-    const authContext = await credential.validate(token);
+    const authContext = await checkToken(ctx, credential, token);
     if (!authContext && !isPublic) throw aoothHttpError(401, "AOOTH_CREDENTIAL_INVALID");
     setAuthContext(ctx, authContext);
   };
@@ -174,6 +197,26 @@ async function validateToken(
   // A client may hold its body back for minutes: the session at the moment the
   // body is in counts.
   useRequest(ctx).onLateBody(check);
+}
+
+/**
+ * Validates `token`. In a tool call, what this request already knows about the
+ * token counts.
+ */
+function checkToken(
+  ctx: EventContext,
+  credential: AuthCredential,
+  token: string,
+): Promise<AuthContext | null> {
+  const toolCall = isToolCall(ctx);
+  const request = toolCall && ctx.parent ? ctx.parent : ctx;
+  const checked = request.has(checkedTokensKey) ? request.get(checkedTokensKey) : [];
+  const known = checked.find((c) => c.token === token && c.credential === credential);
+  if (known && toolCall) return known.auth;
+  const auth = credential.validate(token);
+  if (known) known.auth = auth;
+  else request.set(checkedTokensKey, [...checked, { credential, token, auth }]);
+  return auth;
 }
 
 /**

@@ -65,6 +65,10 @@ export interface PrepareControllerOpts extends AuthOptions {
   extraControllers?: Array<new (...args: never[]) => unknown>;
   /** When set, installs `rateLimitInterceptors(rateLimit)` globally next to the guard. */
   rateLimit?: RateLimitInterceptorOptions;
+  /** When `false`, installs no global guard. Default: `true`. */
+  globalGuard?: boolean;
+  /** Before the app starts: more adapters. */
+  setup?: (moost: Moost) => void;
   /**
    * When set, wires `MoostArbac` + a test `ArbacUserProvider` + the
    * `arbacAuthorizeInterceptor` globally. The provider resolves the current
@@ -128,6 +132,8 @@ export async function prepareControllerApp(
     arbac: arbacOpts,
     extraControllers,
     rateLimit,
+    globalGuard = true,
+    setup,
     ...cfg
   } = opts;
   const providers: Parameters<typeof createProvideRegistry> = [[AuthCredential, () => auth]];
@@ -135,7 +141,7 @@ export async function prepareControllerApp(
     providers.push([UserService, () => users]);
   }
   moost.setProvideRegistry(createProvideRegistry(...providers));
-  moost.applyGlobalInterceptors(authGuardInterceptor(cfg));
+  if (globalGuard) moost.applyGlobalInterceptors(authGuardInterceptor(cfg));
   if (rateLimit) moost.applyGlobalInterceptors(...rateLimitInterceptors(rateLimit));
 
   if (arbacOpts) {
@@ -165,6 +171,7 @@ export async function prepareControllerApp(
     moost.registerControllers(...(extraControllers as any[]));
   }
 
+  setup?.(moost);
   await moost.init();
 
   if (arbacOpts) {

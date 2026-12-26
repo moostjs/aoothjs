@@ -254,6 +254,8 @@ export interface PrepareFlowOpts extends AuthOptions {
   wfOptions?: Exclude<ConstructorParameters<typeof MoostWf>[0], { start: unknown }>;
   /** Extra controllers registered BEFORE the auth ones (extra workflows, first match wins). */
   extraControllers?: object[];
+  /** Before the app starts: more adapters. */
+  setup?: (moost: Moost) => void;
   /** More entries of the provide registry, made with the app's user service. */
   provide?: (users: UserService) => Parameters<typeof createProvideRegistry>;
 }
@@ -329,6 +331,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
     rateLimit,
     wfOptions,
     extraControllers,
+    setup,
     provide,
     ...authOptions
   } = opts;
@@ -386,6 +389,7 @@ export async function prepareFlowApp(opts: PrepareFlowOpts = {}): Promise<Prepar
     workflowClass ?? FlowWorkflow,
     ...(authorizationServer ? [authorizeController] : []),
   );
+  setup?.(moost);
   await moost.init();
   if (arbacOpts) {
     const arbac = (await getMoostInfact().get(MoostArbac)) as Arbac<object, object>;

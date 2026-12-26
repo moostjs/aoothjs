@@ -13,9 +13,10 @@ function isLimited(method: TRateLimitMeta, controller: TRateLimitMeta): boolean 
 }
 
 /**
- * Internal: warn once per app, at its start, when HTTP routes carry a
- * `@RateLimit` that nothing enforces: `rateLimitInterceptors()` is installed
- * neither for the app nor on the controller or the method.
+ * Internal: warn once per app, at its start, when HTTP routes or tools of AI
+ * assistants (listed by their names) carry a `@RateLimit` that nothing enforces:
+ * `rateLimitInterceptors()` is installed neither for the app nor on the
+ * controller or the method.
  */
 export function warnUnenforcedRateLimits(app: Moost, logger: TConsoleBase): void {
   if (checkedApps.has(app)) return;
@@ -27,7 +28,7 @@ export function warnUnenforcedRateLimits(app: Moost, logger: TConsoleBase): void
     enforces(meta.interceptors)
       ? []
       : handlers
-          .filter((h) => h.type === "HTTP" && isLimited(h.meta, meta))
+          .filter((h) => (h.type === "HTTP" || h.type === "MCP") && isLimited(h.meta, meta))
           .filter((h) => !enforces(h.meta.interceptors))
           .flatMap((h) => h.registeredAs.map((r) => r.path)),
   );
