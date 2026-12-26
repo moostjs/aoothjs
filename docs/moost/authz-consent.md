@@ -74,7 +74,7 @@ What follows from it:
 
 - **Your login page and `/auth/authorize` need the same origin.** Otherwise each sign-in ends with "This authorization could not be verified for your browser. Please start again."
 - **The second sign-in in one browser ends the first.** If two tools ask at the same time, the user starts the first one again.
-- **A proxy that filters cookies** has to let `aooth_authz` pass.
+- **A proxy that filters cookies** has to let `aooth_authz` pass, or `__Host-aooth_authz` with [`hostCookies`](./cookies#host-cookies).
 - **A store of your own** for the sign-ins under way must keep the field `binding`.
 
 ## Next steps

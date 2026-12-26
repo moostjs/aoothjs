@@ -33,6 +33,7 @@ interface AuthOptions {
   enableCookie?: boolean;
   enableBearer?: boolean;
   exposeTokensInBody?: boolean;
+  hostCookies?: boolean | { acceptOldUntil: string | Date };
 }
 interface ResolvedAuthCookieConfig {
   name: string;
@@ -45,7 +46,7 @@ interface ResolvedAuthCookieConfig {
 }
 ```
 
-`ResolvedAuthOptions` has the same fields, all filled in.
+`ResolvedAuthOptions` has the same fields, all filled in. With [`hostCookies`](/moost/cookies#host-cookies), its `cookie` and `refreshCookie` are the ones with the prefix, and its `hostCookies` holds both as configured.
 
 ### `useAuth()` {#useauth}
 
@@ -63,17 +64,18 @@ The user and the session of the request. The type of the result is `AuthBindings
 
 For a [sign-in route of your own](/moost/cookies):
 
-| Member                                     | What it does                                                                                                                                 |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `writeCookies(issue)`                      | sets both cookies from the result of `auth.issue()`                                                                                          |
-| `clearCookies()`                           | deletes both                                                                                                                                 |
-| `buildLoginResponse(userId, issue, opts?)` | the body of the answer, an [`AuthLoginResponse`](#dtos). It has the tokens only with `exposeTokensInBody`, or with `opts.exposeTokens: true` |
-| `buildFinishedCookies(issue)`              | the cookies in the form that the end of a flow takes. `undefined` when cookies are off                                                       |
-| `cookieAttrs(extra?)`                      | the attributes of the access cookie, for [a cookie of your own](https://wooks.moost.org/webapp/cookies#set)                                  |
-| `extractToken()`                           | the token of the request, as it was sent                                                                                                     |
-| `options`                                  | the options of the guard, with all defaults                                                                                                  |
+| Member                                     | What it does                                                                                                                                      |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `writeCookies(issue)`                      | sets both cookies from the result of `auth.issue()`                                                                                               |
+| `clearCookies()`                           | deletes both                                                                                                                                      |
+| `buildLoginResponse(userId, issue, opts?)` | the body of the answer, an [`AuthLoginResponse`](#dtos). It has the tokens only with `exposeTokensInBody`, or with `opts.exposeTokens: true`      |
+| `buildFinishedCookies(issue)`              | the cookies in the form that the end of a flow takes. `undefined` when cookies are off                                                            |
+| `cookieAttrs(extra?)`                      | the attributes of the access cookie, for [a cookie of your own](https://wooks.moost.org/webapp/cookies#set)                                       |
+| `cookieName(name)`                         | `name`, with the prefix `__Host-` when [`hostCookies`](/moost/cookies#host-cookies) is on. For a cookie of a sign-in, such as `OAUTH_CSRF_COOKIE` |
+| `extractToken()`                           | the token of the request, as it was sent                                                                                                          |
+| `options`                                  | the options of the guard, with all defaults                                                                                                       |
 
-Without the guard, the members for sessions, cookies and options throw a `500`.
+Without the guard, the members for sessions, cookies and options throw a `500`. Only `cookieName()` then returns the name as it is.
 
 ## Decorators {#decorators}
 
@@ -331,14 +333,14 @@ interface ConsentEvent {
 
 The providers are in [`@aooth/idp`](./idp). These exports connect them with the flows. Guide: [Sign In with Google, GitHub or Apple](/moost/oauth).
 
-| Export                                                | What it is                                                                            |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `FEDERATED_IDENTITY_STORE_TOKEN`                      | the key in the provide registry for the store of the connected accounts               |
-| `OAuthRuntime`                                        | the `registry` and the `federated` service, as the sign-in gets them                  |
-| `OAUTH_CSRF_COOKIE`                                   | `"aooth_oauth"`, the cookie that ties the way to the provider and back to one browser |
-| `oauthCsrfCookieAttrs({ secure, maxAgeSec?, path? })` | its attributes, for a route of your own that starts a sign-in                         |
-| `isSafeRelativeRedirect(target)`                      | whether an address stays on your own site                                             |
-| `resolveOAuthRedirect(target, fallback)`              | the address if it does, else `fallback`                                               |
+| Export                                                | What it is                                                                                                                                    |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FEDERATED_IDENTITY_STORE_TOKEN`                      | the key in the provide registry for the store of the connected accounts                                                                       |
+| `OAuthRuntime`                                        | the `registry` and the `federated` service, as the sign-in gets them                                                                          |
+| `OAUTH_CSRF_COOKIE`                                   | `"aooth_oauth"`, the cookie that ties the way to the provider and back to one browser. Set it under `useAuth().cookieName(OAUTH_CSRF_COOKIE)` |
+| `oauthCsrfCookieAttrs({ secure, maxAgeSec?, path? })` | its attributes, for a route of your own that starts a sign-in                                                                                 |
+| `isSafeRelativeRedirect(target)`                      | whether an address stays on your own site                                                                                                     |
+| `resolveOAuthRedirect(target, fallback)`              | the address if it does, else `fallback`                                                                                                       |
 
 ::: danger Check every address that comes from a request
 A page that sends the user on to any `?redirect=` helps an attacker: the link begins with your address and ends at theirs. `resolveOAuthRedirect()` lets only paths such as `/orders` through.
@@ -393,7 +395,7 @@ Returns a function that checks the scope of the current request. It lets the per
 
 ### Runtime and cookie {#authorize-runtime}
 
-`AuthorizeRuntime` holds the two stores `pending` and `codes`, as the flow gets them. `AUTHZ_BINDING_COOKIE` (`"aooth_authz"`) ties a request to one browser, and `authzBindingCookieAttrs({ secure, maxAgeSec })` returns its attributes.
+`AuthorizeRuntime` holds the two stores `pending` and `codes`, as the flow gets them. `AUTHZ_BINDING_COOKIE` (`"aooth_authz"`) ties a request to one browser, `authzBindingCookieAttrs({ secure, maxAgeSec })` returns its attributes, and `useAuth().cookieName(AUTHZ_BINDING_COOKIE)` the name under which it travels.
 
 ## Messages and errors {#messages}
 

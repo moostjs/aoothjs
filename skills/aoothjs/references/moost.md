@@ -56,9 +56,11 @@ WebSocket: the guard checks the route with `@Upgrade()`, and nobody after that. 
 | `cookie.persistent`, `refreshCookie.persistent`                        | `false` each. "Stay signed in": `refreshCookie: { persistent: true }` and the `refresh.ttl` that you want           |
 | `enableCookie`, `enableBearer`                                         | `true`                                                                                                              |
 | `exposeTokensInBody`                                                   | `false`; `true` with `enableCookie: false`                                                                          |
+| `hostCookies`                                                          | `false`. `true` or `{ acceptOldUntil: date }`: names with `__Host-`                                                 |
 
 - For a mobile app or script the server answers with tokens only with `enableCookie: false` or `exposeTokensInBody: true`. The second one also gives them to scripts in the page: for both kinds of clients prefer the [authorization server](authorization-server.md).
 - `secure: false` only for `http://localhost` in browsers that need it, by a variable that exists only there.
+- **Subdomains of other people**: a page there can plant `aooth_session` with its own token, and your visitor works in a stranger's account. `hostCookies: true` prevents it (`__Host-aooth_session`, `__Host-aooth_refresh`, path `/`, no `domain`; the short cookies of a sign-in too). Not when several hosts share the session, and not with `secure: false` (throws at the start). An app that has visitors: leave `cookie` as it is, also its `domain`, and set `{ acceptOldUntil: "2030-03-01" }`, about two weeks ahead. Old cookies are then replaced, and nobody signs in again. Own code: names from `useAuth().options.cookie.name` and `useAuth().cookieName(OAUTH_CSRF_COOKIE)`.
 - **CSRF**: only `SameSite=Lax` protects. Another subdomain is the same site, and `GET` by a link carries the cookies: a `GET` must change nothing. If you do not control every subdomain, compare `Origin` in an interceptor of priority `BEFORE_GUARD`; recipe: <https://aooth.moost.org/moost/cookies#csrf>.
 
 ## Routes of `AuthController`

@@ -52,7 +52,7 @@ authGuardInterceptor({ cookie: { secure: process.env.INSECURE_COOKIES !== "1" } 
 
 The browser sends `aooth_refresh` only to the refresh route, `/auth/refresh`. Aooth finds this path at the start, also with a prefix such as `/api/auth/refresh`. When `AuthController` is mounted twice, it cannot know which one you mean and logs a warning. Then set `refreshCookie.path`.
 
-Do not widen the path to `/`. The refresh token is the valuable one, and would travel with every request. `/auth/logout` does not need the cookie: it ends the whole session on the server. This works for sessions in memory, Redis or a database; for JWT read [Choose a Store](/auth/stores).
+Do not widen the path to `/` yourself. The refresh token is the valuable one, and would travel with every request. Only [names with a prefix](#host-cookies) need that. `/auth/logout` does not need the cookie: it ends the whole session on the server. This works for sessions in memory, Redis or a database; for JWT read [Choose a Store](/auth/stores).
 
 A refresh cookie that is refused clears both cookies.
 
@@ -74,13 +74,50 @@ A client that sends its refresh token in the body of `POST /auth/refresh`, as `{
 
 If a request has both, the `Authorization` header counts, not the cookie. `enableBearer: false` switches the header off.
 
+## A cookie planted by another subdomain {#host-cookies}
+
+Your shop runs on `shop.example.com`, and other people run pages on `demo.example.com`. Such a page can set a cookie `aooth_session` for all of `example.com`, with the token of its own account. Your visitor then works in a stranger's account and does not notice: a card or an address saved there belongs to the stranger. The server cannot see the difference. If two cookies with one name arrive, it takes one of them.
+
+A browser protects names that begin with `__Host-`. It keeps such a cookie only when it comes from the host itself, over HTTPS, for the path `/` and without a `domain`. If you do not control every subdomain, switch the names on:
+
+```ts
+authGuardInterceptor({ hostCookies: true });
+```
+
+The cookies are now `__Host-aooth_session` and `__Host-aooth_refresh`. The short cookies of a sign-in with a provider, for another app or with a link get the prefix too. The cookies that [remember a device](./devices) stay as they are: they sign nobody in.
+
+- **The session belongs to one host.** If several hosts share it with `cookie.domain`, you cannot use the prefix.
+- **The refresh cookie goes with every request**, because the path must be `/`. Keep the header `Cookie` out of your logs.
+- **It needs HTTPS**, as `Secure` does. Where you set `secure: false`, leave `hostCookies` off. The server does not start with both.
+- **Your own code** takes the name of the cookie from `useAuth().options.cookie.name`. A route with [a cookie of its own](./auth-guard) reads the name with the prefix too: write it under `useAuth().cookieName("office_session")`.
+
+### Switch an app that has visitors {#host-cookies-switch}
+
+With `true` alone, everybody has to sign in again. Name a time until which the old cookies count:
+
+```ts
+authGuardInterceptor({
+  // Your options stay as they are, also a `domain`
+  cookie: { domain: "example.com" },
+  hostCookies: { acceptOldUntil: "2030-03-01" },
+});
+```
+
+A visitor who comes with an old cookie gets the new one in the same answer, and the old one is deleted. Nobody has to sign in again.
+
+1. **Choose the time.** Until then, a planted cookie still works on a visitor who has no new cookie yet. So keep it short: two weeks are enough for most apps. Whoever does not come back in this time signs in again.
+2. **After it**, the old cookies are not read any more. Sign-in and sign-out still delete them.
+3. **Later**, remove `domain` and set `hostCookies: true`.
+
+A date without a time means midnight UTC, at the start of that day.
+
 ## Requests from other sites (CSRF) {#csrf}
 
 A page of somebody else can make the browser of your user send a request to your server. What stops it by default is `SameSite=Lax`: the cookies are not sent with a `POST`, `PUT`, `PATCH` or `DELETE` from another site.
 
 Two gaps remain:
 
-- **Other subdomains are the same site.** A page on `blog.shop.example` can send a form to `shop.example`, with the cookies.
+- **Other subdomains are the same site.** A page on `blog.shop.example` can send a form to `shop.example`, with the cookies. It can also [plant a cookie of its own](#host-cookies).
 - **`GET` requests by a link do carry the cookies.** So a `GET` route must never change anything.
 
 If you do not control every subdomain, or set `sameSite: "none"`, also [check where a request comes from](https://moost.org/moost/interceptors#refuse-an-event). Browsers name the sender in the `Origin` header, and a page cannot change it:
