@@ -45,7 +45,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await mongo?.client.close();
   await mongo?.server.stop();
-});
+}, 60_000);
 
 const TABLES: Record<string, unknown> = {
   WfDoc,
