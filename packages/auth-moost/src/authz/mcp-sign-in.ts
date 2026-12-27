@@ -6,13 +6,15 @@ import { defineErrorInterceptor, getMoostMate, Intercept, TInterceptorPriority }
 
 import { AuthGuarded } from "../auth.guard";
 import { isToolCall } from "../tool-call";
+import { metadataUrlOf } from "./granted-scope";
 
 export interface McpSignInOptions {
   /**
    * URL of the protected-resource document (RFC 9728), so that an assistant finds
-   * the sign-in: `https://…/.well-known/oauth-protected-resource/mcp`.
+   * the sign-in: `https://…/.well-known/oauth-protected-resource/mcp`. A function is
+   * asked for each refusal, for a setting that is read after this file is loaded.
    */
-  resourceMetadataUrl: string;
+  resourceMetadataUrl: string | (() => string);
 }
 
 /**
@@ -27,7 +29,6 @@ export interface McpSignInOptions {
  * header. The other options come from the global guard. Not together with `@Public()`.
  */
 export function McpSignIn(opts: McpSignInOptions): ClassDecorator & MethodDecorator {
-  const { resourceMetadataUrl } = opts;
   const sayWhereToSignIn = defineErrorInterceptor((error) => {
     // On a controller it also runs for its tools: their refusal is a text, not a 401.
     if (isToolCall(current())) return;
@@ -36,7 +37,7 @@ export function McpSignIn(opts: McpSignInOptions): ClassDecorator & MethodDecora
     // `requireGrantedScope` says more: it names the scope too.
     if (response.getHeader("www-authenticate") !== undefined) return;
     const challenge = buildWwwAuthenticateBearerChallenge({
-      resourceMetadataUrl,
+      resourceMetadataUrl: metadataUrlOf(opts),
       // RFC 6750, 3.1: no error code for a request without a token.
       ...(useAuthorization().is("bearer") && { error: "invalid_token" }),
     });

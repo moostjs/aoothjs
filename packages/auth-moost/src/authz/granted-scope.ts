@@ -7,9 +7,10 @@ import { aoothHttpError } from "../http-messages";
 export interface RequireGrantedScopeOptions {
   /**
    * URL of the protected-resource document (RFC 9728), so that the client finds
-   * the sign-in: `https://…/.well-known/oauth-protected-resource/mcp`.
+   * the sign-in: `https://…/.well-known/oauth-protected-resource/mcp`. A function is
+   * asked for each refusal, for a setting that is read after this file is loaded.
    */
-  resourceMetadataUrl: string;
+  resourceMetadataUrl: string | (() => string);
 }
 
 /**
@@ -33,12 +34,11 @@ export interface RequireGrantedScopeOptions {
  * text, with spaces between them, are all needed.
  */
 export function requireGrantedScope(opts: RequireGrantedScopeOptions): (scope: string) => void {
-  const { resourceMetadataUrl } = opts;
   const challenge = (scope: string, error?: string) =>
     useResponse().setHeader(
       "www-authenticate",
       buildWwwAuthenticateBearerChallenge({
-        resourceMetadataUrl,
+        resourceMetadataUrl: metadataUrlOf(opts),
         scope,
         ...(error !== undefined && { error }),
       }),
@@ -65,6 +65,10 @@ export function requireGrantedScope(opts: RequireGrantedScopeOptions): (scope: s
     challenge([...wanted].join(" "), "insufficient_scope");
     throw aoothHttpError(403, "AOOTH_SCOPE_REQUIRED", { scope });
   };
+}
+
+export function metadataUrlOf({ resourceMetadataUrl: url }: RequireGrantedScopeOptions): string {
+  return typeof url === "function" ? url() : url;
 }
 
 function scopesOf(text: string): string[] {

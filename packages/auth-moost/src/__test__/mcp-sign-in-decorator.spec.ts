@@ -50,6 +50,20 @@ describe("@McpSignIn()", () => {
     }
   });
 
+  it("asks a function for the address when it refuses, not when the file is loaded", async () => {
+    let origin = "https://not-read-yet.example";
+    @Controller()
+    class LateRoute {
+      @Mcp()
+      @McpSignIn({ resourceMetadataUrl: () => `${origin}/metadata` })
+      mcp() {}
+    }
+    origin = "https://shop.example";
+    const { url } = await startTools([LateRoute], { ownRoute: true });
+    const place = 'Bearer resource_metadata="https://shop.example/metadata"';
+    expect(await challengeOf(url, {})).toEqual([401, place]);
+  });
+
   it("takes no cookie, not even one with a valid session", async () => {
     const app = await start();
     const cookie = `aooth_session=${await app.tokenOf("ana")}`;

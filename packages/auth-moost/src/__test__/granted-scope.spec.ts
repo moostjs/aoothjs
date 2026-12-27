@@ -9,7 +9,8 @@ import { requireGrantedScope } from "../authz/granted-scope";
 import { prepareControllerApp } from "./controller-utils";
 
 const resourceMetadataUrl = "https://shop.test/.well-known/oauth-protected-resource/mcp";
-const requireScope = requireGrantedScope({ resourceMetadataUrl });
+// (a function here, a text in `mcp-scope.spec.ts`)
+const requireScope = requireGrantedScope({ resourceMetadataUrl: () => resourceMetadataUrl });
 
 @Controller("orders")
 class OrdersController {

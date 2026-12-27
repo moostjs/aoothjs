@@ -394,6 +394,8 @@ mcp() {}
 
 The guard for the route with the [tools for AI assistants](/moost/mcp-tools): `@AuthGuarded({ enableBearer: true, enableCookie: false })`, and a `401` with the header that [leads to the sign-in](/moost/authz-discovery#challenge). With a wrong token the header also has `error="invalid_token"`. For a method or a controller.
 
+`resourceMetadataUrl` can be a function too: `() => settings.origin + "/.well-known/oauth-protected-resource/mcp"`. A decorator runs when its file is loaded, and the function only when a request is refused, so your settings can be read in between.
+
 ### `requireGrantedScope({ resourceMetadataUrl })` {#requiregrantedscope}
 
 ```ts
@@ -401,7 +403,7 @@ const requireScope = requireGrantedScope({ resourceMetadataUrl });
 requireScope("orders:write"); // in a route, or as the option `requireScope` of `MoostMcp`
 ```
 
-Returns a function that checks the scope of the current request. It lets the person pass, and a token that has the scope. Else it throws a `403 AOOTH_SCOPE_REQUIRED`, or a `401` when nobody is signed in, with the header `WWW-Authenticate`. `resourceMetadataUrl` (`RequireGrantedScopeOptions`) is the address of the [document about your server](/moost/authz-discovery). [Who passes](/moost/authz-connector-access#scope).
+Returns a function that checks the scope of the current request. It lets the person pass, and a token that has the scope. Else it throws a `403 AOOTH_SCOPE_REQUIRED`, or a `401` when nobody is signed in, with the header `WWW-Authenticate`. `resourceMetadataUrl` (`RequireGrantedScopeOptions`) is the address of the [document about your server](/moost/authz-discovery), as a text or as a function. [Who passes](/moost/authz-connector-access#scope).
 
 ### Runtime and cookie {#authorize-runtime}
 

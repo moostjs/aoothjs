@@ -198,7 +198,7 @@ export class McpController {
 
 ## Tools for assistants
 
-`@moostjs/event-mcp` (https://moost.org/mcp/): a tool is a method with `@McpTool()`. Attach `new MoostMcp({ name, jsonSchema: buildJsonSchema, requireScope })`; the route is `McpController` above. **Install `app.applyGlobalPipes(validatorPipe())`** (`@atscript/moost-validator`): without it nothing checks the input of a tool. Without `@McpSignIn()` the `401` has no header, and no assistant finds the sign-in.
+`@moostjs/event-mcp` (https://moost.org/mcp/): a tool is a method with `@McpTool()`. Attach `new MoostMcp({ name, jsonSchema: buildJsonSchema, requireScope })`; the route is `McpController` above. **Install `app.applyGlobalPipes(validatorPipe())`** (`@atscript/moost-validator`): without it nothing checks the input of a tool. Without `@McpSignIn()` the `401` has no header, and no assistant finds the sign-in. `resourceMetadataUrl` may be a function (also in `requireGrantedScope()`): asked at each refusal, for an origin that is configured after the import.
 
 ```ts
 import { ArbacAction, ArbacResource, useArbac } from "@aooth/arbac-moost";
