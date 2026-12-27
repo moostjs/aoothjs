@@ -51,8 +51,8 @@ interface TokenSuccess {
   /** Rotating refresh token — minted iff the grant's `TokenPolicy.refresh` opted in. */
   refresh_token?: string;
   /**
-   * What was granted (it may be less than the client asked for), `""` for nothing.
-   * Absent only on the refresh of a grant that did not record it.
+   * What was granted (it may be less than the client asked for). Absent when that is
+   * nothing: RFC 6749 3.3 knows no empty scope, and clients read one as "no access".
    */
   scope?: string;
   /** The authenticated user id (`sub`) — convenience for a CLI; not part of the OIDC token response. */
@@ -530,7 +530,7 @@ export class AuthorizeController {
       ...(accessToken !== undefined && { access_token: accessToken, expires_in: expiresIn }),
       ...(refreshToken !== undefined && { refresh_token: refreshToken }),
       ...(idToken !== undefined && { id_token: idToken }),
-      scope: row.scope ?? "",
+      ...(row.scope && { scope: row.scope }),
       userId: row.userId,
     };
   }
@@ -595,7 +595,7 @@ export class AuthorizeController {
       access_token: issued.accessToken,
       expires_in: expiresInSeconds(issued.accessExpiresAt),
       ...(issued.refreshToken !== undefined && { refresh_token: issued.refreshToken }),
-      ...(scope !== undefined && { scope }),
+      ...(scope && { scope }),
       userId: issued.userId,
     };
   }

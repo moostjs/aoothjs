@@ -86,13 +86,13 @@ grant_type=authorization_code&code=050777bf-…&code_verifier=dBjftJeZ…&client
 }
 ```
 
-| Field                                  | When it is there                                                                            |
-| -------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `access_token`, `expires_in` (seconds) | always, but for a [service](./authz-service-sso) only with `accessToken: true`              |
-| `refresh_token`                        | when the policy has `refresh`, and the app has a `client_id`                                |
-| `id_token`                             | for a service that asked for `openid`                                                       |
-| `scope`                                | what was granted, `""` for nothing. [It limits nothing by itself](./authz-connector-access) |
-| `userId`                               | always                                                                                      |
+| Field                                  | When it is there                                                                                          |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `access_token`, `expires_in` (seconds) | always, but for a [service](./authz-service-sso) only with `accessToken: true`                            |
+| `refresh_token`                        | when the policy has `refresh`, and the app has a `client_id`                                              |
+| `id_token`                             | for a service that asked for `openid`                                                                     |
+| `scope`                                | what was granted; not there when that is nothing. [It limits nothing by itself](./authz-connector-access) |
+| `userId`                               | always                                                                                                    |
 
 - **What an app gets was fixed at `/auth/authorize`.** Nothing that it sends here can change it. A new policy counts for the next sign-in.
 - **A code is used up at the first try,** also when the secret, the `code_verifier` or the `redirect_uri` was wrong. An app may leave `redirect_uri` out here.

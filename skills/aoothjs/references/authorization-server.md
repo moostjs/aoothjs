@@ -237,7 +237,7 @@ Docs: https://aooth.moost.org/moost/mcp-tools
 
 ## Limit the tokens
 
-`useAuth().getAuthContext()` has `kind` and `scope` (text, spaces between). **Decide by `kind`; never read a missing scope as "all allowed".** `""` means nothing was granted.
+`useAuth().getAuthContext()` has `kind` and `scope` (text, spaces between). **Decide by `kind`; never read a missing scope as "all allowed".** `""` means nothing was granted (the answer of `/auth/token` then has no `scope`).
 
 ```ts
 import { requireGrantedScope, useAuth } from "@aooth/auth-moost";

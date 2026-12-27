@@ -1448,9 +1448,10 @@ describe("AuthorizeController — refresh_token grant", () => {
     expect(session.metadata).not.toHaveProperty("authzClientHost");
   });
 
-  it("names the granted scope in every answer, and keeps it on the token over a refresh", async () => {
+  it("names the granted scope in every answer, never an empty one, and keeps it on the token over a refresh", async () => {
     // WHY: RFC 6749 5.1 — a client must learn that it got less than it asked for;
-    // and the app can only limit a token whose grant it can read.
+    // and the app can only limit a token whose grant it can read. But 3.3 knows no empty
+    // scope: assistants read "" as "no access" and ask the person to connect again, for ever.
     const client = await registerClient();
     const scopeOf = async (body: { access_token: string }) =>
       (await h.auth.validate(body.access_token))?.scope;
@@ -1467,7 +1468,8 @@ describe("AuthorizeController — refresh_token grant", () => {
         tokenPolicy: { ttl: 60_000, refresh: { ttl: 100_000 } },
       });
       const first = await redeemCode(client, "v-scope", code);
-      expect(first).toMatchObject({ scope: granted });
+      expect((first as { scope?: string }).scope).toBe(scope);
+      expect("scope" in first).toBe(scope !== undefined);
       expect(await scopeOf(first)).toBe(granted);
       const next = await h.request(
         "/auth/token",
@@ -1477,7 +1479,8 @@ describe("AuthorizeController — refresh_token grant", () => {
           client_id: client.clientId,
         }),
       );
-      expect(next.body).toMatchObject({ scope: granted });
+      expect((next.body as { scope?: string }).scope).toBe(scope);
+      expect("scope" in (next.body as object)).toBe(scope !== undefined);
       expect(await scopeOf(next.body as { access_token: string })).toBe(granted);
     }
     expect(
