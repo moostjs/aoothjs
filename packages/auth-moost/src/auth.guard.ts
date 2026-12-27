@@ -51,7 +51,8 @@ interface RouteGuard {
   isPublic: boolean;
 }
 
-// Decorators are static, so they are read once per controller class and method.
+// Decorators are static, so they are read once per controller class and method: one that is
+// applied after the first request to the route has no effect.
 // Nothing of a request is kept here.
 const routeGuards = new WeakMap<object, Map<string, RouteGuard>>();
 
