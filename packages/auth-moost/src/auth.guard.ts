@@ -4,6 +4,8 @@ import type { EventContext } from "@wooksjs/event-core";
 import { useRequest } from "@wooksjs/event-http";
 import {
   defineBeforeInterceptor,
+  getConstructor,
+  getControllerContext,
   Intercept,
   type TInterceptorDef,
   TInterceptorPriority,
@@ -38,17 +40,46 @@ interface CheckedToken {
 }
 const checkedTokensKey = key<CheckedToken[]>("auth.guard.checkedTokens");
 
-/**
- * The guard with options attached to the route (`@AuthGuarded(opts)`), else to
- * its controller. Read from the interceptors the route runs, so a guard found
- * here does run.
- */
-function guardOfRoute(cc: ControllerContext): TInterceptorDef | undefined {
-  const attached = (meta: TMoostMetadata | undefined) =>
-    meta?.interceptors?.findLast(({ handler }) => configuredGuards.has(handler))?.handler as
-      | TInterceptorDef
-      | undefined;
-  return attached(cc.getMethodMeta()) ?? attached(cc.getControllerMeta());
+/** What the decorators of a route tell the guard. */
+interface RouteGuard {
+  /**
+   * The guard with options attached to the route (`@AuthGuarded(opts)`), else to
+   * its controller. Read from the interceptors the route runs, so a guard found
+   * here does run.
+   */
+  nearest: TInterceptorDef | undefined;
+  isPublic: boolean;
+}
+
+// Decorators are static, so they are read once per controller class and method.
+// Nothing of a request is kept here.
+const routeGuards = new WeakMap<object, Map<string, RouteGuard>>();
+
+function routeGuardOf(ctx: EventContext): RouteGuard {
+  const record = getControllerContext<object>(ctx);
+  // No controller context: the error `useControllerContext().getController()` throws.
+  if (!record) throw new Error('Key "controller.instance" is not set');
+  const ctor = getConstructor(record.instance);
+  let byMethod = routeGuards.get(ctor);
+  if (!byMethod) routeGuards.set(ctor, (byMethod = new Map()));
+  let route = byMethod.get(record.method);
+  if (!route) {
+    const cc = useControllerContext(ctx);
+    const cMeta = cc.getControllerMeta<TAuthMeta>();
+    const mMeta = cc.getMethodMeta<TAuthMeta>();
+    route = {
+      nearest: attachedGuard(mMeta) ?? attachedGuard(cMeta),
+      isPublic: mMeta?.authPublic ?? cMeta?.authPublic ?? false,
+    };
+    byMethod.set(record.method, route);
+  }
+  return route;
+}
+
+function attachedGuard(meta: TMoostMetadata | undefined): TInterceptorDef | undefined {
+  return meta?.interceptors?.findLast(({ handler }) => configuredGuards.has(handler))?.handler as
+    | TInterceptorDef
+    | undefined;
 }
 
 /**
@@ -95,16 +126,15 @@ export function authGuardInterceptor(opts?: AuthOptions): TInterceptorDef {
     const ctx = current();
     const toolCall = isToolCall(ctx);
     if (!toolCall && ctx.get(eventTypeKey) !== "http") return undefined;
-    const cc = useControllerContext(ctx);
-    const nearest = guardOfRoute(cc);
+    const { nearest, isPublic } = routeGuardOf(ctx);
     if (nearest === undefined) {
       // A tool keeps the options of the guard that ran for its request.
-      return toolCall && ctx.has(authOptionsKey) ? authenticate(ctx, cc) : run(ctx, cc);
+      return toolCall && ctx.has(authOptionsKey) ? authenticate(ctx, isPublic) : run(ctx, isPublic);
     }
     if (nearest === guard) {
       return ctx.hasOwn(ranInPlaceKey) && ctx.getOwn(ranInPlaceKey) === guard
         ? undefined
-        : run(ctx, cc);
+        : run(ctx, isPublic);
     }
     // In its place, now: other global interceptors (ARBAC) need the user before
     // the route's own ones run.
@@ -114,7 +144,7 @@ export function authGuardInterceptor(opts?: AuthOptions): TInterceptorDef {
       inPlace.set(nearest, runNearest);
     }
     ctx.setOwn(ranInPlaceKey, nearest);
-    return runNearest(ctx, cc);
+    return runNearest(ctx, isPublic);
   }, TInterceptorPriority.GUARD);
   if (opts !== undefined) configuredGuards.set(guard, opts);
   return guard;
@@ -140,8 +170,8 @@ function guardRunner(opts: AuthOptions | undefined) {
   // per-request route introspection or shared in-flight async state.
   let refreshPathMerged = opts?.refreshCookie?.path !== undefined;
 
-  const mergeRefreshPath = async (cc: ControllerContext): Promise<void> => {
-    const holder = await cc.instantiate(RefreshCookiePathHolder);
+  const mergeRefreshPath = async (ctx: EventContext): Promise<void> => {
+    const holder = await useControllerContext(ctx).instantiate(RefreshCookiePathHolder);
     if (holder.path) {
       // A `__Host-` cookie has the path `/`; the route is the one of the old cookie.
       const configured = resolved.hostCookies ?? resolved;
@@ -150,25 +180,19 @@ function guardRunner(opts: AuthOptions | undefined) {
     refreshPathMerged = true;
   };
 
-  return (ctx: EventContext, cc: ControllerContext): Promise<void> | undefined => {
+  return (ctx: EventContext, isPublic: boolean): Promise<void> | undefined => {
     // Stash resolved options into the event slot BEFORE doing anything that
     // might call `useAuth()` (including ours below). Child events started via
     // `start({ eventContext: current() })` inherit this slot through the
     // parent-context chain. A guard without options keeps those of the guard before it.
     if (opts !== undefined || !ctx.has(authOptionsKey)) setInEvent(ctx, authOptionsKey, resolved);
 
-    if (!refreshPathMerged) return mergeRefreshPath(cc).then(() => authenticate(ctx, cc));
-    return authenticate(ctx, cc);
+    if (!refreshPathMerged) return mergeRefreshPath(ctx).then(() => authenticate(ctx, isPublic));
+    return authenticate(ctx, isPublic);
   };
 }
 
-type ControllerContext = ReturnType<typeof useControllerContext>;
-
-function authenticate(ctx: EventContext, cc: ControllerContext): Promise<void> | undefined {
-  const cMeta = cc.getControllerMeta<TAuthMeta>();
-  const mMeta = cc.getMethodMeta<TAuthMeta>();
-  const isPublic = mMeta?.authPublic ?? cMeta?.authPublic ?? false;
-
+function authenticate(ctx: EventContext, isPublic: boolean): Promise<void> | undefined {
   // Extract the token BEFORE instantiating AuthCredential — public routes
   // with no token (e.g. health checks) avoid the DI lookup entirely.
   // A tool call gets bindings of its own here: those of the request read the
@@ -180,19 +204,18 @@ function authenticate(ctx: EventContext, cc: ControllerContext): Promise<void> |
     setAuthContext(ctx, null);
     return undefined;
   }
-  return validateToken(ctx, cc, token, isPublic);
+  return validateToken(ctx, token, isPublic);
 }
 
 async function validateToken(
   ctx: EventContext,
-  cc: ControllerContext,
   token: string | undefined,
   isPublic: boolean,
 ): Promise<void> {
   // Thrown inside the async function on purpose: a sync 401 through moost's
   // sync interceptor chain measured no faster.
   if (!token) throw aoothHttpError(401, "AOOTH_AUTH_REQUIRED");
-  const credential = await cc.instantiate(AuthCredential);
+  const credential = await useControllerContext(ctx).instantiate(AuthCredential);
   // Stash the instance so the `useAuth()` session facade (listSessions /
   // revokeSession / revokeOtherSessions) can reach the configured store.
   setAuthCredential(ctx, credential);

@@ -68,10 +68,49 @@ class AppController {
   }
 }
 
+@Controller("mixed")
+class MixedController {
+  @Get("open")
+  @Public()
+  open() {
+    return who();
+  }
+  @Get("closed")
+  closed() {
+    return who();
+  }
+  @Get("same")
+  same() {
+    return who();
+  }
+}
+
+/** The same method names as its parent, with other rules. */
+@Inherit()
+@Controller("opening")
+class OpeningController extends MixedController {
+  @Get("closed")
+  @Public()
+  override closed() {
+    return who();
+  }
+  @Get("same")
+  @AuthGuarded({ cookie: { name: "own_session" } })
+  override same() {
+    return who();
+  }
+}
+
 async function boot(guard: AuthOptions = {}) {
   const app = await prepareControllerApp({
     ...guard,
-    extraControllers: [AdminController, InheritedAdminController, AppController],
+    extraControllers: [
+      AdminController,
+      InheritedAdminController,
+      AppController,
+      MixedController,
+      OpeningController,
+    ],
   });
   const tokens = {
     ordinary: (await app.auth.issue("ordinary")).accessToken,
@@ -174,5 +213,35 @@ describe("@AuthGuarded(opts) under a global guard", () => {
       userId: "ordinary",
     });
     expect(await get("/app/who", { admin_session: tokens.admin })).toBe(401);
+  });
+
+  // WHY: what the decorators say is read once per class and method. Kept per
+  // class only, or per method name only, an open route would open a closed one:
+  // whichever is asked first.
+  it.each(["open first", "closed first"])("each route keeps its own rules (%s)", async (order) => {
+    const { get, tokens } = await boot();
+    const none = { userId: null, cookie: "aooth_session" };
+    const routes: Array<[string, unknown]> = [
+      ["/mixed/open", none],
+      ["/opening/open", none],
+      ["/opening/closed", none],
+      ["/mixed/closed", 401],
+      ["/mixed/same", 401],
+      ["/opening/same", 401],
+      ["/admin/who", 401],
+      ["/app/who", 401],
+    ];
+    if (order === "closed first") routes.reverse();
+    for (let round = 0; round < 2; round++) {
+      for (const [path, expected] of routes) expect(await get(path, {})).toEqual(expected);
+      expect(await get("/mixed/same", { aooth_session: tokens.ordinary })).toMatchObject({
+        userId: "ordinary",
+      });
+      expect(await get("/opening/same", { aooth_session: tokens.ordinary })).toBe(401);
+      expect(await get("/opening/same", { own_session: tokens.admin })).toEqual({
+        userId: "admin",
+        cookie: "own_session",
+      });
+    }
   });
 });
