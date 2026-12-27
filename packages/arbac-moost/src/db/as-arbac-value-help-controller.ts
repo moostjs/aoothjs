@@ -24,7 +24,7 @@ import {
   resolveRequestScopes,
 } from "./request-scopes";
 import type { VisibilityTableSource } from "./visibility";
-import { applyArbacControls, applyArbacProjection } from "./shared-read-helpers";
+import { applyArbacControls, applyArbacProjection, arbacOfflineOwner } from "./shared-read-helpers";
 
 /**
  * What the shared ARBAC hooks below read from a value-help controller —
@@ -184,6 +184,16 @@ export abstract class AsArbacValueHelpController<
   }
 
   /**
+   * The user id: clients that keep rows for the time without a network
+   * (`@db.http.offline`) empty their store when another user is signed in.
+   * Override it when one address serves several tenants:
+   * `` `${tenant}:${userId}` ``.
+   */
+  protected override offlineOwner(): Promise<string | undefined> {
+    return arbacOfflineOwner();
+  }
+
+  /**
    * `POST /query` and `/pages` have no permission of their own: the GET route
    * that answers them is checked as `query` / `pages`.
    */
@@ -282,6 +292,16 @@ export class AsArbacJsonValueHelpController<
 
   protected async prepareRequest(_ctx: TDbRequestContext): Promise<void> {
     await resolveRequestScopes();
+  }
+
+  /**
+   * The user id: clients that keep rows for the time without a network
+   * (`@db.http.offline`) empty their store when another user is signed in.
+   * Override it when one address serves several tenants:
+   * `` `${tenant}:${userId}` ``.
+   */
+  protected override offlineOwner(): Promise<string | undefined> {
+    return arbacOfflineOwner();
   }
 
   /**

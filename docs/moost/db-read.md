@@ -94,6 +94,22 @@ They are hidden together with their source:
 
 A column that a view takes from another table is **not** hidden with the foreign key: see [Writable Views](./db-views#fields).
 
+## Rows on the device of the user {#offline}
+
+With [`@db.http.offline`](https://db.atscript.dev/http/offline) a browser keeps the rows that the user has seen, for the time without a network. Only what the rules above let through gets there.
+
+The controllers with permissions say with each answer whose rows it has, as a hash of the user id. So when somebody else is signed in, the browser empties its store before it keeps anything. You have nothing to set up on the server. In the app, [two calls](/auth/client#offline) are left.
+
+If the same address serves several tenants, and a user can be in more than one, put the tenant into the name. In a base class for your controllers:
+
+```ts
+protected override async offlineOwner() {
+  return `${currentTenant()}:${await super.offlineOwner()}`;
+}
+```
+
+`currentTenant()` is your own function. When a role is taken away, rows that were seen before can stay on the device [for up to 7 days](https://db.atscript.dev/http/offline#server).
+
 ## What reading rules do not cover
 
 - **Writing.** Somebody who may not see `margin` can still set it, unless [`allowedFields`](./db-write#allowedfields-and-set) forbids it.

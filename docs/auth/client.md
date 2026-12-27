@@ -61,6 +61,26 @@ export async function start() {
 }
 ```
 
+## Data for the time without a network {#offline}
+
+If your app [works offline](https://db.atscript.dev/http/offline) with Atscript DB, tell its store who is signed in. Then nobody finds the rows of the user before:
+
+```ts
+import { createOfflineStore } from "@atscript/db-client/offline";
+
+export const offline = createOfflineStore();
+
+// after sign-in, and at the start when /auth/status has answered
+await offline.setUser(user.id);
+
+// at sign-out: deletes everything on the device, also without a network
+await offline.setUser(null);
+```
+
+- `user.id` is the `userId` of the answer of `/auth/login` or `/auth/status`.
+- Nobody is signed in when `/auth/status` answers `401`: call `setUser(null)`. Do not call it when there was no connection: then the app shows what is on the device.
+- Give the clients the `fetch` of this page, `new Client("/orders", { fetch: api, offline })`. It refreshes the session first, and the store sees a `401` only when the session is really over.
+
 ## Options
 
 | Option           | Default           | Meaning                                                                                                                                           |

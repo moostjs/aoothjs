@@ -20,4 +20,8 @@ export const api = createAuthedFetch({
 - Other options: `logoutOn: "any-failure"`, `refreshOn: [401]`, `fetch`.
 - At the start of the app ask `api("/auth/status")` once.
 
+## With `createOfflineStore()` of Atscript DB
+
+`new Client("/orders", { fetch: api, offline })` with the `api` of this page: it refreshes first, so the store sees a `401` only when the session is over (then it empties itself). `await offline.setUser(userId)` after sign-in and after `/auth/status`; `await offline.setUser(null)` at sign-out or when `/auth/status` answers `401`, not without a connection.
+
 Docs: https://aooth.moost.org/auth/client

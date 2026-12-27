@@ -185,4 +185,9 @@ export class ReasonsController extends AsArbacJsonValueHelpController<typeof Rea
 - Needs `read` or the operation `meta`; also for somebody who only runs an action with a form.
 - Answers are kept per set of rights: `arbac.setMetaMemo({ max: 200 })` (default 64), or `false`. In an override of `applyMetaOverlay()` never change what `super` returns; copy it.
 
+## Offline rows (`@db.http.offline`)
+
+- The permission controllers name the user with every answer whose rows a browser may keep, and with `/meta` (`offlineOwner()`: the user id of the `ArbacUserProvider`, sent as a hash). Nothing to set up. Several tenants at one address: override it, `` `${tenant}:${await super.offlineOwner()}` ``.
+- In the app: `await offline.setUser(user.id)` after sign-in, `await offline.setUser(null)` at sign-out and when `/auth/status` answers `401` ([client.md](client.md)).
+
 Docs: https://aooth.moost.org/moost/db-controllers · https://aooth.moost.org/moost/db-read · https://aooth.moost.org/moost/db-write · https://aooth.moost.org/moost/db-relations · https://aooth.moost.org/moost/db-actions · https://aooth.moost.org/moost/db-custom-routes · https://aooth.moost.org/moost/db-views

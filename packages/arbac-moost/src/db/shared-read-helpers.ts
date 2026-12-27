@@ -1,3 +1,4 @@
+import { useArbac } from "../arbac.composables";
 import {
   conjoinScopeFilters,
   effectiveScope,
@@ -16,6 +17,15 @@ import type { RelationNameTree } from "./relation-policy";
 import { visibilityFor } from "./request-scopes";
 import { identifierProjection, isMetaFieldVisible, visibleRelation } from "./visibility";
 import type { MetaVisibility, VisibilityTableSource } from "./visibility";
+
+/**
+ * Whom the answers of this request are for, for clients that keep rows on the
+ * device (`offlineOwner()`): the user id of the `ArbacUserProvider`. The rights
+ * were checked before, so somebody is signed in.
+ */
+export async function arbacOfflineOwner(): Promise<string> {
+  return (await useArbac().principal()).userId;
+}
 
 /**
  * Restrict the user-supplied `$select` to the scopes' projection union.

@@ -52,6 +52,7 @@ import {
   applyArbacControls,
   applyArbacProjection,
   applyArbacRelationScopes,
+  arbacOfflineOwner,
 } from "./shared-read-helpers";
 import { applyArbacFormOverlay, applyArbacMetaOverlay } from "./meta-projection";
 import { canSetIn } from "./visibility";
@@ -272,6 +273,16 @@ export class AsArbacDbController<
    */
   protected prepareRequest(ctx: TDbRequestContext): Promise<void> {
     return prepareArbacRequest(ctx, this.readable);
+  }
+
+  /**
+   * The user id: clients that keep rows for the time without a network
+   * (`@db.http.offline`) empty their store when another user is signed in.
+   * Override it when one address serves several tenants:
+   * `` `${tenant}:${userId}` ``.
+   */
+  protected override offlineOwner(): Promise<string | undefined> {
+    return arbacOfflineOwner();
   }
 
   /**
