@@ -98,7 +98,7 @@ describe("the route of the tools", () => {
   }
 
   it.each([undefined, "Bearer wrong"])("the 401 names the sign-in, with %s", async (header) => {
-    const app = await startTools([Tools, McpRoute], { mcp: { ...mcp, path: undefined } });
+    const app = await startTools([Tools, McpRoute], { mcp, ownRoute: true });
     const headers: Record<string, string> = header ? { authorization: header } : {};
     for (const method of ["POST", "GET"]) {
       const response = await fetch(app.url, { method, headers });
@@ -110,7 +110,8 @@ describe("the route of the tools", () => {
   it("a token that works only there reaches the tools, on both kinds of routes", async () => {
     for (const own of [true, false]) {
       const app = await startTools(own ? [Tools, McpRoute] : [Tools], {
-        mcp: own ? { ...mcp, path: undefined } : mcp,
+        mcp,
+        ownRoute: own,
         setup: (moost) => void moost.applyGlobalInterceptors(connectorsOnlyOnMcp),
       });
       const headers = await headersOf(app, connector("orders:write"));

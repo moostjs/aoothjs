@@ -59,7 +59,7 @@ const rule = (action: string) => ({
   action,
   scope: () => ({ filter: { action } }),
 });
-const mcpRoute = { resource: "McpEndpoint", action: "mcpEndpoint", scope: () => ({ filter: {} }) };
+const mcpRoute = { resource: "McpRoute", action: "mcp", scope: () => ({ filter: {} }) };
 
 async function start(tools: Array<new (...args: never[]) => unknown> = [Tools]) {
   const app = await startTools(tools, {

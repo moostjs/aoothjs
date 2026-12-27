@@ -148,7 +148,7 @@ describe("a tool under a guard for the request", () => {
         return this.mcp.handle();
       }
     }
-    const app = await startTools([Tools, CookieRoute], { mcp: { path: undefined } });
+    const app = await startTools([Tools, CookieRoute], { ownRoute: true });
     const cookie = `tools_session=${await app.tokenOf("ana")}`;
     expect(await call(app, "plain", { cookie })).toBe("ana");
     expect(await callOnce(app, "guarded", { cookie })).toEqual(["ana", 1]);

@@ -5,6 +5,8 @@ import type { TRateLimitMeta } from "./mate";
 
 const checkedApps = new WeakSet<Moost>();
 const MAX_PATHS = 5;
+/** Handlers that a limit can stop: routes, and tools and prompts for AI assistants. */
+const LIMITED_TYPES = new Set(["HTTP", "MCP", "MCP_PROMPT"]);
 
 /** Whether a handler with this metadata is limited (the method's own declaration wins). */
 function isLimited(method: TRateLimitMeta, controller: TRateLimitMeta): boolean {
@@ -13,7 +15,7 @@ function isLimited(method: TRateLimitMeta, controller: TRateLimitMeta): boolean 
 }
 
 /**
- * Internal: warn once per app, at its start, when HTTP routes or tools of AI
+ * Internal: warn once per app, at its start, when HTTP routes, or tools and prompts for AI
  * assistants (listed by their names) carry a `@RateLimit` that nothing enforces:
  * `rateLimitInterceptors()` is installed neither for the app nor on the
  * controller or the method.
@@ -28,7 +30,7 @@ export function warnUnenforcedRateLimits(app: Moost, logger: TConsoleBase): void
     enforces(meta.interceptors)
       ? []
       : handlers
-          .filter((h) => (h.type === "HTTP" || h.type === "MCP") && isLimited(h.meta, meta))
+          .filter((h) => LIMITED_TYPES.has(h.type) && isLimited(h.meta, meta))
           .filter((h) => !enforces(h.meta.interceptors))
           .flatMap((h) => h.registeredAs.map((r) => r.path)),
   );

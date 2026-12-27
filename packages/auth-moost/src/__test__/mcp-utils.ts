@@ -1,6 +1,5 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { All } from "@moostjs/event-http";
-import { MoostMcp } from "@moostjs/event-mcp";
+import { Mcp, MoostMcp } from "@moostjs/event-mcp";
 import { Controller } from "moost";
 import type { AddressInfo } from "node:net";
 import { afterEach, vi } from "vite-plus/test";
@@ -19,26 +18,33 @@ afterEach(async () => {
 /** A route for the tools that nobody has to sign in for. */
 @Controller()
 export class OpenMcpRoute {
-  constructor(private readonly mcp: MoostMcp) {}
-  @All("mcp")
+  @Mcp()
   @Public()
-  handle() {
-    return this.mcp.handle();
-  }
+  mcp() {}
 }
 
-/** An app on a real port that serves the tools of `tools` at `/mcp`. */
+/** The route for the tools, with the guards of the app. */
+@Controller()
+class McpRoute {
+  @Mcp()
+  mcp() {}
+}
+
+/** An app on a real port that serves `tools` at `/mcp`. `ownRoute`: one of them is the route. */
 export async function startTools(
   tools: Array<new (...args: never[]) => unknown>,
-  { mcp, ...opts }: PrepareControllerOpts & { mcp?: Partial<McpOptions> } = {},
+  {
+    mcp,
+    ownRoute = tools.includes(OpenMcpRoute),
+    ...opts
+  }: PrepareControllerOpts & { mcp?: Partial<McpOptions>; ownRoute?: boolean } = {},
 ) {
-  const ownRoute = tools.includes(OpenMcpRoute) || (mcp && "path" in mcp);
   const app = await prepareControllerApp({
     endpoints: false,
     ...opts,
-    extraControllers: tools,
+    extraControllers: ownRoute ? tools : [McpRoute, ...tools],
     setup: (moost) => {
-      moost.adapter(new MoostMcp({ name: "Shop", ...(!ownRoute && { path: "/mcp" }), ...mcp }));
+      moost.adapter(new MoostMcp({ name: "Shop", ...mcp }));
       opts.setup?.(moost);
     },
   });

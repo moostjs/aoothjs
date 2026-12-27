@@ -33,7 +33,7 @@ export class OrderTools {
 
 **1. The sign-in.** An assistant is an [MCP connector](./authz-connectors): it registers, and its user agrees. It finds your sign-in through the [discovery documents](./authz-discovery). There is also the [route for the tools](./authz-discovery#challenge), `McpController`. In an app with [permissions](./arbac-authorize), give this route one, such as `@ArbacResource("mcp")` with `@ArbacAction("use")`.
 
-**2. The adapter**, next to `MoostHttp`, and the check of the input. Leave out the option `path`, because `McpController` is the route:
+**2. The adapter**, next to `MoostHttp`, and the check of the input. The route is `McpController`:
 
 ```ts
 // src/main.ts
@@ -61,10 +61,6 @@ The assistant learns the schema of the input, but nothing makes it keep to it. A
 :::
 
 **3. The global interceptors**, as in [any app](./setup): the guard, the limits and the permissions.
-
-::: warning With `path`, the assistant does not find your sign-in
-The route that the adapter makes for `path` is closed by the global guard too. But its `401` has no `WWW-Authenticate` header, and in an app with permissions it needs a rule for the resource `McpEndpoint` and the action `mcpEndpoint`.
-:::
 
 ## What is checked, and when {#order}
 

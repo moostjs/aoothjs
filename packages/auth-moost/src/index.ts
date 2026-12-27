@@ -84,6 +84,7 @@ export { FEDERATED_IDENTITY_STORE_TOKEN } from "./oauth/oauth-tokens";
 //    the store lives in `@aooth/user` and only the token lives here). ──
 export { AuthorizeController } from "./authz/authorize.controller";
 export { requireGrantedScope, type RequireGrantedScopeOptions } from "./authz/granted-scope";
+export { McpSignIn, type McpSignInOptions } from "./authz/mcp-sign-in";
 export { AuthorizeRuntime } from "./authz/authorize-runtime";
 export { AUTHZ_BINDING_COOKIE, authzBindingCookieAttrs } from "./authz/authz-binding";
 export {

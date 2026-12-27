@@ -68,38 +68,25 @@ When the browser goes back to the app, the address has `iss` beside `code` or `e
 
 ```ts
 // src/mcp.controller.ts
-import { buildWwwAuthenticateBearerChallenge } from "@aooth/auth-moost";
-import { All, HttpError } from "@moostjs/event-http";
-import { MoostMcp } from "@moostjs/event-mcp";
-import { useResponse } from "@wooksjs/event-http";
-import { Controller, defineErrorInterceptor, Intercept, TInterceptorPriority } from "moost";
+import { McpSignIn } from "@aooth/auth-moost";
+import { Mcp } from "@moostjs/event-mcp";
+import { Controller } from "moost";
 import { ORIGIN } from "./connectors";
-
-const challenge = buildWwwAuthenticateBearerChallenge({
-  resourceMetadataUrl: `${ORIGIN}/.well-known/oauth-protected-resource/mcp`,
-});
-
-const sayWhereToSignIn = defineErrorInterceptor((error) => {
-  if (error instanceof HttpError && error.body.statusCode === 401) {
-    useResponse().setHeader("www-authenticate", challenge);
-  }
-}, TInterceptorPriority.BEFORE_ALL);
 
 @Controller()
 export class McpController {
-  constructor(private mcp: MoostMcp) {}
-
-  @All("mcp")
-  @Intercept(sayWhereToSignIn)
-  handle() {
-    return this.mcp.handle();
-  }
+  @Mcp()
+  @McpSignIn({ resourceMetadataUrl: `${ORIGIN}/.well-known/oauth-protected-resource/mcp` })
+  mcp() {}
 }
 ```
 
-`MoostMcp` offers methods of your controllers: [Tools for AI Assistants](./mcp-tools). With an MCP server of another kind, call that one here.
+`@Mcp()` makes the route `/mcp` and answers there with [your tools](./mcp-tools), so the method stays empty. `@McpSignIn()` guards it:
 
-The guard refuses the request before your method runs. That is why the header is set in [an error interceptor](https://moost.org/moost/interceptor-hooks#give-all-errors-one-format), and why it needs the priority `BEFORE_ALL`. The builder makes quotes and line breaks in its values harmless.
+- Only a token in the `Authorization` header opens the route, never a cookie. So a page of a stranger cannot use the session of its visitor.
+- A `401` gets the header `WWW-Authenticate` with the address of document 2.
+
+The rest comes from your [global guard](./auth-guard). With an MCP server of another kind, write `@All("mcp")` in place of `@Mcp()`, and call that server in the method.
 
 Register both controllers, and check what a connector sees:
 
@@ -156,7 +143,7 @@ export const connectorCors = defineBeforeInterceptor((reply) => {
 
 Put it first in `applyGlobalInterceptors()`. "For every site" is right here: browsers then hand over the answer only when no cookie was sent, so another site gets nothing with the session of your user. Never open the other routes below `/auth` like this.
 
-`MoostMcp` itself refuses requests from web pages with a `403`. List the pages that may call your tools in its option `allowedOrigins`, such as `["https://chat.example.com"]`. If the route takes no cookies (`enableCookie: false`), you can allow every page with `allowedOrigins: "*"`: a page of a stranger has no token. [CORS](https://moost.org/webapp/headers#cors) on moost.org explains the rest.
+`MoostMcp` itself refuses requests from web pages with a `403`. List the pages that may call your tools in its option `allowedOrigins`, such as `["https://chat.example.com"]`. A route with `@McpSignIn()` takes no cookies, so you can allow every page with `allowedOrigins: "*"`: a page of a stranger has no token. [CORS](https://moost.org/webapp/headers#cors) on moost.org explains the rest.
 
 ## Next steps
 

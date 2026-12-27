@@ -1,5 +1,5 @@
 import { Get } from "@moostjs/event-http";
-import { McpTool, useMcpCall } from "@moostjs/event-mcp";
+import { McpPrompt, McpTool, useMcpCall } from "@moostjs/event-mcp";
 import { Controller, defineBeforeInterceptor, Intercept, TInterceptorPriority } from "moost";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -143,4 +143,24 @@ it("a tool whose @RateLimit nothing enforces is named at the start", async () =>
   expect(warn.mock.calls[0][0]).toContain(
     "@RateLimit of 5 routes (limited, per_user, tenant_a, tenant_b, of_class)",
   );
+});
+
+it("a prompt counts like a tool: limited when it is used, named at the start", async () => {
+  @Controller()
+  class Prompts {
+    @McpPrompt("plan")
+    @RateLimit("1/1m")
+    plan() {
+      return "Plan my day";
+    }
+  }
+  const { moost } = await startTools([Prompts]);
+  const warn = vi.fn();
+  warnUnenforcedRateLimits(moost, { warn } as never);
+  expect(warn.mock.calls[0]?.[0]).toContain("@RateLimit of 1 route (plan)");
+
+  const app = await startTools([Prompts], { rateLimit: {} });
+  const client = await app.connect(bearer(await app.tokenOf("ana")));
+  await client.getPrompt({ name: "plan" });
+  await expect(client.getPrompt({ name: "plan" })).rejects.toThrow("RATE_LIMITED");
 });

@@ -11,27 +11,16 @@ import {
   StreamableHTTPClientTransport,
   UnauthorizedError,
 } from "@modelcontextprotocol/client";
-import { All, Get, HttpError } from "@moostjs/event-http";
-import { McpTool, MoostMcp } from "@moostjs/event-mcp";
-import { useResponse } from "@wooksjs/event-http";
-import {
-  Controller,
-  defineErrorInterceptor,
-  Inherit,
-  Injectable,
-  Intercept,
-  TInterceptorPriority,
-} from "moost";
+import { Get } from "@moostjs/event-http";
+import { Mcp, McpTool, MoostMcp } from "@moostjs/event-mcp";
+import { Controller, Inherit, Injectable } from "moost";
 import { describe, expect, it } from "vite-plus/test";
 
 import { Public, UserId } from "../auth.decorator";
 import { AuthorizeController } from "../authz/authorize.controller";
 import { requireGrantedScope } from "../authz/granted-scope";
-import {
-  buildAuthorizationServerMetadata,
-  buildProtectedResourceMetadata,
-  buildWwwAuthenticateBearerChallenge,
-} from "../index";
+import { McpSignIn } from "../authz/mcp-sign-in";
+import { buildAuthorizationServerMetadata, buildProtectedResourceMetadata } from "../index";
 import { CLICK, FlowWorkflow, prepareFlowApp, quietLogger } from "./flow-utils";
 import { textOf } from "./mcp-utils";
 
@@ -92,21 +81,11 @@ class DiscoveryController {
   }
 }
 
-const challenge = buildWwwAuthenticateBearerChallenge({ resourceMetadataUrl });
-const sayWhereToSignIn = defineErrorInterceptor((error) => {
-  if (error instanceof HttpError && error.body.statusCode === 401) {
-    useResponse().setHeader("www-authenticate", challenge);
-  }
-}, TInterceptorPriority.BEFORE_ALL);
-
 @Controller()
 class McpController {
-  constructor(private readonly mcp: MoostMcp) {}
-  @All("mcp")
-  @Intercept(sayWhereToSignIn)
-  handle() {
-    return this.mcp.handle();
-  }
+  @Mcp()
+  @McpSignIn({ resourceMetadataUrl })
+  mcp() {}
 }
 
 @Controller()

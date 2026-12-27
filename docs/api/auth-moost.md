@@ -384,6 +384,16 @@ Override these methods in a subclass:
 Without it, a deactivated user goes on getting tokens.
 :::
 
+### `@McpSignIn({ resourceMetadataUrl })` {#mcpsignin}
+
+```ts
+@Mcp()
+@McpSignIn({ resourceMetadataUrl })
+mcp() {}
+```
+
+The guard for the route with the [tools for AI assistants](/moost/mcp-tools): `@AuthGuarded({ enableBearer: true, enableCookie: false })`, and a `401` with the header that [leads to the sign-in](/moost/authz-discovery#challenge). With a wrong token the header also has `error="invalid_token"`. For a method or a controller.
+
 ### `requireGrantedScope({ resourceMetadataUrl })` {#requiregrantedscope}
 
 ```ts

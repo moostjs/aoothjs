@@ -150,13 +150,12 @@ Connectors look at the root of the domain: serve these yourself, and answer a `P
 import {
   buildAuthorizationServerMetadata,
   buildProtectedResourceMetadata,
-  buildWwwAuthenticateBearerChallenge,
+  McpSignIn,
   Public,
 } from "@aooth/auth-moost";
-import { All, Get, HttpError } from "@moostjs/event-http";
-import { MoostMcp } from "@moostjs/event-mcp";
-import { useResponse } from "@wooksjs/event-http";
-import { Controller, defineErrorInterceptor, Intercept, TInterceptorPriority } from "moost";
+import { Get } from "@moostjs/event-http";
+import { Mcp } from "@moostjs/event-mcp";
+import { Controller } from "moost";
 import { ORIGIN, SCOPES } from "./connectors";
 
 const mcpServer = buildProtectedResourceMetadata({
@@ -186,24 +185,11 @@ export class DiscoveryController {
   }
 }
 
-const challenge = buildWwwAuthenticateBearerChallenge({
-  resourceMetadataUrl: `${ORIGIN}/.well-known/oauth-protected-resource/mcp`,
-});
-const sayWhereToSignIn = defineErrorInterceptor((error) => {
-  if (error instanceof HttpError && error.body.statusCode === 401) {
-    useResponse().setHeader("www-authenticate", challenge);
-  }
-}, TInterceptorPriority.BEFORE_ALL);
-
 @Controller()
 export class McpController {
-  constructor(private mcp: MoostMcp) {}
-
-  @All("mcp")
-  @Intercept(sayWhereToSignIn)
-  handle() {
-    return this.mcp.handle(); // the tools, see below
-  }
+  @Mcp() // the route /mcp with the tools, see below
+  @McpSignIn({ resourceMetadataUrl: `${ORIGIN}/.well-known/oauth-protected-resource/mcp` }) // tokens only, 401 with WWW-Authenticate
+  mcp() {}
 }
 ```
 
@@ -212,7 +198,7 @@ export class McpController {
 
 ## Tools for assistants
 
-`@moostjs/event-mcp` (https://moost.org/mcp/): a tool is a method with `@McpTool()`. Attach `new MoostMcp({ name, jsonSchema: buildJsonSchema, requireScope })` **without `path`**; the route is `McpController` above. **Install `app.applyGlobalPipes(validatorPipe())`** (`@atscript/moost-validator`): without it nothing checks the input of a tool. With `path` the `401` has no header, so no assistant finds the sign-in, and permissions ask for the resource `McpEndpoint`, action `mcpEndpoint`.
+`@moostjs/event-mcp` (https://moost.org/mcp/): a tool is a method with `@McpTool()`. Attach `new MoostMcp({ name, jsonSchema: buildJsonSchema, requireScope })`; the route is `McpController` above. **Install `app.applyGlobalPipes(validatorPipe())`** (`@atscript/moost-validator`): without it nothing checks the input of a tool. Without `@McpSignIn()` the `401` has no header, and no assistant finds the sign-in.
 
 ```ts
 import { ArbacAction, ArbacResource, useArbac } from "@aooth/arbac-moost";
@@ -244,7 +230,7 @@ export class OrderTools {
 - Under a global guard a tool takes the login of the request; the token is not checked twice. `@Public()` on a tool opens it only on a public route. On a public route the other tools still need a sign-in.
 - `@AuthGuarded(options)` on a tool looks for a login of its own, for this call only (not for `visible` and `scope`). Without a guard for the request `@AuthGuarded()` closes one tool, but the assistant does not learn where to sign in.
 - **A tool without `scope` is open to every connector**, with all rights of its user.
-- Requests from web pages (`Origin`) get a `403`, unless the option `allowedOrigins` of `MoostMcp` names them. `"*"` allows all: only for a route with `enableCookie: false`.
+- Requests from web pages (`Origin`) get a `403`, unless the option `allowedOrigins` of `MoostMcp` names them. `"*"` allows all: only for a route with `@McpSignIn()` or `enableCookie: false`.
 - `rules` of `rateLimitInterceptors()` count the request, not the call again. No `RateLimit-*` headers for a call.
 
 Docs: https://aooth.moost.org/moost/mcp-tools
