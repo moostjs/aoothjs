@@ -119,6 +119,8 @@ import type {
   AuthWfPasswordUiState,
   AuthWfPublicState,
   AuthWfRecoveryDeliveryMode,
+  AuthzConsentAnswer,
+  AuthzGrant,
   AuthzReauthPolicy,
   ConcurrencyLimitOptions,
   ConsentDescriptorLike,
@@ -1696,6 +1698,20 @@ export class AuthWorkflow {
   }
 
   /**
+   * What the app gets that the user has just allowed (`authz-consent`, after the
+   * click and before anything is stored as approved). By default what the
+   * client policy fixed at `/authorize`. With fields of your own on the consent
+   * form, `answer.input` has what the user chose, checked against that form.
+   * `throw this.throwPublic(ctx, answer.wf, { errors })` shows the form again.
+   */
+  protected resolveAuthzGrant(
+    _ctx: AuthWfCtx,
+    _answer: AuthzConsentAnswer,
+  ): AuthzGrant | undefined | Promise<AuthzGrant | undefined> {
+    return undefined;
+  }
+
+  /**
    * Resolve the session-policy (concurrency limit). Reached from login.flow.
    */
   protected resolveSessionPolicy(
@@ -2454,10 +2470,10 @@ export class AuthWorkflow {
    * page that resumes a saved run sends its `input` along, and a foreign page can
    * make it do so: that must not approve an app or sign somebody in.
    */
-  protected requireClick(ctx: AuthWfCtx, wf: ReturnType<typeof useAtscriptWf>): void {
+  protected requireClick(ctx: AuthWfCtx, wf: ReturnType<typeof useAtscriptWf>): unknown {
     const sent = useWfState().input<{ formData?: { confirmed?: unknown } }>()?.formData;
     if (sent && sent.confirmed !== "yes") throw this.throwPublic(ctx, wf);
-    wf.resolveInput();
+    return wf.resolveInput();
   }
 
   /**
@@ -8159,7 +8175,12 @@ export class AuthWorkflow {
       });
       return undefined;
     }
-    this.requireClick(ctx, wf); // pause until the 'Authorize' submit
+    // pause until the 'Authorize' submit
+    const input = this.requireClick(ctx, wf) as Record<string, unknown>;
+    const { payload, scope } =
+      (await this.resolveAuthzGrant(ctx, { request: req, input, wf })) ?? {};
+    // (the state of a run is JSON, which has no `undefined`)
+    authz.grant = { ...(payload && { payload }), ...(scope !== undefined && { scope }) };
     authz.approved = true;
     return undefined;
   }
@@ -8227,18 +8248,19 @@ export class AuthWorkflow {
       await pending.delete(handle);
       return undefined;
     }
+    const { payload, scope = req.scope } = ctx.authz.grant ?? {};
     const { code } = await codes.mint({
       userId: ctx.subject,
       codeChallenge: req.codeChallenge,
       redirectUri: req.redirectUri,
       ...(req.clientId !== undefined && { clientId: req.clientId }),
-      ...(req.scope !== undefined && { scope: req.scope }),
+      ...(scope !== undefined && { scope }),
       ...(req.resource !== undefined && { resource: req.resource }),
       ...(req.nonce !== undefined && { nonce: req.nonce }),
       ...(req.idToken !== undefined && { idToken: req.idToken }),
       ...(req.accessToken !== undefined && { accessToken: req.accessToken }),
       ...(req.audience !== undefined && { audience: req.audience }),
-      tokenPolicy: { ...req.tokenPolicy, reservation },
+      tokenPolicy: { ...req.tokenPolicy, ...(payload && { payload }), reservation },
     });
     // Before the code is out, so that two redemptions at the same moment are noticed.
     await this.auth.linkReservation(reservation, codeProof(code, req.codeChallenge));

@@ -48,6 +48,7 @@ Take the default and change one field: `return { ...(await super.resolveGuards(c
 | `resolveRiskStepUp`           | `{ require: false }`. With `reason?`                                                                                                                                                                                                         | [Suspicious sign-ins](/moost/risk-step-up)           |
 | `resolvePasskeyOffer`         | `false`. `true` [offers a passkey](/moost/passkeys#offer) at the end                                                                                                                                                                         | [Passkeys](/moost/passkeys#offer)                    |
 | `resolveAuthzReauthPolicy`    | `{ mode: "always-reauth" }`. With `"consent-only"` also `maxSessionAgeMs?` and `requireMfa?`                                                                                                                                                 | [Consent](/moost/authz-consent#consent-only)         |
+| `resolveAuthzGrant`           | `undefined`: what the policy of the client says. Gets `{ request, input, wf }` after the consent, returns `{ payload?, scope? }`                                                                                                             | [Let the user choose](/moost/authz-consent#choice)   |
 
 ### Second factor {#second-factor}
 

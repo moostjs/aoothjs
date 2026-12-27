@@ -163,6 +163,8 @@ export type {
   AuthWfPasswordUiState,
   AuthWfPincodeUiState,
   AuthWfRecoveryDeliveryMode,
+  AuthzConsentAnswer,
+  AuthzGrant,
   AuthzReauthPolicy,
   ConsentDescriptorLike,
   MfaSummary,

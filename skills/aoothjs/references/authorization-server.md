@@ -331,6 +331,7 @@ export class ShopAuthorizeController extends AuthorizeController {
 ## Consent
 
 - Asked at each sign-in of an app, for 15 minutes, in the browser that started it. A second one in the same browser ends the first. Own form: `forms.authzConsent`, a copy of `AuthorizeConsentForm`; keep the host in the text: `clientHost` when it is there (the host of a document), then name `redirectHost` too.
+- The user chooses the rights: own fields in `forms.authzConsent` (`extends AuthorizeConsentForm`, repeat `@wf.context.pass 'public'`) and `protected async resolveAuthzGrant(ctx, { request, input, wf }): Promise<AuthzGrant>` in the `AuthWorkflow` class. It runs after the click and returns `{ payload?, scope? }`: `payload` replaces that of the policy (e.g. `onlyRoles`, [scopes.md](scopes.md#tokens-with-fewer-rights)) on the token and all renewed ones. Check `input` against what this user may pick; refuse with `throw this.throwPublic(ctx, wf, { errors: { field: "…" } })`. Data for the form: set it on `ctx` in `override authzConsent(ctx)` before `super`, copy it to `ctx.public` in `override populatePublic(ctx)`.
 - `resolveAuthzReauthPolicy()` → `{ mode: "consent-only", maxSessionAgeMs }`: no password for a live session of the person (`kind: "session"`; with JWT and `maxSessionAgeMs` never). One click is then enough at an unlocked computer: not together with command line tools. The second factor is not asked either, unless you add `requireMfa: true`, and `afterLogin()` does not run: refuse a user in `isAccountBlocked()`.
 
 ## Errors of `/auth/token`

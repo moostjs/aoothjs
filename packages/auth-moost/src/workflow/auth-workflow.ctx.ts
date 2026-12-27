@@ -14,6 +14,9 @@ import type {
   TransferablePolicy,
 } from "@aooth/user";
 
+import type { PendingAuthorization } from "@aooth/auth/authz";
+import type { useAtscriptWf } from "@atscript/moost-wf";
+
 import type { AoothMessageCode } from "./auth-messages";
 
 /** `"passkey"` stands for all passkeys of an account (`user.passkeys`); the others are MFA methods. */
@@ -402,6 +405,27 @@ export interface AuthWfEnrollmentPolicy {
 export interface AuthWfFinalizePolicy {
   notifyNewDevice: boolean;
   redirect: LoginRedirect;
+}
+
+/** What the user has allowed: the argument of `AuthWorkflow.resolveAuthzGrant()`. */
+export interface AuthzConsentAnswer {
+  /** The request of the app, with its `clientId` (a program has none), `scope` and `tokenPolicy`. */
+  request: PendingAuthorization;
+  /** The fields of the consent form. */
+  input: Record<string, unknown>;
+  /** For `throwPublic(ctx, wf, { errors })`. */
+  wf: ReturnType<typeof useAtscriptWf>;
+}
+
+/** The answer of `AuthWorkflow.resolveAuthzGrant()`; what is missing stays as requested. */
+export interface AuthzGrant {
+  /**
+   * The own fields of the token, in place of `tokenPolicy.payload`: also for each
+   * renewed one. Stored as JSON.
+   */
+  payload?: Record<string, unknown>;
+  /** The granted scope, names with spaces between them; `""` for none. */
+  scope?: string;
 }
 
 /**
@@ -1151,6 +1175,8 @@ export interface AuthWfCtx {
     clientHost?: string;
     redirectHost?: string;
     approved?: boolean;
+    /** What `resolveAuthzGrant()` answered to that click. */
+    grant?: AuthzGrant;
     /**
      * Consent-only marker: `init-login` bound `ctx.subject` from a live
      * browser session (per {@link AuthzReauthPolicy} `mode: 'consent-only'`)
