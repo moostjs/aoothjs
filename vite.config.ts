@@ -32,6 +32,11 @@ export default defineConfig({
       "no-await-in-loop": "off",
       "no-useless-constructor": "off",
       "no-underscore-dangle": "off",
+      // `void x` runs a getter for its check, or marks a value as unused on purpose
+      "no-meaningless-void-operator": "off",
+      // a status number for `EHttpStatusCode` or a test double is no hazard here
+      "no-unsafe-class-instance-assignment": "off",
+      "no-unsafe-enum-assignment": "off",
     },
   },
 });

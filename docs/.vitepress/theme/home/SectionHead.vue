@@ -18,9 +18,7 @@ defineProps<{
     </div>
     <p v-if="more || $slots.default" class="links">
       <slot
-        ><a :href="more"
-          >Learn more<span class="visually-hidden"> about {{ about }}</span></a
-        ></slot
+        ><a :href="more">Learn more<span class="visually-hidden"> about {{ about }}</span></a></slot
       >
     </p>
   </div>

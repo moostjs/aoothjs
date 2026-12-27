@@ -32,7 +32,7 @@ catalog:
   "@simplewebauthn/server": ^14.2.1
   "@swc/core": ^1.15.18
   "@tanstack/vue-virtual": ^3.13.23
-  "@tsdown/css": ^0.21.4
+  "@tsdown/css": 0.23.10
   "@types/node": ^22
   "@uniqu/core": ^0.6.3
   "@uniqu/url": ^0.6.3
@@ -53,8 +53,8 @@ catalog:
   unocss: ^66.6.0
   "unplugin-atscript": ^0.2.66
   "unplugin-swc": ^1.5.9
-  vite: npm:@voidzero-dev/vite-plus-core@1.4.0
-  vite-plus: 1.4.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  vite-plus: 1.11.1
   vue: ^3.5.44
   vue-router: ^4
   vue-tsc: ^3.2.6
@@ -68,8 +68,8 @@ onlyBuiltDependencies:
 overrides:
   vite@*: "catalog:"
   # docs: vitepress 2.0.0-alpha.17 hard-deps real vite ^7; keep it off vite-plus-core
-  # and on the patched 7.3.7+ line (GHSA-9jrq-w75r-8gcw and earlier vite 7 advisories).
-  "vitepress>vite": ^7.3.7
+  # and on the patched 7.3.8+ line (GHSA-p4f5-76q4-ffq7 and earlier vite 7 advisories).
+  "vitepress>vite": ^7.3.8
 peerDependencyRules:
   allowAny:
     - vite

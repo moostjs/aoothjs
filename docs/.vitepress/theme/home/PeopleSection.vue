@@ -72,8 +72,7 @@ defineRole().id("finance").use(
               autocomplete="off"
               :value="person.id"
               :checked="person.id === 'ana'"
-            /><b>{{ person.name }}</b
-            >{{ person.role }}
+            /><b>{{ person.name }}</b>{{ person.role }}
           </label>
         </fieldset>
         <template v-for="person in PEOPLE" :key="person.id">

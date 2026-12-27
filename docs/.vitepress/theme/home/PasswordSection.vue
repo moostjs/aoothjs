@@ -33,18 +33,15 @@ const ANSWERS = [
           </div>
           <ul>
             <li v-for="[rule, passed] in RULES" :key="rule" :class="{ passed }">
-              <i aria-hidden="true">{{ passed ? "✓" : "✗" }}</i
-              >{{ rule }}<span class="visually-hidden">: {{ passed ? "yes" : "not yet" }}</span>
+              <i aria-hidden="true">{{ passed ? "✓" : "✗" }}</i>{{ rule
+              }}<span class="visually-hidden">: {{ passed ? "yes" : "not yet" }}</span>
             </li>
           </ul>
         </div>
         <dl class="night">
           <div v-for="[when, code, message] in ANSWERS" :key="code">
             <dt>{{ when }}</dt>
-            <dd>
-              <code>{{ code }}</code
-              >{{ message }}
-            </dd>
+            <dd><code>{{ code }}</code>{{ message }}</dd>
           </div>
         </dl>
       </div>

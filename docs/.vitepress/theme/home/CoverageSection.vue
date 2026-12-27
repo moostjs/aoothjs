@@ -66,9 +66,7 @@ const GROUPS: Array<[title: string, all: string, links: Link[]]> = [
             </li>
           </ul>
           <p class="links">
-            <a :href="all"
-              >See all<span class="visually-hidden"> of {{ title }}</span></a
-            >
+            <a :href="all">See all<span class="visually-hidden"> of {{ title }}</span></a>
           </p>
         </div>
       </div>
