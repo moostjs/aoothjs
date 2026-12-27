@@ -1,6 +1,6 @@
 import type { EventContext, Key } from "@wooksjs/event-core";
 import { current, eventTypeKey, key } from "@wooksjs/event-core";
-import { useRequest } from "@wooksjs/event-http";
+import { httpKind, useRequest } from "@wooksjs/event-http";
 
 /** What was read about users in this event, per `owner`: several providers may serve one event. */
 const userRecordsKey = key<WeakMap<object, Map<string, Promise<unknown>>> | undefined>(
@@ -32,6 +32,14 @@ export function hasInEvent(ctx: EventContext, slot: Key<unknown>): boolean {
   return false;
 }
 
+/**
+ * `useRequest().onLateBody(check)`. Most requests are complete here, and wooks then
+ * does nothing with `check`: they are spared the bindings of `useRequest()`.
+ */
+export function onLateBody(ctx: EventContext, check: () => unknown): void {
+  if (!ctx.get(httpKind.keys.req).complete) useRequest(ctx).onLateBody(check);
+}
+
 /** So that rights that are asked again are read again. */
 export function forgetUserRecords(ctx: EventContext): void {
   if (ctx.has(userRecordsKey)) ctx.set(userRecordsKey, undefined);
@@ -44,7 +52,7 @@ export function oncePerEvent<T>(owner: object, id: string, load: () => Promise<T
   if (!byOwner) {
     ctx.set(userRecordsKey, (byOwner = new WeakMap()));
     // Before the checks of whoever asked: a guard that looks again must not get the old record.
-    if (isHttpEvent(ctx)) useRequest(ctx).onLateBody(() => forgetUserRecords(ctx));
+    if (isHttpEvent(ctx)) onLateBody(ctx, () => forgetUserRecords(ctx));
   }
   let records = byOwner.get(owner);
   if (!records) byOwner.set(owner, (records = new Map()));

@@ -2,7 +2,6 @@ import { DB_SCOPE_KEYS, ScopeFieldConfigError } from "@aooth/arbac";
 import type { TScopeFieldRules } from "@aooth/arbac";
 import { UserAuthError } from "@aooth/user";
 import { HttpError } from "@moostjs/event-http";
-import { useRequest } from "@wooksjs/event-http";
 import type { EventContext } from "@wooksjs/event-core";
 import { cached, current, key } from "@wooksjs/event-core";
 import {
@@ -22,7 +21,7 @@ import { isClassMethod } from "./db/helpers";
 import type { VisibilityTableSource } from "./db/visibility";
 import type { RefTableSource } from "./db/write-refs";
 import { MoostArbac } from "./moost-arbac";
-import { forgetUserRecords, hasInEvent, isHttpEvent, isToolCall } from "./user-records";
+import { forgetUserRecords, hasInEvent, isHttpEvent, isToolCall, onLateBody } from "./user-records";
 import { ArbacUserProvider, ArbacUserProviderToken } from "./user.provider";
 import { arbacHttpError } from "./messages";
 
@@ -373,7 +372,7 @@ export async function authorizeWithBody(
 ): Promise<void> {
   await authorize();
   if (!isHttpEvent(ctx)) return;
-  useRequest(ctx).onLateBody(() => {
+  onLateBody(ctx, () => {
     restartArbac(ctx);
     return authorize();
   });

@@ -1,7 +1,7 @@
 import { AuthCredential, type AuthContext } from "@aooth/auth";
 import { current, eventTypeKey, key } from "@wooksjs/event-core";
 import type { EventContext } from "@wooksjs/event-core";
-import { useRequest } from "@wooksjs/event-http";
+import { httpKind, useRequest } from "@wooksjs/event-http";
 import {
   defineBeforeInterceptor,
   getConstructor,
@@ -232,8 +232,9 @@ async function validateToken(
     moveOldAccessCookie(ctx, ctx.get(authOptionsKey), token, authContext.expiresAt);
   }
   // A client may hold its body back for minutes: the session at the moment the
-  // body is in counts.
-  useRequest(ctx).onLateBody(check);
+  // body is in counts. wooks does nothing for a request that is complete: most
+  // are, and are spared the bindings of `useRequest()`.
+  if (!ctx.get(httpKind.keys.req).complete) useRequest(ctx).onLateBody(check);
 }
 
 /**
