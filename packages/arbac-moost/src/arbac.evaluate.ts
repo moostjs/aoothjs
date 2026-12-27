@@ -324,6 +324,12 @@ function principalFor(
   });
 }
 
+/** The user id of this event, from the principal that its evaluations have loaded. */
+export async function currentUserId(ctx: EventContext = current()): Promise<string> {
+  const [user] = await arbacDeps(requireControllerContext(ctx).instance, ctx);
+  return (await principalFor(ctx, user, "memo")).userId;
+}
+
 // Per-event evaluation memo: normalized table → `resource\0action` → outcome.
 // Filled by every evaluation, read only by {@link evaluateArbacCached}. The
 // public `evaluate()` fills it too: after a mid-request role change, the DB

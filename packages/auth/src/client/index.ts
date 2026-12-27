@@ -88,6 +88,8 @@ export interface CreateAuthedFetchOptions<TFetch extends FetchFn = DefaultFetch>
    * Called once per failed single-flight refresh that does NOT end the session
    * (a transient failure under `logoutOn: 'auth-failure'`). The original
    * failing response is returned to the caller; the next 401 tries again.
+   * Throw here, and the waiting requests fail with your error instead, as they do
+   * without a connection (an offline store then answers from the device).
    */
   onRefreshError?: (reason: AuthedFetchRefreshFailure) => void;
   /** Underlying fetch implementation. Default: the global `fetch`, resolved on every call. */

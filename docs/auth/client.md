@@ -66,20 +66,49 @@ export async function start() {
 If your app [works offline](https://db.atscript.dev/http/offline) with Atscript DB, tell its store who is signed in. Then nobody finds the rows of the user before:
 
 ```ts
+// src/api.ts
+import { createAuthedFetch } from "@aooth/auth/client";
+import { Client } from "@atscript/db-client";
 import { createOfflineStore } from "@atscript/db-client/offline";
 
 export const offline = createOfflineStore();
 
-// after sign-in, and at the start when /auth/status has answered
-await offline.setUser(user.id);
+export const api = createAuthedFetch({
+  onLogout: async () => {
+    await offline.setUser(null); // deletes everything on the device
+    location.assign("/login");
+  },
+  onRefreshError: ({ error }) => {
+    throw error ?? new Error("No connection"); // still signed in: use the device
+  },
+});
 
-// at sign-out: deletes everything on the device, also without a network
-await offline.setUser(null);
+export const orders = new Client("/orders", { fetch: api, offline });
 ```
 
-- `user.id` is the `userId` of the answer of `/auth/login` or `/auth/status`.
-- Nobody is signed in when `/auth/status` answers `401`: call `setUser(null)`. Do not call it when there was no connection: then the app shows what is on the device.
-- Give the clients the `fetch` of this page, `new Client("/orders", { fetch: api, offline })`. It refreshes the session first, and the store sees a `401` only when the session is really over.
+**Throw in `onRefreshError`.** Else the store gets the first `401`, takes it for the end of the session and deletes everything, only because the connection broke for a moment.
+
+Then say who is signed in, before the first read:
+
+```ts
+export async function start() {
+  try {
+    const response = await api("/auth/status");
+    if (!response.ok) return; // onLogout leaves the page
+    const { userId } = await response.json();
+    await offline.setUser(userId);
+  } catch {
+    // no connection: the app shows what is on the device
+  }
+  showApp();
+}
+```
+
+- After a sign-in without a new page, call `await offline.setUser(userId)` too. In a Moost app the end of the [sign-in flow](/moost/workflows) has the `userId` in `data`.
+- At sign-out, call `await offline.setUser(null)` before you leave the page. It works without a network.
+- Can a user be in several tenants? Put the tenant into the name, ``setUser(`${tenant}:${userId}`)``, and call it again when the tenant changes.
+
+What the server does: [Rows on the device of the user](/moost/db-read#offline).
 
 ## Options
 

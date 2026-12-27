@@ -276,6 +276,27 @@ describe("createAuthedFetch", () => {
       expect(errors).toEqual([{ error: boom }]);
     });
 
+    it("an onRefreshError that throws: every waiting request fails with that error", async () => {
+      let refreshes = 0;
+      const api = createAuthedFetch({
+        fetch: refreshAnswers(async () => {
+          refreshes++;
+          return res(503);
+        }),
+        onRefreshError: ({ error }) => {
+          throw error ?? new Error("no connection");
+        },
+      });
+      const answers = await Promise.allSettled([api("/api/me"), api("/api/me")]);
+      expect(answers.map((a) => a.status === "rejected" && a.reason.message)).toEqual([
+        "no connection",
+        "no connection",
+      ]);
+      expect(refreshes).toBe(1);
+      await expect(api("/api/me")).rejects.toThrow("no connection");
+      expect(refreshes).toBe(2);
+    });
+
     it("logoutOn 'any-failure' restores the old log-out-on-anything behaviour", async () => {
       const reasons: unknown[] = [];
       const api = createAuthedFetch({

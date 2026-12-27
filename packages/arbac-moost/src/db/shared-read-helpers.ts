@@ -1,4 +1,4 @@
-import { useArbac } from "../arbac.composables";
+import { currentUserId } from "../arbac.evaluate";
 import {
   conjoinScopeFilters,
   effectiveScope,
@@ -23,8 +23,8 @@ import type { MetaVisibility, VisibilityTableSource } from "./visibility";
  * device (`offlineOwner()`): the user id of the `ArbacUserProvider`. The rights
  * were checked before, so somebody is signed in.
  */
-export async function arbacOfflineOwner(): Promise<string> {
-  return (await useArbac().principal()).userId;
+export function arbacOfflineOwner(): Promise<string> {
+  return currentUserId();
 }
 
 /**

@@ -98,9 +98,21 @@ A column that a view takes from another table is **not** hidden with the foreign
 
 With [`@db.http.offline`](https://db.atscript.dev/http/offline) a browser keeps the rows that the user has seen, for the time without a network. Only what the rules above let through gets there.
 
-The controllers with permissions say with each answer whose rows it has, as a hash of the user id. So when somebody else is signed in, the browser empties its store before it keeps anything. You have nothing to set up on the server. In the app, [two calls](/auth/client#offline) are left.
+The controllers with permissions say with each answer whose rows it has, as a hash of the user id. So when somebody else is signed in, the browser empties its store before it keeps anything. On the server there is nothing to set up for them. The app says who is signed in: [Data for the time without a network](/auth/client#offline).
 
-If the same address serves several tenants, and a user can be in more than one, put the tenant into the name. In a base class for your controllers:
+**Other controllers in the same app must name the user too.** As soon as one answer has a name, the browser does not keep answers without one. So give a plain `AsDbController` whose rows are to be kept the same user id:
+
+```ts
+@Public()
+@TableController(countries)
+export class CountriesController extends AsDbController<typeof Country> {
+  protected override offlineOwner() {
+    return useAuth().getAuthContext()?.userId;
+  }
+}
+```
+
+If the same address serves several tenants, and a user can be in more than one, put the tenant into the name, here and [in the app](/auth/client#offline). In a base class for your controllers:
 
 ```ts
 protected override async offlineOwner() {

@@ -41,7 +41,12 @@ class TenantController extends AsArbacDbController<typeof OfflineOrder> {
 @ArbacResource("salaries")
 class SalariesController extends AsArbacDbController<typeof OfflineSalary> {}
 
+let lookups = 0;
 class Users extends FakeUserProvider {
+  override getRoles() {
+    lookups++;
+    return super.getRoles();
+  }
   override getUserId() {
     const id = header("x-user");
     if (!id) throw new Error("nobody");
@@ -92,6 +97,15 @@ describe("whose rows an answer has", () => {
       expect(ada).toMatchObject({ status: 200, owner: expect.stringMatching(/^[\w-]{22}$/) });
       expect(bob.owner).not.toBe(ada.owner);
       expect((await ownerOf("/orders/query", { "x-user": "ada" })).owner).toBe(ada.owner);
+    },
+  );
+
+  it.each(["/orders/query", "/orders/meta", "/salaries/meta"])(
+    "GET %s looks the user up once",
+    async (path) => {
+      lookups = 0;
+      expect((await ownerOf(path, { "x-user": "ada" })).status).toBe(200);
+      expect(lookups).toBe(1);
     },
   );
 

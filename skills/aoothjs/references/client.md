@@ -22,6 +22,9 @@ export const api = createAuthedFetch({
 
 ## With `createOfflineStore()` of Atscript DB
 
-`new Client("/orders", { fetch: api, offline })` with the `api` of this page: it refreshes first, so the store sees a `401` only when the session is over (then it empties itself). `await offline.setUser(userId)` after sign-in and after `/auth/status`; `await offline.setUser(null)` at sign-out or when `/auth/status` answers `401`, not without a connection.
+- `new Client("/orders", { fetch: api, offline })`, where `api` has `onRefreshError: ({ error }) => { throw error ?? new Error("No connection") }`. Without the throw the store gets the first `401` when the refresh fails only for now, and deletes everything.
+- `onLogout: async () => { await offline.setUser(null); location.assign("/login") }`; the same call at sign-out.
+- At the start `await offline.setUser(userId)` with the answer of `/auth/status`, before the first read. Without a connection do not call it.
+- Several tenants: ``setUser(`${tenant}:${userId}`)``, and the same in `offlineOwner()` on the server.
 
 Docs: https://aooth.moost.org/auth/client
