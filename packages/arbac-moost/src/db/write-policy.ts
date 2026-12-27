@@ -119,7 +119,11 @@ function overlaps(a: string, b: string): boolean {
 /** The table surface the write guards need (`AtscriptDbTable` satisfies it). */
 export interface ArbacWriteTable {
   count(query: { filter: TScopeFilter; controls?: Record<string, never> }): Promise<number>;
-  getAdapter(): { isInTransaction(): boolean };
+  getAdapter(): { isInTransaction(): boolean; supportsReadLocks?(): boolean };
+  /** With both of these, rows are locked when they are checked: see {@link countForWrite}. */
+  // (`never`: the query type of a table names the columns of its rows)
+  findMany?(query: never, opts: { lock: "update" }): Promise<unknown[]>;
+  readonly primaryKeys?: readonly string[];
   /**
    * Flattened schema (dot-paths): a write scope's `filter` / `check` naming a
    * path outside it is refused (403) before the write. Absent → not checked.
@@ -151,13 +155,39 @@ function assertScopeFieldsOnTable(
   }
 }
 
+/** The parts of a table that {@link countForWrite} reads the rows with. */
+type CheckedTable = Pick<ArbacWriteTable, "count"> &
+  Partial<Pick<ArbacWriteTable, "getAdapter" | "findMany" | "primaryKeys">>;
+
+/**
+ * How many rows match, before they are written by their key alone. In the
+ * transaction of the write they are locked too: else somebody could move a row
+ * out of the filter between this look and the write, which would still hit it.
+ */
+async function countForWrite(table: CheckedTable, filter: TScopeFilter): Promise<number> {
+  const { primaryKeys } = table;
+  const adapter = table.getAdapter?.();
+  if (
+    table.findMany &&
+    primaryKeys?.length &&
+    adapter?.isInTransaction() &&
+    adapter.supportsReadLocks?.()
+  ) {
+    // (always in the same order, so that two writers do not wait for each other)
+    const $sort = Object.fromEntries(primaryKeys.map((key) => [key, 1 as const]));
+    const query = { filter, controls: { $select: [...primaryKeys], $sort } };
+    return (await table.findMany(query as never, { lock: "update" })).length;
+  }
+  return table.count({ filter, controls: {} });
+}
+
 /**
  * Every exact id filter (one row each, duplicates counted once) must match
- * a row inside `filter` — ONE count; else the same 404 a missing row gets
+ * a row inside `filter` — ONE read; else the same 404 a missing row gets
  * (no existence leak).
  */
 export async function assertIdFiltersInScope(
-  table: Pick<ArbacWriteTable, "count">,
+  table: CheckedTable,
   idFilters: ReadonlyArray<object>,
   filter: TScopeFilter | undefined,
 ): Promise<void> {
@@ -166,10 +196,7 @@ export async function assertIdFiltersInScope(
   if (unique.size === 0) return;
   const ids = [...unique.values()];
   const idFilter = (ids.length === 1 ? ids[0] : { $or: ids }) as TScopeFilter;
-  const n = await table.count({
-    filter: filter ? { $and: [idFilter, filter] } : idFilter,
-    controls: {},
-  });
+  const n = await countForWrite(table, filter ? { $and: [idFilter, filter] } : idFilter);
   if (n < ids.length) throw notFoundError();
 }
 
@@ -360,14 +387,11 @@ export async function checkArbacWrite(
 export async function guardArbacRemove(
   ctx: TDbRemoveGuardContext,
   scopes: readonly ArbacDbScope[],
-  table: Pick<ArbacWriteTable, "count" | "flatMap">,
+  table: CheckedTable & Pick<ArbacWriteTable, "flatMap">,
 ): Promise<void> {
   const filter = effectiveScope(scopes).filter;
   if (!filter) return;
   assertScopeFieldsOnTable([filter], table);
-  const n = await table.count({
-    filter: { $and: [ctx.filter as TScopeFilter, filter] },
-    controls: {},
-  });
+  const n = await countForWrite(table, { $and: [ctx.filter as TScopeFilter, filter] });
   if (n === 0) throw notFoundError();
 }

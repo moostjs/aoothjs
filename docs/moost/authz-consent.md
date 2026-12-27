@@ -95,7 +95,8 @@ protected override async resolveAuthzGrant(
 
 - **The choice counts for the whole connection,** also for each renewed token. To change it, the user connects the app again.
 - **Check the answer on the server,** as above. The list in the form only helps the user: a request can hold any region.
-- `throwPublic()` shows the form again with the text at the field. Nothing is allowed until the method has answered.
+- `throwPublic()` shows the form again with the text at the field. Any other error ends the sign-in, and the user starts again from the app. Nothing is allowed until the method has answered.
+- **Name the fields of `payload` one by one,** never `payload: input`. Two names have a meaning of their own there: a field `scope` replaces the granted scope in your checks, and `ttl` sets the lifetime.
 - `request`, also in the second argument, says which app asks: `clientId` (a command line tool has none), `scope`, `resource`, `tokenPolicy`.
 - With **Deny** the method does not run.
 
