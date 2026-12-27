@@ -609,17 +609,22 @@ function pendingInviteOf(account: UserCredentials["account"]): {
 }
 
 // Ordered match→label tables for `humanizeUserAgent` — first hit wins, so
-// order matters: Edge ships a `Chrome/` token (check `Edg` first) and Chrome
-// ships `Safari/` (check Chrome before Safari); Android UAs carry a `Linux`
-// token and iOS UAs a `Mac OS X` token (check the mobile platforms first).
-const UA_BROWSERS: readonly (readonly [token: string, label: string])[] = [
-  ["Edg", "Edge"],
-  ["Chrome", "Chrome"],
-  ["Firefox", "Firefox"],
-  ["Safari", "Safari"],
+// order matters: Edge, Opera and Samsung Internet ship a `Chrome/` token (check
+// them first), and Chrome and every browser on iOS `Safari/` (check Safari
+// last); Android UAs carry a `Linux` token and iOS UAs a `Mac OS X` token
+// (check the mobile platforms first).
+const UA_BROWSERS: readonly (readonly [pattern: RegExp, label: string])[] = [
+  [/Edg/, "Edge"],
+  [/OPR\/|OPT\/|Opera/, "Opera"],
+  [/SamsungBrowser/, "Samsung Internet"],
+  [/Chrome|CriOS/, "Chrome"],
+  [/Firefox|FxiOS/, "Firefox"],
+  [/Safari/, "Safari"],
 ];
 const UA_OSES: readonly (readonly [pattern: RegExp, label: string])[] = [
-  [/iPhone|iPad|iPod/, "iOS"],
+  [/iPad/, "iPad"],
+  [/iPhone/, "iPhone"],
+  [/iPod/, "iOS"],
   [/Android/, "Android"],
   [/Mac OS X|Macintosh/, "macOS"],
   [/Windows/, "Windows"],
@@ -636,7 +641,7 @@ const UA_OSES: readonly (readonly [pattern: RegExp, label: string])[] = [
  */
 export function humanizeUserAgent(ua: string | undefined): string | undefined {
   if (!ua) return undefined;
-  const browser = UA_BROWSERS.find(([token]) => ua.includes(token))?.[1];
+  const browser = UA_BROWSERS.find(([pattern]) => pattern.test(ua))?.[1];
   const os = UA_OSES.find(([pattern]) => pattern.test(ua))?.[1];
   if (browser && os) return `${browser} on ${os}`;
   return browser ?? os;
