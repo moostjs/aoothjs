@@ -72,7 +72,7 @@ for (const [name, s] of Object.entries(screens)) {
     for (let i = 0; i < 2; i++) {
       res = await step(s.path, { wfs: res.body.wfs, input: s.input("nope") });
       expect(formOf(res)).toBe(s.form);
-      expect(res.body.inputRequired?.context?.errors).toHaveProperty(s.field);
+      expect(res.body.inputRequired?.context?.errors).toEqual({ [s.field]: "Incorrect password" });
     }
     expect((await app.users.getUser(id)).account.locked).toBe(true);
     // The right password is not even checked now.

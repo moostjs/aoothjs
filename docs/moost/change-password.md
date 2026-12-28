@@ -23,7 +23,7 @@ The rest is like [every other flow](./workflows#over-http). At the end the user 
 
 - The flow always changes the account of the session. No field names a user, so nobody can change the password of somebody else with it. For that, an administrator uses [`setPassword()`](/user/change-password).
 - It needs a real session. A [personal access token](/auth/api-tokens) or the token of another app gets `403 AOOTH_SESSION_REQUIRED`.
-- A wrong current password counts for the [lock](./lockout), like one at the sign-in.
+- A wrong current password comes back as "Incorrect password" at its field (`INCORRECT_PASSWORD`). It counts for the [lock](./lockout), like one at the sign-in.
 - Who has no password, because they came in with a [provider](./oauth), sets the first one with the [recovery](./recovery).
 
 ::: warning Without permissions in the app

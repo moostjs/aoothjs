@@ -566,12 +566,12 @@ describe("a recovery code past the lock", { timeout: 30_000 }, () => {
 // A signed-in user enters the password again: the screens share the lock.
 describe("the password again, of a signed-in user", { timeout: 30_000 }, () => {
   const NEXT = "Another123!";
+  const WRONG_PASSWORD = "Incorrect password";
   const screens = {
     "change password": {
       path: "/auth/change-password",
       wfid: "auth/change-password/flow",
       form: "ChangePasswordForm",
-      wrong: INVALID,
       input: (password: string) => ({
         formData: { currentPassword: password, newPassword: NEXT, confirmPassword: NEXT },
       }),
@@ -580,7 +580,6 @@ describe("the password again, of a signed-in user", { timeout: 30_000 }, () => {
       path: "/auth/add-mfa",
       wfid: "auth/add-mfa/flow",
       form: "PasswordReauthForm",
-      wrong: "Incorrect password",
       input: (password: string) => ({ formData: { password } }),
     },
   };
@@ -649,7 +648,7 @@ describe("the password again, of a signed-in user", { timeout: 30_000 }, () => {
       const before = await account();
       expect(errorOf(await signIn(app, "wrong-password", cookie))).toBe(INVALID);
       expect(await repeat(THRESHOLD - 1, () => enter("wrong-password", cookie))).toEqual(
-        Array(THRESHOLD - 1).fill(screen.wrong),
+        Array(THRESHOLD - 1).fill(WRONG_PASSWORD),
       );
       expect(errorOf(await enter(PASSWORD, cookie))).toBe(LOCKED);
       expect(errorOf(await signIn(app, PASSWORD, cookie))).toBe(LOCKED);

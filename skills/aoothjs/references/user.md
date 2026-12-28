@@ -133,6 +133,6 @@ phone?: string
 | `POLICY_VIOLATION`                                                | 422    | `details.policies`: every rule. Also for an empty password or one that is no text |
 | `PASSKEY_…`, `LAST_SIGN_IN_METHOD`                                |        | [passkeys.md](passkeys.md#in-your-own-code)                                       |
 
-In Moost, `@Intercept(userAuthErrorInterceptor)` of `@aooth/auth-moost` on a controller answers with these (`userAuthErrorToHttp(error)` for one place). Not on a route that signs in, and not globally: `404` and `403` tell who has an account.
+In Moost, `@Intercept(userAuthErrorInterceptor)` of `@aooth/auth-moost` on a controller answers with these (`userAuthErrorToHttp(error)` for one place): `{ message, code, params?, field? }`. A refused password also has `errors: [{ path: "newPassword", message, code, custom: true }]`, with the translated reasons in `message`. Not on a route that signs in, and not globally: `404` and `403` tell who has an account.
 
 Docs: https://aooth.moost.org/user/ · https://aooth.moost.org/user/service · https://aooth.moost.org/api/user

@@ -108,6 +108,8 @@ The message has the texts of all rules that failed, joined with `; `.
 
 To check without changing anything, call `checkPolicies(password)`. It returns `{ passed, policies, errors }` and does not throw. The history is not part of it: an old password passes here, and is [refused later](./password#history). Pass only a text: a rule may accept something else, such as a list.
 
+All these texts are English. In a Moost app, [`translatePolicyTexts()`](/moost/messages#translate-policy-texts) gives them in the language of the request.
+
 ## Show the rules in a form {#transferable-policies}
 
 `getTransferablePolicies()` returns the rules that can run in the browser. Send them with the page or from a route, they are no secret:

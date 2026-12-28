@@ -63,10 +63,19 @@ describe("userAuthErrorToHttp", () => {
     );
     expect(violation.body.params).toEqual({ policies });
     expect(violation.body.message).toBe("Too short");
+    expect(violation.body.errors).toEqual([
+      {
+        path: "newPassword",
+        message: "Too short",
+        code: "AOOTH_USER_POLICY_VIOLATION",
+        custom: true,
+      },
+    ]);
     const locked = userAuthErrorToHttp(
       new UserAuthError("LOCKED", undefined, { reason: "internal note", lockEnds: 1 }),
     );
     expect(locked.body.params).toBeUndefined();
+    expect(locked.body).not.toHaveProperty("errors");
   });
 });
 

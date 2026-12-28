@@ -32,6 +32,7 @@ export type {
   AuthRefreshBody,
 } from "./auth.dto";
 export {
+  translatePolicyTexts,
   userAuthErrorInterceptor,
   userAuthErrorToHttp,
   type UserAuthErrorBody,

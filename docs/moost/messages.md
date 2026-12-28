@@ -34,6 +34,7 @@ import { ARBAC_MESSAGES } from "@aooth/arbac-moost";
 import { RATE_LIMIT_MESSAGES } from "@aooth/auth";
 import { AOOTH_HTTP_MESSAGES, AOOTH_MESSAGES } from "@aooth/auth-moost";
 import { PASSWORD_POLICY_MESSAGES, USER_AUTH_ERROR_MESSAGES } from "@aooth/user";
+import { WF_TRIGGER_ERRORS } from "@moostjs/event-wf";
 
 console.log({
   ...AOOTH_MESSAGES, // the flows
@@ -43,7 +44,10 @@ console.log({
   ...RATE_LIMIT_MESSAGES, // "Too many requests"
   ...ARBAC_MESSAGES, // errors of permissions
 });
+console.log(WF_TRIGGER_ERRORS); // a flow that has expired, for example
 ```
+
+The last list looks different: `{ WF_EXPIRED: { status: 410, message: "…" }, … }`. You translate it like the others, by the code: `WF_EXPIRED: "Die Sitzung ist abgelaufen"`. Do not forget it: `WF_EXPIRED` is the most frequent error of a flow.
 
 <span id="error-bodies"></span>[Error Codes](./error-codes) says where each one appears. The texts of the forms are in the file `src/atscript/models/forms.as` of `@aooth/auth-moost`: labels, buttons, and the sentences inside `t("…")`.
 
@@ -157,6 +161,31 @@ export const noSpaces = definePasswordPolicy({
   errorMessage: "The password must not contain spaces",
 });
 ```
+
+### In your own code {#translate-policy-texts}
+
+The bundled forms translate these texts for you. `checkPolicies()` and `getTransferablePolicies()` of [`UserService`](/user/policy) return them in English. In a route of your own, pass each rule to `translatePolicyTexts()`:
+
+```ts
+import { translatePolicyTexts } from "@aooth/auth-moost";
+import { users } from "./users.ts";
+
+/** Why this password is refused, in the language of the request. */
+export async function refusedBecause(password: string) {
+  const { policies } = await users.checkPolicies(password);
+  return policies
+    .filter((policy) => !policy.passed)
+    .map((policy) => translatePolicyTexts(policy).errorMessage);
+}
+
+/** The rules for a form, in the language of the request. */
+export const rulesForForm = () =>
+  users.getTransferablePolicies().map((policy) => translatePolicyTexts(policy));
+```
+
+It returns a copy with a translated `description` and `errorMessage`. A text without a translation stays as it is. Call it while a request is handled: outside of one there is no language, and the texts stay English.
+
+If `changePassword()` or `setPassword()` refuses the password, you need none of this: [`userAuthErrorInterceptor`](/user/errors#http-mapping) answers with the translated reasons.
 
 ## Mails and SMS {#localized-emails-and-sms}
 

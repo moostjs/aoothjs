@@ -425,11 +425,15 @@ Returns a function that checks the scope of the current request. It lets the per
 
 ### `userAuthErrorToHttp(error)`, `userAuthErrorInterceptor` {#userautherrortohttp}
 
-Make an HTTP error from a [`UserAuthError`](./user#userautherror), with the body `UserAuthErrorBody`: `message`, `code`, `params?` and the `field?` of a password form. Use the interceptor on one controller: `@Intercept(userAuthErrorInterceptor)`. [The table](/user/errors#http-mapping) has the status for each error.
+Make an HTTP error from a [`UserAuthError`](./user#userautherror), with the body `UserAuthErrorBody`: `message`, `code`, `params?` and the `field?` of a password form. A refused password also has `errors`, with its text for the field. Use the interceptor on one controller: `@Intercept(userAuthErrorInterceptor)`. [The table](/user/errors#http-mapping) has the status for each error.
 
 ::: danger Not on a sign-in route, and not globally
 The answers tell an unknown user from a locked one, and so who has an account.
 :::
+
+### `translatePolicyTexts(policy)` {#translatepolicytexts}
+
+Returns a copy of a [password rule](./user#policy-types) with `description` and `errorMessage` in the language of the request. Takes an entry of `(await checkPolicies(…)).policies` or of `getTransferablePolicies()`, and keeps its other keys. [An example](/moost/messages#translate-policy-texts).
 
 ## Audit types {#audit-types}
 

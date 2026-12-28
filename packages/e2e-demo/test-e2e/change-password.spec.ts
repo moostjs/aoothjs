@@ -101,7 +101,7 @@ test.describe("Change-password workflow (WF-CHPWD)", () => {
     // user-fixable form error (requireInput), not a finish — the flow must not
     // proceed and the password must stay put. The copy can render in both a
     // per-field slot and a form-error summary, so scope to the first match.
-    await expect(page.getByText("Invalid credentials").first()).toBeVisible();
+    await expect(page.getByText("Incorrect password").first()).toBeVisible();
     await expect(page.locator("pre")).toHaveCount(0);
 
     // The original password still authenticates — nothing was changed.

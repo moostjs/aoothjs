@@ -31,6 +31,11 @@ export interface UserAuthErrorBody {
   params?: Record<string, unknown>;
   /** The form field the error belongs to (password errors only). */
   field?: "currentPassword" | "newPassword" | "confirmPassword";
+  /**
+   * `POLICY_VIOLATION`: `message` once more, at `field`. `custom` marks it as finished text, so
+   * moost's translation of the error body keeps the reasons.
+   */
+  errors?: [{ path: string; message: string; code: UserAuthErrorCode; custom: true }];
 }
 
 const STATUS: Record<UserAuthErrorType, 400 | 403 | 404 | 409 | 422> = {
@@ -72,7 +77,8 @@ export function userAuthErrorField(type: UserAuthErrorType): UserAuthErrorBody["
  * Map a `UserAuthError` (thrown by `UserService`) to an `HttpError` whose body
  * carries `code` (the error's message code, `err.code`), the message and — for
  * password errors — the form `field` it belongs to (named as in the bundled
- * password forms):
+ * password forms). A `POLICY_VIOLATION` also has its text in `errors`, as a
+ * field error:
  *
  * | type | code | status | field |
  * |---|---|---|---|
@@ -94,13 +100,17 @@ export function userAuthErrorField(type: UserAuthErrorType): UserAuthErrorBody["
  * uniformly).
  */
 export function userAuthErrorToHttp(err: UserAuthError): HttpError<UserAuthErrorBody> {
-  const field = userAuthErrorField(err.type);
-  const policies = err.type === "POLICY_VIOLATION" ? err.details?.policies : undefined;
-  return new HttpError(STATUS[err.type], {
-    message: userAuthErrorText(err),
-    code: err.code,
+  const { type, code } = err;
+  const field = userAuthErrorField(type);
+  const message = userAuthErrorText(err);
+  const refused = type === "POLICY_VIOLATION";
+  const policies = refused ? err.details?.policies : undefined;
+  return new HttpError(STATUS[type], {
+    message,
+    code,
     ...(policies !== undefined && { params: { policies } }),
     ...(field && { field }),
+    ...(refused && field && { errors: [{ path: field, message, code, custom: true }] }),
   });
 }
 
@@ -111,6 +121,13 @@ type PolicyTexts = Omit<TransferablePolicy, "rule">;
  * A policy's texts in the request's locale (moost translator): `errorMessage`
  * by its `code`, `description` by `${code}_DESCRIPTION` — by the text itself
  * when the policy has no code. Unchanged without a translation.
+ *
+ * ```ts
+ * const { policies } = await users.checkPolicies(password);
+ * const reasons = policies
+ *   .filter((p) => !p.passed)
+ *   .map((p) => translatePolicyTexts(p).errorMessage);
+ * ```
  */
 export function translatePolicyTexts<T extends PolicyTexts>(policy: T): T {
   const { code, params, description, errorMessage } = policy;

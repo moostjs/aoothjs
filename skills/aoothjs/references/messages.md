@@ -20,12 +20,13 @@ setTranslator({
 ```
 
 - The language comes from `Accept-Language` (other ways: https://moost.org/moost/i18n). In the front end once: `provideAsLocale(() => lang.value)` (`@atscript/vue-form`) or `<AsLocaleProvider locale>` (`@atscript/react-form`).
-- Lists of codes and English texts: `AOOTH_MESSAGES` (flows), `AOOTH_HTTP_MESSAGES` (routes) from `@aooth/auth-moost`; `PASSWORD_POLICY_MESSAGES`, `USER_AUTH_ERROR_MESSAGES` from `@aooth/user`; `RATE_LIMIT_MESSAGES` from `@aooth/auth`; `ARBAC_MESSAGES` from `@aooth/arbac-moost`. Texts of the forms: `src/atscript/models/forms.as` in `@aooth/auth-moost`.
+- Lists of codes and English texts: `AOOTH_MESSAGES` (flows), `AOOTH_HTTP_MESSAGES` (routes) from `@aooth/auth-moost`; `PASSWORD_POLICY_MESSAGES`, `USER_AUTH_ERROR_MESSAGES` from `@aooth/user`; `RATE_LIMIT_MESSAGES` from `@aooth/auth`; `ARBAC_MESSAGES` from `@aooth/arbac-moost`; `WF_TRIGGER_ERRORS` from `@moostjs/event-wf` (another shape: `{ WF_EXPIRED: { status, message } }`; do not forget it, `WF_EXPIRED` is the most frequent error of a flow). Texts of the forms: `src/atscript/models/forms.as` in `@aooth/auth-moost`.
 - Other English wording for the app: option `messages` of `AuthWorkflow`, a map or `(code, params) => text | undefined`. Only for the codes of the flows. **It counts for all languages**, before the translator (in the body of an HTTP error the translator wins). With several languages use only the translator.
 - `resolveSetPasswordCopy()`, `resolveAccept()`, `resolveOtpDisclosure()` return texts that are shown as they are.
 - In steps of your own use `this.msg("INVALID_CREDENTIALS")` for a built-in text, not English in the code.
 - In own forms write whole sentences with `t("Code sent to {recipient}.", { … })`.
 - Password rules have two texts: `PP_MIN_LENGTH` (error) and `PP_MIN_LENGTH_DESCRIPTION` (list), and so on. A rule of your own with a `code`: register both with `registerMessages()` of `moost`.
+- `checkPolicies()` and `getTransferablePolicies()` return English texts. In a request: `policies.filter((p) => !p.passed).map((p) => translatePolicyTexts(p).errorMessage)`, from `@aooth/auth-moost`. It returns a copy with `description` and `errorMessage` translated.
 - **Everything passed to `registerMessages()` is sent to the browser.** Codes are shared by the whole process: use a prefix, `SHOP_…`.
 - Mails: `message.locale` in `deliver()`, `locale` in the `EmailSender`. An invite has the language of the person who invites.
 - `NOT_FOUND`, `INVALID_CREDENTIALS`, `RATE_LIMITED` are shared with other libraries: translate them neutrally.

@@ -5219,7 +5219,9 @@ export class AuthWorkflow {
           throw this.throwPublic(ctx, wf, { formMessage: this.msg("AOOTH_ACCOUNT_LOCKED") });
         }
         const field = userAuthErrorField(err.type) ?? "newPassword";
-        throw this.throwPublic(ctx, wf, { errors: { [field]: userAuthErrorText(err) } });
+        const wrong = err.type === "INVALID_CREDENTIALS";
+        const text = wrong ? this.msg("INCORRECT_PASSWORD") : userAuthErrorText(err);
+        throw this.throwPublic(ctx, wf, { errors: { [field]: text } });
       }
       throw err;
     }

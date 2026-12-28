@@ -77,10 +77,20 @@ A password that is too short is answered like this:
         "params": { "min": 12 }
       }
     ]
-  }
+  },
+  "errors": [
+    {
+      "path": "newPassword",
+      "message": "Password must be at least 12 characters long",
+      "code": "AOOTH_USER_POLICY_VIOLATION",
+      "custom": true
+    }
+  ]
 }
 ```
 
+- `message` has the reasons, in the language of the request. If several rules fail, they are joined with `; `.
+- `errors` has the same text for the field, so that a form can show it there. Only a refused password has it. `custom` says that the text is finished: it is not translated again by its `code`.
 - `field` names the input of a password form: `currentPassword` for `INVALID_CREDENTIALS`, `newPassword` for `POLICY_VIOLATION` and `PASSWORD_IN_HISTORY`, `confirmPassword` for `PASSWORDS_MISMATCH`.
 - Of `details` only `policies` is sent, not the reason of a lock.
 - A wrong password is a `400` and not a `401`, because [`createAuthedFetch`](/auth/client) answers a `401` with a refresh and sends the request again. The wrong password would then count twice.
