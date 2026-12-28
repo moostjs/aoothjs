@@ -52,7 +52,7 @@ export const auth = new AuthCredential<{ shopId?: string | null }>({
 - A field that you pass to `issue()` without a column: `shopId: Unexpected property`, the sign-in fails.
 - **The metadata column** is needed for the IP address, browser and label in the list, for personal access tokens, CLI sessions, own lifetimes, and sign-in for other apps. Without it, IP and browser are dropped with a warning, and kinds, lifetimes and client ids are refused with `INVALID_CONFIG`. Build it on `AoothCredentialMetadataBase`. Instead of `metadataField` mark it with `@aooth.auth.metadata` (needs `arbacPlugin()`); `metadataField: false` means none, without a warning.
 - An own metadata key must be in the column **and** in the type: `declare module "@aooth/auth" { interface CredentialMetadata { country?: string } }`.
-- Expired rows stay: delete them on a schedule, `deleteMany({ expiresAt: { $lt: Date.now() } })`.
+- Expired rows go by themselves 24 hours after their end, a few with every hundredth new row: write no job. `deleteExpiredAfterMs` is another time, `false` turns it off. It is no history of sign-ins. Never inside a transaction of the app. A table that refers to these rows needs `@db.rel.onDelete 'cascade'` or `'setNull'`: without a rule a SQL database keeps the expired rows, MongoDB leaves references to nothing.
 - Read from the primary, not from a replica.
 
 ## Redis

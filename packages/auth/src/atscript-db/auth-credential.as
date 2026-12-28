@@ -75,6 +75,9 @@ export interface AoothAuthCredential {
     userId: string
 
     issuedAt: number.timestamp
+
+    /** Indexed: the store looks for expired rows with every hundredth new one. */
+    @db.index.plain
     expiresAt: number.timestamp
 
     /**

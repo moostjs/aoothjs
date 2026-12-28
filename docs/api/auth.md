@@ -590,17 +590,19 @@ From `@aooth/auth/atscript-db`. The stores of the [sign-in for other apps](./aut
 new CredentialStoreAtscriptDb<TPayload>(opts: {
   table: AuthCredentialTable<TPayload>;
   metadataField?: string | false;
+  deleteExpiredAfterMs?: number | false;
   onWarning?: (message: string) => void;
   clock?: Clock;
 });
 ```
 
-| Option          | Default                                                                                                                                                                                                          |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `table`         | required, `db.getTable(Session)`                                                                                                                                                                                 |
-| `metadataField` | the column with `@aooth.auth.metadata`. A name takes that column. `false` keeps no metadata, without a warning. See [the metadata column](/auth/store-database#metadata-column-options-and-the-fail-closed-rule) |
-| `onWarning`     | `console.warn`. Gets what is wrong with the set-up                                                                                                                                                               |
-| `clock`         | the time of the computer                                                                                                                                                                                         |
+| Option                 | Default                                                                                                                                                                                                          |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `table`                | required, `db.getTable(Session)`                                                                                                                                                                                 |
+| `metadataField`        | the column with `@aooth.auth.metadata`. A name takes that column. `false` keeps no metadata, without a warning. See [the metadata column](/auth/store-database#metadata-column-options-and-the-fail-closed-rule) |
+| `deleteExpiredAfterMs` | 24 hours. So long an [expired row](/auth/store-database#delete-expired-rows) stays. `false`: the store does not look for them                                                                                    |
+| `onWarning`            | `console.warn`. Gets what is wrong with the set-up                                                                                                                                                               |
+| `clock`                | the time of the computer                                                                                                                                                                                         |
 
 ### `AuthCredentialRow<TPayload>` {#authcredentialrow-tpayload}
 

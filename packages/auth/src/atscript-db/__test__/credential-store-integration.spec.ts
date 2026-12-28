@@ -286,4 +286,145 @@ describe("CredentialStoreAtscriptDb — integration against real SQLite", () => 
     const raw = await table.findOne({ filter: { token } });
     expect(raw).toBeNull();
   });
+
+  // WHY: rows of people who never come back stayed for ever, with address and browser.
+  describe("expired rows nobody came back for", () => {
+    const HOUR = 60 * 60_000;
+    const NOW = Date.UTC(2026, 0, 10);
+    const clock = { now: () => NOW };
+    const at = (expiresAt: number, more?: Partial<CredentialState>) =>
+      makeState("alice", { issuedAt: NOW - 90 * 24 * HOUR, expiresAt, ...more });
+    const open = (opts?: {
+      deleteExpiredAfterMs?: number | false;
+      clock?: { now: () => number };
+    }) =>
+      new CredentialStoreAtscriptDb<DemoClaims>({
+        table: table as unknown as AuthCredentialTable<DemoClaims>,
+        metadataField: false,
+        clock,
+        ...opts,
+      });
+    const tokens = async () =>
+      ((await table.findMany({ controls: { $sort: { token: 1 } } })) as { token: string }[]).map(
+        (row) => row.token,
+      );
+    const fill = async () => {
+      const quiet = open({ deleteExpiredAfterMs: false });
+      await quiet.persistAs("1 long ago", at(NOW - 30 * 24 * HOUR));
+      await quiet.persistAs("2 a day ago", at(NOW - 24 * HOUR));
+      await quiet.persistAs("3 less than a day ago", at(NOW - 24 * HOUR + 1));
+      await quiet.persistAs("4 used, not ended", at(NOW + 1, { rotatedAt: NOW - 80 * 24 * HOUR }));
+      await quiet.persistAs("5 live", at(NOW + HOUR, { lastSeenAt: NOW - 80 * 24 * HOUR }));
+    };
+    const LEFT = ["3 less than a day ago", "4 used, not ended", "5 live"];
+
+    it("go 24 hours after their end, with the first new row and every hundredth", async () => {
+      await fill();
+      const opened = open();
+      await opened.persistAs("new 1", at(NOW + HOUR));
+      expect(await tokens()).toEqual([...LEFT, "new 1"]);
+
+      await open({ deleteExpiredAfterMs: false }).persistAs("0 old", at(NOW - 48 * HOUR));
+      for (let i = 2; i <= 100; i++) await opened.persistAs(`new ${i}`, at(NOW + HOUR));
+      expect(await tokens()).toContain("0 old");
+      await opened.persist(at(NOW + HOUR));
+      expect(await tokens()).not.toContain("0 old");
+      expect(await tokens()).toHaveLength(LEFT.length + 101);
+    });
+
+    it("another time, and none at all", async () => {
+      await fill();
+      await open({ deleteExpiredAfterMs: false }).persistAs("new 1", at(NOW + HOUR));
+      expect(await tokens()).toHaveLength(6);
+      await open({ deleteExpiredAfterMs: 7 * 24 * HOUR }).persistAs("new 2", at(NOW + HOUR));
+      expect(await tokens()).toEqual(["2 a day ago", ...LEFT, "new 1", "new 2"]);
+      await open({ deleteExpiredAfterMs: 0 }).persistAs("new 3", at(NOW + HOUR));
+      expect(await tokens()).toEqual([...LEFT.slice(1), "new 1", "new 2", "new 3"]);
+    });
+
+    it("500 at most at a time", async () => {
+      const quiet = open({ deleteExpiredAfterMs: false });
+      for (let i = 0; i < 520; i++) await quiet.persist(at(NOW - 48 * HOUR));
+      await open().persist(at(NOW + HOUR));
+      expect(await table.count()).toBe(21);
+    });
+
+    // WHY: PostgreSQL aborts the whole transaction when the delete is refused, and the sign-in in it.
+    it("waits while the app has a transaction open", async () => {
+      await fill();
+      const opened = open();
+      const deleteMany = vi.spyOn(table, "deleteMany");
+      await adapter.withTransaction(() => opened.persistAs("new 1", at(NOW + HOUR)));
+      expect(deleteMany).not.toHaveBeenCalled();
+      await opened.persistAs("new 2", at(NOW + HOUR));
+      expect(await tokens()).toEqual([...LEFT, "new 1", "new 2"]);
+    });
+
+    it("a table written by hand that ignores the filter loses no live row", async () => {
+      await fill();
+      const findMany = table.findMany.bind(table);
+      vi.spyOn(table, "findMany").mockImplementationOnce(
+        async () => (await findMany({ controls: {} })) as never,
+      );
+      vi.spyOn(table, "deleteMany").mockImplementationOnce(async (filter) => {
+        const { $in } = (filter as unknown as { token: { $in: string[] } }).token;
+        for (const token of $in) await table.deleteOne(token);
+        return { deletedCount: $in.length };
+      });
+      await open().persistAs("new 1", at(NOW + HOUR));
+      expect(await tokens()).toEqual([...LEFT, "new 1"]);
+    });
+
+    it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])("refuses %s as the time", (ms) => {
+      expect(() => open({ deleteExpiredAfterMs: ms })).toThrow(
+        expect.objectContaining({ type: "INVALID_CONFIG" }) as Error,
+      );
+    });
+
+    it("a row that gets a later end meanwhile stays, and a delete that fails stops no sign-in", async () => {
+      await fill();
+      const findMany = table.findMany.bind(table);
+      const found = vi.spyOn(table, "findMany").mockImplementationOnce(async (query) => {
+        const rows = await findMany(query as never);
+        await table.updateOne({ token: "1 long ago", expiresAt: NOW + HOUR });
+        return rows;
+      });
+      await open().persistAs("new 1", at(NOW + HOUR));
+      expect(found).toHaveBeenCalled();
+      expect(await tokens()).toEqual(["1 long ago", ...LEFT, "new 1"]);
+
+      await table.updateOne({ token: "1 long ago", expiresAt: NOW - 48 * HOUR });
+      vi.spyOn(table, "deleteMany").mockRejectedValueOnce(new Error("refused"));
+      await open().persistAs("new 2", at(NOW + HOUR));
+      expect(await tokens()).toEqual(["1 long ago", ...LEFT, "new 1", "new 2"]);
+    });
+
+    it("a session that is refreshed goes on until its end, while its old tokens go", async () => {
+      let now = NOW;
+      const shared = { clock: { now: () => now }, deleteExpiredAfterMs: 0 };
+      const auth = new AuthCredential<DemoClaims>({
+        store: new CredentialStoreAtscriptDb<DemoClaims>({
+          table: table as unknown as AuthCredentialTable<DemoClaims>,
+          metadataField: false,
+          ...shared,
+        }),
+        clock: shared.clock,
+        accessTtl: HOUR,
+        refresh: { ttl: 30 * 24 * HOUR, rotation: "always" },
+      });
+      let pair = await auth.issue("alice");
+      const bob = await auth.issue("bob");
+      for (let day = 1; day <= 29; day++) {
+        now += 24 * HOUR;
+        pair = await auth.refresh(pair.refreshToken!);
+        await open(shared).persist(makeState("carol", { issuedAt: now, expiresAt: now + HOUR }));
+        expect((await auth.validate(pair.accessToken))?.userId).toBe("alice");
+      }
+      expect(await auth.listSessions("alice")).toHaveLength(1);
+      expect(await auth.validate(bob.accessToken)).toBeNull();
+      const rows = (await table.findMany({ controls: {} })) as { userId: string; kind: string }[];
+      expect(rows.filter((row) => row.userId === "bob" && row.kind === "access")).toEqual([]);
+      expect(rows.filter((row) => row.userId === "alice" && row.kind === "access")).toHaveLength(1);
+    });
+  });
 });

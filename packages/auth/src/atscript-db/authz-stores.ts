@@ -19,6 +19,7 @@ import {
 } from "../authz/dynamic-client-store";
 import type { TokenPolicy } from "../authz/token-policy";
 import { type Clock, defaultClock } from "../utils/clock";
+import { ExpiredRowSweeper } from "./expired-rows";
 import { isText } from "./is-text";
 
 /**
@@ -34,43 +35,6 @@ import { isText } from "./is-text";
  * STRING — its `payload` is an open `Record<string, unknown>` that a closed
  * `@db.json` schema would reject — and (de)serialized at this boundary.
  */
-
-/** One write in so many also deletes expired rows, the first of a process among them. */
-const SWEEP_EVERY = 100;
-/** At most so many rows per sweep (more than are written between two): no long lock. */
-const SWEEP_LIMIT = 500;
-
-interface SweepableTable {
-  findMany?(query: { filter: object; controls?: object }): Promise<object[]>;
-  deleteMany?(filter: Record<string, unknown>): Promise<unknown>;
-}
-
-/** Deletes the rows nobody came back for, a few with every {@link SWEEP_EVERY}th write. */
-class ExpiredRowSweeper {
-  private writes = 0;
-
-  constructor(
-    private readonly table: SweepableTable,
-    private readonly pk: string,
-  ) {}
-
-  /** Call after a write. Never throws: the write is done. */
-  async afterWrite(now: number): Promise<void> {
-    if (this.writes++ % SWEEP_EVERY !== 0) return;
-    if (!this.table.findMany || !this.table.deleteMany) return;
-    try {
-      const expired = await this.table.findMany({
-        filter: { expiresAt: { $lte: now } },
-        controls: { $select: [this.pk], $limit: SWEEP_LIMIT },
-      });
-      if (expired.length === 0) return;
-      const ids = expired.map((row) => (row as Record<string, unknown>)[this.pk]);
-      await this.table.deleteMany({ [this.pk]: { $in: ids } });
-    } catch {
-      /* the next sweep tries again */
-    }
-  }
-}
 
 // ── PendingAuthorizationStore ───────────────────────────────────────────────
 
@@ -306,7 +270,10 @@ export class AuthCodeStoreAtscriptDb extends AuthCodeStore {
     // Atomic single-use claim — only one concurrent consume gets deletedCount 1.
     const { deletedCount } = await this.table.deleteOne(code);
     if (deletedCount !== 1) return null;
-    if (row.expiresAt <= this.clock.now()) return null;
+    const now = this.clock.now();
+    // Here too: codes that are only minted inside a transaction of the app.
+    await this.sweeper.afterWrite(now);
+    if (row.expiresAt <= now) return null;
     return rowToAuthCode(row);
   }
 }

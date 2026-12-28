@@ -1,5 +1,5 @@
 ---
-description: Keep sessions in a table of your own database - set-up, own fields, a column for metadata, and deleting expired rows.
+description: Keep sessions in a table of your own database - set-up, own fields, a column for metadata, and how expired rows are deleted.
 ---
 
 # Store Sessions in Your Database
@@ -104,23 +104,25 @@ Without the column the store drops address, browser and label, and warns once. I
 | left out        | The field that has the annotation `@aooth.auth.metadata`. It comes from the Atscript plugin of `@aooth/arbac-moost`, so an app with [roles](/guide/atscript-db) can write it above `@db.json` and leave the option out |
 | `false`         | No column, and no warning                                                                                                                                                                                              |
 
-## Delete expired rows
+## Expired rows are deleted {#delete-expired-rows}
 
-::: warning Old rows stay
-An expired row is deleted only when somebody presents its token, or when the sessions of its user are listed. Rows of users who do not come back stay, and each refresh leaves two. [Delete them](https://db.atscript.dev/api/crud#delete) on a schedule:
-:::
+You need no job for old rows. The store deletes those whose `expiresAt` is more than 24 hours ago, at most 500 with every hundredth new row. An expired row also goes when somebody presents its token, and when the sessions of its user are listed.
+
+A session that is in use stays, however old its sign-in is: only the end counts.
+
+To keep the rows longer:
 
 ```ts
-import { db } from "./auth";
-import { Session } from "./session.as";
-
-async function deleteExpired() {
-  await db.getTable(Session).deleteMany({ expiresAt: { $lt: Date.now() } });
-}
-setInterval(() => deleteExpired().catch(console.error), 60 * 60_000); // every hour
+new CredentialStoreAtscriptDb({
+  table: db.getTable(Session),
+  deleteExpiredAfterMs: 90 * 24 * 60 * 60_000, // 90 days
+});
 ```
 
-With several instances, one of them is enough, or a job outside of the server.
+- **`false`** turns it off. Then delete the rows yourself, on a schedule.
+- **Not inside a transaction of yours.** When you issue tokens in one, the store waits for the next new row outside of it.
+- **It is no history of sign-ins.** Listing the sessions of a user deletes the expired ones with every setting, and so does a sign-out. Write a log of your own if you need one.
+- **A table of yours that refers to these rows** needs [`@db.rel.onDelete`](https://db.atscript.dev/relations/referential-actions) with `'cascade'` or `'setNull'`. Without a rule a SQL database refuses to delete a row that is referred to, and up to 500 expired rows stay with it. MongoDB deletes it, and the reference points to nothing.
 
 ## Read from the primary
 

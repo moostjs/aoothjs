@@ -282,6 +282,20 @@ describe("authz durable stores — integration against real SQLite", () => {
       expect(winners[0]?.userId).toBe("alice");
     });
 
+    // WHY: a store must not delete inside the app's transaction, and an app can mint each code in one.
+    it("codes that were minted in transactions are cleaned up when one is used", async () => {
+      const clock = fakeClock();
+      const store = codeStore(clock);
+      const mint = () => codeTable.getAdapter().withTransaction(() => store.mint(newCode()));
+      await mint();
+      await mint();
+      clock.advance(86_400_000);
+      const { code } = await mint();
+      expect(await codeTable.count()).toBe(3);
+      expect(await store.consume(code)).not.toBeNull();
+      expect(await codeTable.count()).toBe(0);
+    });
+
     it("consume returns null for an unknown code", async () => {
       expect(await codeStore().consume("nope")).toBeNull();
     });

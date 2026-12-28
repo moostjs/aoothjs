@@ -8,6 +8,7 @@ import type {
 } from "../credential/types";
 import type { CredentialStore } from "../stores/store";
 import { type Clock, defaultClock } from "../utils/clock";
+import { ExpiredRowSweeper } from "./expired-rows";
 import { isText } from "./is-text";
 
 // Durable authorization-server stores (AUTH-SERVER.md §4.3) — same atscript-db
@@ -106,6 +107,9 @@ export interface AuthCredentialTable<TPayload extends object = object> {
   readonly type?: unknown;
 }
 
+/** How long an expired row stays without a setting: servers whose clocks differ agree by then. */
+const DEFAULT_KEEP_EXPIRED_MS = 24 * 60 * 60_000;
+
 interface CredentialStoreAtscriptDbOptions<TPayload extends object> {
   table: AuthCredentialTable<TPayload>;
   /**
@@ -127,6 +131,13 @@ interface CredentialStoreAtscriptDbOptions<TPayload extends object> {
    * `AuthError('INVALID_CONFIG')` in the constructor.
    */
   metadataField?: string | false;
+  /**
+   * How long an expired row stays (ms) before the store deletes it: a few with
+   * every hundredth new row. Default: 24 hours. `false` = the store deletes a
+   * row only when its token is presented or the sessions of its user are listed.
+   * Not a finite number of 0 or more: `AuthError('INVALID_CONFIG')`.
+   */
+  deleteExpiredAfterMs?: number | false;
   /** Receives configuration warnings. Default: `console.warn`. */
   onWarning?: (message: string) => void;
   /** Optional clock for testability; give it the one of `AuthCredential`. */
@@ -233,7 +244,8 @@ export function getAoothCredentialMetadataSpec(
 /**
  * atscript-db-backed `CredentialStore`.
  *
- * - `persist` generates a random UUID token id, inserts a row.
+ * - `persist` generates a random UUID token id, inserts a row. Every hundredth
+ *   one also deletes rows that expired long ago (`deleteExpiredAfterMs`).
  * - `retrieve` filters by `{ token }` and rejects rows past `expiresAt`,
  *   deleting the dead row opportunistically.
  * - `revokeAllForUser` uses `deleteMany({ userId })` — one round trip.
@@ -251,6 +263,7 @@ export class CredentialStoreAtscriptDb<
   private readonly optedOut: boolean;
   private readonly warn: (message: string) => void;
   private readonly clock: Clock;
+  private readonly sweeper: ExpiredRowSweeper | undefined;
   private warnedDroppedMetadata = false;
   /** The metadata column is typed without these, and would refuse them. */
   private readonly unkeptKeys: readonly GrantMetadataKey[];
@@ -261,6 +274,17 @@ export class CredentialStoreAtscriptDb<
     this.clock = opts.clock ?? defaultClock;
     this.warn = opts.onWarning ?? ((message) => console.warn(`[aooth] ${message}`));
     this.optedOut = opts.metadataField === false;
+    const keepMs = opts.deleteExpiredAfterMs ?? DEFAULT_KEEP_EXPIRED_MS;
+    if (keepMs !== false) {
+      // Fail closed: with a negative number live rows would be deleted.
+      if (!Number.isFinite(keepMs) || keepMs < 0) {
+        throw new AuthError(
+          "INVALID_CONFIG",
+          `CredentialStoreAtscriptDb: deleteExpiredAfterMs is ${String(keepMs)}. Give a number of milliseconds, 0 or more, or false to delete nothing.`,
+        );
+      }
+      this.sweeper = new ExpiredRowSweeper(opts.table, "token", keepMs);
+    }
     if (typeof opts.metadataField === "string") {
       this.metadataField = opts.metadataField;
     } else if (!this.optedOut && opts.table.type !== undefined) {
@@ -333,6 +357,7 @@ export class CredentialStoreAtscriptDb<
     await this.table.insertOne(
       stateToRow(state, id, expiresAt, this.metadataField, this.unkeptKeys),
     );
+    await this.sweeper?.afterWrite(this.clock.now());
   }
 
   async retrieve(token: string): Promise<(CredentialState & TPayload) | null> {

@@ -146,17 +146,14 @@ Leave out `MoostArbac`, `ArbacUserProviderToken` and `arbacAuthorizeInterceptor`
 - **A second factor.** Decide [who needs one](./mfa-policy), and set the secret for [trusted devices](/user/trusted-devices) if you use them.
 - **Mail and SMS.** Until you write [`deliver()`](./flow-setup), codes go nowhere, and the user is told that one was sent.
 - **`invitableRoles`,** the list of roles that an [invite](./invites) may give. Without it an invite gives none. Leave `admin` out.
-- **Clean up.** Expired sessions and flows stay in their tables. Delete them once a day.
+- **Clean up.** Expired flows stay in their table. Delete them once a day. Expired sessions [go by themselves](/auth/store-database#delete-expired-rows).
 
 ```ts
-import { AoothAuthCredential } from "@aooth/auth/atscript-db/model.as";
 import { db } from "./db";
 import { WfState } from "./flows.as"; // your table of waiting flows
 
 export async function deleteExpired() {
-  const expired = { expiresAt: { $lt: Date.now() } };
-  await db.getTable(AoothAuthCredential).deleteMany(expired);
-  await db.getTable(WfState).deleteMany(expired);
+  await db.getTable(WfState).deleteMany({ expiresAt: { $lt: Date.now() } });
 }
 ```
 

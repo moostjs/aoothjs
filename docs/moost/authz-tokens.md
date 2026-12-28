@@ -61,7 +61,7 @@ const codes = new AuthCodeStoreAtscriptDb({ table: db.getTable(AoothAuthCode) })
 ```
 
 - `ttlMs` changes the lifetime of each: `{ table, ttlMs: 5 * 60_000 }`.
-- Both delete expired rows by themselves, a few with every hundredth write. You need no job for them. Expired tokens stay in the table of the [sessions](/auth/store-database#delete-expired-rows).
+- Both delete expired rows by themselves, a few with every hundredth write. You need no job for them. The table of the [sessions](/auth/store-database#delete-expired-rows) does the same.
 - In a store of your own, `consume(code)` must give the code to one caller only, also when two ask at the same moment. It must return the whole `tokenPolicy` that `mint()` got: without its field `reservation`, `/auth/token` answers `500`. Keep its lifetime at 10 minutes or less.
 
 ## Get the tokens {#token}

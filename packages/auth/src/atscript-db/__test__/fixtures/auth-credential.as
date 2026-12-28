@@ -16,6 +16,8 @@ export interface AoothAuthCredential {
     userId: string
 
     issuedAt: number.timestamp
+
+    @db.index.plain
     expiresAt: number.timestamp
 
     /**

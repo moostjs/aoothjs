@@ -275,7 +275,7 @@ Rules of the wiring:
 - `deliver()` in your `AuthWorkflow`: until then codes go nowhere, and the user is told that one was sent.
 - A policy for the second factor; `deviceTrust.secret` in `UserService` if devices can be trusted.
 - `invitableRoles` without `admin`. Not set means: an invite gives no role.
-- Delete expired rows of sessions and waiting flows once a day: `deleteMany({ expiresAt: { $lt: Date.now() } })`.
+- Delete expired rows of waiting flows once a day: `deleteMany({ expiresAt: { $lt: Date.now() } })`. Expired sessions go by themselves.
 
 ## Tests
 

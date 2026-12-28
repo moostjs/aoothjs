@@ -52,6 +52,7 @@ When your app starts:
 - The secret of a JWT or encrypted store is missing or empty, or one of the two keys is missing.
 - [`hashAtRest`](./store-security) or `generate` with a store that cannot do it.
 - [`metadataField`](./store-database#metadata-column-options-and-the-fail-closed-rule) is a column that the row already uses.
+- [`deleteExpiredAfterMs`](./store-database#delete-expired-rows) is negative or no number.
 
 Later, at the call:
 
