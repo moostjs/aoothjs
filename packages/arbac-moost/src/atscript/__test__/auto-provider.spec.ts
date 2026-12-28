@@ -397,41 +397,50 @@ function makeRecordingTable<T extends object>(
 
 describe("AtscriptArbacUserProvider (ISSUE-18)", () => {
   // -- intent 1: preferredId.uniqueIndex fallback ----------------------------
-  it("userId chain: falls back to @db.table.preferredId.uniqueIndex when @arbac.userId is absent", async () => {
-    // WHY: consumers who address users by a human-readable unique field (e.g.
-    // `email`) should not be forced to also tag it `@arbac.userId` when they
-    // already declared the unique index. The provider must pick `email` over
-    // `id` (the @meta.id) — otherwise auth tokens issued against the email
-    // can never resolve a record.
-    const userType = makeAnnotatedTypeRich(
-      {
-        id: { annotations: [["meta.id", true]] },
-        email: { annotations: [["db.index.unique", ["email_uq"]]] },
-        roles: { annotations: [["arbac.role", true]] },
-      },
-      [["db.table.preferredId.uniqueIndex", "email_uq"]],
-    );
-    const table = makeRecordingTable<DemoUser>((q) =>
-      q.filter.email === "alice@example.com"
-        ? { id: "u-1", username: "alice", roles: ["admin"], tenantId: "t-1" }
-        : null,
-    );
-    class P extends AtscriptArbacUserProvider<DemoUser> {
-      constructor() {
-        super(userType, table);
+  // WHY: the compiled form of `@db.index.unique` depends on the version of Atscript DB.
+  it.each([
+    ["the name", "email_uq", "email_uq"],
+    ["an object", { name: "email_uq", message: "Taken" }, "email_uq"],
+    ["no name", true, true],
+    ["an object without a name", {}, true],
+  ])(
+    "userId chain: falls back to @db.table.preferredId.uniqueIndex when @arbac.userId is absent (%s)",
+    async (_form, entry, preferred) => {
+      // WHY: consumers who address users by a human-readable unique field (e.g.
+      // `email`) should not be forced to also tag it `@arbac.userId` when they
+      // already declared the unique index. The provider must pick `email` over
+      // `id` (the @meta.id) — otherwise auth tokens issued against the email
+      // can never resolve a record.
+      const userType = makeAnnotatedTypeRich(
+        {
+          id: { annotations: [["meta.id", true]] },
+          email: { annotations: [["db.index.unique", [entry]]] },
+          roles: { annotations: [["arbac.role", true]] },
+        },
+        [["db.table.preferredId.uniqueIndex", preferred]],
+      );
+      const table = makeRecordingTable<DemoUser>((q) =>
+        q.filter.email === "alice@example.com"
+          ? { id: "u-1", username: "alice", roles: ["admin"], tenantId: "t-1" }
+          : null,
+      );
+      class P extends AtscriptArbacUserProvider<DemoUser> {
+        constructor() {
+          super(userType, table);
+        }
+        override getUserId() {
+          return "alice@example.com";
+        }
       }
-      override getUserId() {
-        return "alice@example.com";
-      }
-    }
-    const p = new P();
-    const roles = await inEvent(() => p.getRoles("alice@example.com"));
-    expect(roles).toEqual(["admin"]);
-    // The filter MUST be keyed by `email`, not `id` — that's the whole point
-    // of the preferredId.uniqueIndex fallback.
-    expect(table.lastQuery?.filter).toEqual({ email: "alice@example.com" });
-    expect(table.lastQuery?.controls?.$select).toEqual({ email: 1, roles: 1 });
-  });
+      const p = new P();
+      const roles = await inEvent(() => p.getRoles("alice@example.com"));
+      expect(roles).toEqual(["admin"]);
+      // The filter MUST be keyed by `email`, not `id` — that's the whole point
+      // of the preferredId.uniqueIndex fallback.
+      expect(table.lastQuery?.filter).toEqual({ email: "alice@example.com" });
+      expect(table.lastQuery?.controls?.$select).toEqual({ email: 1, roles: 1 });
+    },
+  );
 
   // -- intent 2: @meta.id last fallback --------------------------------------
   it("userId chain: falls back to @meta.id when neither @arbac.userId nor preferredId.uniqueIndex are declared", async () => {

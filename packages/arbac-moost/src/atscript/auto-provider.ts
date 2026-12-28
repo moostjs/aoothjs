@@ -80,17 +80,18 @@ function resolveIdentifierField(type: TAtscriptAnnotatedType): string | undefine
     const md = fieldType.metadata;
     if (md.get("arbac.userId")) explicit = fieldName;
     if (md.get("meta.id")) metaId = fieldName;
-    // `@db.index.unique` is a `(string | true)[]` — each entry is one group
-    // membership. `true` is an anonymous unique index on this field alone.
+    // Each entry of `@db.index.unique` is one group membership: the name of the index, or
+    // `{ name?, message? }`. Without a name (`true`, `{}`) it is an index on this field alone.
     const unique = md.get("db.index.unique");
     if (Array.isArray(unique)) {
-      for (const entry of unique) {
-        if (entry === true) {
-          anyUniqueField.push(fieldName);
-        } else if (typeof entry === "string") {
-          const bucket = uniqueIndexFields.get(entry);
+      for (const entry of unique as (string | true | { name?: string })[]) {
+        const name = typeof entry === "object" ? entry.name : entry;
+        if (typeof name === "string") {
+          const bucket = uniqueIndexFields.get(name);
           if (bucket) bucket.push(fieldName);
-          else uniqueIndexFields.set(entry, [fieldName]);
+          else uniqueIndexFields.set(name, [fieldName]);
+        } else {
+          anyUniqueField.push(fieldName);
         }
       }
     }

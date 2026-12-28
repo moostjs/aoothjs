@@ -39,7 +39,7 @@ interface StructuralAnnotatedType {
   type?: { kind?: string; props?: Map<string, { metadata?: FieldMetadata }> };
 }
 
-/** A `@db.index.unique` annotation is a non-empty `(string | true)[]`. */
+/** A `@db.index.unique` annotation is a non-empty array. */
 function hasUniqueIndex(md: FieldMetadata): boolean {
   const unique = md.get("db.index.unique");
   return Array.isArray(unique) && unique.length > 0;
