@@ -76,7 +76,7 @@ With the components it is the start data of the form:
 The proof still comes first, and nothing is removed without a click of the user. If the operation is not possible, the menu opens as usual, for example when the passkey is already gone.
 
 - To forbid something, use [`resolveMfaPolicy()`](./mfa-policy) and [`resolveLockedMfaTransports()`](#locked). A menu form of your own that offers less is not enough, because this start skips it.
-- If your route keeps the [token in a cookie](./cookies), an open run goes on and the new `operation` is not read. [Cancel](#cancel) the open one first.
+- If your route keeps the [token in a cookie](./trigger), an open run goes on and the new `operation` is not read. [Cancel](#cancel) the open one first.
 
 ## The end {#result}
 
