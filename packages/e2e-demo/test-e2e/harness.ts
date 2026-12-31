@@ -238,6 +238,9 @@ export async function runCliLogin(
     },
     timeoutMs: 25_000,
   });
+  // A refusal can arrive while `drive` still runs: the caller gets it from the
+  // return value, and until then it must not count as an unhandled rejection.
+  pending.catch(() => {});
   await expect.poll(() => Boolean(authUrl), { timeout: 10_000 }).toBe(true);
   await page.goto(authUrl!);
   await drive(page);
