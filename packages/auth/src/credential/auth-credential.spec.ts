@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { AuthError } from "../errors";
 import { DenylistStoreMemory } from "../stores/denylist-memory";
 import { CredentialStoreMemory } from "../stores/memory";
@@ -1018,13 +1018,94 @@ describe("AuthCredential", () => {
       expect(s.lastSeenAt).toBe(clock.now());
     });
 
-    it("'validate': touches lastSeenAt on each successful validate", async () => {
-      const { auth, clock } = makeAuth({ trackLastSeen: "validate" });
-      const issued = await auth.issue("alice");
-      clock.advance(250);
-      await auth.validate(issued.accessToken);
-      const [s] = await auth.listSessions("alice");
-      expect(s.lastSeenAt).toBe(clock.now());
+    describe("on requests", () => {
+      const MIN = 60_000;
+      function makeSeen(
+        trackLastSeen: ConstructorParameters<typeof AuthCredential>[0]["trackLastSeen"],
+        validateCache?: { ttlMs: number },
+      ) {
+        const clock = new FakeClock();
+        const store = new CredentialStoreMemory<MyClaims>({ clock });
+        const auth = new AuthCredential<MyClaims>({
+          store,
+          clock,
+          accessTtl: 24 * 60 * MIN,
+          refresh: { ttl: 48 * 60 * MIN, rotation: "always" },
+          trackLastSeen,
+          validateCache,
+        });
+        const seen = async () => (await auth.listSessions("alice"))[0].lastSeenAt;
+        return { auth, clock, seen, touch: vi.spyOn(store, "touch") };
+      }
+
+      it("'validate': the first request writes, then one request every five minutes", async () => {
+        const { auth, clock, seen, touch } = makeSeen("validate");
+        const { accessToken } = await auth.issue("alice");
+        expect(await seen()).toBeUndefined();
+        clock.advance(250);
+        await auth.validate(accessToken);
+        const first = clock.now();
+        expect(await seen()).toBe(first);
+
+        clock.advance(5 * MIN - 1);
+        await auth.validate(accessToken);
+        expect(touch).toHaveBeenCalledTimes(1);
+        expect(await seen()).toBe(first);
+
+        clock.advance(1);
+        await auth.validate(accessToken);
+        expect(touch).toHaveBeenCalledTimes(2);
+        expect(await seen()).toBe(first + 5 * MIN);
+      });
+
+      it("{ every }: the app chooses the time between two writes, 0 writes each time", async () => {
+        const hourly = makeSeen({ every: 60 * MIN });
+        const hour = await hourly.auth.issue("alice");
+        for (let i = 0; i < 13; i++) {
+          await hourly.auth.validate(hour.accessToken);
+          hourly.clock.advance(5 * MIN);
+        }
+        expect(hourly.touch).toHaveBeenCalledTimes(2);
+
+        const always = makeSeen({ every: 0 });
+        const each = await always.auth.issue("alice");
+        for (let i = 0; i < 3; i++) await always.auth.validate(each.accessToken);
+        expect(always.touch).toHaveBeenCalledTimes(3);
+      });
+
+      it("keeps the time across requests that validateCache answers", async () => {
+        const { auth, clock, seen, touch } = makeSeen("validate", { ttlMs: 60 * MIN });
+        const { accessToken } = await auth.issue("alice");
+        for (let i = 0; i < 10; i++) {
+          await auth.validate(accessToken);
+          clock.advance(MIN);
+        }
+        expect(touch).toHaveBeenCalledTimes(2);
+        expect(await seen()).toBe(clock.now() - 5 * MIN);
+      });
+
+      it("each token has its own time", async () => {
+        const { auth, touch } = makeSeen("validate");
+        const [a, b] = [await auth.issue("alice"), await auth.issue("alice")];
+        await auth.validate(a.accessToken);
+        await auth.validate(b.accessToken);
+        expect(touch).toHaveBeenCalledTimes(2);
+      });
+
+      it("a refresh counts as activity, also before the next request", async () => {
+        const { auth, clock, seen } = makeSeen("validate");
+        const first = await auth.issue("alice");
+        await auth.validate(first.accessToken);
+        clock.advance(20 * MIN);
+        await auth.refresh(first.refreshToken!);
+        expect(await seen()).toBe(clock.now());
+      });
+
+      it("refuses a time that is none", () => {
+        for (const every of [-1, Number.NaN]) {
+          expect(() => makeSeen({ every })).toThrow(/trackLastSeen\.every/);
+        }
+      });
     });
   });
 });

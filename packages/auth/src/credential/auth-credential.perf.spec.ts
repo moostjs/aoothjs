@@ -285,7 +285,7 @@ describe("AuthCredential validateCache (opt-in)", () => {
     const auth = new AuthCredential({
       store,
       clock,
-      trackLastSeen: "validate",
+      trackLastSeen: { every: 0 },
       validateCache: { ttlMs: 60_000 },
     });
     const { accessToken } = await auth.issue("alice");
@@ -303,7 +303,7 @@ describe("AuthCredential validateCache (opt-in)", () => {
     const nodeA = new AuthCredential({
       store: new CredentialStoreRedis({ redis }),
       clock,
-      trackLastSeen: "validate",
+      trackLastSeen: { every: 0 },
       validateCache: { ttlMs: 60_000 },
     });
     const nodeB = new AuthCredential({ store: new CredentialStoreRedis({ redis }), clock });

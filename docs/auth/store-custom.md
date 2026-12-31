@@ -109,7 +109,7 @@ Delete expired rows on a schedule: `DELETE FROM sessions WHERE expires_at < …`
 | `listForUser(userId)`           | All living tokens, each with its `token`. Without it there is no list, no limit, no `revokeSession()`, and refresh tokens work [as with JWT](./refresh#stateless-stores-the-window-is-per-instance) |
 | `persistAs(token, state, ttl?)` | As `persist()` with a given key. Needed for [`hashAtRest`](./store-security) and `generate`                                                                                                         |
 | `markRotated(token, state)`     | Rule 1. Return whether it wrote. Leave it out only if you use no refresh tokens                                                                                                                     |
-| `touch(token, at, state?)`      | Set `lastSeenAt` of an existing row, for [`trackLastSeen: "validate"`](./sessions#activity-tracking-lastseenat). Without it that option does nothing                                                |
+| `touch(token, at, state?)`      | Set `lastSeenAt` of an existing row, for [`trackLastSeen: "validate"` or `{ every }`](./sessions#activity-tracking-lastseenat). Without it, only a refresh sets it                                  |
 
 The last four are optional in the type.
 

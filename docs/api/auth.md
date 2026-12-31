@@ -47,22 +47,22 @@ class AuthCredential<TPayload extends object = object> {
 
 ### `AuthCredentialOptions<TPayload>` {#authcredentialoptions-tpayload}
 
-| Option                 | Type                                           | Default                                                                                                                               |
-| ---------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `store`                | [`CredentialStore`](#credentialstore-tpayload) | required                                                                                                                              |
-| `accessTtl`            | `number`                                       | one hour                                                                                                                              |
-| `refresh`              | [`RefreshConfig`](#refreshconfig)              | none: there are no refresh tokens                                                                                                     |
-| `tokens.hashAtRest`    | `boolean \| "migrate"`                         | `false`. `true` stores [only a hash](/auth/store-security)                                                                            |
-| `tokens.generate`      | `() => string`                                 | a random UUID, and 32 random bytes with `hashAtRest`. Yours needs at least 128 random bits                                            |
-| `tokens.isLegacyToken` | `(token: string) => boolean`                   | the form of a UUID. For `"migrate"`: which tokens may still be in the store as they are                                               |
-| `maxConcurrent`        | `number`                                       | none. The [limit of sessions](/auth/session-limit)                                                                                    |
-| `onLimit`              | `"reject" \| "evict-oldest"`                   | `"reject"`                                                                                                                            |
-| `trackLastSeen`        | `"refresh" \| "validate" \| false`             | `false`. Note the [last activity](/auth/sessions#activity-tracking-lastseenat)                                                        |
-| `validateCache`        | `{ ttlMs: number; max?: number }`              | off. Keeps checked tokens for `ttlMs`, `max` is 10,000. A sign-out on another instance is seen after that time                        |
-| `onSessionsEnded`      | `(ended: SessionsEnded) => void`               | none. Called after sessions ended by an action, [to close live pages](/auth/sessions#sessions-ended)                                  |
-| `method`               | `"session" \| "token"`                         | `"token"`. A label in the context, it changes nothing                                                                                 |
-| `denylist`             | [`DenylistStore`](#denyliststore)              | none. A list of whole tokens that `validate()` refuses. You fill it yourself. To end JWT sessions, give the denylist to the **store** |
-| `clock`                | [`Clock`](#clock)                              | the time of the computer                                                                                                              |
+| Option                 | Type                                            | Default                                                                                                                               |
+| ---------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `store`                | [`CredentialStore`](#credentialstore-tpayload)  | required                                                                                                                              |
+| `accessTtl`            | `number`                                        | one hour                                                                                                                              |
+| `refresh`              | [`RefreshConfig`](#refreshconfig)               | none: there are no refresh tokens                                                                                                     |
+| `tokens.hashAtRest`    | `boolean \| "migrate"`                          | `false`. `true` stores [only a hash](/auth/store-security)                                                                            |
+| `tokens.generate`      | `() => string`                                  | a random UUID, and 32 random bytes with `hashAtRest`. Yours needs at least 128 random bits                                            |
+| `tokens.isLegacyToken` | `(token: string) => boolean`                    | the form of a UUID. For `"migrate"`: which tokens may still be in the store as they are                                               |
+| `maxConcurrent`        | `number`                                        | none. The [limit of sessions](/auth/session-limit)                                                                                    |
+| `onLimit`              | `"reject" \| "evict-oldest"`                    | `"reject"`                                                                                                                            |
+| `trackLastSeen`        | `"refresh" \| "validate" \| { every } \| false` | `false`. Note the [last activity](/auth/sessions#activity-tracking-lastseenat)                                                        |
+| `validateCache`        | `{ ttlMs: number; max?: number }`               | off. Keeps checked tokens for `ttlMs`, `max` is 10,000. A sign-out on another instance is seen after that time                        |
+| `onSessionsEnded`      | `(ended: SessionsEnded) => void`                | none. Called after sessions ended by an action, [to close live pages](/auth/sessions#sessions-ended)                                  |
+| `method`               | `"session" \| "token"`                          | `"token"`. A label in the context, it changes nothing                                                                                 |
+| `denylist`             | [`DenylistStore`](#denyliststore)               | none. A list of whole tokens that `validate()` refuses. You fill it yourself. To end JWT sessions, give the denylist to the **store** |
+| `clock`                | [`Clock`](#clock)                               | the time of the computer                                                                                                              |
 
 The two `tokens` options need a store with `persistAs()`, so not JWT or encrypted tokens.
 

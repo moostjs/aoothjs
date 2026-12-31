@@ -28,6 +28,8 @@ import type {
 export type { Clock } from "../utils/clock";
 
 const DEFAULT_ACCESS_TTL = 60 * 60 * 1000; // 1 hour
+/** `trackLastSeen: 'validate'`: the age in ms at which a request renews the stamp. */
+const DEFAULT_SEEN_EVERY = 5 * 60_000;
 const DEFAULT_ROTATION_GRACE_MS = 30_000;
 
 /**
@@ -269,13 +271,17 @@ export interface AuthCredentialOptions<TPayload extends object = object> {
   /**
    * Track per-session activity time (`lastSeenAt`). Default `false` — no extra
    * writes; `listSessions` falls back to `createdAt`.
-   * - `'refresh'` (cheap): stamp `lastSeenAt` on the newly-minted credentials
-   *   during refresh — piggybacks the rotation write, no extra round-trip.
-   * - `'validate'` (accurate, costly): `store.touch(token, now)` on every
-   *   successful `validate()` — one write per authenticated request. Requires a
-   *   store that implements `touch`; a no-op on stores that don't.
+   * - `'refresh'` (free): stamp `lastSeenAt` on the newly-minted credentials
+   *   during refresh — piggybacks the rotation write, no extra round-trip. A
+   *   token that is never refreshed, such as a personal one, gets no stamp.
+   * - `'validate'`: a successful `validate()` stamps too, with
+   *   `store.touch(token, now)`, when the last stamp of the token is five
+   *   minutes old or there is none — about one write per token in that time.
+   *   Requires a store that implements `touch`; a no-op on stores that don't.
+   * - `{ every }`: as `'validate'`, with your own time in milliseconds; `0`
+   *   writes on every request.
    */
-  trackLastSeen?: "refresh" | "validate" | false;
+  trackLastSeen?: "refresh" | "validate" | { every: number } | false;
   /**
    * OPT-IN process-local cache of validated access-token state (token →
    * state), reused by `validate()` for `ttlMs` instead of a store / denylist
@@ -442,7 +448,10 @@ export class AuthCredential<TPayload extends object = object> {
   private readonly denylist?: DenylistStore;
   private readonly maxConcurrent?: number;
   private readonly onLimit: "reject" | "evict-oldest";
-  private readonly trackLastSeen: "refresh" | "validate" | false;
+  /** Whether a refresh stamps `lastSeenAt`. */
+  private readonly trackLastSeen: boolean;
+  /** Age in ms at which `validate()` renews `lastSeenAt`; `undefined`: never. */
+  private readonly seenEvery?: number;
   private readonly onSessionsEnded?: AuthCredentialOptions["onSessionsEnded"];
   private readonly clock: Clock;
   /**
@@ -469,7 +478,16 @@ export class AuthCredential<TPayload extends object = object> {
     this.denylist = opts.denylist;
     this.maxConcurrent = opts.maxConcurrent;
     this.onLimit = opts.onLimit ?? "reject";
-    this.trackLastSeen = opts.trackLastSeen ?? false;
+    const seen = opts.trackLastSeen ?? false;
+    this.trackLastSeen = seen !== false;
+    if (seen === "validate") this.seenEvery = DEFAULT_SEEN_EVERY;
+    else if (typeof seen === "object") this.seenEvery = seen.every;
+    if (this.seenEvery !== undefined && !(this.seenEvery >= 0)) {
+      throw new AuthError(
+        "INVALID_CONFIG",
+        `trackLastSeen.every must be >= 0 (got ${this.seenEvery})`,
+      );
+    }
     this.onSessionsEnded = opts.onSessionsEnded;
     this.clock = opts.clock ?? defaultClock;
     this.hashAtRest = opts.tokens?.hashAtRest ?? false;
@@ -749,12 +767,15 @@ export class AuthCredential<TPayload extends object = object> {
       return null;
     }
 
-    if (this.trackLastSeen === "validate" && this.store.touch) {
-      // Best-effort activity stamp — one write per authenticated request.
-      // Fire-and-forget would race the response; await keeps lastSeenAt
-      // monotonic but adds a store round-trip (documented cost). A state
-      // just read is passed along so a store can skip re-reading it.
-      await this.store.touch(key, this.clock.now(), fresh ? state : undefined);
+    if (this.seenEvery !== undefined && this.store.touch) {
+      const now = this.clock.now();
+      if (state.lastSeenAt == null || now - state.lastSeenAt >= this.seenEvery) {
+        // Before the write: `validateCache` holds this state for the next requests.
+        state.lastSeenAt = now;
+        // Awaited, as fire-and-forget would race the response. A state just
+        // read is passed along so a store can skip re-reading it.
+        await this.store.touch(key, now, fresh ? state : undefined);
+      }
     }
 
     // Surface the credential's typed payload fields by name (excludes envelope
@@ -1457,7 +1478,7 @@ export class AuthCredential<TPayload extends object = object> {
       kind: "access",
       metadata: refreshState.metadata ?? undefined,
       sessionId: refreshState.sessionId ?? undefined,
-      ...(this.trackLastSeen === "refresh" && { lastSeenAt: now }),
+      ...(this.trackLastSeen && { lastSeenAt: now }),
     });
     const token = await this.put(accessState, expiresAt - now);
     return { token, expiresAt };
@@ -1501,7 +1522,7 @@ export class AuthCredential<TPayload extends object = object> {
         // would hold every token before it and grow with each refresh.
         parentCredentialId: fingerprint(oldRefreshToken),
         sessionId: oldRefreshState.sessionId ?? undefined,
-        ...(this.trackLastSeen === "refresh" && { lastSeenAt: now }),
+        ...(this.trackLastSeen && { lastSeenAt: now }),
       },
     );
     // SEQUENTIAL like issue(): stores need not support concurrent writes on

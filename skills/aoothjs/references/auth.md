@@ -62,7 +62,7 @@ onSessionsEnded({ userId, sessionId, keptSessionId }) {
 
 ## List sessions
 
-`listSessions(userId, { kind?, enrich? })` → `{ sessionId, userId, createdAt, expiresAt, lastSeenAt?, metadata?, kind? }[]`. Without `kind` only sign-ins; a name, a list, or `"*"`. `enrich(session)` may add `device`, `browser`, `os`, `location`, `geo` from `metadata`. `trackLastSeen: "refresh"` keeps `lastSeenAt` for free, `"validate"` costs a write per request. Metadata needs a column in a database. An own `sessionId` for `issue()` must be a UUIDv7.
+`listSessions(userId, { kind?, enrich? })` → `{ sessionId, userId, createdAt, expiresAt, lastSeenAt?, metadata?, kind? }[]`. Without `kind` only sign-ins; a name, a list, or `"*"`. `enrich(session)` may add `device`, `browser`, `os`, `location`, `geo` from `metadata`. `trackLastSeen: "refresh"` keeps `lastSeenAt` for free, but a token that is never refreshed (personal token, long sign-in) gets none; `"validate"` sets it on requests too, with about one write per token in five minutes; `{ every: ms }` with your own time. With refresh tokens the time of a request goes when its access token expires: then the last refresh, or nothing (show `createdAt`). Metadata needs a column in a database. An own `sessionId` for `issue()` must be a UUIDv7.
 
 ## Refresh
 
