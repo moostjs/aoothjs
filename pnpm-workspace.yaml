@@ -5,7 +5,7 @@ packages:
   - docs
 
 catalog:
-  "@atscript/core": ^0.2.68
+  "@atscript/core": ^0.2.69
   "@atscript/db": ^0.1.267
   "@atscript/db-client": ^0.1.267
   "@atscript/db-mongo": ^0.1.267
@@ -13,9 +13,9 @@ catalog:
   "@atscript/db-sqlite": ^0.1.267
   "@atscript/moost-db": ^0.1.267
   "@atscript/moost-ui-presets": ^0.1.256
-  "@atscript/moost-validator": ^0.2.68
+  "@atscript/moost-validator": ^0.2.69
   "@atscript/moost-wf": ^0.1.256
-  "@atscript/typescript": ^0.2.68
+  "@atscript/typescript": ^0.2.69
   "@atscript/ui": ^0.1.256
   "@atscript/ui-fns": ^0.1.256
   "@atscript/ui-styles": ^0.1.256
@@ -32,7 +32,7 @@ catalog:
   "@simplewebauthn/server": ^14.2.1
   "@swc/core": ^1.15.18
   "@tanstack/vue-virtual": ^3.13.23
-  "@tsdown/css": 0.23.10
+  "@tsdown/css": 0.23.11
   "@types/node": ^22
   "@uniqu/core": ^0.6.3
   "@uniqu/url": ^0.6.3
@@ -51,10 +51,10 @@ catalog:
   sirv: ^3.0.2
   typescript: ^5
   unocss: ^66.6.0
-  "unplugin-atscript": ^0.2.68
+  "unplugin-atscript": ^0.2.69
   "unplugin-swc": ^1.5.9
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
-  vite-plus: 1.11.1
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
+  vite-plus: 1.12.0
   vue: ^3.5.44
   vue-router: ^4
   vue-tsc: ^3.2.6
