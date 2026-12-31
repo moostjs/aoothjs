@@ -452,6 +452,8 @@ export class AuthCredential<TPayload extends object = object> {
   private readonly trackLastSeen: boolean;
   /** Age in ms at which `validate()` renews `lastSeenAt`; `undefined`: never. */
   private readonly seenEvery?: number;
+  /** The last stamp failed, and the log says so already. */
+  private touchFailed = false;
   private readonly onSessionsEnded?: AuthCredentialOptions["onSessionsEnded"];
   private readonly clock: Clock;
   /**
@@ -774,7 +776,14 @@ export class AuthCredential<TPayload extends object = object> {
         state.lastSeenAt = now;
         // Awaited, as fire-and-forget would race the response. A state just
         // read is passed along so a store can skip re-reading it.
-        await this.store.touch(key, now, fresh ? state : undefined);
+        try {
+          await this.store.touch(key, now, fresh ? state : undefined);
+          this.touchFailed = false;
+        } catch (error) {
+          // A database that cannot be written now still answers a valid sign-in.
+          if (!this.touchFailed) console.error("[aooth] lastSeenAt could not be written:", error);
+          this.touchFailed = true;
+        }
       }
     }
 

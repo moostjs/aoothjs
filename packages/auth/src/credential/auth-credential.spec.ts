@@ -1084,6 +1084,27 @@ describe("AuthCredential", () => {
         expect(await seen()).toBe(clock.now() - 5 * MIN);
       });
 
+      it("a store that cannot write does not fail the request: one line in the log until it works again", async () => {
+        const { auth, clock, seen, touch } = makeSeen("validate");
+        const { accessToken } = await auth.issue("alice");
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        const down = new Error("attempt to write a readonly database");
+        touch.mockRejectedValueOnce(down).mockRejectedValueOnce(down);
+        for (let i = 0; i < 2; i++) {
+          expect(await auth.validate(accessToken)).toMatchObject({ userId: "alice" });
+        }
+        expect(log.mock.calls).toEqual([["[aooth] lastSeenAt could not be written:", down]]);
+        expect(await seen()).toBeUndefined();
+
+        await auth.validate(accessToken);
+        expect(await seen()).toBe(clock.now());
+        clock.advance(5 * MIN);
+        touch.mockRejectedValueOnce(down);
+        await auth.validate(accessToken);
+        expect(log).toHaveBeenCalledTimes(2);
+        log.mockRestore();
+      });
+
       it("each token has its own time", async () => {
         const { auth, touch } = makeSeen("validate");
         const [a, b] = [await auth.issue("alice"), await auth.issue("alice")];

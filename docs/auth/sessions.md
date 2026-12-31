@@ -133,6 +133,8 @@ const auth = new AuthCredential({
 
 A [personal access token](./api-tokens) and a long sign-in without a refresh token are never refreshed. With `"refresh"` they have no `lastSeenAt`, so take `"validate"` for a page where people see which token they no longer use. Such a token without `lastSeenAt` was not used since you turned this on.
 
+If the time cannot be written, for example in a read-only database, the request goes on. The first failure is in the log.
+
 For a sign-in with a refresh token, the time of a request goes when its access token expires. The list then shows the last refresh, or no `lastSeenAt` if there was none. So a missing time does not mean "never used" there: show `createdAt` instead.
 
 ## Next steps
