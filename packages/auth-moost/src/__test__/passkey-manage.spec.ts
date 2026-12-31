@@ -166,7 +166,8 @@ describe('"Manage MFA"', () => {
     const headers = { authorization: `Bearer ${session.accessToken}` };
     const step = (body: object) => app.post("/auth/add-mfa", body, headers);
     const send = (at: FlowResponse, input: object) => step({ wfs: at.body.wfs, input });
-    const open = () => step({ wfid: "auth/add-mfa/flow" });
+    const open = (formData?: object) =>
+      step({ wfid: "auth/add-mfa/flow", ...(formData && { input: { formData } }) });
     /** Past the step-up with `devices[0]`, on the menu. */
     const menu = async () => {
       const check = await open();
@@ -247,6 +248,92 @@ describe('"Manage MFA"', () => {
       expect(await ids()).toHaveLength(1);
     },
   );
+
+  describe("started with an operation", () => {
+    async function bootAt(operation: unknown, ...devices: Authenticator[]) {
+      const app = await bootManage(...devices);
+      const check = await app.open({ operation });
+      return { ...app, check };
+    }
+    /** The form after the proof with `device`. */
+    async function past(at: Awaited<ReturnType<typeof bootAt>>, device: Authenticator) {
+      expect(formOf(at.check), bodyOf(at.check)).toBe("PasskeyCheckForm");
+      return at.send(at.check, answer(device, at.check));
+    }
+
+    it("removes that passkey: the proof first, no menu, and still a click", async () => {
+      const [one, two] = [new Authenticator(), new Authenticator()];
+      const app = await bootAt(`remove:passkey:${two.id}`, one, two);
+      const confirm = await past(app, one);
+      expect(formOf(confirm), bodyOf(confirm)).toBe("RemoveMfaConfirmForm");
+      expect(await app.ids()).toHaveLength(2);
+      const removed = await app.send(confirm, CLICK);
+      expect(removed.body.data).toEqual({ removed: true, method: "passkey" });
+      expect(await app.ids()).toEqual([one.id]);
+    });
+
+    it("adds an authenticator app: the QR code comes right after the proof", async () => {
+      const device = new Authenticator();
+      const qr = await past(await bootAt("add:totp", device), device);
+      expect(publicOf(qr).mfaEnroll, bodyOf(qr)).toMatchObject({ method: "totp" });
+      expect(publicOf(qr).mfaEnroll.secret).toBeTruthy();
+    });
+
+    it("the first factor, an authenticator app: the QR code instead of the list", async () => {
+      const app = await bootAt("add:totp");
+      const qr = await app.send(app.check, { formData: { password: PASSWORD } });
+      expect(publicOf(qr).mfaEnroll, bodyOf(qr)).toMatchObject({ method: "totp" });
+      expect(publicOf(qr).mfaEnroll.secret).toBeTruthy();
+    });
+
+    it("the first factor: no list of methods", async () => {
+      const app = await bootAt("add:passkey");
+      expect(formOf(app.check)).toBe("PasswordReauthForm");
+      const form = await app.send(app.check, { formData: { password: PASSWORD } });
+      const done = await app.send(form, answer(new Authenticator(), form));
+      expect(done.body.data, bodyOf(done)).toEqual({ added: true, method: "passkey" });
+    });
+
+    it.each([
+      "remove:passkey:gone",
+      "replace:totp",
+      "recovery-codes",
+      "add:sms",
+      "nonsense",
+      7,
+      ["add"],
+    ])("%j, which is not possible: the menu as usual, and it works", async (operation) => {
+      const [one, two] = [new Authenticator(), new Authenticator()];
+      const app = await bootAt(operation, one, two);
+      const menu = await past(app, one);
+      expect(formOf(menu), bodyOf(menu)).toBe("ManageMfaForm");
+      expect(errorOf(menu)).toBeUndefined();
+      const confirm = await app.send(menu, {
+        formData: { operation: `remove:passkey:${two.id}` },
+      });
+      expect(formOf(confirm), bodyOf(confirm)).toBe("RemoveMfaConfirmForm");
+    });
+
+    it("a first factor that cannot be added: the list of methods", async () => {
+      const app = await bootAt("add:sms");
+      const pick = await app.send(app.check, { formData: { password: PASSWORD } });
+      expect(publicOf(pick).mfaEnroll.availableTransports).toEqual(["totp", "passkey"]);
+      expect(publicOf(pick).mfaEnroll.method).toBeUndefined();
+    });
+
+    it("the rules of the menu hold: a locked kind, and the last required factor", async () => {
+      const device = new Authenticator();
+      knobs.locked = ["passkey"];
+      const locked = await past(await bootAt(`remove:passkey:${device.id}`, device), device);
+      expect(formOf(locked)).toBe("ManageMfaForm");
+
+      knobs.locked = [];
+      knobs.policy = { mode: "required", availableTransports: ["passkey"] };
+      const last = await past(await bootAt(`remove:passkey:${device.id}`, device), device);
+      expect(formOf(last)).toBe("ManageMfaForm");
+      expect(publicOf(last).manage.removeBlocked).toBe(true);
+    });
+  });
 
   it("a locked kind stays", async () => {
     knobs.locked = ["passkey"];

@@ -801,6 +801,11 @@ export interface AuthWfAddMfaState {
    * Server-only; sms/email step-up only (TOTP dispatches nothing).
    */
   stepUpConfirmed?: boolean;
+  /**
+   * The `operation` that the start of the flow asked for, until `manage-menu`
+   * takes it in place of its form. Unchecked: it is input of the client.
+   */
+  operation?: string;
   /** The management action the user picked on the menu. */
   action?: "add" | "replace" | "remove" | "recovery-codes";
   /** The transport the chosen `action` applies to. */

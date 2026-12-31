@@ -46,6 +46,38 @@ After the proof the user picks what to do: add, change or remove. Without a fact
 
 An account can have several [passkeys](./passkeys#manage). Each is added and removed on its own, and none is changed. After a passkey was removed, the other sessions of the user end.
 
+## Open it at one item {#operation}
+
+Your profile page may list the factors itself. Then name in the start what the user has picked, and the flow leaves out its menu:
+
+```http
+POST /auth/add-mfa
+{ "wfid": "auth/add-mfa/flow", "input": { "formData": { "operation": "remove:passkey:4f1c…" } } }
+```
+
+With the components it is the start data of the form:
+
+```vue
+<AsWfForm
+  name="auth/add-mfa/flow"
+  path="/auth/add-mfa"
+  :input="{ operation: `remove:passkey:${passkey.id}` }"
+/>
+```
+
+| `operation`           | The user goes to                                                        |
+| --------------------- | ----------------------------------------------------------------------- |
+| `add:<kind>`          | the setup of an `email`, `sms`, `totp` or `passkey`                     |
+| `replace:<kind>`      | the setup of a new one in its place. Not for a passkey                  |
+| `remove:<kind>`       | the question whether to remove it                                       |
+| `remove:passkey:<id>` | the same for one passkey, with the `id` from `users.listPasskeys()`     |
+| `recovery-codes`      | a new list of [recovery codes](./recovery-codes), if you turned them on |
+
+The proof still comes first, and nothing is removed without a click of the user. If the operation is not possible, the menu opens as usual, for example when the passkey is already gone.
+
+- To forbid something, use [`resolveMfaPolicy()`](./mfa-policy) and [`resolveLockedMfaTransports()`](#locked). A menu form of your own that offers less is not enough, because this start skips it.
+- If your route keeps the [token in a cookie](./cookies), an open run goes on and the new `operation` is not read. [Cancel](#cancel) the open one first.
+
 ## The end {#result}
 
 The user keeps the session. `data` in the last answer tells what happened:

@@ -464,7 +464,7 @@ describe('"Manage MFA"', () => {
     };
     const pick = async (code: string, operation: string) =>
       send(await menu(code), { formData: { operation } });
-    return { ...booted, open, send, menu, pick };
+    return { ...booted, step, open, send, menu, pick };
   }
 
   it("a code is a proof: the lost app is replaced", async () => {
@@ -528,6 +528,35 @@ describe('"Manage MFA"', () => {
     expect(await count()).toBe(10);
     await expect(app.users.verifyRecoveryCode(id, codes[2])).rejects.toThrow();
     expect(await app.users.verifyRecoveryCode(id, list[0])).toBe(9);
+  });
+
+  it("started with the change of the app: the new secret comes right after the proof", async () => {
+    const { app, id, withCodes, step, send } = await bootManage();
+    const [code] = await withCodes();
+    const check = await step({
+      wfid: "auth/add-mfa/flow",
+      input: { formData: { operation: "replace:totp" } },
+    });
+    const qr = await send(await send(check, USE), typed(code));
+    const { secret } = publicOf(qr).mfaEnroll;
+    const confirm = await send(qr, { formData: {} });
+    const done = await send(confirm, typed(generateTotpCode(secret)));
+    expect(done.body.data, bodyOf(done)).toEqual({ changed: true, method: "totp" });
+    await app.users.verifyMfa(id, generateTotpCode(secret));
+  });
+
+  it("started with it: the new list comes right after the proof, and counts from the click", async () => {
+    const { withCodes, step, send, count } = await bootManage();
+    const [code] = await withCodes();
+    const check = await step({
+      wfid: "auth/add-mfa/flow",
+      input: { formData: { operation: "recovery-codes" } },
+    });
+    const shown = await send(await send(check, USE), typed(code));
+    expect(formOf(shown), bodyOf(shown)).toBe("SaveRecoveryCodesForm");
+    expect(await count()).toBe(9);
+    expect((await send(shown, CLICK)).body.data).toEqual({ recoveryCodes: true });
+    expect(await count()).toBe(10);
   });
 
   it("two windows with a new list each: the second one does not count", async () => {

@@ -3325,6 +3325,8 @@ export class AuthWorkflow {
    * zero-MFA user (`firstFactor`) then skips the management menu and lands on
    * the first-time enrol picker (the opt-in path). Puts the enrol forms in
    * `'manage'` mode (Cancel, not "Skip for now") and keeps the existing default.
+   * A START whose input carries an `operation` of the menu goes there directly
+   * after the step-up.
    */
   @Step("init-add-mfa")
   @ArbacResource("auth.add-mfa")
@@ -3355,10 +3357,15 @@ export class AuthWorkflow {
       ctx.addMfa.blocked = "sign-in-again";
       ctx.aborted = true;
     }
+    // Input of the client that no form has checked.
+    const operation: unknown = getInputField("operation");
+    if (hasFactors && typeof operation === "string") ctx.addMfa.operation = operation;
     // 'manage' mode drives the enrol forms' skip/cancel visibility (no "Skip for
     // now" — the user opened this on purpose — and a "Cancel" action instead).
     const m = (ctx.mfaEnroll ??= {});
     m.mode = "manage";
+    // Without a factor there is no menu: the pick of the method is what it skips.
+    if (!hasFactors) m.method = candidates.find((kind) => operation === `add:${kind}`);
     // Preserve the user's existing default — adding/replacing a factor must not
     // silently change which method is challenged first at next login. (A zero-MFA
     // user has no default to keep, so the first added one becomes default — same
@@ -5634,6 +5641,8 @@ export class AuthWorkflow {
    * membership server-side, then
    * sets `ctx.addMfa.action`/`target` (and pre-seeds `mfaEnroll.method` for
    * add/change). `cancel`, or nothing actionable, aborts to the finish terminal.
+   * An `operation` that the flow was started with takes the place of the form,
+   * by the same checks; one that is not possible leaves the menu as it is.
    */
   @Step("manage-menu")
   @ArbacResource("auth.add-mfa")
@@ -5667,70 +5676,79 @@ export class AuthWorkflow {
     } else {
       delete addMfa.removeBlocked;
     }
+    const pick = (operation: string) =>
+      this.pickManageOperation(ctx, operation, { candidates, enrolled });
+    const asked = addMfa.operation;
+    delete addMfa.operation;
+    if (asked && !pick(asked)) return undefined;
     const wf = this.useAtscriptWfPublic(ctx, this.opts.forms.manageMfa);
     if (wf.resolveAction() === "cancel") {
       ctx.aborted = true;
       return undefined;
     }
-    const input = wf.resolveInput() as { operation: string };
-    if (codes && input.operation === "recovery-codes") {
+    const refused = pick((wf.resolveInput() as { operation: string }).operation);
+    if (refused) throw this.throwPublic(ctx, wf, refused);
+    return undefined;
+  }
+
+  /**
+   * Take an `operation` of the menu: check it against what the account has now
+   * and set the route. Returns what the menu answers when it is not possible.
+   */
+  private pickManageOperation(
+    ctx: AuthWfCtx,
+    operation: string,
+    has: { candidates: MfaTransport[]; enrolled: MfaSummary[] },
+  ): { errors: Record<string, string> } | { formMessage: string } | undefined {
+    const addMfa = (ctx.addMfa ??= {});
+    if (addMfa.recoveryCodes !== undefined && operation === "recovery-codes") {
       addMfa.action = "recovery-codes";
       return undefined;
     }
-    const sep = input.operation.indexOf(":");
-    const action = (sep >= 0 ? input.operation.slice(0, sep) : "") as "add" | "replace" | "remove";
+    const sep = operation.indexOf(":");
+    const action = (sep >= 0 ? operation.slice(0, sep) : "") as "add" | "replace" | "remove";
     // `remove:passkey:<id>`: an account can have several.
-    const [kind, passkeyId] = input.operation.slice(sep + 1).split(":");
+    const [kind, passkeyId] = operation.slice(sep + 1).split(":");
     const target = (sep >= 0 ? kind : "") as MfaTransport;
     if (action === "add") {
-      if (!candidates.includes(target)) {
-        throw this.throwPublic(ctx, wf, {
-          errors: { operation: this.msg("AOOTH_METHOD_UNAVAILABLE") },
-        });
+      if (!has.candidates.includes(target)) {
+        return { errors: { operation: this.msg("AOOTH_METHOD_UNAVAILABLE") } };
       }
     } else if (action === "replace" || action === "remove") {
-      if (locked.has(target)) {
-        throw this.throwPublic(ctx, wf, { formMessage: this.msg("AOOTH_METHOD_NOT_CHANGEABLE") });
+      if (addMfa.locked?.includes(target)) {
+        return { formMessage: this.msg("AOOTH_METHOD_NOT_CHANGEABLE") };
       }
       const known =
         target === "passkey"
-          ? action === "remove" && addMfa.passkeys.some((p) => p.id === passkeyId)
-          : enrolled.some((e) => e.kind === target);
-      if (!known) {
-        throw this.throwPublic(ctx, wf, {
-          errors: { operation: this.msg("AOOTH_UNKNOWN_METHOD") },
-        });
-      }
+          ? action === "remove" && !!addMfa.passkeys?.some((p) => p.id === passkeyId)
+          : has.enrolled.some((e) => e.kind === target);
+      if (!known) return { errors: { operation: this.msg("AOOTH_UNKNOWN_METHOD") } };
       // The Remove option was filtered off the menu when blocked — a submitted
-      // remove here is a crafted/stale client. Re-pause on the menu (which
-      // still has workable options) rather than routing into the confirm
-      // step's abort-to-finish.
+      // remove here is a crafted/stale client. Back to the menu (which still
+      // has workable options) rather than routing into the confirm step's
+      // abort-to-finish.
       if (action === "remove" && addMfa.removeBlocked) {
-        throw this.throwPublic(ctx, wf, {
-          formMessage: this.msg("KEEP_ONE_MFA_METHOD"),
-        });
+        return { formMessage: this.msg("KEEP_ONE_MFA_METHOD") };
       }
     } else {
-      throw this.throwPublic(ctx, wf, { errors: { operation: this.msg("AOOTH_CHOOSE_OPTION") } });
+      return { errors: { operation: this.msg("AOOTH_CHOOSE_OPTION") } };
     }
     addMfa.action = action;
     addMfa.target = target;
     if (target === "passkey" && action === "remove") addMfa.passkeyId = passkeyId;
     const m = (ctx.mfaEnroll ??= {});
-    if (action === "add" || action === "replace") {
-      // Pre-seed the chosen transport + reset any prior enrol scratch. add vs
-      // replace need no write-path difference — the trio stages in wf-state and
-      // upserts on confirm either way (write-on-confirm); `addMfa.action` is the
-      // sole add/replace discriminator (read by `finish-add-mfa`).
-      m.method = target;
+    // For a remove it shows the target on the confirm form (`public.mfaEnroll.method`).
+    m.method = target;
+    if (action !== "remove") {
+      // Reset any prior enrol scratch. add vs replace need no write-path
+      // difference — the trio stages in wf-state and upserts on confirm either
+      // way (write-on-confirm); `addMfa.action` is the sole add/replace
+      // discriminator (read by `finish-add-mfa`).
       delete m.address;
       delete m.qrSeen;
       delete m.done;
       delete m.secret;
       delete m.uri;
-    } else {
-      // remove — expose the target to the confirm form via public.mfaEnroll.method
-      m.method = target;
     }
     return undefined;
   }
